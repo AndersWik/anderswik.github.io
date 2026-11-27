@@ -6,27 +6,60 @@
   <title>Space Invaders</title>
   <style>
     body {
-        font-family: sans-serif;
-        max-width: 800px;
-        margin: 40px auto;
-        padding: 0 16px;
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
     }
 
-    body {
-        background-color: black;
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
     }
 
     canvas {
         display: block;
-        max-width: 100%;
+        width: 100%;
         height: auto;
-        margin: 0 auto;
-        border: 2px solid #00ff00;
+        background: #000000;
+        border-radius: 6px;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
     }
   </style>
 </head>
 <body>
-  <canvas id="gameCanvas" width="800" height="500"></canvas>
+  <div class="screen">
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+  </div>
+  <p class="keys">← / → move &nbsp;·&nbsp; Space shoot &nbsp;·&nbsp; P pause &nbsp;·&nbsp; Esc menu &nbsp;·&nbsp; M sound</p>
 
   <script>
     /*
@@ -38,6 +71,11 @@
      *   Arrow left/right   move
      *   Space              shoot (hold it down)
      *   P / Esc            pause / menu
+     *   M                  sound on / off
+     *
+     * It looks like the arcade game from 1978: aliens in pixels that move
+     * their legs as they march, to a beat of four low notes. Around it is the
+     * glowing arcade style of Asteroids.
      */
 
     // --- Settings ------------------------------------------------------------
@@ -60,10 +98,38 @@
     const SAFE_TIME = 120;         // steps you can't be hit after a hit
 
     const POWER_UPS = [
-        { type: "speed", color: "yellow", text: "Faster ship for 10 seconds" },
-        { type: "rapid", color: "#e81e63", text: "Rapid fire for 10 seconds" },
-        { type: "life", color: "#00ff00", text: "An extra life" }
+        { type: "speed", color: "#ffee33", letter: "S", text: "Faster ship for 10 seconds" },
+        { type: "rapid", color: "#ff44cc", letter: "R", text: "Rapid fire for 10 seconds" },
+        { type: "life", color: "#33ff66", letter: "+", text: "An extra life" }
     ];
+
+    const GLOW = 8;                // how far the light spreads round things
+    const GREEN = "#33ff66";       // the cannon, the shields and the ground, as in the arcade game
+    const MARCH_NOTES = [110, 98, 92, 82];   // the four notes of the march, in Hz
+
+    // The pictures, in pixels: 1 is lit, 0 is dark. Every alien has two
+    // pictures, legs one way and the other, and swaps them at every step.
+    const SPRITES = {
+        squid: [
+            ["00011000", "00111100", "01111110", "11011011", "11111111", "00100100", "01011010", "10100101"],
+            ["00011000", "00111100", "01111110", "11011011", "11111111", "01011010", "10000001", "01000010"]
+        ],
+        crab: [
+            ["00100000100", "00010001000", "00111111100", "01101110110", "11111111111", "10111111101", "10100000101", "00011011000"],
+            ["00100000100", "10010001001", "10111111101", "11101110111", "11111111111", "01111111110", "00100000100", "01000000010"]
+        ],
+        octopus: [
+            ["000011110000", "011111111110", "111111111111", "111001100111", "111111111111", "000110011000", "001101101100", "110000000011"],
+            ["000011110000", "011111111110", "111111111111", "111001100111", "111111111111", "001110011100", "011001100110", "001100001100"]
+        ],
+        cannon: [
+            ["0000001000000", "0000011100000", "0000011100000", "0111111111110", "1111111111111", "1111111111111", "1111111111111", "1111111111111"]
+        ],
+        boom: [
+            ["01000000010", "00100100100", "00010001000", "11000000011", "00010001000", "00100100100", "01000000010"]
+        ]
+    };
+    const ROW_KINDS = ["squid", "crab", "crab", "octopus", "octopus"];   // top row to bottom
 
     // --- Canvas --------------------------------------------------------------
 
@@ -96,7 +162,24 @@
     let rapidTime = 0;
     let safeTime = 0;        // steps left you can't be hit
 
+    let marchTimer = 0;      // steps until the next beat of the march
+    let marchBeat = 0;       // which of the four notes is next
+    let frame = 0;           // which picture the aliens show: 0 or 1
+    let booms = [];          // dead aliens, shown as a burst for a moment: { x, y, width, height, time }
+    let sparks = [];         // { x, y, dx, dy, life, color }
+    let hurtTime = 0;        // steps left of the red edges
+    let steps = 0;           // steps since the page opened, for things that pulse
+
     const keys = {};
+    let sound = true;        // M turns the sound off and on
+    let audio = null;        // the AudioContext, made at the first key press
+    let noise = null;        // half a second of noise, for the explosions
+
+    // Faint stars that twinkle, as in Asteroids.
+    const stars = [];
+    for (let i = 0; i < 70; i++) {
+        stars.push({ x: Math.random() * WIDTH, y: Math.random() * HEIGHT, radius: Math.random() * 1.3, brightness: Math.random() * 0.6 });
+    }
 
     const MENU_ITEMS = ["Start", "Controls", "Power-ups"];
 
@@ -116,17 +199,23 @@
         aliens = [];
         for (let row = 0; row < ROWS; row++) {
             for (let col = 0; col < COLUMNS; col++) {
-                aliens.push({ x: 100 + col * 60, y: 50 + row * 40, width: ALIEN_WIDTH, height: ALIEN_HEIGHT });
+                aliens.push({ x: 100 + col * 60, y: 50 + row * 40, width: ALIEN_WIDTH, height: ALIEN_HEIGHT, kind: ROW_KINDS[row] });
             }
         }
         alienSpeed = 0.5 + level * 0.3;
 
-        // Four shields, each 10 x 5 blocks of 8 x 8 pixels.
+        // Four shields, each 10 x 5 blocks of 8 x 8 pixels, shaped like an
+        // arch, as in the arcade game: no blocks in the top corners, and a
+        // notch at the bottom in the middle.
         shields = [];
         [120, 280, 440, 600].forEach(function (left) {
             for (let row = 0; row < 5; row++) {
                 for (let col = 0; col < 10; col++) {
-                    shields.push({ x: left + col * 8, y: 400 + row * 8, width: 8, height: 8 });
+                    const corner = row === 0 && (col === 0 || col === 9);
+                    const notch = row >= 3 && col >= 3 && col <= 6;
+                    if (!corner && !notch) {
+                        shields.push({ x: left + col * 8, y: 400 + row * 8, width: 8, height: 8 });
+                    }
                 }
             }
         });
@@ -134,11 +223,101 @@
         bullets = [];
         alienBullets = [];
         powerUps = [];
+        booms = [];
+        sparks = [];
+        marchTimer = 0;
+        hurtTime = 0;
         speedTime = 0;
         rapidTime = 0;
         safeTime = 0;
         shotTimer = 0;
         screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out. "delay"
+    // starts it a little later, for tunes.
+    function tone(from, to, seconds, type, loudness, delay) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const start = audio.currentTime + (delay || 0);
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, start);
+        oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + seconds);
+    }
+
+    // An explosion: noise that fades out. A low "pitch" lets only the deep
+    // sound through: a boom.
+    function bang(pitch, seconds) {
+        if (!sound || audio === null) {
+            return;
+        }
+        if (noise === null) {
+            noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            for (let i = 0; i < samples.length; i++) {
+                samples[i] = Math.random() * 2 - 1;
+            }
+        }
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const volume = audio.createGain();
+        source.buffer = noise;
+        source.loop = true;
+        filter.type = "lowpass";
+        filter.frequency.value = pitch;
+        volume.gain.setValueAtTime(0.35, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        source.stop(audio.currentTime + seconds);
+    }
+
+    // The march: a beat whenever the aliens take a step. Fewer aliens march
+    // faster, so the beat gets faster too, and the aliens move their legs.
+    function march() {
+        marchTimer--;
+        if (marchTimer > 0) {
+            return;
+        }
+        marchTimer = Math.max(6, Math.round(aliens.length * 1.2));
+        frame = 1 - frame;
+        const note = MARCH_NOTES[marchBeat % MARCH_NOTES.length];
+        marchBeat++;
+        tone(note, note, 0.09, "square", 0.08);
+    }
+
+    // --- Sparks --------------------------------------------------------------
+
+    function burst(x, y, count, color) {
+        for (let i = 0; i < count; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 0.5 + Math.random() * 2;
+            sparks.push({ x: x, y: y, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, life: 1, color: color });
+        }
+    }
+
+    // Sparks and bursts go on on every screen but the pause.
+    function moveSparks() {
+        sparks.forEach(function (spark) {
+            spark.x += spark.dx;
+            spark.y += spark.dy;
+            spark.life -= 0.03;
+        });
+        sparks = sparks.filter(function (spark) { return spark.life > 0; });
+        booms.forEach(function (boom) {
+            boom.time--;
+        });
+        booms = booms.filter(function (boom) { return boom.time > 0; });
     }
 
     // --- Helpers -------------------------------------------------------------
@@ -182,6 +361,7 @@
         if (keys[" "] && shotTimer <= 0) {
             bullets.push(newBullet(player.x + player.width / 2, player.y));
             shotTimer = rapidTime > 0 ? FAST_SHOT_TIME : SHOT_TIME;
+            tone(1100, 300, 0.1, "square", 0.035);
         }
     }
 
@@ -214,6 +394,9 @@
     function killAlien(alien) {
         aliens.splice(aliens.indexOf(alien), 1);
         score += 10;
+        booms.push({ x: alien.x, y: alien.y, width: alien.width, height: alien.height, time: 15 });
+        burst(alien.x + alien.width / 2, alien.y + alien.height / 2, 8, "white");
+        bang(1400, 0.25);
         // Fewer aliens move faster: a little faster for each one shot.
         alienSpeed *= 1.03;
         if (Math.random() < 0.1) {
@@ -223,6 +406,7 @@
     }
 
     function pickUp(type) {
+        tone(400, 1200, 0.25, "triangle", 0.2);
         if (type === "speed") {
             speedTime = POWER_UP_TIME;
         } else if (type === "rapid") {
@@ -235,7 +419,9 @@
     function update() {
         movePlayer();
         moveAliens();
+        march();
         speedTime--;
+        hurtTime--;
         rapidTime--;
         safeTime--;
 
@@ -264,6 +450,9 @@
                 if (safeTime <= 0) {
                     lives--;
                     safeTime = SAFE_TIME;
+                    hurtTime = 15;
+                    burst(player.x + player.width / 2, player.y + player.height / 2, 20, GREEN);
+                    bang(400, 0.8);
                 }
                 return false;
             }
@@ -288,94 +477,219 @@
             screen = "gameOver";
         } else if (aliens.length === 0) {
             screen = level === LAST_LEVEL ? "won" : "levelDone";
+            // Three notes going up: well done!
+            [523, 659, 784].forEach(function (note, i) {
+                tone(note, note, 0.15, "square", 0.05, i * 0.12);
+            });
         }
     }
 
     // --- Drawing -------------------------------------------------------------
 
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on colored or grey text the glow looks blurry.
     function drawText(text, x, y, size, color, align) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = color ? 0 : GLOW;
         ctx.fillStyle = color || "white";
-        ctx.font = size + "px Arial";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
         ctx.textAlign = align || "center";
-        ctx.fillText(text, x, y);
+        ctx.fillText(String(text).toUpperCase(), x, y);
+        ctx.shadowBlur = 0;
     }
 
-    // A rounded box with a glow around it.
-    function drawGlowing(thing, color) {
-        ctx.save();
+    function glow(color) {
         ctx.shadowColor = color;
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = GLOW;
+    }
+
+    // Draw a picture from SPRITES, stretched to fill the box "thing": every
+    // 1 is a small rectangle.
+    function drawSprite(picture, thing, color) {
+        const rows = picture.length;
+        const columns = picture[0].length;
+        const w = thing.width / columns;
+        const h = thing.height / rows;
+        glow(color);
         ctx.fillStyle = color;
+        picture.forEach(function (line, r) {
+            for (let c = 0; c < columns; c++) {
+                if (line[c] === "1") {
+                    ctx.fillRect(thing.x + c * w, thing.y + r * h, w + 0.3, h + 0.3);
+                }
+            }
+        });
+        ctx.shadowBlur = 0;
+    }
+
+    // An alien is a little narrower than its box, so they don't touch.
+    function drawAlien(alien) {
+        const picture = SPRITES[alien.kind][frame];
+        const width = alien.kind === "squid" ? 24 : alien.kind === "crab" ? 33 : 36;
+        drawSprite(picture, { x: alien.x + (alien.width - width) / 2, y: alien.y, width: width, height: alien.height }, "white");
+    }
+
+    // An alien bullet wiggles: a zigzag that moves as it falls.
+    function drawAlienBullet(bullet) {
+        glow("white");
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(thing.x, thing.y, thing.width, thing.height, 5);
-        ctx.fill();
-        ctx.restore();
+        for (let i = 0; i <= 4; i++) {
+            const side = ((i + Math.floor(bullet.y / 6)) % 2) * 4 - 2;
+            const x = bullet.x + bullet.width / 2 + side;
+            const y = bullet.y + i * bullet.height / 4;
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    // A power-up: a ring in its color with its letter inside, that slowly
+    // pulses, brighter and dimmer.
+    function drawPowerUp(kind, x, y, radius) {
+        ctx.globalAlpha = 0.65 + 0.35 * Math.sin(steps / 9);
+        glow(kind.color);
+        ctx.strokeStyle = kind.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = kind.color;
+        ctx.font = "bold 13px 'Courier New', monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(kind.letter, x, y + 1);
+        ctx.textBaseline = "alphabetic";
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+    }
+
+    function drawSparks() {
+        sparks.forEach(function (spark) {
+            ctx.globalAlpha = spark.life;
+            ctx.fillStyle = spark.color;
+            ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    // When you are hit, the edges of the screen glow red for a moment.
+    function drawHurt() {
+        const edge = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.45, WIDTH / 2, HEIGHT / 2, WIDTH * 0.65);
+        edge.addColorStop(0, "rgba(255, 0, 0, 0)");
+        edge.addColorStop(1, "rgba(255, 0, 0, 0.4)");
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+
+    function drawHud() {
+        drawText("Score " + score, 16, 26, 18, null, "left");
+        drawText("Level " + level, WIDTH / 2, 26, 16, "#999999");
+        // The lives: a little cannon for each.
+        for (let i = 0; i < lives; i++) {
+            drawSprite(SPRITES.cannon[0], { x: WIDTH - 40 - i * 32, y: 12, width: 26, height: 14 }, GREEN);
+        }
+        // Seconds left of a power-up, in its own color.
+        let y = 50;
+        if (speedTime > 0) {
+            drawText("speed " + Math.ceil(speedTime / 60), WIDTH - 16, y, 15, POWER_UPS[0].color, "right");
+            y += 20;
+        }
+        if (rapidTime > 0) {
+            drawText("rapid " + Math.ceil(rapidTime / 60), WIDTH - 16, y, 15, POWER_UPS[1].color, "right");
+        }
     }
 
     function drawWorld() {
         ctx.fillStyle = "black";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        stars.forEach(function (star) {
+            star.brightness = Math.min(0.6, Math.max(0.05, star.brightness + (Math.random() - 0.5) * 0.04));
+            ctx.fillStyle = "rgba(255, 255, 255, " + star.brightness + ")";
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
         if (!gameStarted) {
             return;
         }
 
-        // After a hit the ship blinks: red and green every 6 steps.
-        const blink = safeTime > 0 && Math.floor(safeTime / 6) % 2 === 0;
-        drawGlowing(player, blink ? "red" : "#00ff00");
+        // The ground, a green line under the cannon.
+        ctx.fillStyle = GREEN;
+        ctx.fillRect(0, HEIGHT - 6, WIDTH, 2);
 
-        aliens.forEach(function (alien) {
-            drawGlowing(alien, "white");
+        // After a hit the cannon blinks: red and green every 6 steps.
+        const blink = safeTime > 0 && Math.floor(safeTime / 6) % 2 === 0;
+        drawSprite(SPRITES.cannon[0], player, blink ? "#ff4444" : GREEN);
+
+        aliens.forEach(drawAlien);
+        booms.forEach(function (boom) {
+            drawSprite(SPRITES.boom[0], { x: boom.x + 2, y: boom.y, width: 36, height: boom.height }, "white");
         });
-        ctx.fillStyle = "#3355ff";
+        ctx.fillStyle = GREEN;
         shields.forEach(function (block) {
             ctx.fillRect(block.x, block.y, block.width, block.height);
         });
+        glow("white");
+        ctx.fillStyle = "white";
         bullets.forEach(function (bullet) {
-            drawGlowing(bullet, "#00ff00");
+            ctx.fillRect(bullet.x + 1, bullet.y, 2, bullet.height);
         });
-        alienBullets.forEach(function (bullet) {
-            drawGlowing(bullet, "white");
-        });
+        ctx.shadowBlur = 0;
+        alienBullets.forEach(drawAlienBullet);
         powerUps.forEach(function (powerUp) {
-            drawGlowing(powerUp, powerUp.color);
+            const kind = POWER_UPS.find(function (k) { return k.type === powerUp.type; });
+            drawPowerUp(kind, powerUp.x + powerUp.width / 2, powerUp.y + powerUp.height / 2, 10);
         });
+        drawSparks();
 
-        drawText("Score: " + score, 20, 25, 18, "white", "left");
-        drawText("Level: " + level, WIDTH / 2, 25, 18);
-        drawText("Lives: " + lives, WIDTH - 20, 25, 18, "white", "right");
+        if (hurtTime > 0) {
+            drawHurt();
+        }
+        drawHud();
     }
 
+    // A message over the game: the game is dimmed behind it.
     function drawMessage(title, lines) {
         ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
-        drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 40, "#00ff00");
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 40);
         lines.forEach(function (line, index) {
-            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 20);
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
         });
     }
 
+    // The menu: the title, the three kinds of aliens, and the choices.
     function drawMenu() {
-        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
-        drawText("Space Invaders", WIDTH / 2, HEIGHT / 2 - 60, 56, "#00ff00");
-        MENU_ITEMS.forEach(function (item, index) {
-            const color = index === menuIndex ? "yellow" : "white";
-            drawText(item, WIDTH / 2, HEIGHT / 2 + 10 + index * 40, 24, color);
+        drawText("Space Invaders", WIDTH / 2, 110, 52);
+        const menuFrame = Math.floor(steps / 40) % 2;
+        ["squid", "crab", "octopus"].forEach(function (kind, i) {
+            const width = kind === "squid" ? 24 : kind === "crab" ? 33 : 36;
+            drawSprite(SPRITES[kind][menuFrame], { x: WIDTH / 2 - 90 + i * 90 - width / 2, y: 150, width: width, height: 20 }, "white");
         });
-        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 50, 16);
-        if (gameStarted) {
-            drawText("Esc: back to the game", WIDTH / 2, HEIGHT - 25, 16);
-        }
+        MENU_ITEMS.forEach(function (item, index) {
+            const chosen = index === menuIndex;
+            drawText((chosen ? "> " : "  ") + item + "  ", WIDTH / 2, 245 + index * 42, 24, chosen ? null : "#777777");
+        });
+        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 50, 16, "#999999");
+        drawText((gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), WIDTH / 2, HEIGHT - 25, 16, "#999999");
     }
 
     function drawPowerUpHelp() {
         drawMessage("Power-ups", []);
         POWER_UPS.forEach(function (kind, index) {
             const y = HEIGHT / 2 + index * 40;
-            drawGlowing({ x: WIDTH / 2 - 160, y: y - 14, width: 15, height: 15 }, kind.color);
-            drawText(kind.text, WIDTH / 2 - 130, y, 20, "white", "left");
+            drawPowerUp(kind, WIDTH / 2 - 180, y - 6, 12);
+            drawText(kind.text, WIDTH / 2 - 150, y, 18, null, "left");
         });
-        drawText("Esc: back", WIDTH / 2, HEIGHT - 25, 16);
+        drawText("Esc: back", WIDTH / 2, HEIGHT - 25, 16, "#999999");
     }
 
     function draw() {
@@ -384,7 +698,7 @@
         if (screen === "menu") {
             drawMenu();
         } else if (screen === "controls") {
-            drawMessage("Controls", ["Move: arrow left / right", "Shoot: Space", "Pause: P      Menu: Esc", "", "Esc: back"]);
+            drawMessage("Controls", ["Move: arrow left / right", "Shoot: Space", "Pause: P      Menu: Esc", "Sound: M", "", "Esc: back"]);
         } else if (screen === "powerUps") {
             drawPowerUpHelp();
         } else if (screen === "paused") {
@@ -410,8 +724,12 @@
         lastTime = now;
 
         while (leftover >= STEP) {
+            steps++;
             if (screen === "playing") {
                 update();
+            }
+            if (screen !== "paused") {
+                moveSparks();
             }
             leftover -= STEP;
         }
@@ -425,6 +743,14 @@
     document.addEventListener("keydown", function (event) {
         const key = event.key;
         keys[key] = true;
+
+        // Browsers only allow sound after the player has pressed something.
+        if (audio === null && window.AudioContext) {
+            audio = new AudioContext();
+        }
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
 
         if (screen === "menu") {
             if (key === "ArrowUp") {
