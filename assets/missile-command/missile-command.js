@@ -6,6 +6,10 @@
  *
  *   click     fire
  *   P / Esc   pause / menu
+ *   M         sound on / off
+ *
+ * It looks like an old arcade game: thin glowing lines on a starry night,
+ * with flickering explosions, as in Asteroids.
  */
 
 // --- Settings ------------------------------------------------------------
@@ -18,6 +22,9 @@ const LAUNCHER_X = 400;
 const ROCKET_SPEED = 6;
 const EXPLOSION_SIZE = 40;     // biggest radius of an explosion
 const SPAWN_TIME = 60;         // steps between enemy missiles
+const GLOW = 8;                // how far the light spreads round the lines
+// An explosion flickers through these colors, as in the arcade game.
+const FLASH = ["#ffffff", "#ffee55", "#ffaa33", "#ff5533"];
 
 // --- Elements on the page ------------------------------------------------
 
@@ -25,8 +32,6 @@ const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const WIDTH = canvas.width;
 const HEIGHT = canvas.height;
-const scoreText = document.getElementById("score");
-const levelText = document.getElementById("level");
 
 // --- State ---------------------------------------------------------------
 
@@ -42,6 +47,23 @@ let enemies = [];      // enemy missiles, on the way down
 let explosions = [];
 let enemiesLeft = 0;   // enemy missiles still to come this level
 let spawnTimer = 0;
+let sparks = [];       // bits flying out when a city is hit: { x, y, dx, dy, life }
+let mouse = null;      // where the mouse is on the canvas, for the crosshair
+let sound = true;      // M turns the sound off and on
+let audio = null;      // the AudioContext, made at the first click or key press
+let noise = null;      // half a second of noise, for the explosions
+
+// The stars only twinkle, they never move. Only in the sky, above the
+// cities.
+const stars = [];
+for (let i = 0; i < 90; i++) {
+    stars.push({
+        x: Math.random() * WIDTH,
+        y: Math.random() * (GROUND - 60),
+        radius: Math.random() * 1.5,
+        brightness: Math.random()
+    });
+}
 
 // --- Starting ------------------------------------------------------------
 
@@ -60,9 +82,66 @@ function startLevel() {
     rockets = [];
     enemies = [];
     explosions = [];
+    sparks = [];
     enemiesLeft = 15 + level * 5;
     spawnTimer = SPAWN_TIME;
     screen = "playing";
+}
+
+// --- Sound ---------------------------------------------------------------
+
+// A tone that slides from one pitch to another, and fades out. "delay"
+// starts it a little later, for tunes.
+function tone(from, to, seconds, type, loudness, delay) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const start = audio.currentTime + (delay || 0);
+    const oscillator = audio.createOscillator();
+    const volume = audio.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(from, start);
+    oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+    volume.gain.setValueAtTime(loudness, start);
+    volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    oscillator.connect(volume).connect(audio.destination);
+    oscillator.start(start);
+    oscillator.stop(start + seconds);
+}
+
+// An explosion: noise that fades out. A low "pitch" lets only the deep
+// sound through: a boom.
+function bang(pitch, seconds) {
+    if (!sound || audio === null) {
+        return;
+    }
+    if (noise === null) {
+        noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) {
+            samples[i] = Math.random() * 2 - 1;
+        }
+    }
+    const source = audio.createBufferSource();
+    const filter = audio.createBiquadFilter();
+    const volume = audio.createGain();
+    source.buffer = noise;
+    source.loop = true;
+    filter.type = "lowpass";
+    filter.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.35, audio.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+    source.connect(filter).connect(volume).connect(audio.destination);
+    source.start();
+    source.stop(audio.currentTime + seconds);
+}
+
+// Browsers only allow sound after the player has clicked or pressed
+// something.
+function startAudio() {
+    if (audio === null && window.AudioContext) {
+        audio = new AudioContext();
+    }
 }
 
 // --- Missiles ------------------------------------------------------------
@@ -104,6 +183,7 @@ function fire(x, y) {
     // Not below the top of the cities: you would hit your own.
     y = Math.min(y, GROUND - 30);
     rockets.push(newMissile(LAUNCHER_X, GROUND - 20, x, y, ROCKET_SPEED));
+    tone(300, 900, 0.25, "sawtooth", 0.04);
 }
 
 // --- Update --------------------------------------------------------------
@@ -120,6 +200,7 @@ function update() {
     rockets = rockets.filter(function (rocket) {
         if (fly(rocket)) {
             explosions.push({ x: rocket.targetX, y: rocket.targetY, radius: 1, growing: true });
+            bang(900, 0.6);
             return false;
         }
         return true;
@@ -146,14 +227,23 @@ function update() {
         // At the ground: the city there is destroyed.
         if (fly(enemy)) {
             cities.forEach(function (city) {
-                if (city.x === enemy.targetX) {
+                if (city.x === enemy.targetX && city.alive) {
                     city.alive = false;
+                    cityHit(city);
                 }
             });
             return false;
         }
         return true;
     });
+
+    sparks.forEach(function (spark) {
+        spark.x += spark.dx;
+        spark.y += spark.dy;
+        spark.dy += 0.05;   // they fall back down a little
+        spark.life -= 0.02;
+    });
+    sparks = sparks.filter(function (spark) { return spark.life > 0; });
 
     const citiesLeft = cities.filter(function (city) {
         return city.alive;
@@ -165,88 +255,243 @@ function update() {
         bonus = citiesLeft * 100;
         score += bonus;
         screen = level === LAST_LEVEL ? "won" : "levelDone";
+        // Three notes going up: well done!
+        [523, 659, 784].forEach(function (note, i) {
+            tone(note, note, 0.15, "square", 0.05, i * 0.12);
+        });
+    }
+}
+
+// A city falls: a deep boom, and sparks fly up out of it.
+function cityHit(city) {
+    bang(300, 1);
+    for (let i = 0; i < 20; i++) {
+        const angle = -Math.PI * (0.15 + Math.random() * 0.7);   // upwards
+        const speed = 1 + Math.random() * 2.5;
+        sparks.push({ x: city.x, y: GROUND - 10, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, life: 1 });
     }
 }
 
 // --- Drawing -------------------------------------------------------------
 
-function drawText(text, x, y, size, color) {
+// Text in capitals, in a plain typewriter font, like an arcade screen.
+// Only white text glows: on colored or grey text the glow looks blurry.
+function drawText(text, x, y, size, color, align) {
+    ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+    ctx.shadowBlur = color ? 0 : GLOW;
     ctx.fillStyle = color || "white";
-    ctx.font = size + "px Arial";
-    ctx.textAlign = "center";
-    ctx.fillText(text, x, y);
+    ctx.font = "bold " + size + "px 'Courier New', monospace";
+    ctx.textAlign = align || "center";
+    ctx.fillText(String(text).toUpperCase(), x, y);
+    ctx.shadowBlur = 0;
 }
 
-function drawLine(missile, color) {
+// Thin lines that glow, like on an old vector screen: a shadow with no
+// offset, only blur, in the same color.
+function glow(color) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = GLOW;
+}
+
+function drawStars() {
+    stars.forEach(function (star) {
+        // Change the brightness a little, up or down, every frame.
+        star.brightness += (Math.random() - 0.5) * 0.05;
+        star.brightness = Math.min(1, Math.max(0.1, star.brightness));
+        ctx.fillStyle = "rgba(255, 255, 255, " + star.brightness + ")";
+        ctx.beginPath();
+        ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+// A missile is a line from where it started to where it is now, its
+// trail, with a bright dot at its head.
+function drawMissile(missile, color) {
+    glow(color);
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(missile.startX, missile.startY);
     ctx.lineTo(missile.x, missile.y);
     ctx.stroke();
+    ctx.fillStyle = "white";
+    ctx.fillRect(missile.x - 1.5, missile.y - 1.5, 3, 3);
+    ctx.shadowBlur = 0;
+}
+
+// An X where a rocket will explode, as in the arcade game.
+function drawTarget(rocket) {
+    const x = rocket.targetX;
+    const y = rocket.targetY;
+    glow("#55ddff");
+    ctx.strokeStyle = "#55ddff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y - 5);
+    ctx.lineTo(x + 5, y + 5);
+    ctx.moveTo(x + 5, y - 5);
+    ctx.lineTo(x - 5, y + 5);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}
+
+// A city is three buildings, drawn as glowing outlines with a few lit
+// windows. A destroyed one is a pile of rubble.
+function drawCity(city) {
+    const buildings = [[-20, 15, 12], [-6, 25, 12], [8, 18, 12]];   // left, height, width
+    if (city.alive) {
+        glow("rgba(120, 220, 255, 0.8)");
+        ctx.strokeStyle = "#78dcff";
+        ctx.lineWidth = 2;
+        buildings.forEach(function (b) {
+            ctx.strokeRect(city.x + b[0], GROUND - b[1], b[2], b[1]);
+        });
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#ffee88";
+        buildings.forEach(function (b) {
+            for (let y = GROUND - b[1] + 5; y < GROUND - 4; y += 7) {
+                ctx.fillRect(city.x + b[0] + 4, y, 4, 3);
+            }
+        });
+    } else {
+        glow("rgba(255, 80, 60, 0.6)");
+        ctx.strokeStyle = "#a04030";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(city.x - 22, GROUND);
+        ctx.lineTo(city.x - 14, GROUND - 6);
+        ctx.lineTo(city.x - 6, GROUND - 3);
+        ctx.lineTo(city.x + 2, GROUND - 9);
+        ctx.lineTo(city.x + 12, GROUND - 4);
+        ctx.lineTo(city.x + 22, GROUND);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+}
+
+function drawGround() {
+    ctx.fillStyle = "#0a0f24";
+    ctx.fillRect(0, GROUND, WIDTH, HEIGHT - GROUND);
+    glow("rgba(70, 120, 255, 0.9)");
+    ctx.strokeStyle = "#4a7dff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND);
+    ctx.lineTo(LAUNCHER_X - 30, GROUND);
+    ctx.lineTo(LAUNCHER_X - 12, GROUND - 22);   // the launcher: a mound with a flat top
+    ctx.lineTo(LAUNCHER_X + 12, GROUND - 22);
+    ctx.lineTo(LAUNCHER_X + 30, GROUND);
+    ctx.lineTo(WIDTH, GROUND);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}
+
+// An explosion is a ball that flickers through the FLASH colors, a new
+// one every few frames, with a soft glow round it.
+function drawExplosion(explosion, index) {
+    const color = FLASH[(Math.floor(performance.now() / 60) + index) % FLASH.length];
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(explosion.x, explosion.y, explosion.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}
+
+function drawSparks() {
+    sparks.forEach(function (spark) {
+        ctx.fillStyle = "rgba(255, 170, 90, " + spark.life + ")";
+        ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+    });
+}
+
+// A crosshair where the mouse is.
+function drawCrosshair() {
+    if (mouse === null) {
+        return;
+    }
+    glow("white");
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(mouse.x - 10, mouse.y);
+    ctx.lineTo(mouse.x - 3, mouse.y);
+    ctx.moveTo(mouse.x + 3, mouse.y);
+    ctx.lineTo(mouse.x + 10, mouse.y);
+    ctx.moveTo(mouse.x, mouse.y - 10);
+    ctx.lineTo(mouse.x, mouse.y - 3);
+    ctx.moveTo(mouse.x, mouse.y + 3);
+    ctx.lineTo(mouse.x, mouse.y + 10);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}
+
+function drawHud() {
+    drawText("Score " + score, 16, 28, 18, null, "left");
+    drawText("Level " + level, 16, 50, 15, "#999999", "left");
+    drawText("Incoming " + (enemiesLeft + enemies.length), WIDTH - 16, 28, 15, "#ff7766", "right");
 }
 
 function drawWorld() {
-    ctx.fillStyle = "#111111";
+    ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-    // The ground and the launcher.
-    ctx.fillStyle = "#0000aa";
-    ctx.fillRect(0, GROUND, WIDTH, HEIGHT - GROUND);
-    ctx.fillStyle = "#888888";
-    ctx.beginPath();
-    ctx.moveTo(LAUNCHER_X - 25, GROUND);
-    ctx.lineTo(LAUNCHER_X, GROUND - 25);
-    ctx.lineTo(LAUNCHER_X + 25, GROUND);
-    ctx.fill();
-
-    // A city is three houses; a destroyed one is a pile of rubble.
-    cities.forEach(function (city) {
-        if (city.alive) {
-            ctx.fillStyle = "#cccccc";
-            ctx.fillRect(city.x - 20, GROUND - 15, 12, 15);
-            ctx.fillRect(city.x - 6, GROUND - 25, 12, 25);
-            ctx.fillRect(city.x + 8, GROUND - 18, 12, 18);
-        } else {
-            ctx.fillStyle = "#553322";
-            ctx.fillRect(city.x - 20, GROUND - 5, 40, 5);
-        }
-    });
+    drawStars();
+    drawGround();
+    cities.forEach(drawCity);
 
     rockets.forEach(function (rocket) {
-        drawLine(rocket, "white");
+        drawMissile(rocket, "#55ddff");
+        drawTarget(rocket);
     });
     enemies.forEach(function (enemy) {
-        drawLine(enemy, "red");
+        drawMissile(enemy, "#ff4433");
     });
+    explosions.forEach(drawExplosion);
+    drawSparks();
+}
 
-    ctx.fillStyle = "orange";
-    explosions.forEach(function (explosion) {
-        ctx.beginPath();
-        ctx.arc(explosion.x, explosion.y, explosion.radius, 0, Math.PI * 2);
-        ctx.fill();
+// A message over the game: the game is dimmed behind it.
+function drawMessage(title, lines) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 40);
+    lines.forEach(function (line, index) {
+        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
     });
 }
 
-function drawMessage(title, lines) {
-    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+// The menu: the night sky and the cities, with the title over them.
+function drawMenu() {
+    ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 40, "yellow");
-    lines.forEach(function (line, index) {
-        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 20);
+    drawStars();
+    drawGround();
+    CITY_X.forEach(function (x) {
+        drawCity({ x: x, alive: true });
     });
+    drawText("Missile Command", WIDTH / 2, 150, 52);
+    drawText("Click to fire. Save your cities!", WIDTH / 2, 205, 18, "#bbbbbb");
+    // "Press Enter" blinks: half a second on, half a second off.
+    if (Math.floor(performance.now() / 500) % 2 === 0) {
+        drawText("> Press Enter to start", WIDTH / 2, 275, 22);
+    }
+    drawText((gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), WIDTH / 2, 330, 15, "#999999");
 }
 
 function draw() {
-    drawWorld();
-
     if (screen === "menu") {
-        const lines = ["Click to fire. Save your cities!", "P: pause    Esc: menu", "Press Enter to start"];
-        if (gameStarted) {
-            lines.push("Esc: back to the game");
-        }
-        drawMessage("Missile Command", lines);
-    } else if (screen === "paused") {
+        drawMenu();
+        drawCrosshair();   // the mouse pointer is hidden, so always show where it is
+        return;
+    }
+    drawWorld();
+    drawHud();
+
+    if (screen === "paused") {
         drawMessage("Pause", ["Press P to go on"]);
     } else if (screen === "levelDone") {
         drawMessage("Level " + level + " done!", ["Cities saved: " + bonus + " points", "Press Enter for the next level"]);
@@ -255,9 +500,7 @@ function draw() {
     } else if (screen === "gameOver") {
         drawMessage("The end", ["All your cities are gone", "Score: " + score, "Press Enter to play again", "Press Esc for the menu"]);
     }
-
-    scoreText.textContent = score;
-    levelText.textContent = level;
+    drawCrosshair();
 }
 
 // --- The loop ------------------------------------------------------------
@@ -294,7 +537,16 @@ function canvasPosition(event) {
     };
 }
 
+canvas.addEventListener("mousemove", function (event) {
+    mouse = canvasPosition(event);
+});
+
+canvas.addEventListener("mouseleave", function () {
+    mouse = null;
+});
+
 canvas.addEventListener("click", function (event) {
+    startAudio();
     if (screen === "playing") {
         const position = canvasPosition(event);
         fire(position.x, position.y);
@@ -303,6 +555,10 @@ canvas.addEventListener("click", function (event) {
 
 document.addEventListener("keydown", function (event) {
     const key = event.key;
+    startAudio();
+    if (key === "m" || key === "M") {
+        sound = !sound;
+    }
 
     if (screen === "menu") {
         if (key === "Enter") {
