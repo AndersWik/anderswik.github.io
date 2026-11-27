@@ -8,6 +8,10 @@
  *   space        shoot
  *   P            pause
  *   Esc          menu
+ *   M            sound on / off
+ *
+ * It looks like an old arcade game: thin glowing lines on black, with
+ * stars far away that drift slowly past through the cave.
  *
  * The cave is a list of points, one every SEGMENT pixels, each with the
  * height of the roof and the floor there. Every step all the points move
@@ -26,6 +30,8 @@ const SAFE_START = 8;            // the first new cave points are straight and w
 const TOP = 44;                  // the mountains stay below the score at the top...
 const MARGIN = 12;               // ...and above the bottom of the screen
 const BEST_KEY = "cave-flyer-best";
+const GLOW = 8;                  // how far the light spreads round the lines
+const STAR_SPEED = 0.25;         // the stars move this part of the cave's speed: far away
 
 // The ship is a triangle that points right, as in Asteroids: its corners,
 // seen from the middle of the ship.
@@ -56,6 +62,19 @@ let rocks = [];        // { x, y, vx, vy, radius, corners }
 let rocksLeft = 0;     // rocks still to come this level
 let bullets = [];      // { x, y }
 let reload = 0;        // steps until the next shot
+let sparks = [];       // bits flying out of a broken rock: { x, y, dx, dy, life }
+let debris = [];       // the three sides of a crashed ship: { x, y, dx, dy, angle, spin, length }
+let crashTime = 0;     // when the ship crashed, to show the crash before "Game over"
+let sound = true;      // M turns the sound off and on
+let audio = null;      // the AudioContext, made at the first key press
+let noise = null;      // half a second of noise, for the explosions
+
+// Stars far away, behind the cave. They drift left slowly, and come back
+// at the right.
+const stars = [];
+for (let i = 0; i < 70; i++) {
+    stars.push({ x: Math.random() * WIDTH, y: Math.random() * HEIGHT, size: Math.random() < 0.2 ? 2 : 1 });
+}
 
 // --- How hard is a level? ------------------------------------------------
 
@@ -86,6 +105,8 @@ function startLevel() {
     ship = { x: 120, y: HEIGHT / 2 };
     rocks = [];
     bullets = [];
+    sparks = [];
+    debris = [];
     reload = 0;
     rocksLeft = settings.rocks;
 
@@ -97,6 +118,98 @@ function startLevel() {
         cave.push({ x: x, top: center - gap / 2, bottom: center + gap / 2 });
     }
     screen = "playing";
+}
+
+// --- Sound ---------------------------------------------------------------
+
+// A tone that slides from one pitch to another, and fades out.
+function tone(from, to, seconds, type, loudness, delay) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const start = audio.currentTime + (delay || 0);
+    const oscillator = audio.createOscillator();
+    const volume = audio.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(from, start);
+    oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+    volume.gain.setValueAtTime(loudness, start);
+    volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    oscillator.connect(volume).connect(audio.destination);
+    oscillator.start(start);
+    oscillator.stop(start + seconds);
+}
+
+// An explosion: noise that fades out. "pitch" is how much of the high
+// sound is let through: low for a deep boom.
+function bang(pitch, seconds) {
+    if (!sound || audio === null) {
+        return;
+    }
+    if (noise === null) {
+        noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) {
+            samples[i] = Math.random() * 2 - 1;
+        }
+    }
+    const source = audio.createBufferSource();
+    const filter = audio.createBiquadFilter();
+    const volume = audio.createGain();
+    source.buffer = noise;
+    source.loop = true;   // a long boom can be longer than the noise
+    filter.type = "lowpass";
+    filter.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.4, audio.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+    source.connect(filter).connect(volume).connect(audio.destination);
+    source.start();
+    source.stop(audio.currentTime + seconds);
+}
+
+// --- Sparks and debris -----------------------------------------------------
+
+function burst(x, y, count, speed) {
+    for (let i = 0; i < count; i++) {
+        const angle = random(0, Math.PI * 2);
+        const v = random(0.5, 1) * speed;
+        sparks.push({ x: x, y: y, dx: Math.cos(angle) * v, dy: Math.sin(angle) * v, life: 1 });
+    }
+}
+
+// The ship breaks into its three sides, which tumble away from the middle.
+function breakShip() {
+    for (let i = 0; i < SHIP_SHAPE.length; i++) {
+        const [ax, ay] = SHIP_SHAPE[i];
+        const [bx, by] = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+        const mx = (ax + bx) / 2;
+        const my = (ay + by) / 2;
+        debris.push({
+            x: ship.x + mx, y: ship.y + my,
+            dx: mx * 0.08 + random(-0.5, 0.5), dy: my * 0.08 + random(-0.5, 0.5),
+            angle: Math.atan2(by - ay, bx - ax), spin: random(-0.15, 0.15),
+            length: Math.hypot(bx - ax, by - ay)
+        });
+    }
+    burst(ship.x, ship.y, 24, 3);
+}
+
+// Sparks and debris keep moving after a crash, so this runs on every
+// screen but the pause.
+function moveSparks() {
+    sparks.forEach(function (spark) {
+        spark.x += spark.dx;
+        spark.y += spark.dy;
+        spark.life -= 0.025;
+    });
+    sparks = sparks.filter(function (spark) { return spark.life > 0; });
+    debris.forEach(function (piece) {
+        piece.x += piece.dx;
+        piece.y += piece.dy;
+        piece.angle += piece.spin;
+        piece.dx *= 0.98;
+        piece.dy *= 0.98;
+    });
 }
 
 // --- The cave ------------------------------------------------------------
@@ -198,6 +311,7 @@ function shoot() {
     }
     bullets.push({ x: ship.x + 18, y: ship.y });
     reload = FIRE_DELAY;
+    tone(1200, 300, 0.1, "square", 0.04);
 }
 
 // --- Rocks ---------------------------------------------------------------
@@ -239,6 +353,9 @@ function rockDue() {
 // --- Update ----------------------------------------------------------------
 
 function crash() {
+    crashTime = performance.now();
+    breakShip();
+    bang(500, 1.2);
     score = Math.floor(score);
     if (score > (best || 0)) {
         best = score;
@@ -258,6 +375,12 @@ function update() {
     reload = Math.max(0, reload - 1);
 
     moveCave(settings.speed);
+    stars.forEach(function (star) {
+        star.x -= settings.speed * STAR_SPEED;
+        if (star.x < 0) {
+            star.x += WIDTH;
+        }
+    });
     moveShip();
     if (keys[" "]) {
         shoot();
@@ -289,6 +412,8 @@ function update() {
         if (hit) {
             rocks = rocks.filter(function (rock) { return rock !== hit; });
             score += 50;
+            burst(hit.x, hit.y, Math.round(hit.radius / 2), 2.5);
+            bang(1200, 0.3);
             return false;
         }
         return true;
@@ -313,16 +438,53 @@ function update() {
         score += level * 100;
         level++;
         screen = "levelDone";
+        // Three notes going up: well done!
+        [523, 659, 784].forEach(function (note, i) {
+            tone(note, note, 0.15, "square", 0.05, i * 0.12);
+        });
     }
 }
 
 // --- Drawing -------------------------------------------------------------
 
+// Text in capitals, in a plain typewriter font, like an arcade screen.
+// Only white text glows: on colored or grey text the glow looks blurry.
 function drawText(text, x, y, size, color, align) {
+    ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+    ctx.shadowBlur = color ? 0 : GLOW;
     ctx.fillStyle = color || "white";
-    ctx.font = size + "px Arial";
+    ctx.font = "bold " + size + "px 'Courier New', monospace";
     ctx.textAlign = align || "center";
-    ctx.fillText(text, x, y);
+    ctx.fillText(String(text).toUpperCase(), x, y);
+    ctx.shadowBlur = 0;
+}
+
+// Thin lines that glow, like on an old vector screen: a shadow with no
+// offset, only blur, in the same color.
+function glow(color) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = GLOW;
+}
+
+function drawStars() {
+    stars.forEach(function (star) {
+        ctx.fillStyle = star.size === 2 ? "rgba(255, 255, 255, 0.6)" : "rgba(255, 255, 255, 0.35)";
+        ctx.fillRect(star.x, star.y, star.size, star.size);
+    });
+}
+
+// The rock above the roof or below the floor: from the line out to the
+// edge of the screen, filled with a dark grey, so the cave looks solid.
+function fillRock(side, edge) {
+    ctx.beginPath();
+    ctx.moveTo(cave[0].x, edge);
+    cave.forEach(function (point) {
+        ctx.lineTo(point.x, point[side]);
+    });
+    ctx.lineTo(cave[cave.length - 1].x, edge);
+    ctx.closePath();
+    ctx.fillStyle = "#15151c";
+    ctx.fill();
 }
 
 // One white line through the points: the roof or the floor.
@@ -335,12 +497,14 @@ function drawLine(side) {
             ctx.lineTo(point.x, point[side]);
         }
     });
+    glow("rgba(255, 255, 255, 0.8)");
     ctx.strokeStyle = "white";
     ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.shadowBlur = 0;
 }
 
-function drawShip(color) {
+function drawShip() {
     ctx.beginPath();
     SHIP_SHAPE.forEach(function (corner, i) {
         if (i === 0) {
@@ -350,13 +514,15 @@ function drawShip(color) {
         }
     });
     ctx.closePath();
-    ctx.strokeStyle = color;
+    glow("rgba(255, 255, 255, 0.9)");
+    ctx.strokeStyle = "white";
     ctx.lineWidth = 2;
     ctx.stroke();
 
     if (screen === "playing") {
         // A flickering flame behind the ship.
         const flame = random(8, 14);
+        glow("orange");
         ctx.beginPath();
         ctx.moveTo(ship.x - 14, ship.y - 5);
         ctx.lineTo(ship.x - 14 - flame, ship.y);
@@ -364,6 +530,30 @@ function drawShip(color) {
         ctx.strokeStyle = "orange";
         ctx.stroke();
     }
+    ctx.shadowBlur = 0;
+}
+
+// The three sides of a crashed ship, each a line turning round its middle.
+function drawDebris() {
+    glow("rgba(255, 120, 100, 0.9)");
+    ctx.strokeStyle = "#ff8a75";
+    ctx.lineWidth = 2;
+    debris.forEach(function (piece) {
+        const dx = Math.cos(piece.angle) * piece.length / 2;
+        const dy = Math.sin(piece.angle) * piece.length / 2;
+        ctx.beginPath();
+        ctx.moveTo(piece.x - dx, piece.y - dy);
+        ctx.lineTo(piece.x + dx, piece.y + dy);
+        ctx.stroke();
+    });
+    ctx.shadowBlur = 0;
+}
+
+function drawSparks() {
+    sparks.forEach(function (spark) {
+        ctx.fillStyle = "rgba(255, 220, 160, " + spark.life + ")";
+        ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+    });
 }
 
 function drawRock(rock) {
@@ -379,62 +569,87 @@ function drawRock(rock) {
         }
     });
     ctx.closePath();
-    ctx.strokeStyle = "gray";
+    ctx.fillStyle = "#15151c";
+    ctx.fill();
+    glow("rgba(200, 200, 200, 0.8)");
+    ctx.strokeStyle = "#c8c8c8";
     ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.shadowBlur = 0;
 }
 
 function drawHud() {
-    drawText("Score: " + Math.floor(score) + "   Level: " + level, 20, 30, 18, "white", "left");
-    // How far through the level: a bar that fills up.
-    ctx.strokeStyle = "gray";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(WIDTH - 170, 16, 150, 12);
+    drawText("Score " + Math.floor(score), 20, 28, 18, null, "left");
+    drawText("Level " + level, 220, 28, 18, "#999999", "left");
+    // How far through the level: a thin frame that fills up.
     ctx.fillStyle = "white";
-    ctx.fillRect(WIDTH - 170, 16, 150 * Math.min(1, steps / LEVEL_STEPS), 12);
+    ctx.fillRect(WIDTH - 168, 18, 146 * Math.min(1, steps / LEVEL_STEPS), 8);
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(WIDTH - 170.5, 15.5, 151, 13);
 }
 
 function drawMessage(title, lines) {
-    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 40);
     lines.forEach(function (line, index) {
-        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 20);
+        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
     });
+}
+
+// The menu: a still cave behind the text, like a title screen.
+function drawMenu() {
+    drawText("Cave Flyer", WIDTH / 2, HEIGHT / 2 - 80, 56);
+    const lines = [
+        "Fly through the cave. Don't touch the walls.",
+        "From level 2, rocks fly at you: shoot them or fly round them."
+    ];
+    lines.forEach(function (line, index) {
+        drawText(line, WIDTH / 2, HEIGHT / 2 - 20 + index * 28, 16, "#bbbbbb");
+    });
+    // "Press Enter" blinks, once a second.
+    if (Math.floor(performance.now() / 500) % 2 === 0) {
+        drawText("> Press Enter to start", WIDTH / 2, HEIGHT / 2 + 70, 22);
+    }
+    const bottom = [];
+    if (best !== null) {
+        bottom.push("Best " + best);
+    }
+    bottom.push("M: sound " + (sound ? "on" : "off"));
+    if (gameStarted) {
+        bottom.push("Esc: back to the game");
+    }
+    drawText(bottom.join("    "), WIDTH / 2, HEIGHT - 30, 16, "#999999");
 }
 
 function draw() {
     ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    drawStars();
 
     if (screen === "menu") {
-        drawText("Cave Flyer", WIDTH / 2, HEIGHT / 2 - 70, 56);
-        const lines = [
-            "Fly through the cave. Don't touch the white lines.",
-            "From level 2, rocks fly at you: shoot them or fly round them.",
-            "Arrow keys: fly    Space: shoot    P: pause",
-            "Press Enter to start"
-        ];
-        lines.forEach(function (line, index) {
-            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, index === 3 ? "yellow" : "white");
-        });
-        if (best !== null) {
-            drawText("Best: " + best, WIDTH / 2, HEIGHT - 50, 16, "gray");
-        }
-        if (gameStarted) {
-            drawText("Esc: back to the game", WIDTH / 2, HEIGHT - 25, 16);
-        }
+        drawMenu();
         return;
     }
 
+    fillRock("top", 0);
+    fillRock("bottom", HEIGHT);
     drawLine("top");
     drawLine("bottom");
     rocks.forEach(drawRock);
+    drawSparks();
+    glow("white");
     ctx.fillStyle = "white";
     bullets.forEach(function (bullet) {
         ctx.fillRect(bullet.x - 4, bullet.y - 1, 8, 2);
     });
-    drawShip(screen === "gameOver" ? "red" : "white");
+    ctx.shadowBlur = 0;
+    if (screen === "gameOver") {
+        drawDebris();
+    } else {
+        drawShip();
+    }
     drawHud();
 
     if (screen === "paused") {
@@ -445,11 +660,12 @@ function draw() {
             "Next: faster, with " + next.rocks + " rocks",
             "Press Enter for level " + level
         ]);
-    } else if (screen === "gameOver") {
+    } else if (screen === "gameOver" && performance.now() - crashTime > 1000) {
+        // First a second to see the ship break up, then the message.
         drawMessage("Game over", [
-            "Score: " + Math.floor(score) + "   Level: " + level,
-            "Best: " + best,
-            "Press Enter to play again, Esc for the menu"
+            "Score " + Math.floor(score) + "   Level " + level,
+            "Best " + best,
+            "Enter: play again   Esc: menu"
         ]);
     }
 }
@@ -468,6 +684,9 @@ function gameLoop(now) {
     while (leftover >= STEP) {
         if (screen === "playing") {
             update();
+        }
+        if (screen !== "paused") {
+            moveSparks();
         }
         leftover -= STEP;
     }
@@ -490,6 +709,14 @@ function loadBest() {
 document.addEventListener("keydown", function (event) {
     const key = event.key;
     keys[key] = true;
+
+    // Browsers only allow sound after the player has pressed something.
+    if (audio === null && window.AudioContext) {
+        audio = new AudioContext();
+    }
+    if (key === "m" || key === "M") {
+        sound = !sound;
+    }
 
     if (screen === "menu") {
         if (key === "Enter") {
