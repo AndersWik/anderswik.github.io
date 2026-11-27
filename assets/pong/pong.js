@@ -6,6 +6,10 @@
  *   1 player    W / S or arrow up / down
  *   2 players   left: W / S, right: arrow up / down
  *   P / Esc     pause / menu
+ *   M           sound on / off
+ *
+ * It looks like the arcade game from 1972: a square ball, a net of
+ * squares, scores made of blocks, and a short blip at every hit.
  */
 
 // --- Settings ------------------------------------------------------------
@@ -21,6 +25,30 @@ const START_SPEED = 5;
 const SPEED_UP = 0.4;         // faster after every hit...
 const MAX_SPEED = 12;         // ...up to this
 const SERVE_TIME = 60;        // steps to wait before a serve
+const GLOW = "rgba(255, 255, 255, 0.7)";   // the soft light round everything, like an old TV
+
+// The blips: how high (Hz) and how long (ms).
+const PADDLE_SOUND = [460, 40];
+const WALL_SOUND = [230, 30];
+const POINT_SOUND = [490, 250];
+
+// Letters and digits made of blocks: 1 is a block, 0 is empty.
+const BLOCK_FONT = {
+    "0": ["111", "101", "101", "101", "111"],
+    "1": ["001", "001", "001", "001", "001"],
+    "2": ["111", "001", "111", "100", "111"],
+    "3": ["111", "001", "111", "001", "111"],
+    "4": ["101", "101", "111", "001", "001"],
+    "5": ["111", "100", "111", "001", "111"],
+    "6": ["111", "100", "111", "101", "111"],
+    "7": ["111", "001", "001", "001", "001"],
+    "8": ["111", "101", "111", "101", "111"],
+    "9": ["111", "101", "111", "001", "111"],
+    "P": ["1110", "1001", "1110", "1000", "1000"],
+    "O": ["1111", "1001", "1001", "1001", "1111"],
+    "N": ["1001", "1101", "1011", "1001", "1001"],
+    "G": ["1111", "1000", "1011", "1001", "1111"]
+};
 
 // --- Canvas --------------------------------------------------------------
 
@@ -42,6 +70,8 @@ const ball = { x: 0, y: 0, dx: 0, dy: 0 };
 let serveTimer = 0;    // steps left before the ball starts moving
 
 const keys = {};       // keys held down right now
+let sound = true;      // M turns the sound off and on
+let audio = null;      // the AudioContext, made at the first key press
 
 const MENU_ITEMS = ["1 player", "2 players", "Controls"];
 
@@ -69,6 +99,23 @@ function serve(direction) {
     serveTimer = SERVE_TIME;
 }
 
+// --- Sound ---------------------------------------------------------------
+
+// A short square-wave beep, the sound of the old arcade machines.
+function beep(blip) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.type = "square";
+    tone.frequency.value = blip[0];
+    volume.gain.value = 0.08;   // square waves are loud
+    tone.connect(volume).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + blip[1] / 1000);
+}
+
 // --- Helpers -------------------------------------------------------------
 
 function clamp(value, min, max) {
@@ -90,6 +137,7 @@ function bounceOff(paddle, direction) {
     const speed = Math.min(MAX_SPEED, Math.hypot(ball.dx, ball.dy) + SPEED_UP);
     ball.dx = direction * speed * Math.cos(angle);
     ball.dy = speed * Math.sin(angle);
+    beep(PADDLE_SOUND);
 }
 
 // --- Update --------------------------------------------------------------
@@ -135,11 +183,14 @@ function update() {
     ball.x += ball.dx;
     ball.y += ball.dy;
 
-    // Top and bottom: set the direction away from the wall.
-    if (ball.y < BALL_RADIUS) {
-        ball.dy = Math.abs(ball.dy);
-    } else if (ball.y > HEIGHT - BALL_RADIUS) {
-        ball.dy = -Math.abs(ball.dy);
+    // Top and bottom: turn the ball away from the wall, if it is going
+    // into it.
+    if (ball.y < BALL_RADIUS && ball.dy < 0) {
+        ball.dy = -ball.dy;
+        beep(WALL_SOUND);
+    } else if (ball.y > HEIGHT - BALL_RADIUS && ball.dy > 0) {
+        ball.dy = -ball.dy;
+        beep(WALL_SOUND);
     }
 
     // Paddles: only a ball on its way towards the paddle, and still in
@@ -154,9 +205,11 @@ function update() {
     // towards the player who lost the point.
     if (ball.x < -BALL_RADIUS) {
         right.score++;
+        beep(POINT_SOUND);
         serve(-1);
     } else if (ball.x > WIDTH + BALL_RADIUS) {
         left.score++;
+        beep(POINT_SOUND);
         serve(1);
     }
 
@@ -167,60 +220,89 @@ function update() {
 
 // --- Drawing -------------------------------------------------------------
 
+// Text in capitals, in a plain typewriter font, like an arcade screen.
+// Only white text glows: on grey text the glow would look blurry.
 function drawText(text, x, y, size, color) {
+    ctx.shadowBlur = color ? 0 : 8;
     ctx.fillStyle = color || "white";
-    ctx.font = size + "px Arial";
+    ctx.font = "bold " + size + "px 'Courier New', monospace";
     ctx.textAlign = "center";
-    ctx.fillText(text, x, y);
+    ctx.fillText(String(text).toUpperCase(), x, y);
+}
+
+// Text made of blocks, centered on x, with its top at y. "block" is the
+// size of one block in pixels.
+function drawBlocks(text, x, y, block) {
+    const glyphs = String(text).split("").map(function (letter) { return BLOCK_FONT[letter]; });
+    const width = glyphs.reduce(function (sum, glyph) { return sum + (glyph[0].length + 1) * block; }, -block);
+    let left = x - width / 2;
+    ctx.fillStyle = "white";
+    glyphs.forEach(function (glyph) {
+        glyph.forEach(function (row, r) {
+            row.split("").forEach(function (cell, c) {
+                if (cell === "1") {
+                    ctx.fillRect(left + c * block, y + r * block, block, block);
+                }
+            });
+        });
+        left += (glyph[0].length + 1) * block;
+    });
 }
 
 function drawWorld() {
     ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    // The dashed net in the middle.
-    ctx.fillStyle = "#555555";
-    for (let y = 10; y < HEIGHT; y += 30) {
-        ctx.fillRect(WIDTH / 2 - 2, y, 4, 15);
+    // Everything white glows a little, like on an old TV.
+    ctx.shadowColor = GLOW;
+    ctx.shadowBlur = 8;
+
+    // The net in the middle: a line of squares.
+    ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+    for (let y = 6; y < HEIGHT; y += 24) {
+        ctx.fillRect(WIDTH / 2 - 3, y, 6, 12);
     }
 
-    if (!gameStarted) {
-        return;
+    if (gameStarted) {
+        drawBlocks(left.score, WIDTH / 4, 24, 10);
+        drawBlocks(right.score, WIDTH * 3 / 4, 24, 10);
+
+        ctx.fillStyle = "white";
+        ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+        ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+        // The ball is a square, as in the first Pong.
+        ctx.fillRect(ball.x - BALL_RADIUS, ball.y - BALL_RADIUS, BALL_RADIUS * 2, BALL_RADIUS * 2);
     }
-
-    ctx.fillStyle = "white";
-    ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
-    ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
-
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, BALL_RADIUS, 0, Math.PI * 2);
-    ctx.fill();
-
-    drawText(left.score, WIDTH / 4, 50, 40);
-    drawText(right.score, WIDTH * 3 / 4, 50, 40);
+    ctx.shadowBlur = 0;
 }
 
 function drawMessage(title, lines) {
-    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    drawText(title, WIDTH / 2, HEIGHT / 2 - 40, 40, "yellow");
+    ctx.shadowColor = GLOW;
+    ctx.shadowBlur = 8;
+    drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 36);
     lines.forEach(function (line, index) {
-        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 20);
+        drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
     });
+    ctx.shadowBlur = 0;
 }
 
+// The chosen item is white, with an arrow; the others are grey.
 function drawMenu() {
-    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    drawText("Pong", WIDTH / 2, HEIGHT / 2 - 60, 60);
+    ctx.shadowColor = GLOW;
+    ctx.shadowBlur = 8;
+    drawBlocks("PONG", WIDTH / 2, 60, 14);
     MENU_ITEMS.forEach(function (item, index) {
-        const color = index === menuIndex ? "yellow" : "white";
-        drawText(item, WIDTH / 2, HEIGHT / 2 + index * 40, 24, color);
+        const chosen = index === menuIndex;
+        drawText((chosen ? "> " : "  ") + item + "  ", WIDTH / 2, 205 + index * 40, 24, chosen ? null : "#777777");
     });
-    drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 40, 16);
-    if (gameStarted) {
-        drawText("Esc: back to the game", WIDTH / 2, HEIGHT - 18, 16);
-    }
+    drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 44, 16, "#999999");
+    drawText(gameStarted ? "Esc: back to the game   M: sound " + (sound ? "on" : "off") : "M: sound " + (sound ? "on" : "off"), WIDTH / 2, HEIGHT - 20, 16, "#999999");
+    ctx.shadowBlur = 0;
 }
 
 function drawControls() {
@@ -228,6 +310,7 @@ function drawControls() {
         "1 player: W / S or arrow up / down",
         "2 players: left W / S, right arrow up / down",
         "Pause: P      Menu: Esc",
+        "Sound on / off: M",
         "",
         "Esc: back"
     ]);
@@ -281,6 +364,14 @@ function gameLoop(now) {
 document.addEventListener("keydown", function (event) {
     const key = event.key;
     keys[key] = true;
+
+    // Browsers only allow sound after the player has pressed something.
+    if (audio === null && window.AudioContext) {
+        audio = new AudioContext();
+    }
+    if (key === "m" || key === "M") {
+        sound = !sound;
+    }
 
     if (screen === "menu") {
         if (key === "ArrowUp") {
