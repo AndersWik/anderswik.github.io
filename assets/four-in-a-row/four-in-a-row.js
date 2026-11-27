@@ -1,5 +1,5 @@
 /*
- * Connect Four against the computer: the same game as Connect Four for two
+ * Four in a Row against the computer: the same game as Four in a Row for two
  * players, but yellow can be played by the computer.
  *
  *   Easy: win if it can, block you if you are about to win, otherwise play

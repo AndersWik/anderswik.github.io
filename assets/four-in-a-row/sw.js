@@ -1,12 +1,12 @@
 /*
- * Service worker for Connect Four. Made by _scripts/make-pwa.py, don't edit by hand.
+ * Service worker for Four in a Row. Made by _scripts/make-pwa.py, don't edit by hand.
  *
  * On install it saves every file the app needs in a cache. After that the app
  * loads from the cache, so it works without a connection. The cache name is a
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "four-in-a-row-b134415041";
+const CACHE = "four-in-a-row-783bfadc43";
 
 const FILES = [
     "/assets/four-in-a-row/app.html",
