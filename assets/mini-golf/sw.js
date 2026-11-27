@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "mini-golf-221b9a310d";
+const CACHE = "mini-golf-dda37c149e";
 
 const FILES = [
     "/assets/mini-golf/app.html",
