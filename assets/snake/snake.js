@@ -226,6 +226,97 @@ function drawFood() {
     ctx.fill();
 }
 
+// --- The start screen ----------------------------------------------------
+
+// The title is made of blocks, like the scores in Pong: 1 is a block,
+// 0 is empty.
+const BLOCK_FONT = {
+    "S": ["1111", "1000", "1111", "0001", "1111"],
+    "N": ["1001", "1101", "1011", "1001", "1001"],
+    "A": ["0110", "1001", "1111", "1001", "1001"],
+    "K": ["1001", "1010", "1100", "1010", "1001"],
+    "E": ["1111", "1000", "1110", "1000", "1111"]
+};
+const GREEN = "#7CFC00";
+
+// Text made of blocks, centered on x, with its top at y.
+function drawBlocks(text, x, y, block, color) {
+    const glyphs = text.split("").map(function (letter) { return BLOCK_FONT[letter]; });
+    const width = glyphs.reduce(function (sum, glyph) { return sum + (glyph[0].length + 1) * block; }, -block);
+    let left = x - width / 2;
+    ctx.fillStyle = color;
+    glyphs.forEach(function (glyph) {
+        glyph.forEach(function (row, r) {
+            row.split("").forEach(function (cell, c) {
+                if (cell === "1") {
+                    ctx.fillRect(left + c * block, y + r * block, block - 1, block - 1);
+                }
+            });
+        });
+        left += (glyph[0].length + 1) * block;
+    });
+}
+
+// Text in capitals, in a plain typewriter font, like an arcade screen.
+function drawArcadeText(text, x, y, size, color) {
+    ctx.fillStyle = color;
+    ctx.font = "bold " + size + "px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(text.toUpperCase(), x, y);
+}
+
+// A little snake under the title, on its way to an apple, drawn the same
+// way as the real one.
+function drawMenuSnake() {
+    const row = 7;
+    for (let i = 0; i < 6; i++) {
+        const light = i === 0 ? 60 : 45 - i;
+        drawSquare({ x: 11 - i, y: row }, "hsl(120, 70%, " + light + "%)");
+    }
+    ctx.fillStyle = "black";
+    [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.arc(11 * SIZE + SIZE / 2 + SIZE / 5, row * SIZE + SIZE / 2 + side * SIZE / 5, SIZE / 10, 0, Math.PI * 2);
+        ctx.fill();
+    });
+    ctx.fillStyle = "#e53935";
+    ctx.beginPath();
+    ctx.arc(14 * SIZE + SIZE / 2, row * SIZE + SIZE / 2, SIZE / 2 - 3, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawMenu() {
+    // The title glows green, like an old screen.
+    ctx.shadowColor = "rgba(124, 252, 0, 0.6)";
+    ctx.shadowBlur = 12;
+    drawBlocks("SNAKE", WIDTH / 2, 56, 12, GREEN);
+    ctx.shadowBlur = 0;
+
+    drawMenuSnake();
+
+    drawArcadeText("Eat the food. Don't hit the walls", WIDTH / 2, 262, 15, "#bbbbbb");
+    drawArcadeText("or yourself.", WIDTH / 2, 284, 15, "#bbbbbb");
+    drawArcadeText("Arrows, WASD or swipe to turn", WIDTH / 2, 316, 15, "#999999");
+
+    // "Press Enter" blinks: half a second on, half a second off.
+    if (Math.floor(performance.now() / 500) % 2 === 0) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = 8;
+        drawArcadeText("> Press Enter or tap to start", WIDTH / 2, 372, 18, "white");
+        ctx.shadowBlur = 0;
+    }
+
+    const bottom = [];
+    if (best !== null) {
+        bottom.push("Best " + best);
+    }
+    bottom.push("P: pause");
+    if (gameStarted) {
+        bottom.push("Esc: back to the game");
+    }
+    drawArcadeText(bottom.join("    "), WIDTH / 2, HEIGHT - 28, 14, "#888888");
+}
+
 function drawMessage(title, lines) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
@@ -239,16 +330,7 @@ function draw() {
     drawBoard();
 
     if (screen === "menu") {
-        drawText("Snake", WIDTH / 2, HEIGHT / 2 - 60, 56, "#7CFC00");
-        drawText("Eat the food. Don't hit the walls or yourself.", WIDTH / 2, HEIGHT / 2, 17);
-        drawText("Arrow keys, WASD or swipe to turn. P: pause", WIDTH / 2, HEIGHT / 2 + 28, 17);
-        drawText("Press Enter or tap to start", WIDTH / 2, HEIGHT / 2 + 70, 18, "yellow");
-        if (best !== null) {
-            drawText("Best: " + best, WIDTH / 2, HEIGHT - 50, 16, "gray");
-        }
-        if (gameStarted) {
-            drawText("Esc: back to the game", WIDTH / 2, HEIGHT - 25, 16);
-        }
+        drawMenu();
         return;
     }
 
