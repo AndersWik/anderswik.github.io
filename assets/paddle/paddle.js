@@ -1,5 +1,5 @@
 /*
- * Pong: hit the ball back with your paddle. If it gets past the other
+ * Paddle: hit the ball back with your paddle. If it gets past the other
  * player, you get a point. First to five wins. Play against the computer,
  * or against a friend on the same keyboard.
  *
@@ -45,9 +45,10 @@ const BLOCK_FONT = {
     "8": ["111", "101", "111", "101", "111"],
     "9": ["111", "101", "111", "001", "111"],
     "P": ["1110", "1001", "1110", "1000", "1000"],
-    "O": ["1111", "1001", "1001", "1001", "1111"],
-    "N": ["1001", "1101", "1011", "1001", "1001"],
-    "G": ["1111", "1000", "1011", "1001", "1111"]
+    "A": ["0110", "1001", "1111", "1001", "1001"],
+        "D": ["1110", "1001", "1001", "1001", "1110"],
+    "E": ["1111", "1000", "1110", "1000", "1111"],
+    "L": ["1000", "1000", "1000", "1000", "1111"]
 };
 
 // --- Canvas --------------------------------------------------------------
@@ -122,7 +123,7 @@ function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
 }
 
-// Does the ball touch a paddle? The same test as in Breakout.
+// Does the ball touch a paddle? The same test as in Brick Breaker.
 function ballTouches(paddle) {
     const nearestX = clamp(ball.x, paddle.x, paddle.x + PADDLE_WIDTH);
     const nearestY = clamp(ball.y, paddle.y, paddle.y + PADDLE_HEIGHT);
@@ -271,7 +272,7 @@ function drawWorld() {
         ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
         ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
 
-        // The ball is a square, as in the first Pong.
+        // The ball is a square, as in the arcade game from 1972.
         ctx.fillRect(ball.x - BALL_RADIUS, ball.y - BALL_RADIUS, BALL_RADIUS * 2, BALL_RADIUS * 2);
     }
     ctx.shadowBlur = 0;
@@ -295,7 +296,7 @@ function drawMenu() {
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     ctx.shadowColor = GLOW;
     ctx.shadowBlur = 8;
-    drawBlocks("PONG", WIDTH / 2, 60, 14);
+    drawBlocks("PADDLE", WIDTH / 2, 60, 14);
     MENU_ITEMS.forEach(function (item, index) {
         const chosen = index === menuIndex;
         drawText((chosen ? "> " : "  ") + item + "  ", WIDTH / 2, 205 + index * 40, 24, chosen ? null : "#777777");

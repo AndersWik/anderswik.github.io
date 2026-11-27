@@ -1,5 +1,5 @@
 /*
- * Breakout: bounce the ball with the paddle and break all the bricks.
+ * Brick Breaker: bounce the ball with the paddle and break all the bricks.
  * Some bricks drop a power-up; catch it with the paddle. Five levels,
  * with one more row of bricks on each. Lose every ball and it's game over.
  *
@@ -310,7 +310,7 @@ function drawMessage(title, lines) {
 }
 
 function drawMenu() {
-    drawText("Breakout", WIDTH / 2, HEIGHT / 2 - 50, 60);
+    drawText("Brick Breaker", WIDTH / 2, HEIGHT / 2 - 50, 60);
     MENU_ITEMS.forEach(function (item, index) {
         const color = index === menuIndex ? "yellow" : "white";
         drawText(item, WIDTH / 2, HEIGHT / 2 + 20 + index * 45, 24, color);

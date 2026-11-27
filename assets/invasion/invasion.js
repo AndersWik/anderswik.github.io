@@ -1,5 +1,5 @@
 /*
- * Space Invaders: a formation of aliens moves from side to side, and one
+ * Invasion: a formation of aliens moves from side to side, and one
  * row down every time it reaches an edge. Shoot them all before they get
  * down to you. Hide behind the shields, and catch the power-ups some
  * aliens drop. Five levels, each a little faster.
@@ -9,9 +9,9 @@
  *   P / Esc            pause / menu
  *   M                  sound on / off
  *
- * It looks like the arcade game from 1978: aliens in pixels that move
- * their legs as they march, to a beat of four low notes. Around it is the
- * glowing arcade style of Asteroids.
+ * Inspired by the arcade games of the late 1970s: aliens in pixels that
+ * move their legs as they march, to a beat of four low notes. Around it is
+ * the glowing arcade style of Rock Blaster.
  */
 
 // --- Settings ------------------------------------------------------------
@@ -46,26 +46,26 @@ const MARCH_NOTES = [110, 98, 92, 82];   // the four notes of the march, in Hz
 // The pictures, in pixels: 1 is lit, 0 is dark. Every alien has two
 // pictures, legs one way and the other, and swaps them at every step.
 const SPRITES = {
-    squid: [
-        ["00011000", "00111100", "01111110", "11011011", "11111111", "00100100", "01011010", "10100101"],
-        ["00011000", "00111100", "01111110", "11011011", "11111111", "01011010", "10000001", "01000010"]
+    eye: [
+        ["000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "010000010"],
+        ["000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "100000001"]
     ],
-    crab: [
-        ["00100000100", "00010001000", "00111111100", "01101110110", "11111111111", "10111111101", "10100000101", "00011011000"],
-        ["00100000100", "10010001001", "10111111101", "11101110111", "11111111111", "01111111110", "00100000100", "01000000010"]
+    beetle: [
+        ["00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "10100000101", "01000000010"],
+        ["00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "01010001010", "10000000001"]
     ],
-    octopus: [
-        ["000011110000", "011111111110", "111111111111", "111001100111", "111111111111", "000110011000", "001101101100", "110000000011"],
-        ["000011110000", "011111111110", "111111111111", "111001100111", "111111111111", "001110011100", "011001100110", "001100001100"]
+    jelly: [
+        ["000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "010010010010", "100100100100", "010010010010"],
+        ["000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "001001001001", "010010010010", "001001001001"]
     ],
     cannon: [
-        ["0000001000000", "0000011100000", "0000011100000", "0111111111110", "1111111111111", "1111111111111", "1111111111111", "1111111111111"]
+        ["0000001000000", "0000011100000", "0000111110000", "0001101011000", "0111111111110", "1111111111111", "1101100011011", "1000000000001"]
     ],
     boom: [
-        ["01000000010", "00100100100", "00010001000", "11000000011", "00010001000", "00100100100", "01000000010"]
+        ["10001010001", "01000000010", "00100100100", "10010001001", "00100100100", "01000000010", "10001010001"]
     ]
 };
-const ROW_KINDS = ["squid", "crab", "crab", "octopus", "octopus"];   // top row to bottom
+const ROW_KINDS = ["eye", "beetle", "beetle", "jelly", "jelly"];   // top row to bottom
 
 // --- Canvas --------------------------------------------------------------
 
@@ -111,7 +111,7 @@ let sound = true;        // M turns the sound off and on
 let audio = null;        // the AudioContext, made at the first key press
 let noise = null;        // half a second of noise, for the explosions
 
-// Faint stars that twinkle, as in Asteroids.
+// Faint stars that twinkle, as in Rock Blaster.
 const stars = [];
 for (let i = 0; i < 70; i++) {
     stars.push({ x: Math.random() * WIDTH, y: Math.random() * HEIGHT, radius: Math.random() * 1.3, brightness: Math.random() * 0.6 });
@@ -458,10 +458,11 @@ function drawSprite(picture, thing, color) {
     ctx.shadowBlur = 0;
 }
 
-// An alien is a little narrower than its box, so they don't touch.
+// An alien is 3 pixels wide for every column of its picture, so they are
+// a little narrower than their box, and don't touch.
 function drawAlien(alien) {
     const picture = SPRITES[alien.kind][frame];
-    const width = alien.kind === "squid" ? 24 : alien.kind === "crab" ? 33 : 36;
+    const width = picture[0].length * 3;
     drawSprite(picture, { x: alien.x + (alien.width - width) / 2, y: alien.y, width: width, height: alien.height }, "white");
 }
 
@@ -604,10 +605,10 @@ function drawMessage(title, lines) {
 function drawMenu() {
     ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    drawText("Space Invaders", WIDTH / 2, 110, 52);
+    drawText("Invasion", WIDTH / 2, 110, 52);
     const menuFrame = Math.floor(steps / 40) % 2;
-    ["squid", "crab", "octopus"].forEach(function (kind, i) {
-        const width = kind === "squid" ? 24 : kind === "crab" ? 33 : 36;
+    ["eye", "beetle", "jelly"].forEach(function (kind, i) {
+        const width = SPRITES[kind][0][0].length * 3;
         drawSprite(SPRITES[kind][menuFrame], { x: WIDTH / 2 - 90 + i * 90 - width / 2, y: 150, width: width, height: 20 }, "white");
     });
     MENU_ITEMS.forEach(function (item, index) {

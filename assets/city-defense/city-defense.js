@@ -1,5 +1,5 @@
 /*
- * Missile Command: enemy missiles fall towards your cities. Click to fire
+ * City Defense: enemy missiles fall towards your cities. Click to fire
  * a rocket from the launcher. It explodes where you clicked, and the
  * explosion destroys every enemy missile that flies into it. Save as many
  * cities as you can. Five levels, each with more and faster missiles.
@@ -9,7 +9,7 @@
  *   M         sound on / off
  *
  * It looks like an old arcade game: thin glowing lines on a starry night,
- * with flickering explosions, as in Asteroids.
+ * with flickering explosions, as in Rock Blaster.
  */
 
 // --- Settings ------------------------------------------------------------
@@ -473,7 +473,7 @@ function drawMenu() {
     CITY_X.forEach(function (x) {
         drawCity({ x: x, alive: true });
     });
-    drawText("Missile Command", WIDTH / 2, 150, 52);
+    drawText("City Defense", WIDTH / 2, 150, 52);
     drawText("Click to fire. Save your cities!", WIDTH / 2, 205, 18, "#bbbbbb");
     // "Press Enter" blinks: half a second on, half a second off.
     if (Math.floor(performance.now() / 500) % 2 === 0) {

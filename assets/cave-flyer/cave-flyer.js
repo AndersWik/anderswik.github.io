@@ -33,7 +33,7 @@ const BEST_KEY = "cave-flyer-best";
 const GLOW = 8;                  // how far the light spreads round the lines
 const STAR_SPEED = 0.25;         // the stars move this part of the cave's speed: far away
 
-// The ship is a triangle that points right, as in Asteroids: its corners,
+// The ship is a triangle that points right, as in Rock Blaster: its corners,
 // seen from the middle of the ship.
 const SHIP_SHAPE = [[18, 0], [-14, -10], [-14, 10]];
 

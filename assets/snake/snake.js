@@ -228,7 +228,7 @@ function drawFood() {
 
 // --- The start screen ----------------------------------------------------
 
-// The title is made of blocks, like the scores in Pong: 1 is a block,
+// The title is made of blocks, like the scores in Paddle: 1 is a block,
 // 0 is empty.
 const BLOCK_FONT = {
     "S": ["1111", "1000", "1111", "0001", "1111"],

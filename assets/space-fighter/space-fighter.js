@@ -9,7 +9,7 @@
  *   M            sound on / off
  *
  * It looks like an old arcade game: thin glowing lines on black, as in
- * Asteroids.
+ * Rock Blaster.
  */
 
 // --- Settings ------------------------------------------------------------

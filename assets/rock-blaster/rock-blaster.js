@@ -1,5 +1,5 @@
 /*
- * Asteroids: fly a small ship and shoot the rocks. Big rocks break into
+ * Rock Blaster: fly a small ship and shoot the rocks. Big rocks break into
  * two medium ones, medium ones into two small ones. Colored balls are
  * power-ups: fly into them to pick them up.
  *
@@ -594,7 +594,7 @@ function drawMessage(title, lines) {
 
 // The chosen item is white, with an arrow; the others are grey.
 function drawMenu() {
-    drawText("Asteroids", WIDTH / 2, HEIGHT / 2 - 60, 64);
+    drawText("Rock Blaster", WIDTH / 2, HEIGHT / 2 - 60, 64);
     MENU_ITEMS.forEach(function (item, index) {
         const chosen = index === menuIndex;
         drawText((chosen ? "> " : "  ") + item + "  ", WIDTH / 2, HEIGHT / 2 + 20 + index * 50, 24, chosen ? null : "#777777");
