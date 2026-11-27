@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "roulette-ddc79646fc";
+const CACHE = "roulette-8afce88234";
 
 const FILES = [
     "/assets/roulette/app.html",
