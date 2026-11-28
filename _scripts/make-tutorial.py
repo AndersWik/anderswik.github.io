@@ -9,7 +9,7 @@ and a spec in _scripts/tutorials/<slug>.py.
 
 It writes:
 
-    pages/tutorials/<chapter>-<number>-<slug>.html    the tutorial
+    pages/tutorials/web/<chapter>-<number>-<slug>.html    the tutorial
     assets/tutorials/<slug>.html                      the finished game, one file
 
 The code in the tutorial is copied from the game itself
@@ -134,7 +134,7 @@ def build(spec):
         # "}}" followed by another "}" belongs to the placeholder, as in {{js:a|=}}}.
         return re.sub(r"\{\{(.+?)\}\}(?!\})", one, text)
 
-    out = ["---", "layout: default", f"title: {title}", f"permalink: /tutorials/{slug}/",
+    out = ["---", "layout: default", f"title: {title}", f"permalink: /tutorials/web/{slug}/",
            f'chapter: "{chapter}"', f'chapter_title: "{chapter_title}"',
            "keywords: [" + ", ".join(spec["keywords"]) + "]", "---", "",
            '<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">', f"  <h1>{title}</h1>"]
@@ -161,7 +161,7 @@ def build(spec):
     text = "\n".join(out)
     # The first line of a step's text starts without the two spaces.
     text = re.sub(r"(</h2>\n)<", r"\1  <", text)
-    path = ROOT / f"pages/tutorials/{chapter}-{spec['number']}-{slug}.html"
+    path = ROOT / f"pages/tutorials/web/{chapter}-{spec['number']}-{slug}.html"
     path.write_text(text, encoding="utf-8")
     return path
 

@@ -1,0 +1,862 @@
+---
+layout: default
+title: Keno
+permalink: /tutorials/web/keno/
+chapter: "04"
+chapter_title: "Casino games"
+keywords: [javascript, game, keno, lottery, random numbers without repeats, Fisher-Yates, slice, includes, filter, setInterval, tables, odds, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Keno</h1>
+  <p>Keno is a lottery game. You pick 1 to 10 of the numbers 1 to 80, and the game draws 20 of them. Every number you picked that is drawn is a hit, and what you win depends on how many numbers you picked and how many hits you got.</p>
+  <p>It is built from simple parts: a board of 80 buttons, a list of picks, and a pay table as data. The new ideas are drawing random numbers that never repeat, and showing them one at a time.</p>
+  <p><a href="/assets/tutorials/keno.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>keno.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Keno&lt;/h1&gt;
+
+  &lt;div class="felt"&gt;
+    &lt;div id="board" class="board"&gt;&lt;/div&gt;
+    &lt;p id="status" class="status" aria-live="polite"&gt;Pick 1 to 10 numbers, and press Play.&lt;/p&gt;
+  &lt;/div&gt;
+
+  &lt;div class="controls"&gt;
+    &lt;div class="bet"&gt;
+      &lt;span&gt;Bet&lt;/span&gt;
+      &lt;button type="button" id="bet-minus" class="round" aria-label="Bet less"&gt;−&lt;/button&gt;
+      &lt;span id="bet" class="number"&gt;1&lt;/span&gt;
+      &lt;button type="button" id="bet-plus" class="round" aria-label="Bet more"&gt;+&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;p class="coins"&gt;Coins &lt;span id="coins" class="number"&gt;100&lt;/span&gt;&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="buttons"&gt;
+    &lt;button type="button" id="quick"&gt;Quick pick&lt;/button&gt;
+    &lt;button type="button" id="clear"&gt;Clear&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;button type="button" id="play" class="main-button"&gt;Play&lt;/button&gt;
+
+  &lt;table id="paytable" class="paytable"&gt;&lt;/table&gt;
+
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Click 1 to 10 numbers on the board, or press &lt;strong&gt;Quick pick&lt;/strong&gt; to let the game choose. Click a number again to take it away.&lt;/li&gt;
+      &lt;li&gt;Press &lt;strong&gt;Play&lt;/strong&gt;. The game draws 20 of the 80 numbers.&lt;/li&gt;
+      &lt;li&gt;Every number you picked that is drawn is a hit. The pay table shows what you get for your hits, times your bet. It changes with how many numbers you picked.&lt;/li&gt;
+      &lt;li&gt;Your numbers stay picked, so you can press Play again with the same numbers.&lt;/li&gt;
+      &lt;li&gt;Your coins are saved. If they run out, you can start over with 100.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The board is a grid of 10 columns. <code>aspect-ratio: 1</code> makes every button square, however wide the screen is:</p>
+  <pre><code class="language-css">.board {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 4px;
+}
+
+.board button {
+    aspect-ratio: 1;
+    padding: 0;
+    font-family: "Ubuntu", Arial, sans-serif;
+    font-size: 15px;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: rgba(0, 0, 0, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 6px;
+}</code></pre>
+  <p>A number you picked is gold, a number that was drawn is a white ball, and a hit, picked and drawn, is a red ball with a gold ring:</p>
+  <pre><code class="language-css">.board button.drawn.picked {
+    color: #ffffff;
+    background: radial-gradient(circle at 35% 30%, #ff7a7a, #b3202a);
+    box-shadow: 0 0 0 3px #f6d77a, 0 0 10px 3px rgba(246, 215, 122, 0.8);
+}</code></pre>
+
+  <h2>Step 2: The pay table as data</h2>
+  <pre><code class="language-javascript">const PAYTABLE = {
+    1: { 1: 3 },
+    2: { 2: 15 },
+    3: { 2: 2, 3: 46 },
+    4: { 2: 1, 3: 8, 4: 120 },
+    5: { 3: 3, 4: 22, 5: 600 },
+    6: { 3: 1, 4: 8, 5: 100, 6: 1800 },
+    7: { 3: 1, 4: 4, 5: 20, 6: 300, 7: 5000 },
+    8: { 4: 2, 5: 12, 6: 100, 7: 1500, 8: 10000 },
+    9: { 4: 1, 5: 6, 6: 50, 7: 350, 8: 4000, 9: 10000 },
+    10: { 0: 3, 5: 3, 6: 20, 7: 140, 8: 1000, 9: 5000, 10: 10000 }
+};</code></pre>
+  <p>For each number of picks, a list of how many hits pay what, for a bet of 1. <code>PAYTABLE[8][6]</code> is what 6 hits pay when you picked 8 numbers: 100.</p>
+  <p>How were these numbers chosen? For every number of picks, we can work out how likely each number of hits is, and from that how much the table pays back on average. Real keno pays back only 70 to 85 percent. This table pays back about 90 percent for 2 to 10 picks, so the game is more fun but still loses in the long run. One pick pays 3 for a hit, which gives back 75 percent: a hit comes 1 time in 4.</p>
+
+  <h2>Step 3: Picking numbers</h2>
+  <pre><code class="language-javascript">function togglePick(n) {
+    if (drawing) {
+        return;
+    }
+    // A new pick clears the last draw from the board.
+    drawn = [];
+    lastHits = null;
+    if (picks.includes(n)) {
+        picks = picks.filter(function (pick) { return pick !== n; });
+    } else if (picks.length &lt; MAX_PICKS) {
+        picks.push(n);
+    } else {
+        statusText.textContent = "You can pick at most " + MAX_PICKS + " numbers.";
+        return;
+    }
+    statusText.textContent = picks.length === 0 ? "Pick 1 to 10 numbers, and press Play." :
+        picks.length + (picks.length === 1 ? " number" : " numbers") + " picked. Press Play!";
+    save();
+    showNumbers();
+}</code></pre>
+  <p><code>picks.includes(n)</code> tells if a number is picked. To take a number away, <code>filter</code> makes a new list with every pick except that one.</p>
+
+  <h2>Step 4: Twenty different numbers</h2>
+  <p>The game must draw 20 different numbers. Picking random numbers one at a time could give the same number twice. Instead, we shuffle all 80 numbers, like a deck of cards, and take the first 20:</p>
+  <pre><code class="language-javascript">function randomNumbers(count) {
+    const all = [];
+    for (let n = 1; n &lt;= NUMBERS; n++) {
+        all.push(n);
+    }
+    for (let i = all.length - 1; i &gt; 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [all[i], all[j]] = [all[j], all[i]];
+    }
+    return all.slice(0, count);
+}</code></pre>
+  <p><code>slice(0, count)</code> gives the first <code>count</code> items of a list. Quick pick uses the same function to pick 10 numbers for you.</p>
+
+  <h2>Step 5: Drawing one at a time</h2>
+  <p>All 20 numbers are drawn at once, but shown one at a time, so you can follow them:</p>
+  <pre><code class="language-javascript">// Draw the numbers one at a time, so you can follow them.
+const result = randomNumbers(DRAWS);
+const timer = setInterval(function () {
+    drawn.push(result[drawn.length]);
+    statusText.textContent = "Drawn " + drawn.length + " of " + DRAWS + ". Hits: " + hits();
+    showBoard();
+    if (drawn.length === DRAWS) {
+        clearInterval(timer);
+        finish();
+    }
+}, DRAW_TIME);</code></pre>
+  <p>Every 120 milliseconds, the next number moves from <code>result</code> to <code>drawn</code>, and the board is drawn again. When all 20 are out, <code>clearInterval</code> stops the timer.</p>
+
+  <h2>Step 6: Hits and pay</h2>
+  <pre><code class="language-javascript">function hits() {
+    return picks.filter(function (n) {
+        return drawn.includes(n);
+    }).length;
+}
+
+function pays(hitCount) {
+    const row = PAYTABLE[picks.length];
+    return row &amp;&amp; row[hitCount] ? row[hitCount] : 0;
+}
+
+function finish() {
+    drawing = false;
+    lastHits = hits();
+    const win = pays(lastHits) * bet;
+    coins += win;
+    let text = "You hit " + lastHits + " of " + picks.length + ". ";
+    if (win &gt; 0) {
+        text += "You get " + win + (win === 1 ? " coin!" : " coins!");
+    } else {
+        text += "No win this time." + (coins === 0 ? " You are out of coins." : "");
+    }
+    statusText.textContent = text;
+    save();
+    showNumbers();
+}</code></pre>
+  <p>A hit is a pick that is in <code>drawn</code>, so <code>filter</code> and <code>length</code> count them.</p>
+
+  <h2>Step 7: The pay table on the page</h2>
+  <p>The pay table under the board changes with the number of picks, most hits first. The row that just paid lights up:</p>
+  <pre><code class="language-javascript">function showPaytable() {
+    paytable.innerHTML = "";
+    const row = PAYTABLE[picks.length];
+    if (!row) {
+        return;
+    }
+    paytable.innerHTML = "&lt;tr&gt;&lt;th&gt;Hits (of " + picks.length + ")&lt;/th&gt;&lt;th&gt;You get&lt;/th&gt;&lt;/tr&gt;";
+    // Most hits first.
+    Object.keys(row).map(Number).sort(function (a, b) { return b - a; }).forEach(function (hitCount) {
+        const tr = document.createElement("tr");
+        tr.classList.toggle("win", hitCount === lastHits);
+        tr.innerHTML = "&lt;td&gt;" + hitCount + "&lt;/td&gt;&lt;td&gt;" + row[hitCount] * bet + "&lt;/td&gt;";
+        paytable.appendChild(tr);
+    });
+}</code></pre>
+  <p><code>Object.keys</code> gives the keys of an object as text, so <code>map(Number)</code> turns them into numbers before sorting them.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Pick 11 numbers. The 11th should not be picked.</li>
+    <li>Press Quick pick, then Play. 20 different numbers should be drawn, one at a time.</li>
+    <li>Count your hits on the board, and check the status text and the pay table.</li>
+    <li>Check that a draw never has the same number twice: in the console, draw 10,000 times with <code>randomNumbers(20)</code> and check that <code>new Set(result).size</code> is always 20.</li>
+    <li>Reload the page. Your picks and coins should still be there.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>keno.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Keno&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 560px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    button {
+        padding: 12px 26px;
+        font-size: 18px;
+        background-color: #000000;
+        color: #ffffff;
+        border: 5px solid #3d3b3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    /* Things that are hidden stay hidden, even if they have their own display. */
+    [hidden] {
+        display: none !important;
+    }
+
+    button:disabled {
+        cursor: default;
+        opacity: 0.4;
+    }
+
+    /* --- The table ---------------------------------------------------------- */
+
+    /* Green felt with a wooden rail, as in the other casino games. */
+    .felt {
+        margin-top: 16px;
+        padding: 14px 10px;
+        color: #ffffff;
+        background: radial-gradient(ellipse at 50% 40%, #2f8a5b, #1b5a3a 75%);
+        border: 8px solid #6b4423;
+        border-radius: 24px;
+        box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.45), 0 3px 8px rgba(0, 0, 0, 0.3);
+    }
+
+    .label {
+        margin: 0 0 6px;
+        font-size: 14px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.85);
+    }
+
+    .status {
+        min-height: 2.8em;
+        margin: 10px 0 0;
+        font-size: 17px;
+        font-weight: bold;
+    }
+
+    /* A chip, as in Roulette: blue, with a dashed white edge. */
+    .chip {
+        display: inline-block;
+        width: 34px;
+        height: 34px;
+        box-sizing: border-box;
+        line-height: 26px;
+        font-size: 12px;
+        font-weight: bold;
+        text-align: center;
+        color: #ffffff;
+        background-color: #2f6fd6;
+        border: 3px dashed rgba(255, 255, 255, 0.9);
+        border-radius: 50%;
+        box-shadow: 0 0 0 2px #2f6fd6, 0 2px 4px rgba(0, 0, 0, 0.5);
+        animation: drop-chip 0.25s ease-out;
+    }
+
+    @keyframes drop-chip {
+        from {
+            transform: translateY(-14px) scale(1.3);
+            opacity: 0;
+        }
+    }
+
+    /* --- Bet, coins and the big button ---------------------------------------- */
+
+    .controls {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 16px 0 12px;
+        font-size: 18px;
+        font-weight: bold;
+    }
+
+    .bet {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .coins {
+        margin: 0;
+    }
+
+    .number {
+        display: inline-block;
+        min-width: 1.6em;
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-size: 24px;
+    }
+
+    /* The round + and - buttons, as in Video Poker. */
+    .round {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        font-size: 24px;
+        line-height: 1;
+        color: #222222;
+        background-color: #ffffff;
+        border: 3px solid #6b4423;
+        border-radius: 50%;
+    }
+
+    .main-button {
+        width: 100%;
+        background-color: #e8b455;
+        color: #222222;
+        border-color: #c99a3b;
+        font-weight: bold;
+    }
+
+    /* --- The rules ---------------------------------------------------------- */
+
+    /* The rules: click "How to play" to open them. */
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone, less room round the table. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+
+        .felt {
+            padding: 10px 4px;
+        }
+    }
+
+    /* --- The board: 80 numbers, 10 in a row ------------------------------------ */
+
+    .board {
+        display: grid;
+        grid-template-columns: repeat(10, 1fr);
+        gap: 4px;
+    }
+
+    .board button {
+        aspect-ratio: 1;
+        padding: 0;
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-size: 15px;
+        font-weight: bold;
+        color: #ffffff;
+        background-color: rgba(0, 0, 0, 0.15);
+        border: 1px solid rgba(255, 255, 255, 0.45);
+        border-radius: 6px;
+    }
+
+    .board button:not(:disabled):hover {
+        background-color: rgba(255, 255, 255, 0.15);
+    }
+
+    .board button:disabled {
+        opacity: 1;
+    }
+
+    /* A number you picked: gold. */
+    .board button.picked {
+        color: #222222;
+        background-color: #f6d77a;
+        border-color: #f6d77a;
+    }
+
+    /* A number that was drawn: a white ball. */
+    .board button.drawn {
+        color: #222222;
+        background: radial-gradient(circle at 35% 30%, #ffffff, #c9c9c9);
+        border-color: #ffffff;
+        border-radius: 50%;
+        animation: pop 0.25s ease-out;
+    }
+
+    /* A hit: drawn and picked. A red ball with a gold ring. */
+    .board button.drawn.picked {
+        color: #ffffff;
+        background: radial-gradient(circle at 35% 30%, #ff7a7a, #b3202a);
+        box-shadow: 0 0 0 3px #f6d77a, 0 0 10px 3px rgba(246, 215, 122, 0.8);
+    }
+
+    @keyframes pop {
+        from {
+            transform: scale(0.3);
+        }
+        60% {
+            transform: scale(1.2);
+        }
+    }
+
+    /* --- Quick pick and Clear ---------------------------------------------------- */
+
+    .buttons {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+
+    .buttons button {
+        flex: 1;
+    }
+
+    /* --- The pay table -------------------------------------------------------- */
+
+    .paytable {
+        width: 100%;
+        margin: 16px 0 0;
+        border-collapse: collapse;
+    }
+
+    .paytable th,
+    .paytable td {
+        padding: 4px 10px;
+        border-bottom: 1px solid #e3e3e3;
+        text-align: left;
+    }
+
+    .paytable td:last-child,
+    .paytable th:last-child {
+        text-align: right;
+    }
+
+    .paytable td:last-child {
+        font-weight: bold;
+    }
+
+    /* The row that just paid. */
+    .paytable tr.win td {
+        background-color: #f6d77a;
+    }
+
+    @media (max-width: 480px) {
+        .board {
+            gap: 2px;
+        }
+
+        .board button {
+            font-size: 12px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Keno&lt;/h1&gt;
+
+    &lt;div class="felt"&gt;
+      &lt;div id="board" class="board"&gt;&lt;/div&gt;
+      &lt;p id="status" class="status" aria-live="polite"&gt;Pick 1 to 10 numbers, and press Play.&lt;/p&gt;
+    &lt;/div&gt;
+
+    &lt;div class="controls"&gt;
+      &lt;div class="bet"&gt;
+        &lt;span&gt;Bet&lt;/span&gt;
+        &lt;button type="button" id="bet-minus" class="round" aria-label="Bet less"&gt;−&lt;/button&gt;
+        &lt;span id="bet" class="number"&gt;1&lt;/span&gt;
+        &lt;button type="button" id="bet-plus" class="round" aria-label="Bet more"&gt;+&lt;/button&gt;
+      &lt;/div&gt;
+      &lt;p class="coins"&gt;Coins &lt;span id="coins" class="number"&gt;100&lt;/span&gt;&lt;/p&gt;
+    &lt;/div&gt;
+    &lt;div class="buttons"&gt;
+      &lt;button type="button" id="quick"&gt;Quick pick&lt;/button&gt;
+      &lt;button type="button" id="clear"&gt;Clear&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;button type="button" id="play" class="main-button"&gt;Play&lt;/button&gt;
+
+    &lt;table id="paytable" class="paytable"&gt;&lt;/table&gt;
+
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Click 1 to 10 numbers on the board, or press &lt;strong&gt;Quick pick&lt;/strong&gt; to let the game choose. Click a number again to take it away.&lt;/li&gt;
+        &lt;li&gt;Press &lt;strong&gt;Play&lt;/strong&gt;. The game draws 20 of the 80 numbers.&lt;/li&gt;
+        &lt;li&gt;Every number you picked that is drawn is a hit. The pay table shows what you get for your hits, times your bet. It changes with how many numbers you picked.&lt;/li&gt;
+        &lt;li&gt;Your numbers stay picked, so you can press Play again with the same numbers.&lt;/li&gt;
+        &lt;li&gt;Your coins are saved. If they run out, you can start over with 100.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Keno: pick 1 to 10 of the numbers 1 to 80. The game draws 20 numbers,
+     * and every number you picked that is drawn is a hit. What you win depends
+     * on how many numbers you picked and how many of them were hits.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const NUMBERS = 80;
+    const DRAWS = 20;
+    const MAX_PICKS = 10;
+    const START_COINS = 100;
+    const MAX_BET = 10;
+    const SAVE_KEY = "keno";
+    const DRAW_TIME = 120;   // ms between two drawn numbers
+
+    // The pay table: for each number of picks, what each number of hits pays
+    // for a bet of 1. Hits that aren't listed pay nothing. With 10 picks, even
+    // 0 hits pays: it is hard to miss all of them.
+    const PAYTABLE = {
+        1: { 1: 3 },
+        2: { 2: 15 },
+        3: { 2: 2, 3: 46 },
+        4: { 2: 1, 3: 8, 4: 120 },
+        5: { 3: 3, 4: 22, 5: 600 },
+        6: { 3: 1, 4: 8, 5: 100, 6: 1800 },
+        7: { 3: 1, 4: 4, 5: 20, 6: 300, 7: 5000 },
+        8: { 4: 2, 5: 12, 6: 100, 7: 1500, 8: 10000 },
+        9: { 4: 1, 5: 6, 6: 50, 7: 350, 8: 4000, 9: 10000 },
+        10: { 0: 3, 5: 3, 6: 20, 7: 140, 8: 1000, 9: 5000, 10: 10000 }
+    };
+
+    // --- Elements on the page ------------------------------------------------
+
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    const board = byId("board");
+    const statusText = byId("status");
+    const betText = byId("bet");
+    const betMinus = byId("bet-minus");
+    const betPlus = byId("bet-plus");
+    const coinsText = byId("coins");
+    const quickButton = byId("quick");
+    const clearButton = byId("clear");
+    const playButton = byId("play");
+    const paytable = byId("paytable");
+
+    // --- State ---------------------------------------------------------------
+
+    let coins = START_COINS;
+    let bet = 1;
+    let picks = [];       // the numbers you picked
+    let drawn = [];       // the numbers drawn so far
+    let drawing = false;
+    let lastHits = null;  // hits in the last game, to light up the pay table
+    const numberButtons = [];   // numberButtons[n] is the button for the number n
+
+    // --- Saving --------------------------------------------------------------
+
+    // Your picks are saved too, so you can come back and play the same numbers.
+    function load() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+            if (saved) {
+                coins = saved.coins;
+                bet = saved.bet;
+                picks = saved.picks;
+            }
+        } catch (error) {
+            // Nothing saved: start with 100 coins.
+        }
+    }
+
+    function save() {
+        try {
+            localStorage.setItem(SAVE_KEY, JSON.stringify({ coins: coins, bet: bet, picks: picks }));
+        } catch (error) {
+            // Not saved, but the game still works.
+        }
+    }
+
+    // --- Numbers -------------------------------------------------------------
+
+    // "count" different random numbers from 1 to NUMBERS: shuffle all of them
+    // (the Fisher-Yates shuffle) and take the first ones.
+    function randomNumbers(count) {
+        const all = [];
+        for (let n = 1; n &lt;= NUMBERS; n++) {
+            all.push(n);
+        }
+        for (let i = all.length - 1; i &gt; 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [all[i], all[j]] = [all[j], all[i]];
+        }
+        return all.slice(0, count);
+    }
+
+    function hits() {
+        return picks.filter(function (n) {
+            return drawn.includes(n);
+        }).length;
+    }
+
+    // What you get for "hitCount" hits with your picks, for a bet of 1.
+    function pays(hitCount) {
+        const row = PAYTABLE[picks.length];
+        return row &amp;&amp; row[hitCount] ? row[hitCount] : 0;
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function buildBoard() {
+        for (let n = 1; n &lt;= NUMBERS; n++) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = n;
+            button.addEventListener("click", function () {
+                togglePick(n);
+            });
+            numberButtons[n] = button;
+            board.appendChild(button);
+        }
+    }
+
+    function showBoard() {
+        for (let n = 1; n &lt;= NUMBERS; n++) {
+            const button = numberButtons[n];
+            button.classList.toggle("picked", picks.includes(n));
+            button.classList.toggle("drawn", drawn.includes(n));
+            button.disabled = drawing;
+            button.setAttribute("aria-pressed", picks.includes(n) ? "true" : "false");
+        }
+    }
+
+    // The pay table for the number of picks you have now.
+    function showPaytable() {
+        paytable.innerHTML = "";
+        const row = PAYTABLE[picks.length];
+        if (!row) {
+            return;
+        }
+        paytable.innerHTML = "&lt;tr&gt;&lt;th&gt;Hits (of " + picks.length + ")&lt;/th&gt;&lt;th&gt;You get&lt;/th&gt;&lt;/tr&gt;";
+        // Most hits first.
+        Object.keys(row).map(Number).sort(function (a, b) { return b - a; }).forEach(function (hitCount) {
+            const tr = document.createElement("tr");
+            tr.classList.toggle("win", hitCount === lastHits);
+            tr.innerHTML = "&lt;td&gt;" + hitCount + "&lt;/td&gt;&lt;td&gt;" + row[hitCount] * bet + "&lt;/td&gt;";
+            paytable.appendChild(tr);
+        });
+    }
+
+    function showNumbers() {
+        betText.textContent = bet;
+        coinsText.textContent = coins;
+        betMinus.disabled = drawing || bet &lt;= 1;
+        betPlus.disabled = drawing || bet &gt;= Math.min(MAX_BET, Math.max(coins, 1));
+        quickButton.disabled = drawing;
+        clearButton.disabled = drawing || picks.length === 0;
+        playButton.disabled = drawing;
+        playButton.textContent = coins === 0 ? "Start over" : "Play";
+        showBoard();
+        showPaytable();
+    }
+
+    // --- Picking -------------------------------------------------------------
+
+    function togglePick(n) {
+        if (drawing) {
+            return;
+        }
+        // A new pick clears the last draw from the board.
+        drawn = [];
+        lastHits = null;
+        if (picks.includes(n)) {
+            picks = picks.filter(function (pick) { return pick !== n; });
+        } else if (picks.length &lt; MAX_PICKS) {
+            picks.push(n);
+        } else {
+            statusText.textContent = "You can pick at most " + MAX_PICKS + " numbers.";
+            return;
+        }
+        statusText.textContent = picks.length === 0 ? "Pick 1 to 10 numbers, and press Play." :
+            picks.length + (picks.length === 1 ? " number" : " numbers") + " picked. Press Play!";
+        save();
+        showNumbers();
+    }
+
+    function quickPick() {
+        drawn = [];
+        lastHits = null;
+        picks = randomNumbers(MAX_PICKS);
+        statusText.textContent = "10 numbers picked for you. Press Play!";
+        save();
+        showNumbers();
+    }
+
+    function clearPicks() {
+        drawn = [];
+        lastHits = null;
+        picks = [];
+        statusText.textContent = "Pick 1 to 10 numbers, and press Play.";
+        save();
+        showNumbers();
+    }
+
+    // --- Playing -------------------------------------------------------------
+
+    function play() {
+        if (coins === 0) {
+            coins = START_COINS;
+            bet = 1;
+            save();
+            statusText.textContent = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (picks.length === 0) {
+            statusText.textContent = "Pick at least one number first.";
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        drawing = true;
+        drawn = [];
+        lastHits = null;
+        showNumbers();
+
+        // Draw the numbers one at a time, so you can follow them.
+        const result = randomNumbers(DRAWS);
+        const timer = setInterval(function () {
+            drawn.push(result[drawn.length]);
+            statusText.textContent = "Drawn " + drawn.length + " of " + DRAWS + ". Hits: " + hits();
+            showBoard();
+            if (drawn.length === DRAWS) {
+                clearInterval(timer);
+                finish();
+            }
+        }, DRAW_TIME);
+    }
+
+    function finish() {
+        drawing = false;
+        lastHits = hits();
+        const win = pays(lastHits) * bet;
+        coins += win;
+        let text = "You hit " + lastHits + " of " + picks.length + ". ";
+        if (win &gt; 0) {
+            text += "You get " + win + (win === 1 ? " coin!" : " coins!");
+        } else {
+            text += "No win this time." + (coins === 0 ? " You are out of coins." : "");
+        }
+        statusText.textContent = text;
+        save();
+        showNumbers();
+    }
+
+    function changeBet(change) {
+        bet = Math.max(1, Math.min(MAX_BET, Math.max(coins, 1), bet + change));
+        save();
+        showNumbers();
+    }
+
+    // --- Buttons -------------------------------------------------------------
+
+    playButton.addEventListener("click", play);
+    quickButton.addEventListener("click", quickPick);
+    clearButton.addEventListener("click", clearPicks);
+    betMinus.addEventListener("click", function () { changeBet(-1); });
+    betPlus.addEventListener("click", function () { changeBet(1); });
+
+    // --- Start ---------------------------------------------------------------
+
+    load();
+    buildBoard();
+    showNumbers();
+    if (picks.length &gt; 0) {
+        statusText.textContent = "Your numbers from last time. Press Play!";
+    }
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show how likely each row of the pay table is, as a percentage. It takes a little maths: look up the hypergeometric distribution.</li>
+    <li>Add a "Play 10" button that plays ten games in a row with the same numbers.</li>
+    <li>Draw the numbers as balls rolling out of a machine, on a canvas.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Keno needs no keyboard, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

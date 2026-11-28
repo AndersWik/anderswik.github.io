@@ -7,11 +7,11 @@ SPEC = {
                  "computer players", "percent positions", "localStorage"],
     "intro": [
         "Texas Hold'em is the poker you see on TV. Everyone gets two cards that only they see, and five cards come face up in the middle, for everyone to use: three (the <strong>flop</strong>), then one (the <strong>turn</strong>), then one more (the <strong>river</strong>). There is a round of betting before the flop and after each new card, and the best five cards out of your two and the five in the middle win.",
-        "You play against 1, 3 or 5 computer players. The cards are the ones from <a href=\"/tutorials/video-poker/\">Video Poker</a>, but the hand ranking must now break ties: two pairs of kings are told apart by the next card, the <strong>kicker</strong>. The big new parts are the rules for betting, sharing the pot when someone is all in, and computer players that work out their chances by playing the rest of the hand hundreds of times.",
+        "You play against 1, 3 or 5 computer players. The cards are the ones from <a href=\"/tutorials/web/video-poker/\">Video Poker</a>, but the hand ranking must now break ties: two pairs of kings are told apart by the next card, the <strong>kicker</strong>. The big new parts are the rules for betting, sharing the pot when someone is all in, and computer players that work out their chances by playing the rest of the hand hundreds of times.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>texas-holdem.html</code> from the <a href="/tutorials/utility-page/">skeleton</a>. The seats and cards are made by JavaScript:</p>
+            <p>Create <code>texas-holdem.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The seats and cards are made by JavaScript:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <p>The table is an oval: <code>border-radius: 50% / 50%</code> rounds a rectangle into an ellipse. <code>aspect-ratio</code> keeps its shape on any screen, and the font size grows and shrinks with the screen, so everything on the table, sized in <code>em</code>, grows and shrinks with it:</p>
             <pre><code class="language-css">{{css:.felt}}</code></pre>

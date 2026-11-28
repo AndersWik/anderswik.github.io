@@ -3,7 +3,7 @@
 Make the Mini Golf tutorial from the game itself, so the two never differ:
 
     assets/tutorials/mini-golf.html         the finished game as one page
-    pages/tutorials/06-13-mini-golf.html    the tutorial
+    pages/tutorials/web/06-13-mini-golf.html    the tutorial
 
 Run it after changing assets/mini-golf/mini-golf.js, levels.js or the
 tutorial text:
@@ -11,7 +11,7 @@ tutorial text:
     python3 _scripts/make-tutorial-mini-golf.py
 
 The tutorial text is in _scripts/templates/mini-golf-tutorial.html. Write the
-text there, never in pages/tutorials/06-13-mini-golf.html, which is written
+text there, never in pages/tutorials/web/06-13-mini-golf.html, which is written
 over every time. The template has markers that are filled in from the game:
 
     @@css@@          the CSS of the finished page
@@ -36,7 +36,7 @@ LEVELS_JS = ROOT / "assets/mini-golf/levels.js"
 GAME_JS = ROOT / "assets/mini-golf/mini-golf.js"
 TEMPLATE = ROOT / "_scripts/templates/mini-golf-tutorial.html"
 FINISHED = ROOT / "assets/tutorials/mini-golf.html"
-TUTORIAL = ROOT / "pages/tutorials/06-13-mini-golf.html"
+TUTORIAL = ROOT / "pages/tutorials/web/06-13-mini-golf.html"
 
 # The same look as assets/mini-golf/mini-golf.css, for a page of its own.
 CSS = """body {

@@ -1,0 +1,997 @@
+---
+layout: default
+title: City Defense
+permalink: /tutorials/web/city-defense/
+chapter: "06"
+chapter_title: "Classic arcade"
+keywords: [javascript, game, canvas, game loop, mouse, click, straight line, direction, distance, explosions, filter, levels, shadowBlur, vector graphics, particles, Web Audio, noise, cursor]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>City Defense</h1>
+  <p>Enemy missiles fall from the sky towards your six cities. Click anywhere to fire a rocket from the launcher in the middle. It flies to where you clicked and explodes there, and every enemy missile that flies into the explosion is destroyed. Each level has more and faster missiles. Lose all your cities and the game is over.</p>
+  <p>The game uses the game loop and screens from <a href="/tutorials/web/brick-breaker/">Brick Breaker</a>, and the mouse from <a href="/tutorials/web/tux-shooter/">Tux Shooter</a>. The new part is making something fly in a straight line from one point to another, at a speed you choose.</p>
+  <p><a href="/assets/tutorials/city-defense.html">Open the finished game</a></p>
+  <h2>Step 1: The page</h2>
+  <p>Create <code>city-defense.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The game is one canvas, in the same TV frame as <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>, with the keys under it. The score and the level are drawn on the canvas, like on an arcade screen:</p>
+  <pre><code class="language-html">&lt;div class="screen"&gt;
+  &lt;canvas id="gameCanvas" width="800" height="500"&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+&lt;p class="keys"&gt;Click fire &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;</code></pre>
+  <pre><code class="language-css">body {
+    background: #111111;
+    color: #999999;
+    text-align: center;
+    font-family: "Courier New", monospace;
+    padding-block: 8px 16px;
+}
+
+/* The screen: a dark, rounded frame round the canvas, like an old TV. */
+.screen {
+    position: relative;
+    width: 800px;
+    max-width: calc(100% - 32px);
+    margin: 20px auto 0;
+    padding: 14px;
+    box-sizing: content-box;
+    background: #1c1c1c;
+    border-radius: 18px;
+    box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #000000;
+    border-radius: 6px;
+    /* The game draws its own crosshair, so the mouse pointer is hidden. */
+    cursor: none;
+}
+
+/* Faint lines across the screen, and darker corners, laid over the canvas.
+   pointer-events: none lets clicks through to the canvas. */
+.screen::after {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border-radius: 6px;
+    pointer-events: none;
+    background:
+        repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+        radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+.keys {
+    margin: 14px 0 0;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}</code></pre>
+  <p><code>cursor: none</code> hides the mouse pointer over the canvas, because the game draws its own crosshair there (step 8).</p>
+  <h2>Step 2: Flying from A to B</h2>
+  <p>Your rockets and the enemy missiles are the same thing: something that starts at one point and flies straight to another. One function makes them all:</p>
+  <pre><code class="language-javascript">function newMissile(x, y, targetX, targetY, speed) {
+    const distance = Math.hypot(targetX - x, targetY - y);
+    return {
+        startX: x,
+        startY: y,
+        x: x,
+        y: y,
+        targetX: targetX,
+        targetY: targetY,
+        dx: (targetX - x) / distance * speed,
+        dy: (targetY - y) / distance * speed
+    };
+}</code></pre>
+  <p>This is the main idea of the game, so let's take it slowly. Say the missile starts at (400, 430) and the target is (700, 30):</p>
+  <ul>
+    <li>The way there is 300 across and -400 up. <code>Math.hypot(300, -400)</code> is the length of that line: 500.</li>
+    <li>Divide both parts by the length: 300 / 500 = 0.6 and -400 / 500 = -0.8. That is the <strong>direction</strong>, as a step that is exactly 1 pixel long.</li>
+    <li>Times <code>speed</code>: with speed 6, every step moves 3.6 across and -4.8 up, which is 6 pixels along the line.</li>
+  </ul>
+  <p>So <code>dx</code> and <code>dy</code> are worked out once, when the missile is made. After that, flying is just adding them on each step:</p>
+  <pre><code class="language-javascript">function fly(missile) {
+    missile.x += missile.dx;
+    missile.y += missile.dy;
+    return Math.hypot(missile.targetX - missile.x, missile.targetY - missile.y) &lt;= Math.hypot(missile.dx, missile.dy);
+}</code></pre>
+  <p><code>fly</code> returns true when the missile has got there. We can't check if <code>x</code> is exactly <code>targetX</code>: with steps of 3.6 it will almost never land on it. Instead: is the distance left shorter than one step? Then the next step would go past it, so it counts as there.</p>
+  <p>The start point is kept too, because a missile is drawn as a line from where it started to where it is now. That is the trail you see behind it.</p>
+  <h2>Step 3: Enemy missiles</h2>
+  <pre><code class="language-javascript">function spawnEnemy() {
+    const alive = cities.filter(function (city) {
+        return city.alive;
+    });
+    const target = alive[Math.floor(Math.random() * alive.length)];
+    const speed = 0.4 + level * 0.15;
+    enemies.push(newMissile(Math.random() * WIDTH, 0, target.x, GROUND, speed));
+    enemiesLeft--;
+}</code></pre>
+  <p>Every second (<code>SPAWN_TIME</code> = 60 steps) a new missile starts at a random place at the top and flies towards a city that is still standing. On level 1 it moves 0.55 pixels a step, on level 5 1.15. A level has <code>15 + level * 5</code> missiles: 20 on the first, 40 on the last.</p>
+  <p>The first version used <code>setInterval</code> to make a missile every second, and started a new interval every time a game started, without stopping the old one. Every new game made missiles come faster: two a second, then three... Counting steps in <code>update</code> can't go wrong like that, and stops by itself during a pause.</p>
+  <h2>Step 4: Firing</h2>
+  <pre><code class="language-javascript">function fire(x, y) {
+    y = Math.min(y, GROUND - 30);
+    rockets.push(newMissile(LAUNCHER_X, GROUND - 20, x, y, ROCKET_SPEED));
+}</code></pre>
+  <p>A click fires a rocket from the top of the launcher to where you clicked. You can't aim lower than just above the cities, or you could blow them up yourself. The position of the click is turned into canvas pixels like in Tux Shooter, so it also works on a small phone where the canvas is shown smaller. The first version used <code>event.offsetX</code>, which is in screen pixels, so on a phone the rockets went to the wrong place.</p>
+  <h2>Step 5: Explosions</h2>
+  <pre><code class="language-javascript">rockets = rockets.filter(function (rocket) {
+    if (fly(rocket)) {
+        explosions.push({ x: rocket.targetX, y: rocket.targetY, radius: 1, growing: true });
+        return false;
+    }
+    return true;
+});
+
+explosions = explosions.filter(function (explosion) {
+    explosion.radius += explosion.growing ? 1.5 : -1;
+    if (explosion.radius &gt;= EXPLOSION_SIZE) {
+        explosion.growing = false;
+    }
+    return explosion.radius &gt; 0;
+});</code></pre>
+  <p>We use <code>filter</code> again to move things and remove them in one go: return <code>false</code> to drop an item from the list. A rocket that has arrived is removed and leaves an explosion. An explosion grows to a radius of 40, then shrinks until it is gone. That takes a bit over a second, and all that time it can catch missiles.</p>
+  <h2>Step 6: Hits and lost cities</h2>
+  <pre><code class="language-javascript">enemies = enemies.filter(function (enemy) {
+    // Inside an explosion: destroyed.
+    const hit = explosions.some(function (explosion) {
+        return Math.hypot(enemy.x - explosion.x, enemy.y - explosion.y) &lt; explosion.radius;
+    });
+    if (hit) {
+        score += 25;
+        return false;
+    }
+    // At the ground: the city there is destroyed.
+    if (fly(enemy)) {
+        cities.forEach(function (city) {
+            if (city.x === enemy.targetX &amp;&amp; city.alive) {
+                city.alive = false;
+                cityHit(city);
+            }
+        });
+        return false;
+    }
+    return true;
+});</code></pre>
+  <p>An enemy missile whose tip is inside any explosion (closer to its center than its radius) is destroyed, and you get points. One that reaches the ground destroys the city it was aimed at, with a boom and sparks (step 9). <code>&amp;&amp; city.alive</code> makes sure a city that is already gone isn't destroyed a second time.</p>
+  <p>In the first version, enemy missiles exploded too when they hit the ground, and their explosions destroyed other enemy missiles, which gave you points. Losing a city could win you points! Here only your rockets make explosions.</p>
+  <h2>Step 7: Levels</h2>
+  <pre><code class="language-javascript">if (citiesLeft === 0) {
+    screen = "gameOver";
+} else if (enemiesLeft === 0 &amp;&amp; enemies.length === 0) {
+    bonus = citiesLeft * 100;
+    score += bonus;
+    screen = level === LAST_LEVEL ? "won" : "levelDone";
+    // Three notes going up: well done!
+    [523, 659, 784].forEach(function (note, i) {
+        tone(note, note, 0.15, "square", 0.05, i * 0.12);
+    });
+}</code></pre>
+  <p>A level is over when all its missiles have come and none are left in the air. Every city still standing is worth 100 points. The next level starts with all the cities built again. Three notes going up, C, E and G, say well done.</p>
+  <h2>Step 8: Drawing</h2>
+  <p>The arcade game is from 1980. It looks like <a href="/tutorials/web/rock-blaster/">Rock Blaster</a> here: thin glowing lines on a starry night. The glow is the same trick, a shadow with no offset, only blur, in the color of the line:</p>
+  <pre><code class="language-javascript">function glow(color) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = GLOW;
+}</code></pre>
+  <p>A missile is a line from where it started to where it is now, its trail, with a bright dot at its head. Enemies are red, your rockets light blue, and each rocket has an X where it will explode, as in the arcade game:</p>
+  <pre><code class="language-javascript">function drawMissile(missile, color) {
+    glow(color);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(missile.startX, missile.startY);
+    ctx.lineTo(missile.x, missile.y);
+    ctx.stroke();
+    ctx.fillStyle = "white";
+    ctx.fillRect(missile.x - 1.5, missile.y - 1.5, 3, 3);
+    ctx.shadowBlur = 0;
+}
+
+function drawTarget(rocket) {
+    const x = rocket.targetX;
+    const y = rocket.targetY;
+    glow("#55ddff");
+    ctx.strokeStyle = "#55ddff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y - 5);
+    ctx.lineTo(x + 5, y + 5);
+    ctx.moveTo(x + 5, y - 5);
+    ctx.lineTo(x - 5, y + 5);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p>A city is three buildings: glowing outlines with a few yellow lit windows. A destroyed city is a dim red line of rubble:</p>
+  <pre><code class="language-javascript">function drawCity(city) {
+    const buildings = [[-20, 15, 12], [-6, 25, 12], [8, 18, 12]];   // left, height, width
+    if (city.alive) {
+        glow("rgba(120, 220, 255, 0.8)");
+        ctx.strokeStyle = "#78dcff";
+        ctx.lineWidth = 2;
+        buildings.forEach(function (b) {
+            ctx.strokeRect(city.x + b[0], GROUND - b[1], b[2], b[1]);
+        });
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#ffee88";
+        buildings.forEach(function (b) {
+            for (let y = GROUND - b[1] + 5; y &lt; GROUND - 4; y += 7) {
+                ctx.fillRect(city.x + b[0] + 4, y, 4, 3);
+            }
+        });
+    } else {
+        glow("rgba(255, 80, 60, 0.6)");
+        ctx.strokeStyle = "#a04030";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(city.x - 22, GROUND);
+        ctx.lineTo(city.x - 14, GROUND - 6);
+        ctx.lineTo(city.x - 6, GROUND - 3);
+        ctx.lineTo(city.x + 2, GROUND - 9);
+        ctx.lineTo(city.x + 12, GROUND - 4);
+        ctx.lineTo(city.x + 22, GROUND);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+}</code></pre>
+  <p>The explosions of the arcade game flicker through colors. Every 60 milliseconds, each explosion takes the next color from a list. Adding <code>index</code> makes two explosions flicker out of step, which looks more alive:</p>
+  <pre><code class="language-javascript">// An explosion flickers through these colors, as in the arcade game.
+const FLASH = ["#ffffff", "#ffee55", "#ffaa33", "#ff5533"];
+
+function drawExplosion(explosion, index) {
+    const color = FLASH[(Math.floor(performance.now() / 60) + index) % FLASH.length];
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(explosion.x, explosion.y, explosion.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p>The mouse pointer is hidden by the CSS, and the game draws a glowing crosshair where it is instead. <code>mousemove</code> keeps track of it, and <code>mouseleave</code> forgets it when the mouse leaves the canvas:</p>
+  <pre><code class="language-javascript">canvas.addEventListener("mousemove", function (event) {
+    mouse = canvasPosition(event);
+});
+
+canvas.addEventListener("mouseleave", function () {
+    mouse = null;
+});
+
+function drawCrosshair() {
+    if (mouse === null) {
+        return;
+    }
+    glow("white");
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(mouse.x - 10, mouse.y);
+    ctx.lineTo(mouse.x - 3, mouse.y);
+    ctx.moveTo(mouse.x + 3, mouse.y);
+    ctx.lineTo(mouse.x + 10, mouse.y);
+    ctx.moveTo(mouse.x, mouse.y - 10);
+    ctx.lineTo(mouse.x, mouse.y - 3);
+    ctx.moveTo(mouse.x, mouse.y + 3);
+    ctx.lineTo(mouse.x, mouse.y + 10);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p>The stars twinkle as in Rock Blaster, but only in the sky, above the cities. The text is in capitals, in the typewriter font from <a href="/tutorials/web/paddle/">Paddle</a>. The score, the level and the missiles still to come are drawn at the top of the canvas.</p>
+  <h2>Step 9: Sounds and sparks</h2>
+  <p>The sounds are made as in Rock Blaster: <code>tone</code> for a tone that slides, and <code>bang</code> for noise through a filter. Firing is a tone that rises fast, a whoosh. A rocket that explodes is a short boom, and a city that falls a long, deep one, with sparks that fly up out of it and fall back:</p>
+  <pre><code class="language-javascript">function cityHit(city) {
+    bang(300, 1);
+    for (let i = 0; i &lt; 20; i++) {
+        const angle = -Math.PI * (0.15 + Math.random() * 0.7);   // upwards
+        const speed = 1 + Math.random() * 2.5;
+        sparks.push({ x: city.x, y: GROUND - 10, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, life: 1 });
+    }
+}</code></pre>
+  <pre><code class="language-javascript">sparks.forEach(function (spark) {
+    spark.x += spark.dx;
+    spark.y += spark.dy;
+    spark.dy += 0.05;   // they fall back down a little
+    spark.life -= 0.02;
+});</code></pre>
+  <p>Adding a little to <code>dy</code> every step is gravity: the sparks slow down on the way up, and fall back. Each spark fades out as its <code>life</code> goes to 0.</p>
+  <p>Browsers only allow sound after the player has done something. In this game that is often a click, not a key, so both call <code>startAudio</code>:</p>
+  <pre><code class="language-javascript">function startAudio() {
+    if (audio === null &amp;&amp; window.AudioContext) {
+        audio = new AudioContext();
+    }
+}</code></pre>
+  <p><strong>M</strong> turns the sound off and on, as in the other arcade games.</p>
+  <h2>Step 10: Test it</h2>
+  <ul>
+    <li>Fire at an enemy missile. Aim a little below it, so it flies into the explosion.</li>
+    <li>Let a missile through. Its city should fall, with a deep boom and sparks, and your score should not go up.</li>
+    <li>Click below the cities. The rocket should explode just above them.</li>
+    <li>Press Enter for a new game several times. Missiles should come at the same pace every time.</li>
+    <li>Finish a level and check the bonus: 100 for each city left.</li>
+    <li>Move the mouse over the game. The crosshair should follow it, on every screen.</li>
+  </ul>
+  <p>Two tests played by themselves. An autopilot that fired at the lowest missile, a little ahead of it, won all five levels without losing a city: 150 rockets, each with a whoosh and a boom. With nobody firing, the six cities fell one by one, each with one deep boom, and the game ended.</p>
+  <h2>The complete page</h2>
+  <p><strong>city-defense.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;City Defense&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
+    }
+
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #000000;
+        border-radius: 6px;
+        /* The game draws its own crosshair, so the mouse pointer is hidden. */
+        cursor: none;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="screen"&gt;
+    &lt;canvas id="gameCanvas" width="800" height="500"&gt;&lt;/canvas&gt;
+  &lt;/div&gt;
+  &lt;p class="keys"&gt;Click fire &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;
+
+  &lt;script&gt;
+    /*
+     * City Defense: enemy missiles fall towards your cities. Click to fire
+     * a rocket from the launcher. It explodes where you clicked, and the
+     * explosion destroys every enemy missile that flies into it. Save as many
+     * cities as you can. Five levels, each with more and faster missiles.
+     *
+     *   click     fire
+     *   P / Esc   pause / menu
+     *   M         sound on / off
+     *
+     * It looks like an old arcade game: thin glowing lines on a starry night,
+     * with flickering explosions, as in Rock Blaster.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;        // one update step, in milliseconds
+    const LAST_LEVEL = 5;
+    const GROUND = 450;            // y of the ground
+    const CITY_X = [100, 200, 300, 500, 600, 700];
+    const LAUNCHER_X = 400;
+    const ROCKET_SPEED = 6;
+    const EXPLOSION_SIZE = 40;     // biggest radius of an explosion
+    const SPAWN_TIME = 60;         // steps between enemy missiles
+    const GLOW = 8;                // how far the light spreads round the lines
+    // An explosion flickers through these colors, as in the arcade game.
+    const FLASH = ["#ffffff", "#ffee55", "#ffaa33", "#ff5533"];
+
+    // --- Elements on the page ------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // --- State ---------------------------------------------------------------
+
+    let screen = "menu";   // menu, playing, paused, levelDone, won, gameOver
+    let gameStarted = false;
+
+    let level = 1;
+    let score = 0;
+    let bonus = 0;         // points for the cities saved this level
+    let cities = [];       // { x, alive }
+    let rockets = [];      // yours, on the way up
+    let enemies = [];      // enemy missiles, on the way down
+    let explosions = [];
+    let enemiesLeft = 0;   // enemy missiles still to come this level
+    let spawnTimer = 0;
+    let sparks = [];       // bits flying out when a city is hit: { x, y, dx, dy, life }
+    let mouse = null;      // where the mouse is on the canvas, for the crosshair
+    let sound = true;      // M turns the sound off and on
+    let audio = null;      // the AudioContext, made at the first click or key press
+    let noise = null;      // half a second of noise, for the explosions
+
+    // The stars only twinkle, they never move. Only in the sky, above the
+    // cities.
+    const stars = [];
+    for (let i = 0; i &lt; 90; i++) {
+        stars.push({
+            x: Math.random() * WIDTH,
+            y: Math.random() * (GROUND - 60),
+            radius: Math.random() * 1.5,
+            brightness: Math.random()
+        });
+    }
+
+    // --- Starting ------------------------------------------------------------
+
+    function newGame() {
+        score = 0;
+        level = 1;
+        gameStarted = true;
+        startLevel();
+    }
+
+    // Every level starts with all cities rebuilt.
+    function startLevel() {
+        cities = CITY_X.map(function (x) {
+            return { x: x, alive: true };
+        });
+        rockets = [];
+        enemies = [];
+        explosions = [];
+        sparks = [];
+        enemiesLeft = 15 + level * 5;
+        spawnTimer = SPAWN_TIME;
+        screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out. "delay"
+    // starts it a little later, for tunes.
+    function tone(from, to, seconds, type, loudness, delay) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const start = audio.currentTime + (delay || 0);
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, start);
+        oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + seconds);
+    }
+
+    // An explosion: noise that fades out. A low "pitch" lets only the deep
+    // sound through: a boom.
+    function bang(pitch, seconds) {
+        if (!sound || audio === null) {
+            return;
+        }
+        if (noise === null) {
+            noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            for (let i = 0; i &lt; samples.length; i++) {
+                samples[i] = Math.random() * 2 - 1;
+            }
+        }
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const volume = audio.createGain();
+        source.buffer = noise;
+        source.loop = true;
+        filter.type = "lowpass";
+        filter.frequency.value = pitch;
+        volume.gain.setValueAtTime(0.35, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        source.stop(audio.currentTime + seconds);
+    }
+
+    // Browsers only allow sound after the player has clicked or pressed
+    // something.
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    // --- Missiles ------------------------------------------------------------
+
+    // Something that flies in a straight line from (x, y) to (targetX,
+    // targetY) at "speed" pixels a step. dx and dy are worked out once.
+    function newMissile(x, y, targetX, targetY, speed) {
+        const distance = Math.hypot(targetX - x, targetY - y);
+        return {
+            startX: x,
+            startY: y,
+            x: x,
+            y: y,
+            targetX: targetX,
+            targetY: targetY,
+            dx: (targetX - x) / distance * speed,
+            dy: (targetY - y) / distance * speed
+        };
+    }
+
+    // Move one step. Returns true when it has got to its target.
+    function fly(missile) {
+        missile.x += missile.dx;
+        missile.y += missile.dy;
+        return Math.hypot(missile.targetX - missile.x, missile.targetY - missile.y) &lt;= Math.hypot(missile.dx, missile.dy);
+    }
+
+    function spawnEnemy() {
+        const alive = cities.filter(function (city) {
+            return city.alive;
+        });
+        const target = alive[Math.floor(Math.random() * alive.length)];
+        const speed = 0.4 + level * 0.15;
+        enemies.push(newMissile(Math.random() * WIDTH, 0, target.x, GROUND, speed));
+        enemiesLeft--;
+    }
+
+    function fire(x, y) {
+        // Not below the top of the cities: you would hit your own.
+        y = Math.min(y, GROUND - 30);
+        rockets.push(newMissile(LAUNCHER_X, GROUND - 20, x, y, ROCKET_SPEED));
+        tone(300, 900, 0.25, "sawtooth", 0.04);
+    }
+
+    // --- Update --------------------------------------------------------------
+
+    // One step of the game: about 1/60 of a second.
+    function update() {
+        spawnTimer--;
+        if (spawnTimer &lt;= 0 &amp;&amp; enemiesLeft &gt; 0) {
+            spawnEnemy();
+            spawnTimer = SPAWN_TIME;
+        }
+
+        // A rocket that gets to where you clicked explodes there.
+        rockets = rockets.filter(function (rocket) {
+            if (fly(rocket)) {
+                explosions.push({ x: rocket.targetX, y: rocket.targetY, radius: 1, growing: true });
+                bang(900, 0.6);
+                return false;
+            }
+            return true;
+        });
+
+        // Explosions grow to full size, then shrink away.
+        explosions = explosions.filter(function (explosion) {
+            explosion.radius += explosion.growing ? 1.5 : -1;
+            if (explosion.radius &gt;= EXPLOSION_SIZE) {
+                explosion.growing = false;
+            }
+            return explosion.radius &gt; 0;
+        });
+
+        enemies = enemies.filter(function (enemy) {
+            // Inside an explosion: destroyed.
+            const hit = explosions.some(function (explosion) {
+                return Math.hypot(enemy.x - explosion.x, enemy.y - explosion.y) &lt; explosion.radius;
+            });
+            if (hit) {
+                score += 25;
+                return false;
+            }
+            // At the ground: the city there is destroyed.
+            if (fly(enemy)) {
+                cities.forEach(function (city) {
+                    if (city.x === enemy.targetX &amp;&amp; city.alive) {
+                        city.alive = false;
+                        cityHit(city);
+                    }
+                });
+                return false;
+            }
+            return true;
+        });
+
+        sparks.forEach(function (spark) {
+            spark.x += spark.dx;
+            spark.y += spark.dy;
+            spark.dy += 0.05;   // they fall back down a little
+            spark.life -= 0.02;
+        });
+        sparks = sparks.filter(function (spark) { return spark.life &gt; 0; });
+
+        const citiesLeft = cities.filter(function (city) {
+            return city.alive;
+        }).length;
+
+        if (citiesLeft === 0) {
+            screen = "gameOver";
+        } else if (enemiesLeft === 0 &amp;&amp; enemies.length === 0) {
+            bonus = citiesLeft * 100;
+            score += bonus;
+            screen = level === LAST_LEVEL ? "won" : "levelDone";
+            // Three notes going up: well done!
+            [523, 659, 784].forEach(function (note, i) {
+                tone(note, note, 0.15, "square", 0.05, i * 0.12);
+            });
+        }
+    }
+
+    // A city falls: a deep boom, and sparks fly up out of it.
+    function cityHit(city) {
+        bang(300, 1);
+        for (let i = 0; i &lt; 20; i++) {
+            const angle = -Math.PI * (0.15 + Math.random() * 0.7);   // upwards
+            const speed = 1 + Math.random() * 2.5;
+            sparks.push({ x: city.x, y: GROUND - 10, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, life: 1 });
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on colored or grey text the glow looks blurry.
+    function drawText(text, x, y, size, color, align) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = color ? 0 : GLOW;
+        ctx.fillStyle = color || "white";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
+        ctx.textAlign = align || "center";
+        ctx.fillText(String(text).toUpperCase(), x, y);
+        ctx.shadowBlur = 0;
+    }
+
+    // Thin lines that glow, like on an old vector screen: a shadow with no
+    // offset, only blur, in the same color.
+    function glow(color) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = GLOW;
+    }
+
+    function drawStars() {
+        stars.forEach(function (star) {
+            // Change the brightness a little, up or down, every frame.
+            star.brightness += (Math.random() - 0.5) * 0.05;
+            star.brightness = Math.min(1, Math.max(0.1, star.brightness));
+            ctx.fillStyle = "rgba(255, 255, 255, " + star.brightness + ")";
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    // A missile is a line from where it started to where it is now, its
+    // trail, with a bright dot at its head.
+    function drawMissile(missile, color) {
+        glow(color);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(missile.startX, missile.startY);
+        ctx.lineTo(missile.x, missile.y);
+        ctx.stroke();
+        ctx.fillStyle = "white";
+        ctx.fillRect(missile.x - 1.5, missile.y - 1.5, 3, 3);
+        ctx.shadowBlur = 0;
+    }
+
+    // An X where a rocket will explode, as in the arcade game.
+    function drawTarget(rocket) {
+        const x = rocket.targetX;
+        const y = rocket.targetY;
+        glow("#55ddff");
+        ctx.strokeStyle = "#55ddff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - 5, y - 5);
+        ctx.lineTo(x + 5, y + 5);
+        ctx.moveTo(x + 5, y - 5);
+        ctx.lineTo(x - 5, y + 5);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    // A city is three buildings, drawn as glowing outlines with a few lit
+    // windows. A destroyed one is a pile of rubble.
+    function drawCity(city) {
+        const buildings = [[-20, 15, 12], [-6, 25, 12], [8, 18, 12]];   // left, height, width
+        if (city.alive) {
+            glow("rgba(120, 220, 255, 0.8)");
+            ctx.strokeStyle = "#78dcff";
+            ctx.lineWidth = 2;
+            buildings.forEach(function (b) {
+                ctx.strokeRect(city.x + b[0], GROUND - b[1], b[2], b[1]);
+            });
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = "#ffee88";
+            buildings.forEach(function (b) {
+                for (let y = GROUND - b[1] + 5; y &lt; GROUND - 4; y += 7) {
+                    ctx.fillRect(city.x + b[0] + 4, y, 4, 3);
+                }
+            });
+        } else {
+            glow("rgba(255, 80, 60, 0.6)");
+            ctx.strokeStyle = "#a04030";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(city.x - 22, GROUND);
+            ctx.lineTo(city.x - 14, GROUND - 6);
+            ctx.lineTo(city.x - 6, GROUND - 3);
+            ctx.lineTo(city.x + 2, GROUND - 9);
+            ctx.lineTo(city.x + 12, GROUND - 4);
+            ctx.lineTo(city.x + 22, GROUND);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    function drawGround() {
+        ctx.fillStyle = "#0a0f24";
+        ctx.fillRect(0, GROUND, WIDTH, HEIGHT - GROUND);
+        glow("rgba(70, 120, 255, 0.9)");
+        ctx.strokeStyle = "#4a7dff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, GROUND);
+        ctx.lineTo(LAUNCHER_X - 30, GROUND);
+        ctx.lineTo(LAUNCHER_X - 12, GROUND - 22);   // the launcher: a mound with a flat top
+        ctx.lineTo(LAUNCHER_X + 12, GROUND - 22);
+        ctx.lineTo(LAUNCHER_X + 30, GROUND);
+        ctx.lineTo(WIDTH, GROUND);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    // An explosion is a ball that flickers through the FLASH colors, a new
+    // one every few frames, with a soft glow round it.
+    function drawExplosion(explosion, index) {
+        const color = FLASH[(Math.floor(performance.now() / 60) + index) % FLASH.length];
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 20;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(explosion.x, explosion.y, explosion.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+    }
+
+    function drawSparks() {
+        sparks.forEach(function (spark) {
+            ctx.fillStyle = "rgba(255, 170, 90, " + spark.life + ")";
+            ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+        });
+    }
+
+    // A crosshair where the mouse is.
+    function drawCrosshair() {
+        if (mouse === null) {
+            return;
+        }
+        glow("white");
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(mouse.x - 10, mouse.y);
+        ctx.lineTo(mouse.x - 3, mouse.y);
+        ctx.moveTo(mouse.x + 3, mouse.y);
+        ctx.lineTo(mouse.x + 10, mouse.y);
+        ctx.moveTo(mouse.x, mouse.y - 10);
+        ctx.lineTo(mouse.x, mouse.y - 3);
+        ctx.moveTo(mouse.x, mouse.y + 3);
+        ctx.lineTo(mouse.x, mouse.y + 10);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawHud() {
+        drawText("Score " + score, 16, 28, 18, null, "left");
+        drawText("Level " + level, 16, 50, 15, "#999999", "left");
+        drawText("Incoming " + (enemiesLeft + enemies.length), WIDTH - 16, 28, 15, "#ff7766", "right");
+    }
+
+    function drawWorld() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawStars();
+        drawGround();
+        cities.forEach(drawCity);
+
+        rockets.forEach(function (rocket) {
+            drawMissile(rocket, "#55ddff");
+            drawTarget(rocket);
+        });
+        enemies.forEach(function (enemy) {
+            drawMissile(enemy, "#ff4433");
+        });
+        explosions.forEach(drawExplosion);
+        drawSparks();
+    }
+
+    // A message over the game: the game is dimmed behind it.
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 40);
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
+        });
+    }
+
+    // The menu: the night sky and the cities, with the title over them.
+    function drawMenu() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawStars();
+        drawGround();
+        CITY_X.forEach(function (x) {
+            drawCity({ x: x, alive: true });
+        });
+        drawText("City Defense", WIDTH / 2, 150, 52);
+        drawText("Click to fire. Save your cities!", WIDTH / 2, 205, 18, "#bbbbbb");
+        // "Press Enter" blinks: half a second on, half a second off.
+        if (Math.floor(performance.now() / 500) % 2 === 0) {
+            drawText("&gt; Press Enter to start", WIDTH / 2, 275, 22);
+        }
+        drawText((gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), WIDTH / 2, 330, 15, "#999999");
+    }
+
+    function draw() {
+        if (screen === "menu") {
+            drawMenu();
+            drawCrosshair();   // the mouse pointer is hidden, so always show where it is
+            return;
+        }
+        drawWorld();
+        drawHud();
+
+        if (screen === "paused") {
+            drawMessage("Pause", ["Press P to go on"]);
+        } else if (screen === "levelDone") {
+            drawMessage("Level " + level + " done!", ["Cities saved: " + bonus + " points", "Press Enter for the next level"]);
+        } else if (screen === "won") {
+            drawMessage("You win!", ["Score: " + score, "Press Enter to play again", "Press Esc for the menu"]);
+        } else if (screen === "gameOver") {
+            drawMessage("The end", ["All your cities are gone", "Score: " + score, "Press Enter to play again", "Press Esc for the menu"]);
+        }
+        drawCrosshair();
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    // Run one update per 1/60 second, so the game has the same speed on
+    // every screen, then draw.
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+
+        while (leftover &gt;= STEP) {
+            if (screen === "playing") {
+                update();
+            }
+            leftover -= STEP;
+        }
+
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Mouse and keyboard --------------------------------------------------
+
+    // The canvas can be shown smaller than 800x500 on a small screen. Convert
+    // from position on the screen to position in the canvas.
+    function canvasPosition(event) {
+        const box = canvas.getBoundingClientRect();
+        return {
+            x: (event.clientX - box.left) * (WIDTH / box.width),
+            y: (event.clientY - box.top) * (HEIGHT / box.height)
+        };
+    }
+
+    canvas.addEventListener("mousemove", function (event) {
+        mouse = canvasPosition(event);
+    });
+
+    canvas.addEventListener("mouseleave", function () {
+        mouse = null;
+    });
+
+    canvas.addEventListener("click", function (event) {
+        startAudio();
+        if (screen === "playing") {
+            const position = canvasPosition(event);
+            fire(position.x, position.y);
+        }
+    });
+
+    document.addEventListener("keydown", function (event) {
+        const key = event.key;
+        startAudio();
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
+
+        if (screen === "menu") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape" &amp;&amp; gameStarted) {
+                screen = "paused";
+            }
+        } else if (screen === "playing") {
+            if (key === "p" || key === "P") {
+                screen = "paused";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "paused") {
+            if (key === "p" || key === "P") {
+                screen = "playing";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "levelDone") {
+            if (key === "Enter") {
+                level++;
+                startLevel();
+            }
+        } else if (screen === "won" || screen === "gameOver") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape") {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+  <h2>Try this</h2>
+  <ul>
+    <li>Give the launcher a limited number of rockets per level, and show how many are left.</li>
+    <li>Let some enemy missiles split into three halfway down.</li>
+    <li>Add two more launchers at the sides, and fire from the one nearest the click.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

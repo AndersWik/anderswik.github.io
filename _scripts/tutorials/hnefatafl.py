@@ -7,11 +7,11 @@ SPEC = {
                  "minimax", "alpha-beta", "negamax", "move ordering", "time limit", "try catch", "throw"],
     "intro": [
         "Hnefatafl (say \"neff-a-taffel\") is the board game the Vikings played, long before chess came to the north. The two sides are not the same: the <strong>defenders</strong> have a king in the middle and want to get him to a corner, and the <strong>attackers</strong> are twice as many and want to catch him.",
-        "Every piece moves like a rook in chess, and you capture by trapping an enemy between two of your own pieces. The board and the clicking work as in <a href=\"/tutorials/checkers/\">Checkers</a>, and the computer uses the same alpha-beta search. The new parts are the capture rules, a computer that judges a game where the two sides want different things, and a time limit for its thinking.",
+        "Every piece moves like a rook in chess, and you capture by trapping an enemy between two of your own pieces. The board and the clicking work as in <a href=\"/tutorials/web/checkers/\">Checkers</a>, and the computer uses the same alpha-beta search. The new parts are the capture rules, a computer that judges a game where the two sides want different things, and a time limit for its thinking.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>hnefatafl.html</code> from the <a href="/tutorials/utility-page/">skeleton</a>. The 121 squares are made by JavaScript:</p>
+            <p>Create <code>hnefatafl.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The 121 squares are made by JavaScript:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <p>The board is a grid of 11 columns. The throne in the middle and the four corners are darker, with a carved star:</p>
             <pre><code class="language-css">{{css:.board}}

@@ -1,0 +1,1193 @@
+---
+layout: default
+title: Yatzy
+permalink: /tutorials/web/yatzy/
+chapter: "05"
+chapter_title: "Board Games"
+keywords: [javascript, game, dice, yatzy, score sheet, functions in objects, counting, reduce, find, every, tables, computer player, setTimeout, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Yatzy</h1>
+  <p>Yatzy is the Scandinavian dice game. On your turn you roll five dice up to three times, keeping the ones you like between rolls. Then you put the dice in one of the 15 boxes on the score sheet, and every box can only be used once. After 15 rounds, the highest total wins.</p>
+  <p>The game is mostly its score sheet: 15 boxes, each with its own rule for what the dice give. Every box gets a small function, as the bets did in <a href="/tutorials/web/sic-bo/">Sic Bo</a>, and the whole sheet is built from that list. The dice are the ones from Sic Bo and <a href="/tutorials/web/snakes-and-ladders/">Snakes and Ladders</a>, and you can play alone, against the computer, or with friends.</p>
+  <p><a href="/assets/tutorials/yatzy.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>yatzy.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The dice and the score sheet are made by JavaScript:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Yatzy&lt;/h1&gt;
+  &lt;div id="dice" class="dice"&gt;&lt;/div&gt;
+  &lt;button type="button" id="roll"&gt;Roll&lt;/button&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;table id="sheet" class="sheet"&gt;&lt;/table&gt;
+  &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="mode"&gt;Play:&lt;/label&gt;
+    &lt;select id="mode"&gt;
+      &lt;option value="solo"&gt;Alone&lt;/option&gt;
+      &lt;option value="computer" selected&gt;Against the computer&lt;/option&gt;
+      &lt;option value="pvp"&gt;With a friend&lt;/option&gt;
+      &lt;option value="pvp4"&gt;With three friends&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;On your turn you can roll the five dice up to three times. Before a new roll, click the dice you want to keep. Kept dice are marked KEEP.&lt;/li&gt;
+      &lt;li&gt;After your rolls, pick a box on the score sheet for the dice. The sheet shows in grey what each free box would give. Every box can only be used once, so sometimes you have to put a 0 in one.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Ones to Sixes:&lt;/strong&gt; the sum of the dice with that number. If these six boxes add up to 63 or more, you get a bonus of 50.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;One pair, Three of a kind, Four of a kind:&lt;/strong&gt; the sum of those dice. &lt;strong&gt;Two pairs:&lt;/strong&gt; the sum of two different pairs.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Small straight:&lt;/strong&gt; 1 2 3 4 5, gives 15. &lt;strong&gt;Large straight:&lt;/strong&gt; 2 3 4 5 6, gives 20.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Full house:&lt;/strong&gt; three of one number and two of another, the sum of all five. &lt;strong&gt;Chance:&lt;/strong&gt; any dice, the sum of all five.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Yatzy:&lt;/strong&gt; all five the same, gives 50.&lt;/li&gt;
+      &lt;li&gt;After 15 rounds the sheet is full, and the highest total wins.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>Each die is a button, so it can be kept with a click, a tap or the keyboard. A kept die gets a gold edge and lifts a little, and a free box on the score sheet shows in grey what it would give:</p>
+  <pre><code class="language-css">.die-button.kept .die {
+    box-shadow: 0 0 0 3px #e8b455, 0 6px 8px rgba(0, 0, 0, 0.25);
+    transform: translateY(-4px);
+}
+
+.sheet .pick {
+    width: 100%;
+    padding: 2px 0;
+    font-size: 15px;
+    font-style: italic;
+    color: #999999;
+    background: none;
+    border: none;
+    border-radius: 3px;
+}</code></pre>
+
+  <h2>Step 2: Counting the dice</h2>
+  <p>Almost every box asks "how many of each number?". So one function counts them:</p>
+  <pre><code class="language-javascript">function countDice(dice) {
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    dice.forEach(function (value) {
+        counts[value]++;
+    });
+    return counts;
+}</code></pre>
+  <p><code>counts[6]</code> is how many sixes there are. Place 0 is never used, so the place and the number are the same. With that, "the highest number there are at least 3 of" is a short loop, from 6 down:</p>
+  <pre><code class="language-javascript">function highestGroup(dice, size) {
+    const counts = countDice(dice);
+    for (let value = 6; value &gt;= 1; value--) {
+        if (counts[value] &gt;= size) {
+            return value;
+        }
+    }
+    return 0;
+}</code></pre>
+  <p>One pair, Three of a kind and Four of a kind all use it, and so does Yatzy: at least 5 of a number.</p>
+
+  <h2>Step 3: The boxes as data</h2>
+  <p>Every box on the score sheet is an object with a name and a function, <code>score</code>, that says what the dice give in that box:</p>
+  <pre><code class="language-javascript">const BOXES = [
+    { id: "ones", name: "Ones", upper: 1 },
+    { id: "twos", name: "Twos", upper: 2 },
+    { id: "threes", name: "Threes", upper: 3 },
+    { id: "fours", name: "Fours", upper: 4 },
+    { id: "fives", name: "Fives", upper: 5 },
+    { id: "sixes", name: "Sixes", upper: 6 },
+    {
+        id: "pair", name: "One pair", score: function (dice) {
+            return highestGroup(dice, 2) * 2;
+        }
+    },
+    {
+        id: "twoPairs", name: "Two pairs", score: function (dice) {
+            // Two different numbers with at least two of each.
+            const counts = countDice(dice);
+            const pairs = [];
+            for (let value = 6; value &gt;= 1; value--) {
+                if (counts[value] &gt;= 2) {
+                    pairs.push(value);
+                }
+            }
+            return pairs.length &gt;= 2 ? (pairs[0] + pairs[1]) * 2 : 0;
+        }
+    },
+    {
+        id: "three", name: "Three of a kind", score: function (dice) {
+            return highestGroup(dice, 3) * 3;
+        }
+    },
+    {
+        id: "four", name: "Four of a kind", score: function (dice) {
+            return highestGroup(dice, 4) * 4;
+        }
+    },
+    {
+        id: "small", name: "Small straight", score: function (dice) {
+            return sortedText(dice) === "12345" ? 15 : 0;
+        }
+    },
+    {
+        id: "large", name: "Large straight", score: function (dice) {
+            return sortedText(dice) === "23456" ? 20 : 0;
+        }
+    },
+    {
+        id: "house", name: "Full house", score: function (dice) {
+            // Three of one number and two of another: the sizes of the
+            // groups, sorted, are 2 and 3.
+            const groups = countDice(dice).filter(function (n) { return n &gt; 0; }).sort();
+            return groups.join() === "2,3" ? sum(dice) : 0;
+        }
+    },
+    { id: "chance", name: "Chance", score: sum },
+    {
+        id: "yatzy", name: "Yatzy", score: function (dice) {
+            return highestGroup(dice, 5) &gt; 0 ? 50 : 0;
+        }
+    }
+];</code></pre>
+  <p>A straight is easy to check if the dice are sorted: the small straight is "12345" as text. A full house is three of one number and two of another, so the sizes of the groups are 2 and 3.</p>
+  <p>The six upper boxes all work the same way, so their functions are made in a loop. <code>upper</code> is the number the box counts:</p>
+  <pre><code class="language-javascript">BOXES.forEach(function (box) {
+    if (box.upper) {
+        box.score = function (dice) {
+            return countDice(dice)[box.upper] * box.upper;
+        };
+    }
+});</code></pre>
+  <p>Now the rest of the game never needs to know the rules of a box. To show what a box would give, or to fill it, it asks the box: <code>box.score(dice)</code>.</p>
+
+  <h2>Step 4: Rolling and keeping</h2>
+  <pre><code class="language-javascript">function rollDice() {
+    for (let i = 0; i &lt; 5; i++) {
+        if (!kept[i]) {
+            dice[i] = Math.floor(Math.random() * 6) + 1;
+        }
+    }
+    rollsLeft--;
+}</code></pre>
+  <p><code>kept</code> is a list of five true or false: one for each die. A click on a die turns it around:</p>
+  <pre><code class="language-javascript">button.addEventListener("click", function () {
+    kept[i] = !kept[i];
+    showDice(false);
+});</code></pre>
+  <p>Dice can only be kept between rolls: not before the first roll of a turn, and not after the last.</p>
+
+  <h2>Step 5: The score sheet</h2>
+  <p>The sheet is a table with a row for every box and a column for every player. A helper, <code>addRow</code>, makes a row and calls a function for each player's cell. A box is filled with its score, or, if it is free and it is your turn, a button that shows what it would give:</p>
+  <pre><code class="language-javascript">function addBox(box) {
+    addRow(box.name, function (td, player, p) {
+        if (!isFree(player, box.id)) {
+            td.textContent = player.scores[box.id];
+            if (lastBox &amp;&amp; lastBox.player === p &amp;&amp; lastBox.id === box.id) {
+                td.classList.add("just");
+            }
+        } else if (canPick &amp;&amp; p === turn) {
+            // A free box: a button that shows what it would give.
+            const pick = document.createElement("button");
+            pick.type = "button";
+            pick.className = "pick";
+            pick.textContent = box.score(dice);
+            pick.setAttribute("aria-label", box.name + ": " + box.score(dice) + " points");
+            pick.addEventListener("click", function () {
+                scoreIn(box.id);
+                afterScore();
+            });
+            td.appendChild(pick);
+        }
+    });
+}</code></pre>
+  <p>The rows for Sum, Bonus and Total use the same <code>addRow</code>, with a different function for the cell.</p>
+
+  <h2>Step 6: Totals and the bonus</h2>
+  <pre><code class="language-javascript">function upperSum(player) {
+    let total = 0;
+    BOXES.forEach(function (box) {
+        if (box.upper &amp;&amp; player.scores[box.id] !== undefined) {
+            total += player.scores[box.id];
+        }
+    });
+    return total;
+}
+
+function bonus(player) {
+    return upperSum(player) &gt;= BONUS_AT ? BONUS : 0;
+}
+
+function total(player) {
+    let all = bonus(player);
+    BOXES.forEach(function (box) {
+        all += player.scores[box.id] || 0;
+    });
+    return all;
+}</code></pre>
+  <p>63 is three of every number in the upper boxes: 3 + 6 + 9 + 12 + 15 + 18. Get that, and you get 50 more. <code>player.scores[box.id] || 0</code> counts an empty box as 0.</p>
+
+  <h2>Step 7: Filling a box</h2>
+  <pre><code class="language-javascript">function scoreIn(id) {
+    const box = BOXES.find(function (b) { return b.id === id; });
+    current().scores[id] = box.score(dice);
+    lastBox = { player: turn, id: id };
+    turn = (turn + 1) % players.length;
+    rollsLeft = ROLLS;
+    kept = [false, false, false, false, false];
+    // The game is over when the last player has filled all 15 boxes.
+    gameOver = players.every(function (player) {
+        return Object.keys(player.scores).length === BOXES.length;
+    });
+}</code></pre>
+  <p>Every box can only be used once, so the game is over when every player has a score in all 15 boxes. <code>Object.keys(player.scores)</code> lists the boxes a player has filled.</p>
+
+  <h2>Step 8: The computer</h2>
+  <p>The computer does three things: decide which dice to keep, when to stop rolling, and which box to fill. For the box, it compares its dice to what each box usually gets, so it doesn't spend a good box on a poor score:</p>
+  <pre><code class="language-javascript">const USUAL = { pair: 9, twoPairs: 15, three: 12, four: 10, small: 10, large: 12, house: 16, chance: 23, yatzy: 10 };
+
+function boxValue(box, player) {
+    const score = box.score(dice);
+    const usual = box.upper ? box.upper * 3 : USUAL[box.id];
+    if (score === 0) {
+        return -usual;
+    }
+    // Three or more of a number in its upper box keeps the bonus in reach.
+    if (box.upper &amp;&amp; score &gt;= usual) {
+        return score - usual + 10;
+    }
+    // Chance is kept for a bad turn late in the game.
+    if (box.id === "chance" &amp;&amp; Object.keys(player.scores).length &lt; 12) {
+        return score - usual - 8;
+    }
+    return score - usual;
+}</code></pre>
+  <p>A box that would get 0 costs what it usually gets, so when the computer must give up a box, it gives up the one that matters least, like Ones. To keep dice, it goes for a straight when four numbers in a row are there, and otherwise keeps the number there are most of:</p>
+  <pre><code class="language-javascript">function computerKeep(player) {
+    const counts = countDice(dice);
+
+    // Close to a straight: four different numbers in a row. Keep one of each.
+    if (isFree(player, "small") || isFree(player, "large")) {
+        for (const run of [[2, 3, 4, 5], [1, 2, 3, 4], [3, 4, 5, 6]]) {
+            if (run.every(function (value) { return counts[value] &gt; 0; })) {
+                const used = [];
+                return dice.map(function (value) {
+                    const keep = run.includes(value) &amp;&amp; !used.includes(value);
+                    if (keep) {
+                        used.push(value);
+                    }
+                    return keep;
+                });
+            }
+        }
+    }
+
+    // Otherwise keep the number there are most of, the highest one if there
+    // is a tie. A number whose upper box is still free counts a little more.
+    let target = 6;
+    let bestScore = -1;
+    for (let value = 1; value &lt;= 6; value++) {
+        const upperFree = isFree(player, BOXES[value - 1].id);
+        const score = counts[value] * 10 + value + (upperFree ? 3 : 0);
+        if (score &gt; bestScore) {
+            bestScore = score;
+            target = value;
+        }
+    }
+    return dice.map(function (value) {
+        return value === target;
+    });
+}</code></pre>
+  <p>It stops rolling when it has a Yatzy, a straight or a full house that it still has a box for:</p>
+  <pre><code class="language-javascript">function computerHappy(player) {
+    return ["yatzy", "large", "small", "house"].some(function (id) {
+        const box = BOXES.find(function (b) { return b.id === id; });
+        return isFree(player, id) &amp;&amp; box.score(dice) &gt; 0;
+    });
+}</code></pre>
+  <p>And <code>computerStep</code> does one thing at a time, with a pause in between, so you can see which dice it keeps:</p>
+  <pre><code class="language-javascript">function computerStep() {
+    const player = current();
+    if (rollsLeft === ROLLS || (rollsLeft &gt; 0 &amp;&amp; !computerHappy(player))) {
+        if (rollsLeft &lt; ROLLS) {
+            kept = computerKeep(player);
+            show();
+        }
+        computerTimer = setTimeout(function () {
+            rollDice();
+            show(true);
+            computerTimer = setTimeout(computerStep, COMPUTER_DELAY);
+        }, rollsLeft &lt; ROLLS ? COMPUTER_DELAY : 0);
+        return;
+    }
+    scoreIn(bestBox(player));
+    afterScore();
+}</code></pre>
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>Roll, keep two dice, and roll again. The kept dice must stay the same.</li>
+    <li>Check the boxes with dice you choose: in the console, try <code>BOXES[7].score([3, 3, 5, 5, 1])</code> for Two pairs (16), and the tricky ones: four of a kind is not two pairs, 2 3 4 5 6 is not a small straight, and five of a kind is not a full house. This game was checked with 14 such hands.</li>
+    <li>Fill all six upper boxes with three of each number, and check that the bonus is 50.</li>
+    <li>Play against the computer, and watch it keep dice between its rolls.</li>
+    <li>Let the computer play 2,000 games alone, without the pauses, and look at the average. This computer gets about 190 points, and the bonus in 3 games out of 10. Change <code>USUAL</code> and see if you can make it better.</li>
+    <li>Play alone to the end, and reload the page. Your best total should be remembered.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>yatzy.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Yatzy&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 520px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    button {
+        padding: 15px 30px;
+        font-size: 18px;
+        background-color: #000000;
+        color: #ffffff;
+        border: 5px solid #3d3b3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    button:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    /* --- The dice ------------------------------------------------------------- */
+
+    .dice {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        margin: 16px 0;
+    }
+
+    /* Each die is a button, so it can be kept with a click, a tap or the keyboard. */
+    .die-button {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 0;
+        background: none;
+        border: none;
+        color: inherit;
+    }
+
+    .die-button:disabled {
+        opacity: 1;
+    }
+
+    /* A die: white with round corners, and its pips in a 3 x 3 grid, as in
+       Sic Bo and Snakes and Ladders. */
+    .die {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        grid-template-rows: repeat(3, 1fr);
+        width: 54px;
+        height: 54px;
+        padding: 7px;
+        box-sizing: border-box;
+        background: linear-gradient(145deg, #ffffff, #dcdcdc);
+        border: 1px solid #c9c9c9;
+        border-radius: 10px;
+        box-shadow: inset -2px -3px 4px rgba(0, 0, 0, 0.15), 0 3px 5px rgba(0, 0, 0, 0.25);
+    }
+
+    .pip {
+        width: 10px;
+        height: 10px;
+        margin: auto;
+        border-radius: 50%;
+        background-color: #222222;
+    }
+
+    /* Before the first roll of a turn, the dice are pale. */
+    .dice.waiting .die {
+        opacity: 0.35;
+    }
+
+    /* A kept die: a gold edge, lifted a little, with a tag under it. */
+    .die-button.kept .die {
+        box-shadow: 0 0 0 3px #e8b455, 0 6px 8px rgba(0, 0, 0, 0.25);
+        transform: translateY(-4px);
+    }
+
+    .keep-tag {
+        visibility: hidden;
+        margin-top: 6px;
+        padding: 1px 5px;
+        font-size: 11px;
+        font-weight: bold;
+        color: #222222;
+        background-color: #f6d77a;
+        border-radius: 3px;
+    }
+
+    .die-button.kept .keep-tag {
+        visibility: visible;
+    }
+
+    /* A rolled die tumbles. */
+    .die.rolling {
+        animation: tumble 0.45s ease-out;
+    }
+
+    @keyframes tumble {
+        from { transform: rotate(-180deg) scale(0.6); }
+        60% { transform: rotate(12deg) scale(1.08); }
+    }
+
+    #status {
+        min-height: 1.5em;
+        margin: 14px 0;
+        font-size: 18px;
+    }
+
+    /* --- The score sheet -------------------------------------------------------- */
+
+    .sheet {
+        width: 100%;
+        margin-bottom: 16px;
+        border-collapse: collapse;
+        font-size: 15px;
+    }
+
+    .sheet th,
+    .sheet td {
+        padding: 3px 6px;
+        border: 1px solid #dddddd;
+    }
+
+    .sheet td:first-child,
+    .sheet th:first-child {
+        text-align: left;
+    }
+
+    .sheet td:not(:first-child),
+    .sheet th:not(:first-child) {
+        width: 15%;
+        text-align: center;
+    }
+
+    /* The column of the player whose turn it is. */
+    .sheet .now {
+        background-color: #fdf3d8;
+    }
+
+    /* Sum, bonus and total rows. */
+    .sheet tr.total td {
+        font-weight: bold;
+        background-color: #f3f3f3;
+    }
+
+    .sheet tr.total td.now {
+        background-color: #f7e6b4;
+    }
+
+    /* A free box you can pick: it shows what it would give, in grey. */
+    .sheet .pick {
+        width: 100%;
+        padding: 2px 0;
+        font-size: 15px;
+        font-style: italic;
+        color: #999999;
+        background: none;
+        border: none;
+        border-radius: 3px;
+    }
+
+    .sheet .pick:hover {
+        color: #222222;
+        background-color: #f6d77a;
+    }
+
+    /* The box that was just filled. */
+    .sheet td.just {
+        animation: just 1s ease-out;
+    }
+
+    @keyframes just {
+        from { background-color: #f6d77a; }
+    }
+
+    select {
+        margin-top: 16px;
+        padding: 6px;
+        font-size: 16px;
+    }
+
+    /* The rules: click "How to play" to open them. */
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone: less room round the card, and smaller dice. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+
+        .dice {
+            gap: 6px;
+        }
+
+        .die {
+            width: 46px;
+            height: 46px;
+            padding: 6px;
+        }
+
+        .pip {
+            width: 8px;
+            height: 8px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Yatzy&lt;/h1&gt;
+    &lt;div id="dice" class="dice"&gt;&lt;/div&gt;
+    &lt;button type="button" id="roll"&gt;Roll&lt;/button&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;table id="sheet" class="sheet"&gt;&lt;/table&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;p&gt;
+      &lt;label for="mode"&gt;Play:&lt;/label&gt;
+      &lt;select id="mode"&gt;
+        &lt;option value="solo"&gt;Alone&lt;/option&gt;
+        &lt;option value="computer" selected&gt;Against the computer&lt;/option&gt;
+        &lt;option value="pvp"&gt;With a friend&lt;/option&gt;
+        &lt;option value="pvp4"&gt;With three friends&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;On your turn you can roll the five dice up to three times. Before a new roll, click the dice you want to keep. Kept dice are marked KEEP.&lt;/li&gt;
+        &lt;li&gt;After your rolls, pick a box on the score sheet for the dice. The sheet shows in grey what each free box would give. Every box can only be used once, so sometimes you have to put a 0 in one.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Ones to Sixes:&lt;/strong&gt; the sum of the dice with that number. If these six boxes add up to 63 or more, you get a bonus of 50.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;One pair, Three of a kind, Four of a kind:&lt;/strong&gt; the sum of those dice. &lt;strong&gt;Two pairs:&lt;/strong&gt; the sum of two different pairs.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Small straight:&lt;/strong&gt; 1 2 3 4 5, gives 15. &lt;strong&gt;Large straight:&lt;/strong&gt; 2 3 4 5 6, gives 20.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Full house:&lt;/strong&gt; three of one number and two of another, the sum of all five. &lt;strong&gt;Chance:&lt;/strong&gt; any dice, the sum of all five.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Yatzy:&lt;/strong&gt; all five the same, gives 50.&lt;/li&gt;
+        &lt;li&gt;After 15 rounds the sheet is full, and the highest total wins.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Yatzy: the Scandinavian dice game. Roll five dice up to three times a
+     * turn, keeping the ones you like, and then put the dice in one of the 15
+     * boxes on the score sheet. Every box is used once. After 15 rounds, the
+     * highest total wins.
+     *
+     * Play alone, against the computer, or with friends on the same screen.
+     * The computer keeps the dice that are most alike, goes for a straight
+     * when it is close to one, and picks the box that is best for its dice
+     * compared to what that box usually gets.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const ROLLS = 3;              // rolls per turn
+    const BONUS_AT = 63;          // the upper boxes must add up to this...
+    const BONUS = 50;             // ...to get this bonus
+    const COMPUTER_DELAY = 900;   // ms between the computer's actions
+    const SAVE_KEY = "yatzy";
+
+    // Where the pips are on each face, in a 3 x 3 grid numbered 1 to 9, as in Sic Bo.
+    const PIPS = { 1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+
+    // Who plays, for every choice in the drop-down list.
+    const MODES = {
+        solo: [{ name: "You", type: "human" }],
+        computer: [{ name: "You", type: "human" }, { name: "Computer", type: "computer" }],
+        pvp: [{ name: "Player 1", type: "human" }, { name: "Player 2", type: "human" }],
+        pvp4: [{ name: "P1", type: "human" }, { name: "P2", type: "human" }, { name: "P3", type: "human" }, { name: "P4", type: "human" }]
+    };
+
+    // --- Counting the dice ---------------------------------------------------
+
+    // How many of each number: counts[6] is how many sixes.
+    function countDice(dice) {
+        const counts = [0, 0, 0, 0, 0, 0, 0];
+        dice.forEach(function (value) {
+            counts[value]++;
+        });
+        return counts;
+    }
+
+    function sum(dice) {
+        return dice.reduce(function (total, value) {
+            return total + value;
+        }, 0);
+    }
+
+    // The highest number there are at least "size" of, or 0 if there is none.
+    function highestGroup(dice, size) {
+        const counts = countDice(dice);
+        for (let value = 6; value &gt;= 1; value--) {
+            if (counts[value] &gt;= size) {
+                return value;
+            }
+        }
+        return 0;
+    }
+
+    // --- The boxes on the score sheet ---------------------------------------
+
+    // Every box: its name, and a function that says what the dice give in it.
+    // "upper" marks Ones to Sixes, which count towards the bonus.
+    const BOXES = [
+        { id: "ones", name: "Ones", upper: 1 },
+        { id: "twos", name: "Twos", upper: 2 },
+        { id: "threes", name: "Threes", upper: 3 },
+        { id: "fours", name: "Fours", upper: 4 },
+        { id: "fives", name: "Fives", upper: 5 },
+        { id: "sixes", name: "Sixes", upper: 6 },
+        {
+            id: "pair", name: "One pair", score: function (dice) {
+                return highestGroup(dice, 2) * 2;
+            }
+        },
+        {
+            id: "twoPairs", name: "Two pairs", score: function (dice) {
+                // Two different numbers with at least two of each.
+                const counts = countDice(dice);
+                const pairs = [];
+                for (let value = 6; value &gt;= 1; value--) {
+                    if (counts[value] &gt;= 2) {
+                        pairs.push(value);
+                    }
+                }
+                return pairs.length &gt;= 2 ? (pairs[0] + pairs[1]) * 2 : 0;
+            }
+        },
+        {
+            id: "three", name: "Three of a kind", score: function (dice) {
+                return highestGroup(dice, 3) * 3;
+            }
+        },
+        {
+            id: "four", name: "Four of a kind", score: function (dice) {
+                return highestGroup(dice, 4) * 4;
+            }
+        },
+        {
+            id: "small", name: "Small straight", score: function (dice) {
+                return sortedText(dice) === "12345" ? 15 : 0;
+            }
+        },
+        {
+            id: "large", name: "Large straight", score: function (dice) {
+                return sortedText(dice) === "23456" ? 20 : 0;
+            }
+        },
+        {
+            id: "house", name: "Full house", score: function (dice) {
+                // Three of one number and two of another: the sizes of the
+                // groups, sorted, are 2 and 3.
+                const groups = countDice(dice).filter(function (n) { return n &gt; 0; }).sort();
+                return groups.join() === "2,3" ? sum(dice) : 0;
+            }
+        },
+        { id: "chance", name: "Chance", score: sum },
+        {
+            id: "yatzy", name: "Yatzy", score: function (dice) {
+                return highestGroup(dice, 5) &gt; 0 ? 50 : 0;
+            }
+        }
+    ];
+
+    // The upper boxes all work the same way, so their function is made here:
+    // the sum of the dice with that number.
+    BOXES.forEach(function (box) {
+        if (box.upper) {
+            box.score = function (dice) {
+                return countDice(dice)[box.upper] * box.upper;
+            };
+        }
+    });
+
+    function sortedText(dice) {
+        return dice.slice().sort().join("");
+    }
+
+    // --- Elements on the page ------------------------------------------------
+
+    const diceBox = document.getElementById("dice");
+    const rollButton = document.getElementById("roll");
+    const statusText = document.getElementById("status");
+    const sheet = document.getElementById("sheet");
+    const restartButton = document.getElementById("restart");
+    const modeSelect = document.getElementById("mode");
+
+    // --- State ---------------------------------------------------------------
+
+    let players = [];        // { name, type, scores: { ones: 3, ... } }
+    let turn = 0;            // players[turn] is playing
+    let dice = [1, 2, 3, 4, 5];
+    let kept = [false, false, false, false, false];
+    let rollsLeft = ROLLS;
+    let gameOver = false;
+    let lastBox = null;      // the box that was just filled, to light it up
+    let computerTimer = null;
+    let best = 0;            // the best total when playing alone
+    let newBest = false;     // true if the game that just ended beat it
+
+    // --- Totals --------------------------------------------------------------
+
+    function upperSum(player) {
+        let total = 0;
+        BOXES.forEach(function (box) {
+            if (box.upper &amp;&amp; player.scores[box.id] !== undefined) {
+                total += player.scores[box.id];
+            }
+        });
+        return total;
+    }
+
+    function bonus(player) {
+        return upperSum(player) &gt;= BONUS_AT ? BONUS : 0;
+    }
+
+    function total(player) {
+        let all = bonus(player);
+        BOXES.forEach(function (box) {
+            all += player.scores[box.id] || 0;
+        });
+        return all;
+    }
+
+    function isFree(player, id) {
+        return player.scores[id] === undefined;
+    }
+
+    // --- Playing -------------------------------------------------------------
+
+    function current() {
+        return players[turn];
+    }
+
+    // Roll every die that isn't kept.
+    function rollDice() {
+        for (let i = 0; i &lt; 5; i++) {
+            if (!kept[i]) {
+                dice[i] = Math.floor(Math.random() * 6) + 1;
+            }
+        }
+        rollsLeft--;
+    }
+
+    // Put the dice in a box, and go on to the next player.
+    function scoreIn(id) {
+        const box = BOXES.find(function (b) { return b.id === id; });
+        current().scores[id] = box.score(dice);
+        lastBox = { player: turn, id: id };
+        turn = (turn + 1) % players.length;
+        rollsLeft = ROLLS;
+        kept = [false, false, false, false, false];
+        // The game is over when the last player has filled all 15 boxes.
+        gameOver = players.every(function (player) {
+            return Object.keys(player.scores).length === BOXES.length;
+        });
+    }
+
+    // --- The computer --------------------------------------------------------
+
+    // What a box usually gets. The computer compares its dice to this, so it
+    // doesn't use up a good box for a poor score. For the upper boxes it is
+    // three of that number, which is what the bonus needs.
+    const USUAL = { pair: 9, twoPairs: 15, three: 12, four: 10, small: 10, large: 12, house: 16, chance: 23, yatzy: 10 };
+
+    // How good a box is for these dice: the score, minus what the box usually
+    // gets. A 0 costs what the box could have got, so the computer gives up
+    // the box it needs least.
+    function boxValue(box, player) {
+        const score = box.score(dice);
+        const usual = box.upper ? box.upper * 3 : USUAL[box.id];
+        if (score === 0) {
+            return -usual;
+        }
+        // Three or more of a number in its upper box keeps the bonus in reach.
+        if (box.upper &amp;&amp; score &gt;= usual) {
+            return score - usual + 10;
+        }
+        // Chance is kept for a bad turn late in the game.
+        if (box.id === "chance" &amp;&amp; Object.keys(player.scores).length &lt; 12) {
+            return score - usual - 8;
+        }
+        return score - usual;
+    }
+
+    function bestBox(player) {
+        let bestId = null;
+        let bestValue = -Infinity;
+        BOXES.forEach(function (box) {
+            if (isFree(player, box.id)) {
+                const value = boxValue(box, player);
+                if (value &gt; bestValue) {
+                    bestValue = value;
+                    bestId = box.id;
+                }
+            }
+        });
+        return bestId;
+    }
+
+    // Which dice to keep before the next roll.
+    function computerKeep(player) {
+        const counts = countDice(dice);
+
+        // Close to a straight: four different numbers in a row. Keep one of each.
+        if (isFree(player, "small") || isFree(player, "large")) {
+            for (const run of [[2, 3, 4, 5], [1, 2, 3, 4], [3, 4, 5, 6]]) {
+                if (run.every(function (value) { return counts[value] &gt; 0; })) {
+                    const used = [];
+                    return dice.map(function (value) {
+                        const keep = run.includes(value) &amp;&amp; !used.includes(value);
+                        if (keep) {
+                            used.push(value);
+                        }
+                        return keep;
+                    });
+                }
+            }
+        }
+
+        // Otherwise keep the number there are most of, the highest one if there
+        // is a tie. A number whose upper box is still free counts a little more.
+        let target = 6;
+        let bestScore = -1;
+        for (let value = 1; value &lt;= 6; value++) {
+            const upperFree = isFree(player, BOXES[value - 1].id);
+            const score = counts[value] * 10 + value + (upperFree ? 3 : 0);
+            if (score &gt; bestScore) {
+                bestScore = score;
+                target = value;
+            }
+        }
+        return dice.map(function (value) {
+            return value === target;
+        });
+    }
+
+    // Is this good enough to stop rolling? A Yatzy, a straight or a full house
+    // that the sheet still has room for.
+    function computerHappy(player) {
+        return ["yatzy", "large", "small", "house"].some(function (id) {
+            const box = BOXES.find(function (b) { return b.id === id; });
+            return isFree(player, id) &amp;&amp; box.score(dice) &gt; 0;
+        });
+    }
+
+    // One action at a time, with a pause in between, so you can follow it.
+    function computerStep() {
+        const player = current();
+        if (rollsLeft === ROLLS || (rollsLeft &gt; 0 &amp;&amp; !computerHappy(player))) {
+            if (rollsLeft &lt; ROLLS) {
+                kept = computerKeep(player);
+                show();
+            }
+            computerTimer = setTimeout(function () {
+                rollDice();
+                show(true);
+                computerTimer = setTimeout(computerStep, COMPUTER_DELAY);
+            }, rollsLeft &lt; ROLLS ? COMPUTER_DELAY : 0);
+            return;
+        }
+        scoreIn(bestBox(player));
+        afterScore();
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function showDie(box, value) {
+        box.innerHTML = "";
+        PIPS[value].forEach(function (place) {
+            const pip = document.createElement("span");
+            pip.className = "pip";
+            pip.style.gridRow = Math.ceil(place / 3);
+            pip.style.gridColumn = (place - 1) % 3 + 1;
+            box.appendChild(pip);
+        });
+    }
+
+    // Draw the five dice. "rolled" makes the dice that were just rolled tumble.
+    function showDice(rolled) {
+        diceBox.innerHTML = "";
+        const human = current().type === "human" &amp;&amp; !gameOver;
+        diceBox.classList.toggle("waiting", rollsLeft === ROLLS);
+        dice.forEach(function (value, i) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "die-button";
+            button.classList.toggle("kept", kept[i]);
+            // Dice can be kept between rolls: after the first, before the last.
+            button.disabled = !human || rollsLeft === ROLLS || rollsLeft === 0;
+            button.setAttribute("aria-label", "Die showing " + value + (kept[i] ? ", kept" : ""));
+            button.setAttribute("aria-pressed", kept[i] ? "true" : "false");
+            button.addEventListener("click", function () {
+                kept[i] = !kept[i];
+                showDice(false);
+            });
+            const die = document.createElement("div");
+            die.className = "die";
+            if (rolled &amp;&amp; !kept[i]) {
+                die.classList.add("rolling");
+            }
+            showDie(die, value);
+            const tag = document.createElement("span");
+            tag.className = "keep-tag";
+            tag.textContent = "KEEP";
+            button.append(die, tag);
+            diceBox.appendChild(button);
+        });
+    }
+
+    // The score sheet: a row for every box, a column for every player.
+    function showSheet() {
+        const canPick = current().type === "human" &amp;&amp; rollsLeft &lt; ROLLS &amp;&amp; !gameOver;
+        let html = "&lt;tr&gt;&lt;th&gt;&lt;/th&gt;";
+        players.forEach(function (player, p) {
+            html += '&lt;th class="' + (p === turn &amp;&amp; !gameOver ? "now" : "") + '"&gt;' + player.name + "&lt;/th&gt;";
+        });
+        html += "&lt;/tr&gt;";
+        sheet.innerHTML = html;
+
+        function addRow(name, cell, className) {
+            const tr = document.createElement("tr");
+            if (className) {
+                tr.className = className;
+            }
+            const label = document.createElement("td");
+            label.textContent = name;
+            tr.appendChild(label);
+            players.forEach(function (player, p) {
+                const td = document.createElement("td");
+                if (p === turn &amp;&amp; !gameOver) {
+                    td.classList.add("now");
+                }
+                cell(td, player, p);
+                tr.appendChild(td);
+            });
+            sheet.appendChild(tr);
+        }
+
+        function addBox(box) {
+            addRow(box.name, function (td, player, p) {
+                if (!isFree(player, box.id)) {
+                    td.textContent = player.scores[box.id];
+                    if (lastBox &amp;&amp; lastBox.player === p &amp;&amp; lastBox.id === box.id) {
+                        td.classList.add("just");
+                    }
+                } else if (canPick &amp;&amp; p === turn) {
+                    // A free box: a button that shows what it would give.
+                    const pick = document.createElement("button");
+                    pick.type = "button";
+                    pick.className = "pick";
+                    pick.textContent = box.score(dice);
+                    pick.setAttribute("aria-label", box.name + ": " + box.score(dice) + " points");
+                    pick.addEventListener("click", function () {
+                        scoreIn(box.id);
+                        afterScore();
+                    });
+                    td.appendChild(pick);
+                }
+            });
+        }
+
+        BOXES.filter(function (box) { return box.upper; }).forEach(addBox);
+        addRow("Sum", function (td, player) {
+            td.textContent = upperSum(player);
+        }, "total");
+        addRow("Bonus (" + BONUS_AT + "+)", function (td, player) {
+            td.textContent = bonus(player);
+        }, "total");
+        BOXES.filter(function (box) { return !box.upper; }).forEach(addBox);
+        addRow("Total", function (td, player) {
+            td.textContent = total(player);
+        }, "total");
+    }
+
+    function showStatus() {
+        const player = current();
+        rollButton.disabled = gameOver || player.type !== "human" || rollsLeft === 0;
+        rollButton.textContent = rollsLeft === ROLLS ? "Roll" : "Roll again (" + rollsLeft + " left)";
+        if (gameOver) {
+            statusText.textContent = winnerText();
+            rollButton.textContent = "Roll";
+        } else if (player.type === "computer") {
+            statusText.textContent = "The computer is playing...";
+        } else if (rollsLeft === ROLLS) {
+            statusText.textContent = (players.length &gt; 1 ? player.name + ": " : "") + "Roll the dice.";
+        } else if (rollsLeft === 0) {
+            statusText.textContent = "Pick a box on the score sheet.";
+        } else {
+            statusText.textContent = "Click the dice to keep, and roll again, or pick a box.";
+        }
+    }
+
+    function winnerText() {
+        if (players.length === 1) {
+            return "Game over: you got " + total(players[0]) + " points." +
+                (newBest ? " A new best!" : " Your best is " + best + ".");
+        }
+        const top = Math.max.apply(null, players.map(total));
+        const winners = players.filter(function (player) { return total(player) === top; });
+        if (winners.length &gt; 1) {
+            return "A tie, at " + top + " points!";
+        }
+        return (winners[0].name === "You" ? "You win" : winners[0].name + " wins") + ", with " + top + " points!";
+    }
+
+    function show(rolled) {
+        showDice(rolled);
+        showSheet();
+        showStatus();
+    }
+
+    // After a box is filled: show it, and let the computer play if it is its turn.
+    function afterScore() {
+        // Alone, the best total is saved.
+        if (gameOver &amp;&amp; players.length === 1) {
+            newBest = total(players[0]) &gt; best;
+            best = Math.max(best, total(players[0]));
+            save();
+        }
+        show(false);
+        if (!gameOver &amp;&amp; current().type === "computer") {
+            computerTimer = setTimeout(computerStep, COMPUTER_DELAY);
+        }
+    }
+
+    // --- Saving --------------------------------------------------------------
+
+    // Only the best total alone is saved.
+    function load() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+            if (saved) {
+                best = saved.best;
+            }
+        } catch (error) {
+            // Nothing saved yet.
+        }
+    }
+
+    function save() {
+        try {
+            localStorage.setItem(SAVE_KEY, JSON.stringify({ best: best }));
+        } catch (error) {
+            // Not saved, but the game still works.
+        }
+    }
+
+    // --- Buttons -------------------------------------------------------------
+
+    function newGame() {
+        clearTimeout(computerTimer);
+        players = MODES[modeSelect.value].map(function (who) {
+            return { name: who.name, type: who.type, scores: {} };
+        });
+        turn = 0;
+        dice = [1, 2, 3, 4, 5];
+        kept = [false, false, false, false, false];
+        rollsLeft = ROLLS;
+        gameOver = false;
+        lastBox = null;
+        show(false);
+    }
+
+    rollButton.addEventListener("click", function () {
+        if (gameOver || current().type !== "human" || rollsLeft === 0) {
+            return;
+        }
+        rollDice();
+        show(true);
+    });
+    restartButton.addEventListener("click", newGame);
+    modeSelect.addEventListener("change", newGame);
+
+    // --- Start ---------------------------------------------------------------
+
+    load();
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a "Hint" button that shows which box the computer would pick for your dice.</li>
+    <li>Make the computer smarter: before the last roll, try every way of keeping the dice and every possible roll, and keep what gives the best box on average.</li>
+    <li>Add Maxi Yatzy: six dice, and boxes like Three pairs and Five of a kind.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Yatzy needs no keyboard, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

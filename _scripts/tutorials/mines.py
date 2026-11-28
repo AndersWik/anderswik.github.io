@@ -5,12 +5,12 @@ SPEC = {
     "keywords": ["javascript", "game", "mines", "minesweeper", "probability", "fair odds", "house edge",
                  "random without repeats", "Fisher-Yates", "includes", "buttons", "keyframes", "localStorage"],
     "intro": [
-        "Mines is a gambling twist on <a href=\"/tutorials/minesweeper/\">Minesweeper</a>. Bombs are hidden among 25 tiles. Turn tiles over one at a time: every gem makes your win bigger, and a bomb loses your bet. You can cash out whenever you like, so the game is all about knowing when to stop.",
+        "Mines is a gambling twist on <a href=\"/tutorials/web/minesweeper/\">Minesweeper</a>. Bombs are hidden among 25 tiles. Turn tiles over one at a time: every gem makes your win bigger, and a bomb loses your bet. You can cash out whenever you like, so the game is all about knowing when to stop.",
         "The code is short. The interesting part is the maths: how much should a gem be worth, so the game is fair, apart from the small part the casino keeps? The answer comes from multiplying chances, and the tutorial checks it by playing 100,000 rounds.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>mines.html</code> from the <a href="/tutorials/utility-page/">skeleton</a>. The 25 tiles are made by JavaScript:</p>
+            <p>Create <code>mines.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The 25 tiles are made by JavaScript:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <p>The rest of the CSS is the casino style from the other casino games. A tile is a button that looks raised: a gradient lit from the top left, a light line on its top edge, and a dark shadow under it, like the side of a block:</p>
             <pre><code class="language-css">{{css:.tile}}</code></pre>
@@ -18,7 +18,7 @@ SPEC = {
             <pre><code class="language-css">{{css:.tile.open}}</code></pre>
         """),
         ("Step 2: Hide the bombs first", """
-            <p>The bombs are hidden when the round starts, before you turn any tile. The game never moves them afterwards, so it can't cheat. To pick different tiles, shuffle all 25 and take the first ones, as the numbers are drawn in <a href="/tutorials/keno/">Keno</a>:</p>
+            <p>The bombs are hidden when the round starts, before you turn any tile. The game never moves them afterwards, so it can't cheat. To pick different tiles, shuffle all 25 and take the first ones, as the numbers are drawn in <a href="/tutorials/web/keno/">Keno</a>:</p>
             <pre><code class="language-javascript">{{fn:randomTiles}}
 
 {{fn:start}}</code></pre>
