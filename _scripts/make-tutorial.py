@@ -96,6 +96,10 @@ def build(spec):
 
     def css_rule(selector):
         css_lines = css.split("\n")
+        # A rule on one line, like ".a { color: red; }", is just that line.
+        for line in css_lines:
+            if line.startswith(selector + " { ") and line.endswith("}"):
+                return line
         start = next(i for i, l in enumerate(css_lines) if l == selector + " {")
         end = next(i for i in range(start, len(css_lines)) if css_lines[i] == "}")
         return "\n".join(css_lines[start:end + 1])
