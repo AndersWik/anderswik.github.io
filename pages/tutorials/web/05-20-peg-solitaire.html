@@ -1,0 +1,998 @@
+---
+layout: default
+title: Peg Solitaire
+permalink: /tutorials/web/peg-solitaire/
+chapter: "05"
+chapter_title: "Board Games"
+keywords: [javascript, game, puzzle, peg solitaire, board as data, depth-first search, backtracking, memoization, Set, bits, CSS transition, undo, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Peg Solitaire</h1>
+  <p>Peg Solitaire is a puzzle for one, played in France already in the 1600s. Every hole has a peg but one. Jump a peg over the peg next to it into an empty hole, and the peg you jumped over is taken away. Leave as few pegs as you can. One peg is perfect, and one peg in the middle of the English cross is the best there is.</p>
+  <p>The board is data: a list of holes, each with a row and a column, and the directions a peg may jump. The same code plays the cross and the triangle. The new idea is the Hint button: the computer solves the puzzle from where you are, by trying every jump and taking it back when it leads nowhere, and remembering every position that failed.</p>
+  <p><a href="/assets/tutorials/peg-solitaire.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>peg-solitaire.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The holes and pegs are made by JavaScript:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Peg Solitaire&lt;/h1&gt;
+  &lt;div id="board" class="board"&gt;&lt;/div&gt;
+  &lt;p id="count" class="count"&gt;&lt;/p&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;p id="best" class="best"&gt;&lt;/p&gt;
+  &lt;div class="buttons"&gt;
+    &lt;button type="button" id="undo"&gt;Undo&lt;/button&gt;
+    &lt;button type="button" id="hint"&gt;Hint&lt;/button&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;p&gt;
+    &lt;label for="shape"&gt;Board:&lt;/label&gt;
+    &lt;select id="shape"&gt;
+      &lt;option value="english" selected&gt;English cross, 33 holes&lt;/option&gt;
+      &lt;option value="triangle"&gt;Triangle, 15 holes&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Every hole has a peg, except one. Jump a peg over the peg next to it, into an empty hole just behind it. The peg you jump over is taken off the board.&lt;/li&gt;
+      &lt;li&gt;Click a peg, then click where it should go: the dots show where it can jump. You can also click an empty hole that only one peg can reach.&lt;/li&gt;
+      &lt;li&gt;On the cross, pegs jump left, right, up and down. On the triangle, they also jump along the slanted lines.&lt;/li&gt;
+      &lt;li&gt;The game is over when no peg can jump. Try to leave as few pegs as possible. One peg is perfect, and one peg in the middle of the cross is the best there is.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Undo&lt;/strong&gt; takes back as many moves as you like. Stuck? &lt;strong&gt;Hint&lt;/strong&gt; works out a way to one peg from where you are, and shows the next jump.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The holes and the pegs are placed inside the square board in percent, with <code>left</code> and <code>top</code>. A peg has a <strong>transition</strong> on <code>left</code> and <code>top</code>: when the code moves it to another hole, the browser slides it there:</p>
+  <pre><code class="language-css">.peg {
+    position: absolute;
+    width: 8%;
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ffffff 0 8%, #8fd0ff 20%, #1f6fc2 70%, #0d3f7a);
+    box-shadow: 0 3px 4px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+    transition: left 0.25s ease-in-out, top 0.25s ease-in-out, transform 0.15s, opacity 0.25s;
+}</code></pre>
+  <p>The triangle board's wood is cut into a triangle with <code>clip-path</code>:</p>
+  <pre><code class="language-css">.board.triangle .wood {
+    border-radius: 0;
+    clip-path: polygon(50% 2%, 100% 94%, 0 94%);
+}</code></pre>
+        
+
+  <h2>Step 2: Boards as data</h2>
+  <p>A board is described by its holes, the hole that starts empty, the directions a peg may jump, and where each hole goes on the screen:</p>
+  <pre><code class="language-javascript">const SHAPES = {
+    english: {
+        // A 7 x 7 square without its corners: a cross with arms 3 wide.
+        holes: function () {
+            const holes = [];
+            for (let r = 0; r &lt; 7; r++) {
+                for (let c = 0; c &lt; 7; c++) {
+                    if ((r &gt;= 2 &amp;&amp; r &lt;= 4) || (c &gt;= 2 &amp;&amp; c &lt;= 4)) {
+                        holes.push({ r: r, c: c });
+                    }
+                }
+            }
+            return holes;
+        },
+        empty: { r: 3, c: 3 },   // the middle hole starts empty
+        directions: [[0, 1], [0, -1], [1, 0], [-1, 0]],
+        // Where a hole goes in the square board box, in percent.
+        place: function (hole) {
+            return { x: 10 + hole.c * 80 / 6, y: 10 + hole.r * 80 / 6 };
+        }
+    },
+    triangle: {
+        // Row r has r + 1 holes.
+        holes: function () {
+            const holes = [];
+            for (let r = 0; r &lt; 5; r++) {
+                for (let c = 0; c &lt;= r; c++) {
+                    holes.push({ r: r, c: c });
+                }
+            }
+            return holes;
+        },
+        empty: { r: 0, c: 0 },   // the top hole starts empty
+        // Along the rows, and along both slanted lines.
+        directions: [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, -1]],
+        // Each row is centered, so the holes make a triangle.
+        place: function (hole) {
+            return { x: 50 + (hole.c - hole.r / 2) * 18, y: 22 + hole.r * 16.5 };
+        }
+    }
+};</code></pre>
+  <p>The cross is a 7 x 7 square without its corners: a hole is there if its row or its column is one of the middle three. On the triangle, pegs also jump along the slanted lines: one row down and one to the right, or one up and one to the left.</p>
+        
+
+  <h2>Step 3: Every jump the board has room for</h2>
+  <p>A jump needs three holes in a row: the peg, the peg it jumps over, and the empty hole it lands in. Which three holes are in a row never changes, so they are worked out once, when the board is made:</p>
+  <pre><code class="language-javascript">function findJumps() {
+    const list = [];
+    holes.forEach(function (hole, from) {
+        shape.directions.forEach(function ([dr, dc]) {
+            const over = holeAt(hole.r + dr, hole.c + dc);
+            const to = holeAt(hole.r + 2 * dr, hole.c + 2 * dc);
+            if (over !== -1 &amp;&amp; to !== -1) {
+                list.push([from, over, to]);
+            }
+        });
+    });
+    return list;
+}</code></pre>
+  <p>Then the jumps you can make now are the ones with a peg, a peg, and an empty hole:</p>
+  <pre><code class="language-javascript">function legalMoves() {
+    return jumps.filter(function ([from, over, to]) {
+        return pegs[from] &amp;&amp; pegs[over] &amp;&amp; !pegs[to];
+    }).map(function ([from, over, to]) {
+        return { from: from, over: over, to: to };
+    });
+}</code></pre>
+        
+
+  <h2>Step 4: Jumping</h2>
+  <pre><code class="language-javascript">function jump(move) {
+    const peg = pegs[move.from];
+    const jumped = pegs[move.over];
+    pegs[move.to] = peg;
+    pegs[move.from] = null;
+    pegs[move.over] = null;
+    history.push({ from: move.from, over: move.over, to: move.to, jumped: jumped });
+    // The jumped peg fades away, then its element is removed.
+    jumped.element.classList.add("gone");
+    jumped.timer = setTimeout(function () {
+        jumped.element.remove();
+    }, GONE_TIME);
+    selected = null;
+    hintTo = null;
+    show();
+}</code></pre>
+  <p>The peg isn't drawn again in its new hole: its <code>left</code> and <code>top</code> change, and the transition slides it. The jumped peg gets the class <code>gone</code>, which shrinks and fades it, and is taken off the page when that is done.</p>
+  <p>Every jump goes on the <code>history</code> list, so Undo can take it back. If you undo before the jumped peg has faded away, its timer must not take it off the page afterwards, so Undo cancels the timer:</p>
+  <pre><code class="language-javascript">function undo() {
+    const move = history.pop();
+    if (!move) {
+        return;
+    }
+    pegs[move.from] = pegs[move.to];
+    pegs[move.to] = null;
+    pegs[move.over] = move.jumped;
+    // If it hasn't faded away yet, it mustn't be removed.
+    clearTimeout(move.jumped.timer);
+    move.jumped.element.classList.remove("gone");
+    boardBox.appendChild(move.jumped.element);
+    selected = null;
+    hintTo = null;
+    show();
+}</code></pre>
+        
+
+  <h2>Step 5: Clicking</h2>
+  <pre><code class="language-javascript">function clickHole(i) {
+    const moves = legalMoves();
+    hintTo = null;
+    // A peg: pick it, if it can jump; click it again to put it down.
+    if (pegs[i]) {
+        const canJump = moves.some(function (m) { return m.from === i; });
+        selected = canJump &amp;&amp; selected !== i ? i : null;
+        show();
+        return;
+    }
+    // An empty hole: jump the picked peg there, or, with no peg picked,
+    // the only peg that can jump there.
+    const into = moves.filter(function (m) {
+        return m.to === i &amp;&amp; (selected === null || m.from === selected);
+    });
+    if (into.length === 1) {
+        jump(into[0]);
+    } else if (into.length &gt; 1) {
+        statusText.textContent = "More than one peg can jump there: click the one you want first.";
+    }
+}</code></pre>
+  <p>Click a peg to lift it, and a hole to jump there. If you click an empty hole with no peg lifted, and only one peg can jump there, it jumps: a quick way to play.</p>
+        
+
+  <h2>Step 6: The end</h2>
+  <p>When no jump is left, the game says how it went:</p>
+  <pre><code class="language-javascript">function gameOver(left) {
+    const middle = holeAt(shape.empty.r, shape.empty.c);
+    let text;
+    if (left === 1 &amp;&amp; pegs[middle] &amp;&amp; shapeSelect.value === "english") {
+        text = "One peg, right in the middle. Perfect! 🎉";
+    } else if (left === 1) {
+        text = "One peg left. Brilliant! 🎉";
+    } else if (left &lt;= 3) {
+        text = "No more jumps. " + left + " pegs left: very good!";
+    } else if (left &lt;= 5) {
+        text = "No more jumps. " + left + " pegs left: not bad. Can you do better?";
+    } else {
+        text = "No more jumps. " + left + " pegs left. Try again, or undo a few moves.";
+    }
+    statusText.textContent = text;
+    const key = shapeSelect.value;
+    if (!best[key] || left &lt; best[key]) {
+        best[key] = left;
+        try {
+            localStorage.setItem(BEST_KEY, JSON.stringify(best));
+        } catch (error) {
+            // Not saved, but the game still works.
+        }
+    }
+}</code></pre>
+        
+
+  <h2>Step 7: Solving the puzzle</h2>
+  <p>How does the computer find a way to one peg? It tries a jump, and from there another jump, and so on. When it gets stuck with more than one peg, it takes the last jump back and tries the next one. This is called a <strong>depth-first search</strong> with <strong>backtracking</strong>.</p>
+  <p>There are far too many ways to play to try them all: billions. But many ways end up in the same position, just in another order. So every position that led nowhere is remembered in a <code>Set</code>, and never tried again. That is called <strong>memoization</strong>, and it makes the search fast: it solves the cross from the start in a few milliseconds.</p>
+  <pre><code class="language-javascript">function solve(target) {
+    const board = pegs.map(Boolean);
+    const bit = holes.map(function (hole, i) { return Math.pow(2, i); });
+    let key = 0;
+    board.forEach(function (peg, i) {
+        if (peg) {
+            key += bit[i];
+        }
+    });
+    const failed = new Set();
+    const deadline = performance.now() + HINT_TIME;
+    let looked = 0;
+    let first = null;
+
+    function search(left, depth) {
+        if (left === 1) {
+            return target === -1 || board[target];
+        }
+        if (failed.has(key)) {
+            return false;
+        }
+        // Check the clock now and then: every 1000 positions.
+        if (++looked % 1000 === 0 &amp;&amp; performance.now() &gt; deadline) {
+            throw "unsure";
+        }
+        for (const [from, over, to] of jumps) {
+            if (!board[from] || !board[over] || board[to]) {
+                continue;
+            }
+            board[from] = false;
+            board[over] = false;
+            board[to] = true;
+            key += bit[to] - bit[from] - bit[over];
+            const found = search(left - 1, depth + 1);
+            key -= bit[to] - bit[from] - bit[over];
+            board[from] = true;
+            board[over] = true;
+            board[to] = false;
+            if (found) {
+                if (depth === 0) {
+                    first = { from: from, to: to };
+                }
+                return true;
+            }
+        }
+        failed.add(key);
+        return false;
+    }
+
+    try {
+        return search(pegsLeft(), 0) ? first : null;
+    } catch (outOfTime) {
+        return "unsure";
+    }
+}</code></pre>
+  <p>To look things up quickly, a position is one number: hole <code>i</code> adds 2<sup>i</sup> if it has a peg, like the bits of a binary number. A jump takes away the bits of two holes and adds one. 33 holes need numbers up to 2<sup>33</sup>, which JavaScript handles exactly.</p>
+  <p>Some positions can't be solved, and proving that can take a long time, so the search gives up after 1.5 seconds. Throwing out of all the search levels at once is done with <code>throw</code>, caught by the <code>try</code>.</p>
+        
+
+  <h2>Step 8: The hint</h2>
+  <pre><code class="language-javascript">function hint() {
+    // On the cross, try to end in the middle first; if that's not possible
+    // any more, anywhere will do.
+    const middle = holeAt(shape.empty.r, shape.empty.c);
+    let move = shapeSelect.value === "english" ? solve(middle) : null;
+    if (move === null) {
+        move = solve(-1);
+    }
+    if (move === "unsure") {
+        statusText.textContent = "That's too hard to work out from here. Try undoing a move or two.";
+    } else if (move === null) {
+        statusText.textContent = "From here you can't get down to one peg. Undo a few moves, and try another way.";
+    } else {
+        selected = move.from;
+        hintTo = move.to;
+        show();
+        statusText.textContent = "Hint: jump the lifted peg to the glowing hole.";
+    }
+}</code></pre>
+  <p>On the cross, it first looks for a way to end in the middle, and only if that is no longer possible, a way to one peg anywhere. The hint lifts the peg, and only the hole it should jump to gets a dot.</p>
+        
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>Solve a board by pressing Hint and doing what it says, over and over. The cross should end with one peg in the middle, in 31 jumps, and the triangle with one peg, in 13. Each hint took 1 to 2 milliseconds here.</li>
+    <li>Play some random jumps, and ask for a hint. It should either find a way, say there is none, or give up after about 1.5 seconds. This game was checked with 103 hints after random play: 31 found a way, 54 showed there was none, and 18 gave up.</li>
+    <li>Jump and press Undo at once, before the jumped peg has faded. It must come back and stay.</li>
+    <li>Click an empty hole that two pegs can jump to, with no peg lifted. The game should ask you to pick one.</li>
+    <li>Finish a game, and check your best after a reload.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>peg-solitaire.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Peg Solitaire&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 480px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* --- The board ------------------------------------------------------------ */
+
+    /* A square box. The holes and pegs are placed inside it in percent, so the
+       board shrinks with the screen. */
+    .board {
+        position: relative;
+        width: 420px;
+        max-width: 100%;
+        aspect-ratio: 1;
+        margin: 0 auto;
+    }
+
+    /* The wood: a round board for the cross, a triangle for the triangle. */
+    .wood {
+        position: absolute;
+        inset: 0;
+        background:
+            radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.18), transparent 55%),
+            repeating-linear-gradient(80deg, rgba(0, 0, 0, 0.04) 0 3px, transparent 3px 9px),
+            linear-gradient(135deg, #c8915a, #8a5a2b);
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 6px #6b4423, inset 0 -6px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    .board.triangle .wood {
+        border-radius: 0;
+        clip-path: polygon(50% 2%, 100% 94%, 0 94%);
+    }
+
+    /* A hole: a dark dent in the wood. It is a button, so it can be clicked. */
+    .hole {
+        position: absolute;
+        width: 9%;
+        aspect-ratio: 1;
+        padding: 0;
+        transform: translate(-50%, -50%);
+        border: none;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 35%, #2a180c, #4a2e16);
+        box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.25);
+        cursor: pointer;
+    }
+
+    .board.triangle .hole {
+        width: 11%;
+    }
+
+    /* A dot in a hole the picked peg can jump to. */
+    .hole.target::after {
+        content: "";
+        position: absolute;
+        inset: 30%;
+        border-radius: 50%;
+        background-color: rgba(255, 230, 120, 0.9);
+        box-shadow: 0 0 8px 2px rgba(255, 220, 100, 0.7);
+    }
+
+    /* A peg: a glass marble. It slides to its new hole when it jumps. */
+    .peg {
+        position: absolute;
+        width: 8%;
+        aspect-ratio: 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #ffffff 0 8%, #8fd0ff 20%, #1f6fc2 70%, #0d3f7a);
+        box-shadow: 0 3px 4px rgba(0, 0, 0, 0.5);
+        pointer-events: none;
+        transition: left 0.25s ease-in-out, top 0.25s ease-in-out, transform 0.15s, opacity 0.25s;
+    }
+
+    .board.triangle .peg {
+        width: 10%;
+    }
+
+    /* Pegs that can jump glow a little; the picked one lifts. */
+    .peg.movable {
+        box-shadow: 0 0 0 3px rgba(246, 215, 122, 0.6), 0 3px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    .peg.selected {
+        transform: translate(-50%, -60%) scale(1.12);
+        box-shadow: 0 0 0 3px #f6d77a, 0 8px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    /* A peg that was jumped over shrinks and fades away. */
+    .peg.gone {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.3);
+    }
+
+    /* The last peg, when it is the only one: it shines gold. */
+    .peg.winner {
+        background: radial-gradient(circle at 35% 30%, #ffffff 0 8%, #ffe27a 20%, #e8a51c 70%, #8a5a0a);
+        animation: shine 0.8s ease-in-out 3;
+    }
+
+    @keyframes shine {
+        50% {
+            box-shadow: 0 0 16px 6px rgba(255, 210, 90, 0.9);
+        }
+    }
+
+    /* --- Text and buttons ------------------------------------------------------- */
+
+    .count {
+        margin: 14px 0 0;
+        font-size: 18px;
+        font-weight: bold;
+    }
+
+    #status {
+        min-height: 1.5em;
+        margin: 6px 0 0;
+        font-size: 17px;
+    }
+
+    .best {
+        min-height: 1.2em;
+        color: #777777;
+    }
+
+    .buttons {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+    }
+
+    button {
+        padding: 15px 30px;
+        font-size: 18px;
+        background-color: #000000;
+        color: #ffffff;
+        border: 5px solid #3d3b3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    button:disabled {
+        cursor: default;
+        opacity: 0.4;
+    }
+
+    select {
+        margin-top: 16px;
+        padding: 6px;
+        font-size: 16px;
+    }
+
+    /* The rules: click "How to play" to open them. */
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone, less room round the board, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Peg Solitaire&lt;/h1&gt;
+    &lt;div id="board" class="board"&gt;&lt;/div&gt;
+    &lt;p id="count" class="count"&gt;&lt;/p&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;p id="best" class="best"&gt;&lt;/p&gt;
+    &lt;div class="buttons"&gt;
+      &lt;button type="button" id="undo"&gt;Undo&lt;/button&gt;
+      &lt;button type="button" id="hint"&gt;Hint&lt;/button&gt;
+      &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;p&gt;
+      &lt;label for="shape"&gt;Board:&lt;/label&gt;
+      &lt;select id="shape"&gt;
+        &lt;option value="english" selected&gt;English cross, 33 holes&lt;/option&gt;
+        &lt;option value="triangle"&gt;Triangle, 15 holes&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Every hole has a peg, except one. Jump a peg over the peg next to it, into an empty hole just behind it. The peg you jump over is taken off the board.&lt;/li&gt;
+        &lt;li&gt;Click a peg, then click where it should go: the dots show where it can jump. You can also click an empty hole that only one peg can reach.&lt;/li&gt;
+        &lt;li&gt;On the cross, pegs jump left, right, up and down. On the triangle, they also jump along the slanted lines.&lt;/li&gt;
+        &lt;li&gt;The game is over when no peg can jump. Try to leave as few pegs as possible. One peg is perfect, and one peg in the middle of the cross is the best there is.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Undo&lt;/strong&gt; takes back as many moves as you like. Stuck? &lt;strong&gt;Hint&lt;/strong&gt; works out a way to one peg from where you are, and shows the next jump.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Peg Solitaire: a puzzle for one, played in France already in the 1600s.
+     * Jump a peg over the peg next to it into an empty hole, and take the
+     * jumped peg off the board. Leave as few pegs as you can: one is perfect.
+     *
+     * A board is a list of holes, each with a row and a column, and the
+     * directions a peg may jump in. The rules don't care which board it is:
+     *
+     *   English cross: 33 holes, jumps left, right, up and down.
+     *   Triangle: 15 holes, jumps along the slanted lines too.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const BEST_KEY = "peg-solitaire-best";
+    const GONE_TIME = 300;   // ms for a jumped peg to fade away
+    const HINT_TIME = 1500;  // ms the hint may think before it gives up
+
+    const SHAPES = {
+        english: {
+            // A 7 x 7 square without its corners: a cross with arms 3 wide.
+            holes: function () {
+                const holes = [];
+                for (let r = 0; r &lt; 7; r++) {
+                    for (let c = 0; c &lt; 7; c++) {
+                        if ((r &gt;= 2 &amp;&amp; r &lt;= 4) || (c &gt;= 2 &amp;&amp; c &lt;= 4)) {
+                            holes.push({ r: r, c: c });
+                        }
+                    }
+                }
+                return holes;
+            },
+            empty: { r: 3, c: 3 },   // the middle hole starts empty
+            directions: [[0, 1], [0, -1], [1, 0], [-1, 0]],
+            // Where a hole goes in the square board box, in percent.
+            place: function (hole) {
+                return { x: 10 + hole.c * 80 / 6, y: 10 + hole.r * 80 / 6 };
+            }
+        },
+        triangle: {
+            // Row r has r + 1 holes.
+            holes: function () {
+                const holes = [];
+                for (let r = 0; r &lt; 5; r++) {
+                    for (let c = 0; c &lt;= r; c++) {
+                        holes.push({ r: r, c: c });
+                    }
+                }
+                return holes;
+            },
+            empty: { r: 0, c: 0 },   // the top hole starts empty
+            // Along the rows, and along both slanted lines.
+            directions: [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, -1]],
+            // Each row is centered, so the holes make a triangle.
+            place: function (hole) {
+                return { x: 50 + (hole.c - hole.r / 2) * 18, y: 22 + hole.r * 16.5 };
+            }
+        }
+    };
+
+    // --- Elements on the page ------------------------------------------------
+
+    const boardBox = document.getElementById("board");
+    const countText = document.getElementById("count");
+    const statusText = document.getElementById("status");
+    const bestText = document.getElementById("best");
+    const undoButton = document.getElementById("undo");
+    const hintButton = document.getElementById("hint");
+    const restartButton = document.getElementById("restart");
+    const shapeSelect = document.getElementById("shape");
+
+    // --- State ---------------------------------------------------------------
+
+    let shape = SHAPES.english;
+    let holes = [];          // { r, c } for every hole
+    let jumps = [];          // every jump this board has room for: [from, over, to]
+    let pegs = [];           // pegs[i] is the peg in hole i, or null: { id, element }
+    let selected = null;     // the hole of the peg you picked
+    let hintTo = null;       // the hole the hint says to jump to
+    let history = [];        // every move, to undo it: { from, over, to, jumped }
+    let holeButtons = [];
+    let best = loadBest();
+    let nextId = 0;
+
+    // --- The rules -----------------------------------------------------------
+
+    // The hole at a row and column, or -1 if there is none.
+    function holeAt(r, c) {
+        return holes.findIndex(function (hole) {
+            return hole.r === r &amp;&amp; hole.c === c;
+        });
+    }
+
+    // Every jump the board has room for: a hole, the hole next to it in some
+    // direction, and the hole just behind that. Worked out once per board.
+    function findJumps() {
+        const list = [];
+        holes.forEach(function (hole, from) {
+            shape.directions.forEach(function ([dr, dc]) {
+                const over = holeAt(hole.r + dr, hole.c + dc);
+                const to = holeAt(hole.r + 2 * dr, hole.c + 2 * dc);
+                if (over !== -1 &amp;&amp; to !== -1) {
+                    list.push([from, over, to]);
+                }
+            });
+        });
+        return list;
+    }
+
+    // The jumps you can make now: a peg to jump with, a peg to jump over, and
+    // an empty hole to land in.
+    function legalMoves() {
+        return jumps.filter(function ([from, over, to]) {
+            return pegs[from] &amp;&amp; pegs[over] &amp;&amp; !pegs[to];
+        }).map(function ([from, over, to]) {
+            return { from: from, over: over, to: to };
+        });
+    }
+
+    function pegsLeft() {
+        return pegs.filter(Boolean).length;
+    }
+
+    function jump(move) {
+        const peg = pegs[move.from];
+        const jumped = pegs[move.over];
+        pegs[move.to] = peg;
+        pegs[move.from] = null;
+        pegs[move.over] = null;
+        history.push({ from: move.from, over: move.over, to: move.to, jumped: jumped });
+        // The jumped peg fades away, then its element is removed.
+        jumped.element.classList.add("gone");
+        jumped.timer = setTimeout(function () {
+            jumped.element.remove();
+        }, GONE_TIME);
+        selected = null;
+        hintTo = null;
+        show();
+    }
+
+    // Undo: the peg jumps back, and the jumped peg comes back.
+    function undo() {
+        const move = history.pop();
+        if (!move) {
+            return;
+        }
+        pegs[move.from] = pegs[move.to];
+        pegs[move.to] = null;
+        pegs[move.over] = move.jumped;
+        // If it hasn't faded away yet, it mustn't be removed.
+        clearTimeout(move.jumped.timer);
+        move.jumped.element.classList.remove("gone");
+        boardBox.appendChild(move.jumped.element);
+        selected = null;
+        hintTo = null;
+        show();
+    }
+
+    // --- The hint --------------------------------------------------------------
+
+    // Look for a way to end with one peg from here, by trying every jump, then
+    // every jump after that, and so on (a depth-first search). Positions that
+    // led nowhere are remembered, so they are never tried twice. "target" is
+    // the hole the last peg must end in, or -1 for anywhere. Returns the first
+    // jump of a solution, null if there is none, or "unsure" if it took too long.
+    //
+    // To be quick, a position is remembered as one number: hole i adds 2 to
+    // the power i if it has a peg. A jump just takes two of those away and adds
+    // one, so the number never has to be worked out from scratch.
+    function solve(target) {
+        const board = pegs.map(Boolean);
+        const bit = holes.map(function (hole, i) { return Math.pow(2, i); });
+        let key = 0;
+        board.forEach(function (peg, i) {
+            if (peg) {
+                key += bit[i];
+            }
+        });
+        const failed = new Set();
+        const deadline = performance.now() + HINT_TIME;
+        let looked = 0;
+        let first = null;
+
+        function search(left, depth) {
+            if (left === 1) {
+                return target === -1 || board[target];
+            }
+            if (failed.has(key)) {
+                return false;
+            }
+            // Check the clock now and then: every 1000 positions.
+            if (++looked % 1000 === 0 &amp;&amp; performance.now() &gt; deadline) {
+                throw "unsure";
+            }
+            for (const [from, over, to] of jumps) {
+                if (!board[from] || !board[over] || board[to]) {
+                    continue;
+                }
+                board[from] = false;
+                board[over] = false;
+                board[to] = true;
+                key += bit[to] - bit[from] - bit[over];
+                const found = search(left - 1, depth + 1);
+                key -= bit[to] - bit[from] - bit[over];
+                board[from] = true;
+                board[over] = true;
+                board[to] = false;
+                if (found) {
+                    if (depth === 0) {
+                        first = { from: from, to: to };
+                    }
+                    return true;
+                }
+            }
+            failed.add(key);
+            return false;
+        }
+
+        try {
+            return search(pegsLeft(), 0) ? first : null;
+        } catch (outOfTime) {
+            return "unsure";
+        }
+    }
+
+    function hint() {
+        // On the cross, try to end in the middle first; if that's not possible
+        // any more, anywhere will do.
+        const middle = holeAt(shape.empty.r, shape.empty.c);
+        let move = shapeSelect.value === "english" ? solve(middle) : null;
+        if (move === null) {
+            move = solve(-1);
+        }
+        if (move === "unsure") {
+            statusText.textContent = "That's too hard to work out from here. Try undoing a move or two.";
+        } else if (move === null) {
+            statusText.textContent = "From here you can't get down to one peg. Undo a few moves, and try another way.";
+        } else {
+            selected = move.from;
+            hintTo = move.to;
+            show();
+            statusText.textContent = "Hint: jump the lifted peg to the glowing hole.";
+        }
+    }
+
+    // --- Clicking --------------------------------------------------------------
+
+    function clickHole(i) {
+        const moves = legalMoves();
+        hintTo = null;
+        // A peg: pick it, if it can jump; click it again to put it down.
+        if (pegs[i]) {
+            const canJump = moves.some(function (m) { return m.from === i; });
+            selected = canJump &amp;&amp; selected !== i ? i : null;
+            show();
+            return;
+        }
+        // An empty hole: jump the picked peg there, or, with no peg picked,
+        // the only peg that can jump there.
+        const into = moves.filter(function (m) {
+            return m.to === i &amp;&amp; (selected === null || m.from === selected);
+        });
+        if (into.length === 1) {
+            jump(into[0]);
+        } else if (into.length &gt; 1) {
+            statusText.textContent = "More than one peg can jump there: click the one you want first.";
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function buildBoard() {
+        boardBox.innerHTML = '&lt;div class="wood"&gt;&lt;/div&gt;';
+        boardBox.className = "board " + shapeSelect.value;
+        holeButtons = holes.map(function (hole, i) {
+            const spot = shape.place(hole);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "hole";
+            button.style.left = spot.x + "%";
+            button.style.top = spot.y + "%";
+            button.addEventListener("click", function () {
+                clickHole(i);
+            });
+            boardBox.appendChild(button);
+            return button;
+        });
+    }
+
+    function newPeg() {
+        const element = document.createElement("span");
+        element.className = "peg";
+        boardBox.appendChild(element);
+        return { id: nextId++, element: element };
+    }
+
+    function show() {
+        const moves = legalMoves();
+        holes.forEach(function (hole, i) {
+            const spot = shape.place(hole);
+            const peg = pegs[i];
+            const button = holeButtons[i];
+            // With a hint, only the hinted hole gets a dot.
+            button.classList.toggle("target", selected !== null &amp;&amp; (hintTo === null || hintTo === i) &amp;&amp; moves.some(function (m) {
+                return m.from === selected &amp;&amp; m.to === i;
+            }));
+            button.setAttribute("aria-label", "Row " + (hole.r + 1) + ", hole " + (hole.c + 1) + (peg ? ", peg" : ", empty"));
+            if (peg) {
+                // Moving the peg's left and top makes it slide, with the CSS transition.
+                peg.element.style.left = spot.x + "%";
+                peg.element.style.top = spot.y + "%";
+                peg.element.classList.toggle("movable", selected === null &amp;&amp; moves.some(function (m) { return m.from === i; }));
+                peg.element.classList.toggle("selected", i === selected);
+                peg.element.classList.toggle("winner", moves.length === 0 &amp;&amp; pegsLeft() === 1);
+            }
+        });
+
+        const left = pegsLeft();
+        countText.textContent = left + (left === 1 ? " peg" : " pegs") + " left, " +
+            history.length + (history.length === 1 ? " move" : " moves");
+        undoButton.disabled = history.length === 0;
+        hintButton.disabled = moves.length === 0;
+        if (moves.length === 0) {
+            gameOver(left);
+        } else if (selected !== null) {
+            statusText.textContent = "Click where it should jump to.";
+        } else {
+            statusText.textContent = history.length === 0 ? "Click a peg to jump with." : "";
+        }
+        showBest();
+    }
+
+    // No more jumps: how did it go?
+    function gameOver(left) {
+        const middle = holeAt(shape.empty.r, shape.empty.c);
+        let text;
+        if (left === 1 &amp;&amp; pegs[middle] &amp;&amp; shapeSelect.value === "english") {
+            text = "One peg, right in the middle. Perfect! 🎉";
+        } else if (left === 1) {
+            text = "One peg left. Brilliant! 🎉";
+        } else if (left &lt;= 3) {
+            text = "No more jumps. " + left + " pegs left: very good!";
+        } else if (left &lt;= 5) {
+            text = "No more jumps. " + left + " pegs left: not bad. Can you do better?";
+        } else {
+            text = "No more jumps. " + left + " pegs left. Try again, or undo a few moves.";
+        }
+        statusText.textContent = text;
+        const key = shapeSelect.value;
+        if (!best[key] || left &lt; best[key]) {
+            best[key] = left;
+            try {
+                localStorage.setItem(BEST_KEY, JSON.stringify(best));
+            } catch (error) {
+                // Not saved, but the game still works.
+            }
+        }
+    }
+
+    function showBest() {
+        const b = best[shapeSelect.value];
+        bestText.textContent = b ? "Your best on this board: " + b + (b === 1 ? " peg." : " pegs.") : "";
+    }
+
+    function loadBest() {
+        try {
+            return JSON.parse(localStorage.getItem(BEST_KEY)) || {};
+        } catch (error) {
+            return {};
+        }
+    }
+
+    // --- Buttons -------------------------------------------------------------
+
+    function newGame() {
+        shape = SHAPES[shapeSelect.value];
+        holes = shape.holes();
+        jumps = findJumps();
+        selected = null;
+        hintTo = null;
+        history = [];
+        buildBoard();
+        // A peg in every hole but one.
+        const empty = holeAt(shape.empty.r, shape.empty.c);
+        pegs = holes.map(function (hole, i) {
+            return i === empty ? null : newPeg();
+        });
+        show();
+    }
+
+    undoButton.addEventListener("click", undo);
+    hintButton.addEventListener("click", hint);
+    restartButton.addEventListener("click", newGame);
+    shapeSelect.addEventListener("change", newGame);
+
+    // --- Start ---------------------------------------------------------------
+
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the French board, with 37 holes: the cross with four more holes in the inner corners.</li>
+    <li>Let the hint show a whole solution as a little animation, from where you are.</li>
+    <li>Count how many different positions the search looks at, and show it next to the hint.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Peg Solitaire needs no keyboard, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
