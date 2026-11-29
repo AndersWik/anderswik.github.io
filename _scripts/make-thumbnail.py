@@ -141,9 +141,12 @@ def crop(png, wanted_width=CROP_WIDTH):
     width, height = image.size
     white = (255, 255, 255)
 
-    # The card's left and right edge, on a line through its middle part.
-    y = 200
-    xs = [x for x in range(width) if image.getpixel((x, y)) == white]
+    # The card's left and right edge, on a line through its middle part. A
+    # shadow round the board can tint that line, so then try a few others.
+    for y in (200, 150, 120, 250, 300):
+        xs = [x for x in range(width) if image.getpixel((x, y)) == white]
+        if xs:
+            break
     if not xs:
         sys.exit(f"{png.name}: no white game card in the screenshot")
     left, right = xs[0], xs[-1]
