@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "hnefatafl", "number": "17", "title": "Hnefatafl",
-    "chapter": "05", "chapter_title": "Board Games",
+    "chapter": "07", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "hnefatafl", "viking chess", "tafl", "rook moves", "capture",
                  "minimax", "alpha-beta", "negamax", "move ordering", "time limit", "try catch", "throw"],
     "intro": [

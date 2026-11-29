@@ -1,8 +1,8 @@
 """The tutorial for puffin. Build it with: python3 _scripts/make-tutorial.py puffin"""
 
 SPEC = {
-    "slug": "puffin", "number": "16", "title": "Puffin",
-    "chapter": "06", "chapter_title": "Classic arcade",
+    "slug": "puffin", "number": "14", "title": "Puffin",
+    "chapter": "09", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "one button", "gravity", "game loop", "parallax",
                  "random levels", "circle and rectangle collision", "pointer events", "Web Audio", "localStorage"],
     "intro": [

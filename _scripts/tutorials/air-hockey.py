@@ -1,8 +1,8 @@
 """The tutorial for air-hockey. Build it with: python3 _scripts/make-tutorial.py air-hockey"""
 
 SPEC = {
-    "slug": "air-hockey", "number": "18", "title": "Air Hockey",
-    "chapter": "06", "chapter_title": "Classic arcade",
+    "slug": "air-hockey", "number": "04", "title": "Air Hockey",
+    "chapter": "10", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "air hockey", "physics", "collisions", "relative speed",
                  "pointer events", "multi-touch", "two players", "fixed time step", "substeps", "computer player",
                  "bank shot", "web audio"],

@@ -14,22 +14,53 @@ It writes:
 
 The code in the tutorial is copied from the game itself
 (pages/games/<slug>.html, assets/<slug>/<slug>.css and <slug>.js), so after
-changing a game, run this again and the tutorial matches.
+changing a game, run this again and the tutorial matches. Tools work the same
+way, with "page" set to their page in pages/tools/. A tutorial that builds a
+simpler or older version than the app on the site is kept as a snapshot
+instead ("keep_finished"): its code is in the spec, not copied.
 
 A spec is a Python file with one dict, SPEC:
 
-    slug           the game, as in assets/<slug>/
+    slug           the tutorial's address, and the game, as in assets/<slug>/
+    game           the game, when its slug is not the tutorial's (optional)
+    page           the app's page, if not pages/games/<game>.html, like
+                   pages/tools/<game>.html for a tool (optional)
     number         its place in the chapter, like "15"
-    chapter        "04" (the default) or another chapter, like "05"
-    chapter_title  "Casino games" (the default), "Board Games", ...
+    chapter        "06" (the default) or another chapter, like "07"
+    chapter_title  "Casino games" (the default), "Board games", ...
     title          the tutorial's title
     keywords       a list of words; quote any that start with ":"
-    intro          paragraphs before the steps
+    intro          paragraphs before the steps; one that starts with <pre, <ol
+                   or <ul is written as it is, not as a paragraph, and
+                   "{{open}}" is where the link to the finished game goes
+                   (without it, the link comes after the intro)
+    open           the link to the finished game, if not the usual one
+    finished       where to write the finished game, if not the usual
+                   assets/tutorials/<slug>.html
+    keep_finished  True to keep the finished game file as it is, and show it
+                   as the complete page, instead of making it from the game's
+                   files: for a tutorial that builds a simpler or older
+                   version of the game (optional)
     steps          a list of (heading, text); the text is HTML, indented by
-                   12 spaces, with placeholders for code (see below)
-    test           list items for the "Test it" step, added last
-    try            list items for "Try this"
-    app            a sentence for "Make it an app"
+                   12 spaces, with placeholders for code (see below). Steps
+                   are usually called "Step 1: ...", and other sections, like
+                   "The rules", can come between them
+    test           list items for the "Test it" step, added last (can be
+                   empty; without the key, there is no "Test it" step)
+    test_intro     HTML before that list, like a step's text (optional)
+    test_more      HTML after that list, like a step's text (optional)
+    before_complete  (heading, text) sections between "Test it" and the
+                   complete page (optional)
+    try            list items for "Try this" (optional)
+    after          more (heading, text) sections at the end, like "Next"; the
+                   string "try" in the list is where "Try this" goes, if
+                   not first (optional)
+                   Any section can be (heading, text, id), for <h2 id="...">.
+    file_name      the file name above the complete page, if not <slug>.html
+                   (None: no file name)
+    app            a sentence for "Make it an app" (optional: without it,
+                   there is no such section)
+    app_more       a sentence after the usual text of "Make it an app" (optional)
 
 Placeholders in a step's text:
 
@@ -77,14 +108,23 @@ def convert(css):
 def build(spec):
     """Write the tutorial and the finished game. Returns the tutorial's path."""
     slug = spec["slug"]
-    page = (ROOT / f"pages/games/{slug}.html").read_text(encoding="utf-8")
-    body = re.match(r"^---\n.*?\n---\n(.*)$", page, re.S).group(1)
-    body = body.split('<p class="text-center')[0].strip("\n")
-    css = convert((ROOT / f"assets/{slug}/{slug}.css").read_text(encoding="utf-8")).rstrip("\n")
-    js = (ROOT / f"assets/{slug}/{slug}.js").read_text(encoding="utf-8").rstrip("\n")
+    game = spec.get("game", slug)
+    files = [ROOT / spec.get("page", f"pages/games/{game}.html"), ROOT / f"assets/{game}/{game}.css",
+             ROOT / f"assets/{game}/{game}.js"]
+    if all(f.is_file() for f in files):
+        page = files[0].read_text(encoding="utf-8")
+        body = re.match(r"^---\n.*?\n---\n(.*)$", page, re.S).group(1)
+        body = body.split('<p class="text-center')[0].strip("\n")
+        css = convert(files[1].read_text(encoding="utf-8")).rstrip("\n")
+        js = files[2].read_text(encoding="utf-8").rstrip("\n")
+    elif spec.get("keep_finished"):
+        # A snapshot needs no app: its code is all in the spec.
+        body = css = js = ""
+    else:
+        sys.exit(f"{slug}: " + ", ".join(str(f.relative_to(ROOT)) for f in files if not f.is_file()) + " not found")
     lines = js.split("\n")
     title = spec["title"]
-    chapter = spec.get("chapter", "04")
+    chapter = spec.get("chapter", "06")
     chapter_title = spec.get("chapter_title", "Casino games")
 
     # The finished game: the page, its CSS and its JavaScript in one file.
@@ -92,7 +132,11 @@ def build(spec):
                   "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
                   f"  <title>{title}</title>\n  <style>\n" + indent(css, 4) + "\n  </style>\n</head>\n<body>\n"
                   + indent(body, 2) + "\n\n  <script>\n" + indent(js, 4) + "\n  </script>\n</body>\n</html>\n")
-    (ROOT / f"assets/tutorials/{slug}.html").write_text(standalone, encoding="utf-8")
+    finished = ROOT / spec.get("finished", f"assets/tutorials/{slug}.html")
+    if spec.get("keep_finished"):
+        standalone = finished.read_text(encoding="utf-8")
+    else:
+        finished.write_text(standalone, encoding="utf-8")
 
     def css_rule(selector):
         css_lines = css.split("\n")
@@ -142,29 +186,56 @@ def build(spec):
            f'chapter: "{chapter}"', f'chapter_title: "{chapter_title}"',
            "keywords: [" + ", ".join(spec["keywords"]) + "]", "---", "",
            '<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">', f"  <h1>{title}</h1>"]
-    out += [f"  <p>{p}</p>" for p in spec["intro"]]
-    out.append(f'  <p><a href="/assets/tutorials/{slug}.html">Open the finished game</a></p>')
-    for heading, text in spec["steps"]:
+    link = "  <p>" + spec.get("open", f'<a href="/assets/tutorials/{slug}.html">Open the finished game</a>') + "</p>"
+    intro = spec["intro"] if "{{open}}" in spec["intro"] else spec["intro"] + ["{{open}}"]
+    out += [link if p == "{{open}}" else f"  {p}" if p.startswith(("<pre", "<ol", "<ul")) else f"  <p>{p}</p>" for p in intro]
+
+    def step_text(text):
         # Take the spec's 12 spaces of indent off every line that has them.
         text = "\n".join(line[12:] if line.startswith(" " * 12) else line for line in text.split("\n"))
-        out.append("")
-        out.append(f"  <h2>{heading}</h2>")
-        out.append(fill(text.strip("\n")).replace("\n<p>", "\n  <p>").replace("\n<pre>", "\n  <pre>")
-                   .replace("\n<ul>", "\n  <ul>").replace("\n<table", "\n  <table").replace("\n<h3>", "\n  <h3>"))
-    out += ["", f"  <h2>Step {len(spec['steps']) + 1}: Test it</h2>", "  <ul>"]
-    out += [f"    <li>{t}</li>" for t in spec["test"]]
-    out += ["  </ul>", "", "  <h2>The complete page</h2>", f"  <p><strong>{slug}.html</strong></p>",
-            '  <pre><code class="language-html">' + esc(standalone.rstrip("\n")) + "</code></pre>", "",
-            "  <h2>Try this</h2>", "  <ul>"]
-    out += [f"    <li>{t}</li>" for t in spec["try"]]
-    out += ["  </ul>", "", "  <h2>Make it an app</h2>",
-            f"  <p>{spec['app']} See <a href=\"/pwa/make-pwa/\">Many apps at once</a> to install it as a Progressive Web App, "
-            "and <a href=\"/firefox-plugins/make-extension/\">the same for Firefox</a> to make it a browser extension.</p>",
-            "  {% include chapter.html %}", "  <h2>Keywords</h2>", "  <p>{{ page.keywords | join: \", \" }}</p>",
+        return "  " + (fill(text.strip()).replace("\n<p>", "\n  <p>").replace("\n<pre>", "\n  <pre>")
+                       .replace("\n<ul>", "\n  <ul>").replace("\n<table", "\n  <table").replace("\n<h3>", "\n  <h3>"))
+
+    def section(item):
+        heading, text = item[0], item[1]
+        h2 = f'<h2 id="{item[2]}">' if len(item) > 2 else "<h2>"
+        return ["", f"  {h2}{heading}</h2>", step_text(text)]
+
+    for item in spec["steps"]:
+        out += section(item)
+    numbered = sum(1 for item in spec["steps"] if re.match(r"Step \d+:", item[0]))
+    if "test" in spec:
+        out += ["", f"  <h2>Step {numbered + 1}: Test it</h2>"]
+        if "test_intro" in spec:
+            out.append(step_text(spec["test_intro"]))
+        if spec["test"]:
+            out += ["  <ul>"] + [f"    <li>{t}</li>" for t in spec["test"]] + ["  </ul>"]
+        if "test_more" in spec:
+            out.append(step_text(spec["test_more"]))
+    for item in spec.get("before_complete", []):
+        out += section(item)
+    out += ["", "  <h2>The complete page</h2>"]
+    if spec.get("file_name", "") is not None:
+        out.append(f"  <p><strong>{spec.get('file_name', slug + '.html')}</strong></p>")
+    out += [
+            '  <pre><code class="language-html">' + esc(standalone.rstrip("\n")) + "</code></pre>"]
+    tail = spec.get("after", [])
+    if "try" not in tail:
+        tail = ["try"] + tail
+    for item in tail:
+        if item == "try":
+            if spec.get("try"):
+                out += ["", "  <h2>Try this</h2>", "  <ul>"] + [f"    <li>{t}</li>" for t in spec["try"]] + ["  </ul>"]
+        else:
+            out += section(item)
+    if "app" in spec:
+        out += ["", "  <h2>Make it an app</h2>",
+                f"  <p>{spec['app']} See <a href=\"/pwa/make-pwa/\">Many apps at once</a> to install it as a Progressive Web App, "
+                "and <a href=\"/firefox-plugins/make-extension/\">the same for Firefox</a> to make it a browser extension."
+                + (" " + spec["app_more"] if "app_more" in spec else "") + "</p>"]
+    out += ["  {% include chapter.html %}", "  <h2>Keywords</h2>", "  <p>{{ page.keywords | join: \", \" }}</p>",
             "  {% include trail.html %}", "</div>", ""]
     text = "\n".join(out)
-    # The first line of a step's text starts without the two spaces.
-    text = re.sub(r"(</h2>\n)<", r"\1  <", text)
     path = ROOT / f"pages/tutorials/web/{chapter}-{spec['number']}-{slug}.html"
     path.write_text(text, encoding="utf-8")
     return path

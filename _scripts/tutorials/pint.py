@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "pint", "number": "05", "title": "Pint",
-    "chapter": "10", "chapter_title": "Mobile games",
+    "chapter": "13", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "phone", "deviceorientation", "tilt", "gravity", "vectors", "area",
                  "shoelace formula", "clipping", "bisection", "spring", "canvas", "Web Audio", "localStorage"],
     "intro": [

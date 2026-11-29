@@ -1,8 +1,8 @@
 """The tutorial for novuss. Build it with: python3 _scripts/make-tutorial.py novuss"""
 
 SPEC = {
-    "slug": "novuss", "number": "17", "title": "Novuss",
-    "chapter": "06", "chapter_title": "Classic arcade",
+    "slug": "novuss", "number": "03", "title": "Novuss",
+    "chapter": "10", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "novuss", "koroona", "couronne", "physics", "collisions",
                  "mass", "momentum", "friction", "pointer events", "drag to shoot", "simulation", "computer player"],
     "intro": [
