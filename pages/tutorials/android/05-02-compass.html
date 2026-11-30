@@ -1,0 +1,348 @@
+---
+layout: default
+title: "Compass"
+permalink: /tutorials/android/compass/
+chapter: "05"
+chapter_title: "Phone sensors"
+keywords: [kotlin, android, sensor, magnetometer, accelerometer, getRotationMatrix, getOrientation, heading, smoothing, angles, wrap around, custom view, Canvas, rotate]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Compass</h1>
+<p>A compass: the rose turns so that N points north, and the heading is shown in degrees and as a direction, like NE. Hold the phone flat, away from metal and magnets.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/compass/app.webp" alt="Compass" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.compass</code> and the app name <strong>Compass</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.compass</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.compass" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Two sensors</h2>
+<pre><code class="language-kotlin">private fun listen() {
+    listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_MAGNETIC_FIELD).forEach { type -&gt;
+        sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+}</code></pre>
+  <p>A <strong>magnetometer</strong> measures the earth's magnetic field, which points north (and down into the ground). That alone isn't enough: the field looks different when the phone is tilted. Together with the accelerometer, which knows which way is down, Android can work out how the phone is turned.</p>
+<pre><code class="language-kotlin">override fun onSensorChanged(event: SensorEvent) {
+    when (event.sensor.type) {
+        Sensor.TYPE_ACCELEROMETER -&gt; gravity = event.values.clone()
+        Sensor.TYPE_MAGNETIC_FIELD -&gt; magnetic = event.values.clone()
+    }
+    val g = gravity ?: return
+    val m = magnetic ?: return
+    val r = FloatArray(9)
+    if (!SensorManager.getRotationMatrix(r, null, g, m)) return
+    val orientation = FloatArray(3)
+    SensorManager.getOrientation(r, orientation)
+    val reading = (Math.toDegrees(orientation[0].toDouble()) + 360) % 360
+    gotReading = true
+    val old = heading
+    heading = if (old == null) reading else (old + angleDifference(old, reading) * SMOOTHING + 360) % 360
+    draw()
+}</code></pre>
+  <p>Readings of the two sensors come one at a time, so the last of each is kept. <code>clone()</code> copies the numbers, because Android reuses the array for the next reading. <code>getRotationMatrix</code> turns down and north into a <strong>rotation matrix</strong>, nine numbers that say how the phone is turned in the world, and <code>getOrientation</code> takes three angles out of it. The first, the <strong>azimuth</strong>, is the heading: how far clockwise from north the top of the phone points.</p>
+
+  <h2>Step 3: Smoothing angles</h2>
+<pre><code class="language-kotlin">// The difference between two angles, the short way round: -180..180.
+private fun angleDifference(from: Double, to: Double) = ((to - from + 540) % 360) - 180</code></pre>
+  <p>The readings jump, so they are smoothed as in the <a href="/tutorials/android/bubble-level/">bubble level</a>: move part of the way towards the new one. But angles wrap around: from 359° to 1° is 2° clockwise, not 358° back. <code>angleDifference</code> gives the short way round, from −180 to 180: adding 540 and taking <code>% 360</code> moves the difference into that range.</p>
+<pre><code class="language-kotlin">// 0 -&gt; "N", 45 -&gt; "NE", 90 -&gt; "E" ...
+private fun directionName(degrees: Int) = directions[(degrees / 45.0).roundToInt() % 8]</code></pre>
+
+  <h2>Step 4: The rose</h2>
+<pre><code class="language-kotlin">/** The compass rose, drawn on a 200 x 200 grid like the web version's SVG. */
+class RoseView(context: Context) : View(context) {
+    var heading = 0f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height) / 210f
+        canvas.translate(width / 2f, height / 2f)
+        canvas.scale(s, s)
+        paint.typeface = Fonts.bold
+        paint.textAlign = Paint.Align.CENTER
+
+        canvas.save()
+        canvas.rotate(-heading)
+        paint.style = Paint.Style.FILL
+        paint.color = 0xfff7f3ea.toInt()
+        canvas.drawCircle(0f, 0f, 96f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 5f
+        paint.color = DARK
+        canvas.drawCircle(0f, 0f, 96f, paint)
+
+        // A tick every 10 degrees, a longer one every 30, with the number.
+        for (degrees in 0 until 360 step 10) {
+            val big = degrees % 30 == 0
+            canvas.save()
+            canvas.rotate(degrees.toFloat())
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = if (big) 2.5f else 1f
+            paint.color = DARK
+            canvas.drawLine(0f, -96f, 0f, if (big) -82f else -88f, paint)
+            if (big &amp;&amp; degrees % 90 != 0) {
+                paint.style = Paint.Style.FILL
+                paint.typeface = Fonts.regular
+                paint.textSize = 9f
+                paint.color = 0xff6c757d.toInt()
+                canvas.drawText(degrees.toString(), 0f, -72f + 3f, paint)
+                paint.typeface = Fonts.bold
+            }
+            canvas.restore()
+        }
+
+        paint.style = Paint.Style.FILL
+        paint.textSize = 20f
+        for ((label, x, y) in listOf(Triple("N", 0f, -62f), Triple("E", 62f, 0f), Triple("S", 0f, 62f), Triple("W", -62f, 0f))) {
+            paint.color = if (label == "N") RED else DARK
+            canvas.drawText(label, x, y + 7f, paint)
+        }
+        paint.color = RED
+        canvas.drawPath(Path().apply { moveTo(0f, -50f); lineTo(9f, 0f); lineTo(-9f, 0f); close() }, paint)
+        paint.color = 0xffadb5bd.toInt()
+        canvas.drawPath(Path().apply { moveTo(0f, 50f); lineTo(9f, 0f); lineTo(-9f, 0f); close() }, paint)
+        canvas.restore()
+
+        // The pin and the gold marker at the top stay still.
+        paint.color = DARK
+        canvas.drawCircle(0f, 0f, 4f, paint)
+        paint.color = C.GOLD
+        canvas.drawPath(Path().apply { moveTo(0f, -90f); lineTo(-7f, -104f); lineTo(7f, -104f); close() }, paint)
+    }
+}</code></pre>
+  <p>The rose is drawn on a 200 by 200 grid like the web version's SVG, with <code>scale</code> to fit the view. The whole rose is turned by minus the heading with <code>rotate</code>, around its middle: when the phone points 30° east of north, north is 30° to the left.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Hold the phone flat and turn around: N should keep pointing the same way.</li>
+    <li>Point the top of the phone north: 0° and N. East: 90° and E.</li>
+    <li>Turn slowly past north: the rose should go the short way, not spin all the way round.</li>
+    <li>Hold it near a magnet: it goes wrong. Moving the phone in a figure of eight helps it find north again.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/compass/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.compass
+
+// Compass: the rose turns so that N points north.
+//
+// The magnetometer measures the earth's magnetic field, and the
+// accelerometer which way is down. Together they give the heading: how
+// many degrees clockwise from north the top of the phone points.
+//
+// The readings jump a little all the time, so we smooth them: move a part
+// of the way towards each new reading. Angles wrap around at 360, so
+// "a part of the way" must go the short way round (359° -&gt; 1° is +2°).
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+class MainActivity : AppActivity(), SensorEventListener {
+
+    private val directions = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+    private var heading: Double? = null
+    private var started = false
+    private var gotReading = false
+    private var gravity: FloatArray? = null
+    private var magnetic: FloatArray? = null
+
+    private lateinit var sensors: SensorManager
+    private lateinit var rose: RoseView
+    private lateinit var headingText: TextView
+    private lateinit var directionText: TextView
+    private lateinit var message: TextView
+    private lateinit var startButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val (page, card) = page(plain = true)
+        card.addView(title("Compass"))
+        message = text("Hold your phone flat and press Start.", 16f, C.TEXT)
+        card.addView(message)
+        rose = RoseView(this)
+        card.addView(rose, LinearLayout.LayoutParams(dp(300), dp(300)).apply { topMargin = dp(16) })
+
+        val row = row(Gravity.TOP)
+        val (h, hText) = bigNumber("Heading", GOLD_TEXT, 40f)
+        val (d, dText) = bigNumber("Direction", GOLD_TEXT, 40f)
+        row.addView(h, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(d, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(row, lp().apply { topMargin = dp(20) })
+        headingText = hText.apply { text = "---°"; fontFeatureSettings = "tnum" }
+        directionText = dText.apply { text = "--" }
+
+        startButton = button("Start", Style.SUCCESS, 18f) { start() }
+        card.addView(startButton, LinearLayout.LayoutParams(MATCH, dp(70)).apply { topMargin = dp(12) })
+        setContentView(page)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (started) listen()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+    }
+
+    private fun listen() {
+        listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_MAGNETIC_FIELD).forEach { type -&gt;
+            sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        }
+    }
+
+    // The difference between two angles, the short way round: -180..180.
+    private fun angleDifference(from: Double, to: Double) = ((to - from + 540) % 360) - 180
+
+    // 0 -&gt; "N", 45 -&gt; "NE", 90 -&gt; "E" ...
+    private fun directionName(degrees: Int) = directions[(degrees / 45.0).roundToInt() % 8]
+
+    private fun draw() {
+        val h = heading ?: return
+        rose.heading = h.toFloat()
+        rose.invalidate()
+        val rounded = h.roundToInt() % 360
+        headingText.text = "$rounded°"
+        directionText.text = directionName(rounded)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -&gt; gravity = event.values.clone()
+            Sensor.TYPE_MAGNETIC_FIELD -&gt; magnetic = event.values.clone()
+        }
+        val g = gravity ?: return
+        val m = magnetic ?: return
+        val r = FloatArray(9)
+        if (!SensorManager.getRotationMatrix(r, null, g, m)) return
+        val orientation = FloatArray(3)
+        SensorManager.getOrientation(r, orientation)
+        val reading = (Math.toDegrees(orientation[0].toDouble()) + 360) % 360
+        gotReading = true
+        val old = heading
+        heading = if (old == null) reading else (old + angleDifference(old, reading) * SMOOTHING + 360) % 360
+        draw()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun start() {
+        if (started) return
+        if (sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) == null) {
+            message.text = "This phone has no compass."
+            return
+        }
+        listen()
+        started = true
+        startButton.isEnabled = false
+        startButton.alpha = 0.65f
+        keepScreenOn(true)
+        message.text = "Hold your phone flat, away from metal and magnets."
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!gotReading) message.text = "No compass reading. Try moving the phone in a figure of eight."
+        }, 2000)
+    }
+
+    /** The compass rose, drawn on a 200 x 200 grid like the web version's SVG. */
+    class RoseView(context: Context) : View(context) {
+        var heading = 0f
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            val s = minOf(width, height) / 210f
+            canvas.translate(width / 2f, height / 2f)
+            canvas.scale(s, s)
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.CENTER
+
+            canvas.save()
+            canvas.rotate(-heading)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xfff7f3ea.toInt()
+            canvas.drawCircle(0f, 0f, 96f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 5f
+            paint.color = DARK
+            canvas.drawCircle(0f, 0f, 96f, paint)
+
+            // A tick every 10 degrees, a longer one every 30, with the number.
+            for (degrees in 0 until 360 step 10) {
+                val big = degrees % 30 == 0
+                canvas.save()
+                canvas.rotate(degrees.toFloat())
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = if (big) 2.5f else 1f
+                paint.color = DARK
+                canvas.drawLine(0f, -96f, 0f, if (big) -82f else -88f, paint)
+                if (big &amp;&amp; degrees % 90 != 0) {
+                    paint.style = Paint.Style.FILL
+                    paint.typeface = Fonts.regular
+                    paint.textSize = 9f
+                    paint.color = 0xff6c757d.toInt()
+                    canvas.drawText(degrees.toString(), 0f, -72f + 3f, paint)
+                    paint.typeface = Fonts.bold
+                }
+                canvas.restore()
+            }
+
+            paint.style = Paint.Style.FILL
+            paint.textSize = 20f
+            for ((label, x, y) in listOf(Triple("N", 0f, -62f), Triple("E", 62f, 0f), Triple("S", 0f, 62f), Triple("W", -62f, 0f))) {
+                paint.color = if (label == "N") RED else DARK
+                canvas.drawText(label, x, y + 7f, paint)
+            }
+            paint.color = RED
+            canvas.drawPath(Path().apply { moveTo(0f, -50f); lineTo(9f, 0f); lineTo(-9f, 0f); close() }, paint)
+            paint.color = 0xffadb5bd.toInt()
+            canvas.drawPath(Path().apply { moveTo(0f, 50f); lineTo(9f, 0f); lineTo(-9f, 0f); close() }, paint)
+            canvas.restore()
+
+            // The pin and the gold marker at the top stay still.
+            paint.color = DARK
+            canvas.drawCircle(0f, 0f, 4f, paint)
+            paint.color = C.GOLD
+            canvas.drawPath(Path().apply { moveTo(0f, -90f); lineTo(-7f, -104f); lineTo(7f, -104f); close() }, paint)
+        }
+    }
+
+    companion object {
+        const val SMOOTHING = 0.2 // 1 = no smoothing, smaller = calmer but slower
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+        const val DARK = 0xff1b1d21.toInt()
+        const val RED = 0xffd63a2f.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Point to true north instead of magnetic north, with <code>GeomagneticField</code>, which knows how far apart they are where you are.</li>
+    <li>Save a heading, and show an arrow that points back to it.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/compass/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

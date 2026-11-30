@@ -1,0 +1,456 @@
+---
+layout: default
+title: "Keno"
+permalink: /tutorials/android/keno/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, keno, lottery, shuffled, take, Map, nested map, GradientDrawable, RADIAL_GRADIENT, Runnable, Handler, JSONArray, contentDescription]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Keno</h1>
+<p>Keno: pick 1 to 10 of the numbers from 1 to 80, and 20 numbers are drawn, one at a time. The more of your numbers are drawn, the more you win. It is a lottery that is drawn while you watch, and the pay table tells you what each count of hits is worth.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/keno/menu.webp" alt="The menu of Keno" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/keno/game.webp" alt="Keno running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.keno</code> and the app name <strong>Keno</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.keno</code>.</p>
+
+  <h2>Step 2: The pay table</h2>
+<pre><code class="language-kotlin">private val paytable = mapOf(
+    1 to mapOf(1 to 3), 2 to mapOf(2 to 15), 3 to mapOf(2 to 2, 3 to 46), 4 to mapOf(2 to 1, 3 to 8, 4 to 120),
+    5 to mapOf(3 to 3, 4 to 22, 5 to 600), 6 to mapOf(3 to 1, 4 to 8, 5 to 100, 6 to 1800),
+    7 to mapOf(3 to 1, 4 to 4, 5 to 20, 6 to 300, 7 to 5000), 8 to mapOf(4 to 2, 5 to 12, 6 to 100, 7 to 1500, 8 to 10000),
+    9 to mapOf(4 to 1, 5 to 6, 6 to 50, 7 to 350, 8 to 4000, 9 to 10000),
+    10 to mapOf(0 to 3, 5 to 3, 6 to 20, 7 to 140, 8 to 1000, 9 to 5000, 10 to 10000),
+)</code></pre>
+  <p>A map of maps: the first number is how many numbers you picked, and its map says what each count of hits pays, times the bet. A count that isn't in the map pays nothing:</p>
+<pre><code class="language-kotlin">private fun hits() = picks.count { it in drawn }</code></pre>
+<pre><code class="language-kotlin">private fun pays(hitCount: Int) = paytable[picks.size]?.get(hitCount) ?: 0</code></pre>
+  <p><code>paytable[picks.size]?.get(hitCount) ?: 0</code> reads: the row for this many picks, if there is one, then the pay for this many hits, if there is one, and 0 otherwise. With ten picks, hitting none at all pays 3: that is hard to do, too.</p>
+
+  <h2>Step 3: Picking numbers</h2>
+<pre><code class="language-kotlin">cells = (1..NUMBERS).map { n -&gt;
+    TextView(this).apply {
+        text = n.toString()
+        textSize = 13f
+        typeface = Fonts.bold
+        gravity = Gravity.CENTER
+        setOnClickListener { togglePick(n) }
+        grid.addView(this, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+            width = 0; height = dp(30); setMargins(dp(2), dp(2), dp(2), dp(2))
+        })
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun togglePick(n: Int) {
+    if (drawing) return
+    drawn.clear()
+    lastHits = null
+    if (n in picks) picks.remove(n)
+    else if (picks.size &lt; MAX_PICKS) picks.add(n)
+    else { status = "You can pick at most $MAX_PICKS numbers."; showNumbers(); return }
+    status = if (picks.isEmpty()) "Pick 1 to 10 numbers, and press Play."
+    else "${picks.size}" + (if (picks.size == 1) " number" else " numbers") + " picked. Press Play!"
+    save()
+    showNumbers()
+}</code></pre>
+<pre><code class="language-kotlin">private fun randomNumbers(count: Int) = (1..NUMBERS).shuffled().take(count)</code></pre>
+<pre><code class="language-kotlin">private fun quickPick() {
+    drawn.clear()
+    lastHits = null
+    picks = randomNumbers(MAX_PICKS).toMutableList()
+    status = "10 numbers picked for you. Press Play!"
+    save()
+    showNumbers()
+}</code></pre>
+  <p>Twenty different numbers from 80 is <code>(1..80).shuffled().take(20)</code>: shuffle all of them, as a deck of cards, and take the top twenty. The same function picks ten for Quick pick.</p>
+
+  <h2>Step 4: Drawing the balls</h2>
+<pre><code class="language-kotlin">private fun play() {
+    if (coins == 0) {
+        coins = START_COINS
+        bet = 1
+        save()
+        status = "You have $START_COINS new coins. Good luck!"
+        showNumbers()
+        return
+    }
+    if (picks.isEmpty()) { status = "Pick at least one number first."; showNumbers(); return }
+    bet = min(bet, coins)
+    coins -= bet
+    drawing = true
+    drawn.clear()
+    lastHits = null
+    showNumbers()
+    val result = randomNumbers(DRAWS)
+    // Draw one number at a time.
+    val step = object : Runnable {
+        override fun run() {
+            val n = result[drawn.size]
+            drawn.add(n)
+            Sound.play(Tone(if (n in picks) 1320.0 else 660.0, 60, Wave.SINE, if (n in picks) 0.15 else 0.06, attackMs = 2))
+            status = "Drawn ${drawn.size} of $DRAWS. Hits: ${hits()}"
+            statusText.text = status
+            showBoard()
+            if (drawn.size == DRAWS) finishDraw() else handler.postDelayed(this, DRAW_TIME)
+        }
+    }
+    handler.postDelayed(step, DRAW_TIME)
+}</code></pre>
+  <p>All twenty numbers are decided at once, and then shown one at a time: the <code>Runnable</code> adds the next one to <code>drawn</code>, beeps (higher on a hit), and posts itself again until all twenty are out.</p>
+<pre><code class="language-kotlin">private fun finishDraw() {
+    drawing = false
+    val h = hits()
+    lastHits = h
+    val win = pays(h) * bet
+    coins += win
+    status = "You hit $h of ${picks.size}. " + if (win &gt; 0) "You get $win" + (if (win == 1) " coin!" else " coins!")
+    else "No win this time." + if (coins == 0) " You are out of coins." else ""
+    if (win &gt; 0) Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    save()
+    showNumbers()
+}</code></pre>
+
+  <h2>Step 5: The board</h2>
+<pre><code class="language-kotlin">private fun showBoard() {
+    for (n in 1..NUMBERS) {
+        val c = cells[n - 1]
+        val picked = n in picks
+        val isDrawn = n in drawn
+        c.isEnabled = !drawing
+        c.setTextColor(if (picked || isDrawn) (if (picked &amp;&amp; isDrawn) Color.WHITE else 0xff222222.toInt()) else Color.WHITE)
+        c.background = when {
+            picked &amp;&amp; isDrawn -&gt; GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(18); setGradientCenter(0.35f, 0.3f)
+                colors = intArrayOf(0xffff7a7a.toInt(), 0xffb3202a.toInt())
+                setStroke(dp(3), 0xfff6d77a.toInt())
+            }
+            isDrawn -&gt; GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(18); setGradientCenter(0.35f, 0.3f)
+                colors = intArrayOf(Color.WHITE, 0xffc9c9c9.toInt())
+            }
+            picked -&gt; rounded(0xfff6d77a.toInt(), dpf(6), dp(1), 0xfff6d77a.toInt())
+            else -&gt; rounded(0x26000000, dpf(6), dp(1), 0x73ffffff)
+        }
+        c.contentDescription = "$n" + (if (picked) ", picked" else "") + if (isDrawn) ", drawn" else ""
+    }
+}</code></pre>
+  <p>A drawn number becomes a ball: a round <code>GradientDrawable</code> with a <code>RADIAL_GRADIENT</code>, its light spot moved up and to the left with <code>setGradientCenter</code>, so it looks round. A hit is a red ball with a gold edge. Each cell's <code>contentDescription</code> says what it is, for TalkBack, the screen reader: the color alone tells a blind player nothing.</p>
+<pre><code class="language-kotlin">private fun showPaytable() {
+    paytableBox.removeAllViews()
+    val row = paytable[picks.size] ?: return
+    paytableBox.addView(tableRow(listOf("Hits (of ${picks.size})", "You get"), bold = true, size = 15f).apply {
+        (getChildAt(1) as TextView).gravity = Gravity.END
+    }, lp())
+    row.keys.sortedDescending().forEach { h -&gt;
+        val r = tableRow(listOf(h.toString(), (row.getValue(h) * bet).toString()), size = 15f)
+        (r.getChildAt(1) as TextView).apply { gravity = Gravity.END; typeface = Fonts.bold }
+        if (h == lastHits) r.setBackgroundColor(0xfff6d77a.toInt())
+        paytableBox.addView(r, lp())
+        paytableBox.addView(View(this).apply { setBackgroundColor(0xffe3e3e3.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+    }
+}</code></pre>
+  <p>Under the board, the pay table for the count of numbers picked, with the row you hit in gold.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Try to pick an eleventh number: it says no.</li>
+    <li>Pick one number, and play a few times: it pays 3 when it is drawn, which is one time in four.</li>
+    <li>Change the bet: the pay table changes with it.</li>
+    <li>Close the game and open it again: your numbers are still picked.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/keno/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.keno
+
+// Keno: pick 1 to 10 of 80 numbers, and 20 numbers are drawn.
+//
+// Every picked number that is drawn is a hit. The pay table has a row for
+// each count of picked numbers; it says what each count of hits pays,
+// times the bet.
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.max
+import kotlin.math.min
+
+class MainActivity : GameActivity() {
+
+    private val paytable = mapOf(
+        1 to mapOf(1 to 3), 2 to mapOf(2 to 15), 3 to mapOf(2 to 2, 3 to 46), 4 to mapOf(2 to 1, 3 to 8, 4 to 120),
+        5 to mapOf(3 to 3, 4 to 22, 5 to 600), 6 to mapOf(3 to 1, 4 to 8, 5 to 100, 6 to 1800),
+        7 to mapOf(3 to 1, 4 to 4, 5 to 20, 6 to 300, 7 to 5000), 8 to mapOf(4 to 2, 5 to 12, 6 to 100, 7 to 1500, 8 to 10000),
+        9 to mapOf(4 to 1, 5 to 6, 6 to 50, 7 to 350, 8 to 4000, 9 to 10000),
+        10 to mapOf(0 to 3, 5 to 3, 6 to 20, 7 to 140, 8 to 1000, 9 to 5000, 10 to 10000),
+    )
+
+    private var coins = START_COINS
+    private var bet = 1
+    private var picks = mutableListOf&lt;Int&gt;()
+    private var drawn = mutableListOf&lt;Int&gt;()
+    private var drawing = false
+    private var lastHits: Int? = null
+    private var status = "Pick 1 to 10 numbers, and press Play."
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var cells: List&lt;TextView&gt;
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var quickButton: Button
+    private lateinit var clearButton: Button
+    private lateinit var playButton: Button
+    private lateinit var paytableBox: LinearLayout
+
+    override val canContinue get() = true
+
+    override fun onNewGame() {
+        try {
+            val saved = JSONObject(prefs.getString("game", "{}")!!)
+            coins = saved.optInt("coins", START_COINS)
+            bet = saved.optInt("bet", 1)
+            picks = saved.optJSONArray("picks")?.let { a -&gt; MutableList(a.length()) { a.getInt(it) } } ?: mutableListOf()
+        } catch (e: Exception) { /* a new game */ }
+        drawn.clear(); lastHits = null
+        status = if (picks.isNotEmpty()) "Your numbers from last time. Press Play!" else "Pick 1 to 10 numbers, and press Play."
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        if (drawing) { drawing = false; drawn.clear() }
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Keno"))
+        val felt = felt().apply { setPadding(dp(14), dp(18), dp(14), dp(16)) }
+        val grid = GridLayout(this).apply { columnCount = 10 }
+        cells = (1..NUMBERS).map { n -&gt;
+            TextView(this).apply {
+                text = n.toString()
+                textSize = 13f
+                typeface = Fonts.bold
+                gravity = Gravity.CENTER
+                setOnClickListener { togglePick(n) }
+                grid.addView(this, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                    width = 0; height = dp(30); setMargins(dp(2), dp(2), dp(2), dp(2))
+                })
+            }
+        }
+        felt.addView(grid, lp())
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 10, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = roundButton("−", "Bet less") { changeBet(-1) }
+        betText = text("", 24f, C.TEXT, bold = true)
+        betPlus = roundButton("+", "Bet more") { changeBet(1) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(36), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        val buttons = row(Gravity.CENTER)
+        quickButton = button("Quick pick", Style.BLACK, 16f) { quickPick() }
+        clearButton = button("Clear", Style.BLACK, 16f) { clearPicks() }
+        buttons.addView(quickButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(5) })
+        buttons.addView(clearButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(5) })
+        card.addView(buttons, lp().apply { bottomMargin = dp(6) })
+        playButton = mainButton("Play") { play() }
+        card.addView(playButton)
+        paytableBox = column(Gravity.START)
+        card.addView(paytableBox, lp().apply { topMargin = dp(16) })
+        card.addView(rules(listOf(
+            "Tap 1 to 10 numbers on the board, or press Quick pick to let the game choose. Tap a number again to take it away.",
+            "Press Play. The game draws 20 of the 80 numbers.",
+            "Every number you picked that is drawn is a hit. The pay table shows what you get for your hits, times your bet. It changes with how many numbers you picked.",
+            "Your numbers stay picked, so you can press Play again with the same numbers.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        showNumbers()
+        return page
+    }
+
+    private fun save() = prefs.edit().putString("game", JSONObject().put("coins", coins).put("bet", bet).put("picks", JSONArray(picks)).toString()).apply()
+
+    private fun randomNumbers(count: Int) = (1..NUMBERS).shuffled().take(count)
+    private fun hits() = picks.count { it in drawn }
+    private fun pays(hitCount: Int) = paytable[picks.size]?.get(hitCount) ?: 0
+
+    private fun showBoard() {
+        for (n in 1..NUMBERS) {
+            val c = cells[n - 1]
+            val picked = n in picks
+            val isDrawn = n in drawn
+            c.isEnabled = !drawing
+            c.setTextColor(if (picked || isDrawn) (if (picked &amp;&amp; isDrawn) Color.WHITE else 0xff222222.toInt()) else Color.WHITE)
+            c.background = when {
+                picked &amp;&amp; isDrawn -&gt; GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(18); setGradientCenter(0.35f, 0.3f)
+                    colors = intArrayOf(0xffff7a7a.toInt(), 0xffb3202a.toInt())
+                    setStroke(dp(3), 0xfff6d77a.toInt())
+                }
+                isDrawn -&gt; GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(18); setGradientCenter(0.35f, 0.3f)
+                    colors = intArrayOf(Color.WHITE, 0xffc9c9c9.toInt())
+                }
+                picked -&gt; rounded(0xfff6d77a.toInt(), dpf(6), dp(1), 0xfff6d77a.toInt())
+                else -&gt; rounded(0x26000000, dpf(6), dp(1), 0x73ffffff)
+            }
+            c.contentDescription = "$n" + (if (picked) ", picked" else "") + if (isDrawn) ", drawn" else ""
+        }
+    }
+
+    private fun showPaytable() {
+        paytableBox.removeAllViews()
+        val row = paytable[picks.size] ?: return
+        paytableBox.addView(tableRow(listOf("Hits (of ${picks.size})", "You get"), bold = true, size = 15f).apply {
+            (getChildAt(1) as TextView).gravity = Gravity.END
+        }, lp())
+        row.keys.sortedDescending().forEach { h -&gt;
+            val r = tableRow(listOf(h.toString(), (row.getValue(h) * bet).toString()), size = 15f)
+            (r.getChildAt(1) as TextView).apply { gravity = Gravity.END; typeface = Fonts.bold }
+            if (h == lastHits) r.setBackgroundColor(0xfff6d77a.toInt())
+            paytableBox.addView(r, lp())
+            paytableBox.addView(View(this).apply { setBackgroundColor(0xffe3e3e3.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        }
+    }
+
+    private fun showNumbers() {
+        if (!::betText.isInitialized) return
+        betText.text = bet.toString()
+        coinsText.text = "Coins $coins"
+        betMinus.enabled(!drawing &amp;&amp; bet &gt; 1)
+        betPlus.enabled(!drawing &amp;&amp; bet &lt; min(MAX_BET, max(coins, 1)))
+        quickButton.enabled(!drawing)
+        clearButton.enabled(!drawing &amp;&amp; picks.isNotEmpty())
+        playButton.enabled(!drawing)
+        playButton.text = if (coins == 0) "Start over" else "Play"
+        statusText.text = status
+        showBoard()
+        showPaytable()
+    }
+
+    private fun togglePick(n: Int) {
+        if (drawing) return
+        drawn.clear()
+        lastHits = null
+        if (n in picks) picks.remove(n)
+        else if (picks.size &lt; MAX_PICKS) picks.add(n)
+        else { status = "You can pick at most $MAX_PICKS numbers."; showNumbers(); return }
+        status = if (picks.isEmpty()) "Pick 1 to 10 numbers, and press Play."
+        else "${picks.size}" + (if (picks.size == 1) " number" else " numbers") + " picked. Press Play!"
+        save()
+        showNumbers()
+    }
+
+    private fun quickPick() {
+        drawn.clear()
+        lastHits = null
+        picks = randomNumbers(MAX_PICKS).toMutableList()
+        status = "10 numbers picked for you. Press Play!"
+        save()
+        showNumbers()
+    }
+
+    private fun clearPicks() {
+        drawn.clear()
+        lastHits = null
+        picks.clear()
+        status = "Pick 1 to 10 numbers, and press Play."
+        save()
+        showNumbers()
+    }
+
+    private fun play() {
+        if (coins == 0) {
+            coins = START_COINS
+            bet = 1
+            save()
+            status = "You have $START_COINS new coins. Good luck!"
+            showNumbers()
+            return
+        }
+        if (picks.isEmpty()) { status = "Pick at least one number first."; showNumbers(); return }
+        bet = min(bet, coins)
+        coins -= bet
+        drawing = true
+        drawn.clear()
+        lastHits = null
+        showNumbers()
+        val result = randomNumbers(DRAWS)
+        // Draw one number at a time.
+        val step = object : Runnable {
+            override fun run() {
+                val n = result[drawn.size]
+                drawn.add(n)
+                Sound.play(Tone(if (n in picks) 1320.0 else 660.0, 60, Wave.SINE, if (n in picks) 0.15 else 0.06, attackMs = 2))
+                status = "Drawn ${drawn.size} of $DRAWS. Hits: ${hits()}"
+                statusText.text = status
+                showBoard()
+                if (drawn.size == DRAWS) finishDraw() else handler.postDelayed(this, DRAW_TIME)
+            }
+        }
+        handler.postDelayed(step, DRAW_TIME)
+    }
+
+    private fun finishDraw() {
+        drawing = false
+        val h = hits()
+        lastHits = h
+        val win = pays(h) * bet
+        coins += win
+        status = "You hit $h of ${picks.size}. " + if (win &gt; 0) "You get $win" + (if (win == 1) " coin!" else " coins!")
+        else "No win this time." + if (coins == 0) " You are out of coins." else ""
+        if (win &gt; 0) Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        save()
+        showNumbers()
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(1, min(MAX_BET, max(coins, 1)))
+        save()
+        showNumbers()
+    }
+
+    companion object {
+        const val NUMBERS = 80
+        const val DRAWS = 20
+        const val MAX_PICKS = 10
+        const val START_COINS = 100
+        const val MAX_BET = 10
+        const val DRAW_TIME = 120L // ms between two drawn numbers
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a button that plays the same numbers five times in a row.</li>
+    <li>Count how often each number has been drawn, and show the "hot" numbers.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/keno/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

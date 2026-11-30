@@ -1,0 +1,518 @@
+---
+layout: default
+title: "Shut the Box"
+permalink: /tutorials/android/shut-the-box/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, shut the box, dice, bit mask, subsets, expected value, dynamic programming, memo, probability, DoubleArray, xor, Integer.bitCount]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Shut the Box</h1>
+<p>Shut the Box: nine tiles numbered 1 to 9. Roll two dice, and shut tiles that add up to the roll. When the 7, 8 and 9 are shut, you may roll one die. When no open tiles add up to the roll, your score is the sum of the open tiles. Low is good, and 0, shutting the box, is best. The hard computer, and the hints, know the best move in every position.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/shut-the-box/menu.webp" alt="The menu of Shut the Box" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/shut-the-box/game.webp" alt="Shut the Box running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.shutthebox</code> and the app name <strong>Shut the Box</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.shutthebox</code>.</p>
+
+  <h2>Step 2: Tiles as bits</h2>
+<pre><code class="language-kotlin">private val all = (1 shl TILES) - 1</code></pre>
+<pre><code class="language-kotlin">private val high = (1 shl 6) or (1 shl 7) or (1 shl 8) // the 7, 8 and 9</code></pre>
+<pre><code class="language-kotlin">private fun isOpen(mask: Int, tile: Int) = mask and (1 shl (tile - 1)) != 0</code></pre>
+<pre><code class="language-kotlin">private val sums = IntArray(all + 1) { mask -&gt; (1..TILES).filter { isOpen(mask, it) }.sum() }</code></pre>
+  <p>The open tiles are kept as the bits of one number: bit 0 is the 1, bit 8 is the 9. All nine open is <code>(1 shl 9) - 1</code>, nine ones. Picking tiles to shut is a number of bits too, a <strong>mask</strong>, so shutting them is <code>open and mask.inv()</code>. The sum of the tiles of every mask is worked out once, in <code>sums</code>.</p>
+<pre><code class="language-kotlin">// Every set of open tiles that adds up to the total.
+private fun choices(mask: Int, total: Int): List&lt;Int&gt; {
+    val result = mutableListOf&lt;Int&gt;()
+    var c = mask
+    while (c &gt; 0) {
+        if (sums[c] == total) result += c
+        c = (c - 1) and mask
+    }
+    return result
+}</code></pre>
+  <p>All the ways to make a roll are the masks inside the open tiles that add up to it. <code>c = (c - 1) and mask</code> is a known trick that steps through every subset of the bits of <code>mask</code>, from the biggest down.</p>
+
+  <h2>Step 3: Playing</h2>
+<pre><code class="language-kotlin">private fun rollDice(n: Int) {
+    if (phase != "roll") return
+    dice = List(n) { 1 + Random.nextInt(6) }
+    roll = dice.sum()
+    picked = 0
+    hint = 0
+    Sound.play(*List(5) { k -&gt; Tone(700.0 + Random.nextDouble() * 600, 30, Wave.SQUARE, 0.05, toFreq = 300.0, delayMs = k * 50, attackMs = 1) }.toTypedArray())
+    if (choices(open, roll).isEmpty()) { endTurn(); return }
+    phase = "pick"
+    if (player().computer == null) say("You rolled $roll. Shut tiles that add up to $roll.")
+    show(true)
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickTile(tile: Int) {
+    if (phase != "pick" || !yourTurn() || !isOpen(open, tile)) return
+    picked = picked xor (1 shl (tile - 1))
+    val sum = sums[picked]
+    if (sum == roll) { shut(picked); return }
+    say(if (sum &gt; roll) "That's $sum: too much for $roll. Tap a tile to put it back." else "You rolled $roll. Picked $sum so far.")
+    show(false)
+}</code></pre>
+  <p>Tap tiles to pick them; <code>xor</code> turns a tile's bit on or off. When the picked tiles add up to the roll, they shut.</p>
+<pre><code class="language-kotlin">private fun shut(mask: Int) {
+    open = open and mask.inv()
+    picked = 0; hint = 0; roll = 0
+    Sound.play(Tone(600.0, 80, Wave.TRIANGLE, 0.25, toFreq = 250.0, attackMs = 1))
+    if (open == 0) { endTurn(); return }
+    phase = "roll"
+    if (player().computer == null) say("Roll again" + if (oneDieAllowed(open)) ": with one die or two." else ".")
+    show(false)
+}</code></pre>
+<pre><code class="language-kotlin">private fun endTurn() {
+    val p = player()
+    p.score = sums[open]
+    var text = if (open == 0) "${p.name} shut the box! 🎉 Score 0."
+    else (if (roll &gt; 0) "No tiles add up to $roll. " else "") + "${p.name} scored ${p.score}."
+    if (players.size == 1) {
+        val best = if (prefs.contains("best")) prefs.getInt("best", 0) else null
+        if (best == null || p.score!! &lt; best) {
+            prefs.edit().putInt("best", p.score!!).apply()
+            if (best != null) text += " A new best!"
+        } else text += " Your best is $best."
+    }
+    phase = "between"
+    show(true)
+    current++
+    if (current &lt; players.size) {
+        say("$text Next: ${player().name}.")
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) startTurn() }, 2200)
+        return
+    }
+    phase = "over"
+    if (players.size &gt; 1) {
+        val (a, b) = players
+        val winner = if (a.score!! &lt; b.score!!) a else b
+        text += " " + if (a.score == b.score) "A tie!" else if (winner.name == "You") "You win!" else "${winner.name} wins!"
+    }
+    if (open == 0 || text.endsWith("You win!")) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    say(text)
+    show(false)
+}</code></pre>
+
+  <h2>Step 4: The best move</h2>
+<pre><code class="language-kotlin">private val twoDice = DoubleArray(13).also { c -&gt; for (a in 1..6) for (b in 1..6) c[a + b] += 1.0 / 36 }</code></pre>
+<pre><code class="language-kotlin">private val oneDie = DoubleArray(7) { if (it == 0) 0.0 else 1.0 / 6 }</code></pre>
+<pre><code class="language-kotlin">// The average final score from a position, playing the best moves.
+private fun expected(mask: Int): Double {
+    if (mask == 0) return 0.0
+    memo[mask]?.let { return it }
+    var best = rollValue(mask, twoDice)
+    if (oneDieAllowed(mask)) best = minOf(best, rollValue(mask, oneDie))
+    memo[mask] = best
+    return best
+}</code></pre>
+<pre><code class="language-kotlin">private fun rollValue(mask: Int, chances: DoubleArray): Double {
+    var value = 0.0
+    chances.forEachIndexed { total, chance -&gt;
+        if (chance == 0.0) return@forEachIndexed
+        val options = choices(mask, total)
+        value += chance * if (options.isEmpty()) sums[mask].toDouble() else options.minOf { expected(mask and it.inv()) }
+    }
+    return value
+}</code></pre>
+  <p>What is a position worth? Its <strong>expected score</strong>: the average score you end with if you play the best moves from there. For each roll, the best choice is the one that leaves the position with the lowest expected score, and a roll with no choice ends the game with the sum of the open tiles. Weighted by how likely each roll is, that gives the position's worth. Where one die is allowed, the better of one or two dice is taken.</p>
+  <p>That is a recursion through every position below this one, but there are only 512 positions. Each is worked out once and remembered in <code>memo</code>: this is called <strong>dynamic programming</strong>.</p>
+<pre><code class="language-kotlin">private fun bestChoice(mask: Int, total: Int) = choices(mask, total).minByOrNull { expected(mask and it.inv()) } ?: 0</code></pre>
+<pre><code class="language-kotlin">private fun bestDice(mask: Int) = if (oneDieAllowed(mask) &amp;&amp; rollValue(mask, oneDie) &lt; rollValue(mask, twoDice)) 1 else 2</code></pre>
+<pre><code class="language-kotlin">private fun computerChoice(mask: Int, total: Int, level: String): Int {
+    val options = choices(mask, total)
+    return when (level) {
+        "hard" -&gt; bestChoice(mask, total)
+        // Medium: shut the highest tile it can, with as few tiles as it can.
+        "medium" -&gt; options.reduce { a, b -&gt; if (highest(b) &gt; highest(a) || (highest(b) == highest(a) &amp;&amp; Integer.bitCount(b) &lt; Integer.bitCount(a))) b else a }
+        else -&gt; options.random()
+    }
+}</code></pre>
+  <p>The medium computer shuts the highest tile it can, with as few tiles as it can, which is what most people do. The easy one picks at random.</p>
+<pre><code class="language-kotlin">private fun showHint() {
+    if (!yourTurn()) return
+    if (phase == "roll") {
+        say(if (bestDice(open) == 1) "Roll one die: it gives the better chance here." else "Roll two dice.")
+        return
+    }
+    hint = bestChoice(open, roll)
+    picked = 0
+    say("Shut the glowing tiles: they leave the best chance of a low score.")
+    show(false)
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Pick tiles that add up to too much: it tells you, and you can tap one to put it back.</li>
+    <li>Shut the 7, 8 and 9: you can choose to roll one die.</li>
+    <li>Ask for a hint: the tiles that leave the best chance glow.</li>
+    <li>Play alone: your best score is kept.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/shutthebox/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.shutthebox
+
+// Shut the Box.
+//
+// The open tiles are kept as bits: bit 0 is the 1, bit 8 is the 9. A set of
+// tiles to shut is a "mask" of bits too, so all the ways to make a roll are
+// the masks inside the open tiles that add up to it.
+//
+// The hard computer and the hints know the expected score of every position:
+// the average score you end with if you always play the best move from there.
+// It is worked out once for every position, and remembered.
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Player(val name: String, val computer: String? = null) { var score: Int? = null }
+
+    private val all = (1 shl TILES) - 1
+    private val high = (1 shl 6) or (1 shl 7) or (1 shl 8) // the 7, 8 and 9
+    private val sums = IntArray(all + 1) { mask -&gt; (1..TILES).filter { isOpen(mask, it) }.sum() }
+    private val twoDice = DoubleArray(13).also { c -&gt; for (a in 1..6) for (b in 1..6) c[a + b] += 1.0 / 36 }
+    private val oneDie = DoubleArray(7) { if (it == 0) 0.0 else 1.0 / 6 }
+    private val memo = HashMap&lt;Int, Double&gt;()
+    private val modes = listOf("solo", "easy", "medium", "hard", "pvp")
+
+    private var mode = "solo"
+    private var open = all
+    private var picked = 0
+    private var dice = listOf&lt;Int&gt;()
+    private var roll = 0
+    private var phase = "roll" // "roll", "pick", "between", "over"
+    private var players = listOf&lt;Player&gt;()
+    private var current = 0
+    private var hint = 0
+    private var game = 0
+    private var status = ""
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var scoreLine: TextView
+    private lateinit var tilesBox: LinearLayout
+    private lateinit var diceBox: LinearLayout
+    private lateinit var statusText: TextView
+    private lateinit var roll2Button: Button
+    private lateinit var roll1Button: Button
+    private lateinit var hintButton: Button
+
+    override val canContinue get() = players.isNotEmpty() &amp;&amp; phase != "over"
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "solo")!!
+        menu.addView(label("Play").margins(0, 12, 0, 4))
+        menu.addView(select(listOf("On your own", "Against the computer (easy)", "Against the computer (medium)",
+            "Against the computer (hard)", "Two players, taking turns"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        players = when (mode) {
+            "solo" -&gt; listOf(Player("You"))
+            "pvp" -&gt; listOf(Player("Player 1"), Player("Player 2"))
+            else -&gt; listOf(Player("You"), Player("Computer", mode))
+        }
+        current = 0
+        startTurn(computerGo = false)
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Shut the Box"))
+        scoreLine = text("", 16f, C.INK, bold = true).margins(0, 0, 0, 12)
+        card.addView(scoreLine)
+        val box = column().apply {
+            background = LayerDrawable(arrayOf(rounded(0xff4e2d12.toInt(), dpf(12)), rounded(0xff7a4a22.toInt(), dpf(11)),
+                GradientDrawable().apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(260); setGradientCenter(0.5f, 0.7f)
+                    colors = intArrayOf(0xff3a8060.toInt(), 0xff24563f.toInt()); cornerRadius = dpf(6)
+                })).apply { setLayerInset(1, dp(2), dp(2), dp(2), dp(2)); setLayerInset(2, dp(12), dp(12), dp(12), dp(12)) }
+            setPadding(dp(18), dp(22), dp(18), dp(22))
+        }
+        tilesBox = row(Gravity.CENTER)
+        box.addView(tilesBox, lp())
+        diceBox = row(Gravity.CENTER).apply { minimumHeight = dp(60) }
+        box.addView(diceBox, lp().apply { topMargin = dp(18) })
+        card.addView(box, lp())
+        statusText = text("", 17f, C.TEXT).apply { minHeight = dp(48) }.margins(0, 14, 0, 10)
+        card.addView(statusText)
+        val buttons = FlowLayout(this, dp(8), center = true)
+        roll2Button = button("Roll two dice", Style.DARK, 15f) { rollDice(2) }
+        roll1Button = button("Roll one die", Style.DARK, 15f) { rollDice(1) }
+        hintButton = button("Hint", Style.DARK, 15f) { showHint() }
+        listOf(roll2Button, roll1Button, hintButton).forEach { buttons.addView(it) }
+        card.addView(buttons, lp())
+        card.addView(button("New game", Style.DARK, 15f) { onNewGame(); showGame() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) })
+        card.addView(rules(listOf(
+            "Roll the dice, then shut tiles that add up to the roll: for a 9, shut the 9, or 8 and 1, or 2, 3 and 4, or any other tiles that make 9.",
+            "Tap the tiles to shut them. When the ones you picked add up to the roll, they flip down.",
+            "Once the 7, 8 and 9 are shut, you may roll just one die.",
+            "When no open tiles add up to your roll, your turn is over. Your score is the open tiles added up: lower is better, and shutting every tile, 0, is shutting the box.",
+            "Against the computer or a friend, you each play a turn, and the lower score wins. Hint shows the tiles that give the best chance of a low score.",
+        )))
+        show(false)
+        statusText.text = status
+        if (player().computer != null &amp;&amp; phase == "roll") computerStep()
+        if (phase == "between") handler.postDelayed({ startTurn() }, 1500)
+        return page
+    }
+
+    // --- The maths -----------------------------------------------------------------------
+
+    private fun isOpen(mask: Int, tile: Int) = mask and (1 shl (tile - 1)) != 0
+
+    // Every set of open tiles that adds up to the total.
+    private fun choices(mask: Int, total: Int): List&lt;Int&gt; {
+        val result = mutableListOf&lt;Int&gt;()
+        var c = mask
+        while (c &gt; 0) {
+            if (sums[c] == total) result += c
+            c = (c - 1) and mask
+        }
+        return result
+    }
+
+    private fun oneDieAllowed(mask: Int) = mask and high == 0
+
+    // The average final score from a position, playing the best moves.
+    private fun expected(mask: Int): Double {
+        if (mask == 0) return 0.0
+        memo[mask]?.let { return it }
+        var best = rollValue(mask, twoDice)
+        if (oneDieAllowed(mask)) best = minOf(best, rollValue(mask, oneDie))
+        memo[mask] = best
+        return best
+    }
+
+    private fun rollValue(mask: Int, chances: DoubleArray): Double {
+        var value = 0.0
+        chances.forEachIndexed { total, chance -&gt;
+            if (chance == 0.0) return@forEachIndexed
+            val options = choices(mask, total)
+            value += chance * if (options.isEmpty()) sums[mask].toDouble() else options.minOf { expected(mask and it.inv()) }
+        }
+        return value
+    }
+
+    private fun bestChoice(mask: Int, total: Int) = choices(mask, total).minByOrNull { expected(mask and it.inv()) } ?: 0
+    private fun bestDice(mask: Int) = if (oneDieAllowed(mask) &amp;&amp; rollValue(mask, oneDie) &lt; rollValue(mask, twoDice)) 1 else 2
+    private fun highest(mask: Int) = 31 - Integer.numberOfLeadingZeros(mask)
+
+    private fun computerChoice(mask: Int, total: Int, level: String): Int {
+        val options = choices(mask, total)
+        return when (level) {
+            "hard" -&gt; bestChoice(mask, total)
+            // Medium: shut the highest tile it can, with as few tiles as it can.
+            "medium" -&gt; options.reduce { a, b -&gt; if (highest(b) &gt; highest(a) || (highest(b) == highest(a) &amp;&amp; Integer.bitCount(b) &lt; Integer.bitCount(a))) b else a }
+            else -&gt; options.random()
+        }
+    }
+
+    private fun computerDice(mask: Int, level: String) =
+        if (level == "hard") bestDice(mask) else if (oneDieAllowed(mask) &amp;&amp; sums[mask] &lt;= 6) 1 else 2
+
+    // --- Turns ---------------------------------------------------------------------------
+
+    private fun player() = players[current]
+
+    private fun startTurn(computerGo: Boolean = true) {
+        open = all; picked = 0; roll = 0; dice = emptyList(); hint = 0
+        phase = "roll"
+        val p = player()
+        say(if (p.computer != null) "The computer's turn." else (if (p.name == "You") "Your" else p.name + "'s") + " turn: roll the dice.")
+        show(false)
+        if (p.computer != null &amp;&amp; computerGo) computerStep()
+    }
+
+    private fun say(text: String) {
+        status = text
+        if (::statusText.isInitialized) statusText.text = text
+    }
+
+    private fun rollDice(n: Int) {
+        if (phase != "roll") return
+        dice = List(n) { 1 + Random.nextInt(6) }
+        roll = dice.sum()
+        picked = 0
+        hint = 0
+        Sound.play(*List(5) { k -&gt; Tone(700.0 + Random.nextDouble() * 600, 30, Wave.SQUARE, 0.05, toFreq = 300.0, delayMs = k * 50, attackMs = 1) }.toTypedArray())
+        if (choices(open, roll).isEmpty()) { endTurn(); return }
+        phase = "pick"
+        if (player().computer == null) say("You rolled $roll. Shut tiles that add up to $roll.")
+        show(true)
+    }
+
+    private fun shut(mask: Int) {
+        open = open and mask.inv()
+        picked = 0; hint = 0; roll = 0
+        Sound.play(Tone(600.0, 80, Wave.TRIANGLE, 0.25, toFreq = 250.0, attackMs = 1))
+        if (open == 0) { endTurn(); return }
+        phase = "roll"
+        if (player().computer == null) say("Roll again" + if (oneDieAllowed(open)) ": with one die or two." else ".")
+        show(false)
+    }
+
+    private fun endTurn() {
+        val p = player()
+        p.score = sums[open]
+        var text = if (open == 0) "${p.name} shut the box! 🎉 Score 0."
+        else (if (roll &gt; 0) "No tiles add up to $roll. " else "") + "${p.name} scored ${p.score}."
+        if (players.size == 1) {
+            val best = if (prefs.contains("best")) prefs.getInt("best", 0) else null
+            if (best == null || p.score!! &lt; best) {
+                prefs.edit().putInt("best", p.score!!).apply()
+                if (best != null) text += " A new best!"
+            } else text += " Your best is $best."
+        }
+        phase = "between"
+        show(true)
+        current++
+        if (current &lt; players.size) {
+            say("$text Next: ${player().name}.")
+            val thisGame = game
+            handler.postDelayed({ if (thisGame == game) startTurn() }, 2200)
+            return
+        }
+        phase = "over"
+        if (players.size &gt; 1) {
+            val (a, b) = players
+            val winner = if (a.score!! &lt; b.score!!) a else b
+            text += " " + if (a.score == b.score) "A tie!" else if (winner.name == "You") "You win!" else "${winner.name} wins!"
+        }
+        if (open == 0 || text.endsWith("You win!")) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        say(text)
+        show(false)
+    }
+
+    // The computer rolls, shows which tiles it picks, and shuts them, one step at a time.
+    private fun computerStep() {
+        val thisGame = game
+        val level = player().computer ?: return
+        handler.postDelayed({
+            if (thisGame != game || phase != "roll") return@postDelayed
+            val n = computerDice(open, level)
+            rollDice(n)
+            if (phase != "pick") return@postDelayed // the roll ended its turn
+            say("The computer rolled $roll" + if (n == 1) " with one die." else ".")
+            val choice = computerChoice(open, roll, level)
+            handler.postDelayed({
+                if (thisGame != game) return@postDelayed
+                picked = choice
+                show(false)
+                handler.postDelayed({
+                    if (thisGame == game) {
+                        shut(choice)
+                        if (phase == "roll") computerStep()
+                    }
+                }, STEP_PAUSE)
+            }, STEP_PAUSE)
+        }, STEP_PAUSE)
+    }
+
+    private fun yourTurn() = player().computer == null &amp;&amp; (phase == "roll" || phase == "pick")
+
+    private fun clickTile(tile: Int) {
+        if (phase != "pick" || !yourTurn() || !isOpen(open, tile)) return
+        picked = picked xor (1 shl (tile - 1))
+        val sum = sums[picked]
+        if (sum == roll) { shut(picked); return }
+        say(if (sum &gt; roll) "That's $sum: too much for $roll. Tap a tile to put it back." else "You rolled $roll. Picked $sum so far.")
+        show(false)
+    }
+
+    private fun showHint() {
+        if (!yourTurn()) return
+        if (phase == "roll") {
+            say(if (bestDice(open) == 1) "Roll one die: it gives the better chance here." else "Roll two dice.")
+            return
+        }
+        hint = bestChoice(open, roll)
+        picked = 0
+        say("Shut the glowing tiles: they leave the best chance of a low score.")
+        show(false)
+    }
+
+    // --- Drawing -------------------------------------------------------------------------
+
+    private fun show(rolled: Boolean) {
+        if (!::tilesBox.isInitialized) return
+        tilesBox.removeAllViews()
+        for (tile in 1..TILES) {
+            val isShut = !isOpen(open, tile)
+            val isPicked = isOpen(picked, tile)
+            val t = TextView(this).apply {
+                text = tile.toString()
+                textSize = 20f
+                typeface = Fonts.bold
+                gravity = Gravity.CENTER
+                setTextColor(if (isShut) Color.TRANSPARENT else 0xff4a2c10.toInt())
+                val face = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    when { isShut -&gt; intArrayOf(0xffa57a46.toInt(), 0xff7a5226.toInt()); isPicked -&gt; intArrayOf(0xfffff2b8.toInt(), 0xffffd23f.toInt())
+                        else -&gt; intArrayOf(0xfffbf1d8.toInt(), 0xffe6cf9c.toInt()) }).apply { cornerRadius = dpf(4) }
+                val layers = mutableListOf&lt;android.graphics.drawable.Drawable&gt;(rounded(0xffb8935a.toInt(), dpf(4)), face)
+                background = LayerDrawable(layers.toTypedArray()).apply { setLayerInset(1, 0, 0, 0, dp(3)) }
+                if (isOpen(this@MainActivity.hint, tile)) background = LayerDrawable(arrayOf(rounded(0xff7cf0a8.toInt(), dpf(6)), background)).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) }
+                // A shut tile has flipped down: it looks short and flat.
+                pivotY = dpf(64)
+                scaleY = if (isShut) 0.3f else 1f
+                translationY = if (isPicked) -dpf(4) else 0f
+                contentDescription = if (isShut) "$tile, shut" else tile.toString()
+                isEnabled = !isShut &amp;&amp; phase == "pick" &amp;&amp; yourTurn()
+                setOnClickListener { clickTile(tile) }
+            }
+            tilesBox.addView(t, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        diceBox.removeAllViews()
+        dice.forEach { v -&gt;
+            val die = DieView(this, 6, v).apply { contentDescription = "A die showing $v"; pipColor = 0xff222222.toInt() }
+            diceBox.addView(die, LinearLayout.LayoutParams(dp(58), dp(58)).apply { setMargins(dp(7), 0, dp(7), 0) })
+            if (rolled) { die.rotation = -200f; die.scaleX = 0.6f; die.scaleY = 0.6f; die.animate().rotation(0f).scaleX(1f).scaleY(1f).setDuration(400).start() }
+        }
+        val mine = yourTurn() &amp;&amp; phase == "roll"
+        roll2Button.enabled(mine, 0.35f)
+        roll1Button.enabled(mine &amp;&amp; oneDieAllowed(open), 0.35f)
+        hintButton.enabled(yourTurn(), 0.35f)
+        val best = if (prefs.contains("best")) prefs.getInt("best", 0) else null
+        scoreLine.text = if (players.size == 1) (if (best == null) "Shut all nine tiles for a perfect 0." else "Your best: $best")
+        else players.mapIndexed { n, p -&gt; "${p.name}: " + (p.score?.toString() ?: if (n == current &amp;&amp; phase != "over") "playing" else "–") }.joinToString("   ·   ")
+    }
+
+    companion object {
+        const val TILES = 9
+        const val STEP_PAUSE = 800L // ms between the computer's moves
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the expected score of the position under the tiles, so you can see your moves change it.</li>
+    <li>Play with twelve tiles.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/shut-the-box/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

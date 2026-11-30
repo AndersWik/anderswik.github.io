@@ -1,0 +1,394 @@
+---
+layout: default
+title: "Coin Flip"
+permalink: /tutorials/android/coin-flip/
+chapter: "12"
+chapter_title: "Novelty games"
+keywords: [kotlin, android, coin flip, Random, ValueAnimator, AnimatorSet, ObjectAnimator, PathInterpolator, rotationX, 3D, cos, sound, noise, statistics]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Coin Flip</h1>
+<p>Coin Flip: call heads or tails, and the coin flies up, turns over and over in the air, and lands. The coin really turns, in 3D, and you can see both faces as it does. Your calls are counted, with your streak, and the last twelve flips are shown as little coins.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/coin-flip/menu.webp" alt="The menu of Coin Flip" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/coin-flip/game.webp" alt="Coin Flip running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.coinflip</code> and the app name <strong>Coin Flip</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.coinflip</code>.</p>
+
+  <h2>Step 2: Deciding first</h2>
+<pre><code class="language-kotlin">private fun flip(call: String?) {
+    if (flipping) return
+    flipping = true
+    setButtons(false)
+    statusText.text = if (call != null) "You call $call…" else "Up it goes…"
+    val side = if (Random.nextBoolean()) "heads" else "tails"
+
+    // Whole turns, and half a turn more for tails, counted from where the coin is now.
+    val now = ((turned % 360) + 360) % 360
+    val from = turned
+    turned += TURNS * 360 + (if (side == "tails") 180 else 0) - now
+
+    val easeTurn = PathInterpolator(0.2f, 0.6f, 0.35f, 1f)
+    val easeToss = PathInterpolator(0.3f, 0f, 0.7f, 1f)
+    val spin = ValueAnimator.ofFloat(from, turned).apply {
+        interpolator = easeTurn
+        addUpdateListener { showAngle(it.animatedValue as Float) }
+    }
+    // Up and down, and bigger at the top, as if closer.
+    val up = -dpf(120)
+    val toss = AnimatorSet().apply {
+        playTogether(
+            ObjectAnimator.ofFloat(coin, View.TRANSLATION_Y, 0f, up, 0f),
+            ObjectAnimator.ofFloat(coin, "scaleX", 1f, 1.15f, 1f),
+            ObjectAnimator.ofFloat(shadow, View.SCALE_X, 1f, 0.5f, 1f),
+            ObjectAnimator.ofFloat(shadow, View.ALPHA, 1f, 0.4f, 1f),
+        )
+        interpolator = easeToss
+    }
+    AnimatorSet().apply {
+        playTogether(spin, toss)
+        duration = FLIP_TIME
+        start()
+    }
+    whoosh()
+    coin.postDelayed({ land(side, call) }, FLIP_TIME)
+}</code></pre>
+  <p>The side is picked at random first, and then the coin is turned so that it lands with that side up: five whole turns, and half a turn more for tails. <code>turned</code> keeps growing from flip to flip, so the coin starts each flip from where the last one left it.</p>
+  <p>Two animations run together in an <code>AnimatorSet</code>. A <code>ValueAnimator</code> counts the angle from where it was to where it lands, and calls <code>showAngle</code> for every frame. The toss moves the coin up and down, grows it at the top, as if closer, and shrinks and fades its shadow on the table. A <code>PathInterpolator</code> is the same as a CSS <code>cubic-bezier</code> timing curve: these two are the web version's.</p>
+
+  <h2>Step 3: Turning in 3D</h2>
+<pre><code class="language-kotlin">// The coin turned this many degrees: the face towards us, the right way up.
+private fun showAngle(angle: Float) {
+    coin.rotationX = angle
+    val front = cos(Math.toRadians(angle.toDouble())) &gt;= 0
+    coin.setImageResource(if (front) R.drawable.coin_heads else R.drawable.coin_tails)
+    // Seen from behind the picture is upside down; turn it back.
+    coin.scaleY = if (front) 1f else -1f
+}</code></pre>
+  <p><code>rotationX</code> turns a view round its horizontal axis, in 3D. When the cosine of the angle is below 0, the back of the coin faces us, so the tails picture is shown. Seen from behind, a picture is upside down, so <code>scaleY = -1</code> turns it back.</p>
+
+  <h2>Step 4: Landing</h2>
+<pre><code class="language-kotlin">private fun land(side: String, call: String?) {
+    flipping = false
+    setButtons(true)
+    ring()
+    if (side == "heads") heads++ else tails++
+    history.add(0, side)
+    history = history.take(HISTORY).toMutableList()
+    var text = if (side == "heads") "Heads!" else "Tails!"
+    if (call != null) {
+        calls++
+        if (call == side) {
+            right++
+            streak++
+            text += if (streak &gt;= 3) " You called it, $streak in a row! 🎉" else " You called it right."
+        } else {
+            streak = 0
+            text += " Not this time."
+        }
+    }
+    status = text
+    statusText.text = text
+    show()
+}</code></pre>
+
+  <h2>Step 5: The sounds</h2>
+<pre><code class="language-kotlin">// A ring like a coin on a table: three high, fading tones.
+private fun ring() = Sound.play(*listOf(2637.0, 3520.0, 4186.0).mapIndexed { k, f -&gt;
+    Tone(f, 900, Wave.SINE, 0.08 / (k + 1), attackMs = 1)
+}.toTypedArray())</code></pre>
+<pre><code class="language-kotlin">// The swoosh of the coin going up: a short burst of noise.
+private fun whoosh() = Sound.play(Tone(0.0, 250, Wave.NOISE, 0.12, attackMs = 120, exponential = false))</code></pre>
+  <p>A coin ringing on a table is three high notes that fade. The whoosh is noise that fades in slowly, with a long attack.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Call heads ten times: you win about half.</li>
+    <li>Watch the coin closely: you see both faces turn past.</li>
+    <li>Tap a call while the coin is in the air: the buttons are off.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/coinflip/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.coinflip
+
+// Coin Flip: call heads or tails, and the coin flies.
+//
+// The side is picked at random first. Then the coin turns over a few times
+// in the air and lands with that side up: it turns TURNS whole turns, plus
+// half a turn more for tails.
+
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.PathInterpolator
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.cos
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private var turned = 0f       // degrees the coin is turned, growing with every flip
+    private var flipping = false
+    private var heads = 0
+    private var tails = 0
+    private var calls = 0
+    private var right = 0
+    private var streak = 0
+    private var history = mutableListOf&lt;String&gt;()
+    private var status = "Call heads or tails, and the coin flies."
+
+    private lateinit var coin: ImageView
+    private lateinit var shadow: View
+    private lateinit var statusText: TextView
+    private lateinit var historyBox: LinearLayout
+    private lateinit var stats: TextView
+    private lateinit var buttons: List&lt;View&gt;
+
+    override val canContinue get() = heads + tails &gt; 0
+
+    override fun onNewGame() {
+        turned = 0f; heads = 0; tails = 0; calls = 0; right = 0; streak = 0
+        history.clear()
+        status = "Call heads or tails, and the coin flies."
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Coin Flip"))
+        val table = felt()
+
+        // The stage is the air above the table: the coin goes up and down in it.
+        val stage = FrameLayout(this)
+        shadow = View(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x59000000) }
+        }
+        stage.addView(shadow, FrameLayout.LayoutParams(dp(150), dp(22), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
+        coin = ImageView(this).apply {
+            setImageResource(R.drawable.coin_heads)
+            cameraDistance = 8000 * resources.displayMetrics.density
+            contentDescription = "A gold coin"
+        }
+        stage.addView(coin, FrameLayout.LayoutParams(dp(180), dp(180), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(40) })
+        table.addView(stage, LinearLayout.LayoutParams(MATCH, dp(250)))
+        showAngle(turned)
+
+        table.addView(text("CALL IT:", 14f, 0xccffffff.toInt()).apply { letterSpacing = 0.1f }.margins(0, 0, 0, 6))
+        val callRow = row(Gravity.CENTER)
+        val headsButton = CallButton(this, "Heads", 0xffe0484f.toInt(), 0xffb3202a.toInt(), 0xff7a1418.toInt()) { flip("heads") }
+        val tailsButton = CallButton(this, "Tails", 0xff3b6fd8.toInt(), 0xff1d4fa8.toInt(), 0xff12306a.toInt()) { flip("tails") }
+        callRow.addView(headsButton, LinearLayout.LayoutParams(dp(98), dp(102)).apply { marginEnd = dp(14) })
+        callRow.addView(tailsButton, LinearLayout.LayoutParams(dp(98), dp(102)))
+        table.addView(callRow, lp())
+        statusText = text(status, 17f, Color.WHITE, bold = true).margins(0, 14, 0, 10)
+        table.addView(statusText)
+        historyBox = row(Gravity.CENTER).apply { minimumHeight = dp(26) }
+        table.addView(historyBox, lp())
+        card.addView(table, lp())
+
+        stats = text("", 15f, C.TEXT).margins(0, 16, 0, 12)
+        card.addView(stats)
+        val plain = Button(this).apply {
+            text = "Just flip"
+            isAllCaps = false
+            textSize = 16f
+            typeface = Fonts.regular
+            setTextColor(Color.WHITE)
+            background = rounded(0xff222222.toInt(), dpf(6))
+            stateListAnimator = null
+            setPadding(dp(22), dp(10), dp(22), dp(10))
+            setOnClickListener { flip(null) }
+        }
+        card.addView(plain, LinearLayout.LayoutParams(WRAP, WRAP))
+        buttons = listOf(headsButton, tailsButton, plain)
+        show()
+        return page
+    }
+
+    // The coin turned this many degrees: the face towards us, the right way up.
+    private fun showAngle(angle: Float) {
+        coin.rotationX = angle
+        val front = cos(Math.toRadians(angle.toDouble())) &gt;= 0
+        coin.setImageResource(if (front) R.drawable.coin_heads else R.drawable.coin_tails)
+        // Seen from behind the picture is upside down; turn it back.
+        coin.scaleY = if (front) 1f else -1f
+    }
+
+    private fun flip(call: String?) {
+        if (flipping) return
+        flipping = true
+        setButtons(false)
+        statusText.text = if (call != null) "You call $call…" else "Up it goes…"
+        val side = if (Random.nextBoolean()) "heads" else "tails"
+
+        // Whole turns, and half a turn more for tails, counted from where the coin is now.
+        val now = ((turned % 360) + 360) % 360
+        val from = turned
+        turned += TURNS * 360 + (if (side == "tails") 180 else 0) - now
+
+        val easeTurn = PathInterpolator(0.2f, 0.6f, 0.35f, 1f)
+        val easeToss = PathInterpolator(0.3f, 0f, 0.7f, 1f)
+        val spin = ValueAnimator.ofFloat(from, turned).apply {
+            interpolator = easeTurn
+            addUpdateListener { showAngle(it.animatedValue as Float) }
+        }
+        // Up and down, and bigger at the top, as if closer.
+        val up = -dpf(120)
+        val toss = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(coin, View.TRANSLATION_Y, 0f, up, 0f),
+                ObjectAnimator.ofFloat(coin, "scaleX", 1f, 1.15f, 1f),
+                ObjectAnimator.ofFloat(shadow, View.SCALE_X, 1f, 0.5f, 1f),
+                ObjectAnimator.ofFloat(shadow, View.ALPHA, 1f, 0.4f, 1f),
+            )
+            interpolator = easeToss
+        }
+        AnimatorSet().apply {
+            playTogether(spin, toss)
+            duration = FLIP_TIME
+            start()
+        }
+        whoosh()
+        coin.postDelayed({ land(side, call) }, FLIP_TIME)
+    }
+
+    private fun land(side: String, call: String?) {
+        flipping = false
+        setButtons(true)
+        ring()
+        if (side == "heads") heads++ else tails++
+        history.add(0, side)
+        history = history.take(HISTORY).toMutableList()
+        var text = if (side == "heads") "Heads!" else "Tails!"
+        if (call != null) {
+            calls++
+            if (call == side) {
+                right++
+                streak++
+                text += if (streak &gt;= 3) " You called it, $streak in a row! 🎉" else " You called it right."
+            } else {
+                streak = 0
+                text += " Not this time."
+            }
+        }
+        status = text
+        statusText.text = text
+        show()
+    }
+
+    private fun setButtons(on: Boolean) = buttons.forEach { it.isEnabled = on; it.alpha = if (on) 1f else 0.5f }
+
+    private fun show() {
+        stats.text = "Heads $heads   Tails $tails   Right calls $right of $calls   Streak $streak"
+        historyBox.removeAllViews()
+        history.forEach { side -&gt;
+            val small = TextView(this).apply {
+                text = if (side == "heads") "H" else "T"
+                textSize = 12f
+                typeface = Fonts.bold
+                gravity = Gravity.CENTER
+                setTextColor(0xff6b4410.toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    gradientRadius = dpf(16)
+                    setGradientCenter(0.35f, 0.3f)
+                    colors = if (side == "heads") intArrayOf(0xfffff4c2.toInt(), 0xffe8b455.toInt(), 0xffa8701a.toInt())
+                    else intArrayOf(0xfff4dca0.toInt(), 0xffc99a3d.toInt(), 0xff7a5214.toInt())
+                }
+            }
+            historyBox.addView(small, LinearLayout.LayoutParams(dp(24), dp(24)).apply { setMargins(dp(2), 0, dp(3), 0) })
+        }
+    }
+
+    // A ring like a coin on a table: three high, fading tones.
+    private fun ring() = Sound.play(*listOf(2637.0, 3520.0, 4186.0).mapIndexed { k, f -&gt;
+        Tone(f, 900, Wave.SINE, 0.08 / (k + 1), attackMs = 1)
+    }.toTypedArray())
+
+    // The swoosh of the coin going up: a short burst of noise.
+    private fun whoosh() = Sound.play(Tone(0.0, 250, Wave.NOISE, 0.12, attackMs = 120, exponential = false))
+
+    /** A round button like a casino chip, with a dashed white ring. */
+    class CallButton(context: Context, private val label: String, private val inner: Int, private val outer: Int,
+                     private val rim: Int, private val onTap: () -&gt; Unit) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var pressed = false
+
+        init {
+            contentDescription = label
+            isClickable = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val r = minOf(width.toFloat(), height - 10 * d) / 2f - 1
+            val cx = width / 2f
+            val cy = r + 1 + if (pressed) 2 * d else 0f
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = rim
+            canvas.drawCircle(cx, cy + 4 * d, r, paint)
+            paint.shader = RadialGradient(cx, cy, r, intArrayOf(inner, inner, outer, outer), floatArrayOf(0f, 0.55f, 0.56f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 6 * d
+            paint.color = 0xd9ffffff.toInt()
+            paint.pathEffect = DashPathEffect(floatArrayOf(12 * d, 8 * d), 0f)
+            canvas.drawCircle(cx, cy, r - 3 * d, paint)
+            paint.pathEffect = null
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.textSize = 17 * d
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(label, cx, cy + 6 * d, paint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!isEnabled) return false
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -&gt; { pressed = true; invalidate() }
+                MotionEvent.ACTION_UP -&gt; { pressed = false; invalidate(); performClick(); onTap() }
+                MotionEvent.ACTION_CANCEL -&gt; { pressed = false; invalidate() }
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val FLIP_TIME = 1600L // ms
+        const val TURNS = 5         // whole turns in the air
+        const val HISTORY = 12      // how many of the last flips are shown
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Flip by swiping the coin upwards: a faster swipe, more turns.</li>
+    <li>Let the coin land on its edge, once in a thousand flips.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/coin-flip/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

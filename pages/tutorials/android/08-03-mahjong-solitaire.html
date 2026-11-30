@@ -1,0 +1,732 @@
+---
+layout: default
+title: "Mahjong Solitaire"
+permalink: /tutorials/android/mahjong-solitaire/
+chapter: "08"
+chapter_title: "Solitaire"
+keywords: [kotlin, android, mahjong solitaire, shisen, tiles, layout, free tiles, dealing backwards, solvable, shuffle, CanvasView, Ctx, sortedWith, compareBy, undo, best time]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Mahjong Solitaire</h1>
+<p>Mahjong Solitaire: a pile of mahjong tiles, in layers. Take away matching pairs of <strong>free</strong> tiles: tiles with nothing on top and no neighbor on at least one side. Clear the whole pile to win. Every deal can be cleared, and when you get stuck, Shuffle deals the tiles that are left again, so that they still can.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/mahjong-solitaire/menu.webp" alt="The menu of Mahjong Solitaire" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/mahjong-solitaire/game.webp" alt="Mahjong Solitaire running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.mahjongsolitaire</code> and the app name <strong>Mahjong</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.mahjongsolitaire</code>.</p>
+
+  <h2>Step 2: Layouts</h2>
+<pre><code class="language-kotlin">// Each layout is blocks of tiles: [z, column, row, columns, rows], in whole tiles.
+val LAYOUTS = mapOf(
+    "pyramid" to listOf(
+        listOf(0f, 0f, 0f, 10f, 7f),
+        listOf(1f, 1f, 1f, 8f, 5f),
+        listOf(2f, 2f, 2f, 6f, 3f),
+        listOf(3f, 3f, 3f, 4f, 1f),
+    ),
+    "fortress" to listOf(
+        listOf(0f, 0f, 0f, 10f, 1f), listOf(0f, 0f, 7f, 10f, 1f), listOf(0f, 0f, 1f, 1f, 6f), listOf(0f, 9f, 1f, 1f, 6f),
+        listOf(0f, 2f, 2f, 6f, 4f),
+        listOf(1f, 2f, 2f, 6f, 4f), listOf(1f, 0f, 0f, 2f, 2f), listOf(1f, 8f, 0f, 2f, 2f), listOf(1f, 0f, 6f, 2f, 2f), listOf(1f, 8f, 6f, 2f, 2f),
+        listOf(2f, 3f, 3f, 4f, 2f), listOf(2f, 0.5f, 0.5f, 1f, 1f), listOf(2f, 8.5f, 0.5f, 1f, 1f), listOf(2f, 0.5f, 6.5f, 1f, 1f), listOf(2f, 8.5f, 6.5f, 1f, 1f),
+        listOf(3f, 4f, 3.5f, 2f, 1f),
+    ),
+)</code></pre>
+<pre><code class="language-kotlin">private fun places(name: String) = LAYOUTS.getValue(name).flatMap { (z, col, row, cols, rows) -&gt;
+    (0 until rows.toInt()).flatMap { r -&gt; (0 until cols.toInt()).map { c -&gt; Tile((col + c) * 2, (row + r) * 2, z.toInt()) } }
+}</code></pre>
+  <p>A layout is written as blocks of tiles: the layer, where the block starts, and how many columns and rows it has. Places are counted in <strong>half tiles</strong>, so a tile can sit half a tile over, like the four tiles in the corners of the fortress.</p>
+<pre><code class="language-kotlin">private class Tile(val x: Float, val y: Float, val z: Int, var type: Int = 0, var gone: Boolean = false)</code></pre>
+
+  <h2>Step 3: Free tiles</h2>
+<pre><code class="language-kotlin">private fun isFree(t: Tile, list: List&lt;Tile&gt;): Boolean {
+    var left = false
+    var right = false
+    for (o in list) {
+        if (o === t) continue
+        val overlapY = abs(o.y - t.y) &lt; 2
+        if (o.z == t.z + 1 &amp;&amp; abs(o.x - t.x) &lt; 2 &amp;&amp; overlapY) return false // something on top
+        if (o.z == t.z &amp;&amp; overlapY) {
+            if (o.x == t.x - 2) left = true
+            if (o.x == t.x + 2) right = true
+        }
+    }
+    return !left || !right
+}</code></pre>
+  <p>A tile is covered if a tile one layer up overlaps it: less than two half tiles away both ways. It has a neighbor on the left if a tile on the same layer is exactly one tile, two half tiles, to the left.</p>
+<pre><code class="language-kotlin">// Flowers (34-37) all match each other, and so do seasons (38-41).
+private fun group(type: Int) = when { type &gt;= 38 -&gt; 38; type &gt;= 34 -&gt; 34; else -&gt; type }</code></pre>
+<pre><code class="language-kotlin">private fun matches(a: Tile, b: Tile) = a !== b &amp;&amp; group(a.type) == group(b.type)</code></pre>
+  <p>Most tiles match only the same tile, but the four flowers all match each other, and so do the four seasons.</p>
+
+  <h2>Step 4: A deal that can be cleared</h2>
+<pre><code class="language-kotlin">private fun allPairs(): MutableList&lt;Pair&lt;Int, Int&gt;&gt; {
+    val pairs = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for (type in 0 until 34) { pairs.add(type to type); pairs.add(type to type) }
+    pairs.addAll(listOf(34 to 35, 36 to 37, 38 to 39, 40 to 41))
+    pairs.shuffle()
+    return pairs
+}</code></pre>
+<pre><code class="language-kotlin">// Deal pairs onto the places so that the pile can be cleared, or null if it can't be done.
+private fun deal(spots: List&lt;Tile&gt;, pairs: List&lt;Pair&lt;Int, Int&gt;&gt;): List&lt;Tile&gt;? {
+    repeat(200) {
+        val left = spots.map { Tile(it.x, it.y, it.z) }.toMutableList()
+        val done = mutableListOf&lt;Tile&gt;()
+        var k = 0
+        var stuck = false
+        while (left.isNotEmpty()) {
+            val free = left.filter { isFree(it, left) }.shuffled()
+            if (free.size &lt; 2) { stuck = true; break }
+            val (a, b) = free
+            a.type = pairs[k].first
+            b.type = pairs[k].second
+            k++
+            left.remove(a)
+            left.remove(b)
+            done.add(a); done.add(b)
+        }
+        if (!stuck) return done
+    }
+    return null
+}</code></pre>
+  <p>A random deal is often impossible to clear. So the tiles are dealt <strong>backwards</strong>: start with the empty layout, take two free places, as a player would take two tiles, and give them a pair. Then take the next two free places from what is left, and so on. Played in the other order, those pairs clear the pile. Sometimes the dealing gets stuck with one free place left; then it tries again.</p>
+<pre><code class="language-kotlin">private fun newGame() {
+    val spots = places(layout)
+    val dealt = deal(spots, allPairs().take(spots.size / 2))!!
+    tiles = dealt.sortedWith(compareBy({ it.z }, { it.y }, { it.x }))
+    val maxX = tiles.maxOf { it.x } + 2
+    val maxY = tiles.maxOf { it.y } + 2
+    originX = (WIDTH - maxX * UX) / 2 + DEPTH
+    originY = (HEIGHT - maxY * UY) / 2 + DEPTH
+    picked = null
+    hinted = emptyList()
+    history.clear()
+    moves = 0
+    startTime = 0L
+    finished = false
+    started = true
+    status = "Tap a free tile, then its match."
+}</code></pre>
+  <p>The tiles are sorted by layer, then row, then column, so they are drawn from the bottom up and from the back to the front.</p>
+
+  <h2>Step 5: Playing</h2>
+<pre><code class="language-kotlin">private fun tap(t: Tile) {
+    if (finished) return
+    hinted = emptyList()
+    if (!isFree(t, remaining())) {
+        status = "That tile isn't free: it is covered, or has neighbors on both sides."
+        Sound.play(Tone(200.0, 100, Wave.TRIANGLE, 0.1, toFreq = 150.0))
+        show()
+        return
+    }
+    val p = picked
+    when {
+        p === t -&gt; picked = null
+        p != null &amp;&amp; matches(p, t) -&gt; { take(p, t); return }
+        else -&gt; picked = t
+    }
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun take(a: Tile, b: Tile) {
+    a.gone = true
+    b.gone = true
+    history.add(a to b)
+    picked = null
+    moves++
+    if (startTime == 0L) startTime = SystemClock.elapsedRealtime()
+    Sound.play(Tone(1400.0, 70, Wave.TRIANGLE, 0.15, toFreq = 900.0))
+    if (remaining().isEmpty()) {
+        finished = true
+        val seconds = ((SystemClock.elapsedRealtime() - startTime) / 1000.0).roundToInt()
+        val best = bestTime()
+        if (best == 0 || seconds &lt; best) prefs.edit().putInt("best-$layout", seconds).apply()
+        status = "Cleared in ${clock(seconds)}! 🎉" + if (best != 0 &amp;&amp; seconds &gt;= best) " Your best is ${clock(best)}." else " A new best."
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        show()
+        return
+    }
+    status = if (findPair() == null) "No more pairs to take. Press Shuffle, or Undo." else "${remaining().size} tiles left."
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun findPair(): Pair&lt;Tile, Tile&gt;? {
+    val free = freeTiles()
+    for (i in free.indices) for (j in i + 1 until free.size) if (matches(free[i], free[j])) return free[i] to free[j]
+    return null
+}</code></pre>
+<pre><code class="language-kotlin">private fun hint() {
+    val pair = findPair()
+    hinted = pair?.toList() ?: emptyList()
+    picked = null
+    status = if (pair != null) "Here's a pair." else "No pairs left: press Shuffle."
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun reshuffle() {
+    val left = remaining()
+    if (left.isEmpty()) return
+    val byGroup = LinkedHashMap&lt;Int, MutableList&lt;Int&gt;&gt;()
+    left.forEach { byGroup.getOrPut(group(it.type)) { mutableListOf() }.add(it.type) }
+    val pairs = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for (types in byGroup.values) { var i = 0; while (i + 1 &lt; types.size) { pairs.add(types[i] to types[i + 1]); i += 2 } }
+    pairs.shuffle()
+    val dealt = deal(left, pairs)
+    if (dealt == null) {
+        status = "These tiles can't be shuffled into a pile that can be cleared. Try Undo."
+        show()
+        return
+    }
+    for (d in dealt) tiles.first { !it.gone &amp;&amp; it.x == d.x &amp;&amp; it.y == d.y &amp;&amp; it.z == d.z }.type = d.type
+    picked = null
+    hinted = emptyList()
+    moves++
+    status = "Shuffled."
+    show()
+}</code></pre>
+  <p>Shuffle collects the pairs of the tiles that are left, and deals them onto the same places the same backwards way, so the pile can still be cleared.</p>
+
+  <h2>Step 6: The pile</h2>
+<pre><code class="language-kotlin">private fun faceX(t: Tile) = originX + t.x * UX - t.z * DEPTH</code></pre>
+<pre><code class="language-kotlin">private fun faceY(t: Tile) = originY + t.y * UY - t.z * DEPTH</code></pre>
+  <p>The pile is a <code>CanvasView</code> of 420 by 440, like the web version. A tile one layer up is drawn a little up and to the left, so the layers look stacked. Each tile is drawn in code: a block with a side, and its face, dots, bamboo sticks or a character.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Tap a covered tile: it says it isn't free.</li>
+    <li>Ask for a hint: two tiles light up.</li>
+    <li>Take pairs until none are left, and press Shuffle.</li>
+    <li>Clear the pyramid: your time is kept as the best.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/mahjongsolitaire/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.mahjongsolitaire
+
+// Mahjong Solitaire: clear the pile of tiles in matching pairs.
+//
+// Places are counted in half tiles, so a tile can sit half a tile over.
+// A tile is free when nothing is on top of it, and it has no neighbor on
+// its left or on its right.
+//
+// Every game can be cleared: the tiles are dealt backwards, by taking two
+// free places of the empty layout at a time and giving them a pair, the
+// way a player would take them away. Shuffle deals what is left the same way.
+//
+// The pile is drawn on a canvas of 420 x 440, like the web version.
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+class MainActivity : GameActivity() {
+
+    private class Tile(val x: Float, val y: Float, val z: Int, var type: Int = 0, var gone: Boolean = false)
+
+    private val layouts = listOf("pyramid", "fortress")
+    private var layout = "pyramid"
+
+    private var tiles = listOf&lt;Tile&gt;()
+    private var picked: Tile? = null
+    private var hinted = listOf&lt;Tile&gt;()
+    private var history = mutableListOf&lt;Pair&lt;Tile, Tile&gt;&gt;()
+    private var moves = 0
+    private var startTime = 0L    // when the first pair was taken
+    private var finished = false
+    private var originX = 0f
+    private var originY = 0f
+    private var status = ""
+    private var started = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var pile: PileView
+    private lateinit var leftText: TextView
+    private lateinit var movesText: TextView
+    private lateinit var timeText: TextView
+    private lateinit var statusText: TextView
+    private lateinit var hintButton: Button
+    private lateinit var undoButton: Button
+    private lateinit var shuffleButton: Button
+
+    override val canContinue get() = started &amp;&amp; !finished
+
+    override fun menuOptions(menu: LinearLayout) {
+        layout = prefs.getString("layout", "pyramid")!!
+        menu.addView(choice("Layout", listOf("Pyramid", "Fortress"), layouts.indexOf(layout).coerceAtLeast(0)) {
+            layout = layouts[it]; prefs.edit().putString("layout", layout).apply()
+        })
+    }
+
+    override fun onNewGame() = newGame()
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Mahjong Solitaire"))
+        val info = row(Gravity.CENTER_VERTICAL)
+        leftText = text("", 14f, 0xff555555.toInt(), gravity = Gravity.START)
+        movesText = text("", 14f, 0xff555555.toInt())
+        timeText = text("", 14f, 0xff555555.toInt(), gravity = Gravity.END)
+        info.addView(leftText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        info.addView(movesText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        info.addView(timeText, LinearLayout.LayoutParams(0, WRAP, 1.3f))
+        card.addView(info, lp().apply { bottomMargin = dp(8) })
+        pile = PileView(this)
+        card.addView(pile, lp())
+        val buttons = FlowLayout(this, dp(6), center = true)
+        hintButton = button("Hint", Style.BLACK, 15f) { hint() }
+        undoButton = button("Undo", Style.BLACK, 15f) { undo() }
+        shuffleButton = button("Shuffle", Style.BLACK, 15f) { reshuffle() }
+        listOf(hintButton, undoButton, shuffleButton).forEach { buttons.addView(it) }
+        buttons.addView(button("New game", Style.BLACK, 15f) { newGame(); show() })
+        card.addView(buttons, lp().apply { topMargin = dp(12) })
+        statusText = text("", 16f, C.TEXT).margins(0, 12, 0, 0)
+        statusText.minLines = 2
+        card.addView(statusText)
+        card.addView(rules(listOf(
+            "Clear the pile by taking away the tiles in pairs that match: two 3s of bamboo, two east winds, two red dragons.",
+            "Any flower matches any other flower, and any season any other season.",
+            "You can only take a free tile: one with no tile on top of it, and nothing next to it on its left or its right.",
+            "Tap a free tile, then its match. Hint shows a pair, Undo puts the last pair back, and Shuffle mixes the tiles that are left, when there are no moves.",
+            "Every new game can be cleared: it is dealt so that there is always a way through.",
+            "Pick the layout in the menu.",
+        )))
+        show()
+        tickLoop()
+        return page
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    // Flowers (34-37) all match each other, and so do seasons (38-41).
+    private fun group(type: Int) = when { type &gt;= 38 -&gt; 38; type &gt;= 34 -&gt; 34; else -&gt; type }
+    private fun matches(a: Tile, b: Tile) = a !== b &amp;&amp; group(a.type) == group(b.type)
+
+    private fun isFree(t: Tile, list: List&lt;Tile&gt;): Boolean {
+        var left = false
+        var right = false
+        for (o in list) {
+            if (o === t) continue
+            val overlapY = abs(o.y - t.y) &lt; 2
+            if (o.z == t.z + 1 &amp;&amp; abs(o.x - t.x) &lt; 2 &amp;&amp; overlapY) return false // something on top
+            if (o.z == t.z &amp;&amp; overlapY) {
+                if (o.x == t.x - 2) left = true
+                if (o.x == t.x + 2) right = true
+            }
+        }
+        return !left || !right
+    }
+
+    private fun remaining() = tiles.filter { !it.gone }
+    private fun freeTiles(): List&lt;Tile&gt; { val list = remaining(); return list.filter { isFree(it, list) } }
+
+    private fun findPair(): Pair&lt;Tile, Tile&gt;? {
+        val free = freeTiles()
+        for (i in free.indices) for (j in i + 1 until free.size) if (matches(free[i], free[j])) return free[i] to free[j]
+        return null
+    }
+
+    private fun places(name: String) = LAYOUTS.getValue(name).flatMap { (z, col, row, cols, rows) -&gt;
+        (0 until rows.toInt()).flatMap { r -&gt; (0 until cols.toInt()).map { c -&gt; Tile((col + c) * 2, (row + r) * 2, z.toInt()) } }
+    }
+
+    private fun allPairs(): MutableList&lt;Pair&lt;Int, Int&gt;&gt; {
+        val pairs = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (type in 0 until 34) { pairs.add(type to type); pairs.add(type to type) }
+        pairs.addAll(listOf(34 to 35, 36 to 37, 38 to 39, 40 to 41))
+        pairs.shuffle()
+        return pairs
+    }
+
+    // Deal pairs onto the places so that the pile can be cleared, or null if it can't be done.
+    private fun deal(spots: List&lt;Tile&gt;, pairs: List&lt;Pair&lt;Int, Int&gt;&gt;): List&lt;Tile&gt;? {
+        repeat(200) {
+            val left = spots.map { Tile(it.x, it.y, it.z) }.toMutableList()
+            val done = mutableListOf&lt;Tile&gt;()
+            var k = 0
+            var stuck = false
+            while (left.isNotEmpty()) {
+                val free = left.filter { isFree(it, left) }.shuffled()
+                if (free.size &lt; 2) { stuck = true; break }
+                val (a, b) = free
+                a.type = pairs[k].first
+                b.type = pairs[k].second
+                k++
+                left.remove(a)
+                left.remove(b)
+                done.add(a); done.add(b)
+            }
+            if (!stuck) return done
+        }
+        return null
+    }
+
+    private fun newGame() {
+        val spots = places(layout)
+        val dealt = deal(spots, allPairs().take(spots.size / 2))!!
+        tiles = dealt.sortedWith(compareBy({ it.z }, { it.y }, { it.x }))
+        val maxX = tiles.maxOf { it.x } + 2
+        val maxY = tiles.maxOf { it.y } + 2
+        originX = (WIDTH - maxX * UX) / 2 + DEPTH
+        originY = (HEIGHT - maxY * UY) / 2 + DEPTH
+        picked = null
+        hinted = emptyList()
+        history.clear()
+        moves = 0
+        startTime = 0L
+        finished = false
+        started = true
+        status = "Tap a free tile, then its match."
+    }
+
+    private fun tap(t: Tile) {
+        if (finished) return
+        hinted = emptyList()
+        if (!isFree(t, remaining())) {
+            status = "That tile isn't free: it is covered, or has neighbors on both sides."
+            Sound.play(Tone(200.0, 100, Wave.TRIANGLE, 0.1, toFreq = 150.0))
+            show()
+            return
+        }
+        val p = picked
+        when {
+            p === t -&gt; picked = null
+            p != null &amp;&amp; matches(p, t) -&gt; { take(p, t); return }
+            else -&gt; picked = t
+        }
+        show()
+    }
+
+    private fun take(a: Tile, b: Tile) {
+        a.gone = true
+        b.gone = true
+        history.add(a to b)
+        picked = null
+        moves++
+        if (startTime == 0L) startTime = SystemClock.elapsedRealtime()
+        Sound.play(Tone(1400.0, 70, Wave.TRIANGLE, 0.15, toFreq = 900.0))
+        if (remaining().isEmpty()) {
+            finished = true
+            val seconds = ((SystemClock.elapsedRealtime() - startTime) / 1000.0).roundToInt()
+            val best = bestTime()
+            if (best == 0 || seconds &lt; best) prefs.edit().putInt("best-$layout", seconds).apply()
+            status = "Cleared in ${clock(seconds)}! 🎉" + if (best != 0 &amp;&amp; seconds &gt;= best) " Your best is ${clock(best)}." else " A new best."
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            show()
+            return
+        }
+        status = if (findPair() == null) "No more pairs to take. Press Shuffle, or Undo." else "${remaining().size} tiles left."
+        show()
+    }
+
+    private fun undo() {
+        if (finished || history.isEmpty()) return
+        val (a, b) = history.removeAt(history.size - 1)
+        a.gone = false
+        b.gone = false
+        moves--
+        picked = null
+        hinted = emptyList()
+        status = "Put back."
+        show()
+    }
+
+    private fun hint() {
+        val pair = findPair()
+        hinted = pair?.toList() ?: emptyList()
+        picked = null
+        status = if (pair != null) "Here's a pair." else "No pairs left: press Shuffle."
+        show()
+    }
+
+    private fun reshuffle() {
+        val left = remaining()
+        if (left.isEmpty()) return
+        val byGroup = LinkedHashMap&lt;Int, MutableList&lt;Int&gt;&gt;()
+        left.forEach { byGroup.getOrPut(group(it.type)) { mutableListOf() }.add(it.type) }
+        val pairs = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (types in byGroup.values) { var i = 0; while (i + 1 &lt; types.size) { pairs.add(types[i] to types[i + 1]); i += 2 } }
+        pairs.shuffle()
+        val dealt = deal(left, pairs)
+        if (dealt == null) {
+            status = "These tiles can't be shuffled into a pile that can be cleared. Try Undo."
+            show()
+            return
+        }
+        for (d in dealt) tiles.first { !it.gone &amp;&amp; it.x == d.x &amp;&amp; it.y == d.y &amp;&amp; it.z == d.z }.type = d.type
+        picked = null
+        hinted = emptyList()
+        moves++
+        status = "Shuffled."
+        show()
+    }
+
+    private fun clock(seconds: Int) = "${seconds / 60}:" + "${seconds % 60}".padStart(2, '0')
+    private fun bestTime() = prefs.getInt("best-$layout", 0)
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show() {
+        if (!::pile.isInitialized) return
+        pile.invalidate()
+        val left = remaining().size
+        leftText.text = "$left tiles"
+        movesText.text = "$moves" + if (moves == 1) " move" else " moves"
+        undoButton.enabled(history.isNotEmpty() &amp;&amp; !finished)
+        hintButton.enabled(!finished)
+        shuffleButton.enabled(!finished)
+        val needed = !finished &amp;&amp; left &gt; 0 &amp;&amp; findPair() == null
+        shuffleButton.style(if (needed) Style.GOLD else Style.BLACK)
+        statusText.text = status
+        tick()
+    }
+
+    private fun tick() {
+        val seconds = if (startTime != 0L &amp;&amp; !finished) ((SystemClock.elapsedRealtime() - startTime) / 1000.0).roundToInt() else 0
+        val best = bestTime()
+        timeText.text = (if (startTime != 0L &amp;&amp; !finished) clock(seconds) else "0:00") + if (best != 0) " (best ${clock(best)})" else ""
+    }
+
+    private fun tickLoop() {
+        handler.postDelayed({ if (inGame) { if (startTime != 0L &amp;&amp; !finished) tick(); tickLoop() } }, 1000)
+    }
+
+    private fun faceX(t: Tile) = originX + t.x * UX - t.z * DEPTH
+    private fun faceY(t: Tile) = originY + t.y * UY - t.z * DEPTH
+
+    inner class PileView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        init { contentDescription = "The pile of tiles" }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            if (action != MotionEvent.ACTION_UP) return
+            val list = remaining()
+            for (i in list.indices.reversed()) {
+                val t = list[i]
+                val fx = faceX(t)
+                val fy = faceY(t)
+                if (x &gt;= fx &amp;&amp; x &lt; fx + TW &amp;&amp; y &gt;= fy &amp;&amp; y &lt; fy + TH) { tap(t); return }
+            }
+        }
+
+        override fun draw(ctx: Ctx) {
+            val felt = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, 40, WIDTH / 2, HEIGHT / 2, WIDTH)
+            felt.addColorStop(0, "#2f6f5a")
+            felt.addColorStop(1, "#173d32")
+            ctx.fillStyle = felt
+            ctx.beginPath()
+            ctx.roundRect(0, 0, WIDTH, HEIGHT, 12)
+            ctx.fill()
+            val list = remaining()
+            for (t in list) drawTile(ctx, t, isFree(t, list))
+        }
+
+        private fun drawTile(ctx: Ctx, t: Tile, free: Boolean) {
+            val x = faceX(t)
+            val y = faceY(t)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+            ctx.beginPath()
+            ctx.roundRect(x + DEPTH + 2, y + DEPTH + 2, TW, TH, 5)
+            ctx.fill()
+            ctx.fillStyle = "#c8a86b" // the side of the tile
+            ctx.beginPath()
+            ctx.roundRect(x + DEPTH, y + DEPTH, TW, TH, 5)
+            ctx.fill()
+            val face = ctx.createLinearGradient(x, y, x + TW, y + TH)
+            face.addColorStop(0, "#fffdf6")
+            face.addColorStop(1, "#ece3cc")
+            ctx.fillStyle = face
+            ctx.beginPath()
+            ctx.roundRect(x, y, TW, TH, 5)
+            ctx.fill()
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.25)"
+            ctx.lineWidth = 1
+            ctx.stroke()
+            drawFace(ctx, t.type, x, y)
+            if (!free) {
+                ctx.fillStyle = "rgba(60, 40, 10, 0.18)"
+                ctx.beginPath()
+                ctx.roundRect(x, y, TW, TH, 5)
+                ctx.fill()
+            }
+            val edge = if (t === picked) "#f59e0b" else if (t in hinted) "#22c55e" else null
+            if (edge != null) {
+                ctx.strokeStyle = edge
+                ctx.lineWidth = 3
+                ctx.beginPath()
+                ctx.roundRect(x - 1, y - 1, TW + 2, TH + 2, 6)
+                ctx.stroke()
+            }
+        }
+
+        private fun corner(ctx: Ctx, text: String, x: Float, y: Float) {
+            ctx.fillStyle = "#6b7280"
+            ctx.font = "bold 8px Arial"
+            ctx.textAlign = "left"
+            ctx.fillText(text, x + 3, y + 6)
+            ctx.textAlign = "center"
+        }
+
+        private fun drawFace(ctx: Ctx, type: Int, x: Float, y: Float) {
+            val w = TW
+            val h = TH
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            when {
+                type &lt; 9 -&gt; { // circles
+                    val n = type + 1
+                    val colors = listOf("#1d4ed8", "#15803d", "#b91c1c")
+                    val r = if (n == 1) 9f else if (n &lt;= 4) 5.2f else 4.2f
+                    SPOTS.getValue(n).forEachIndexed { k, (sx, sy) -&gt;
+                        ctx.fillStyle = colors[(k + n) % 3]
+                        ctx.beginPath()
+                        ctx.arc(x + 3 + sx * (w - 6), y + 3 + sy * (h - 6), r, 0, PI * 2)
+                        ctx.fill()
+                        ctx.fillStyle = "#fffaf0"
+                        ctx.beginPath()
+                        ctx.arc(x + 3 + sx * (w - 6), y + 3 + sy * (h - 6), r * 0.4f, 0, PI * 2)
+                        ctx.fill()
+                    }
+                }
+                type &lt; 18 -&gt; { // bamboo
+                    val n = type - 8
+                    fun stick(cx: Float, cy: Float, len: Float, color: String) {
+                        ctx.fillStyle = color
+                        ctx.beginPath()
+                        ctx.roundRect(cx - 2.2f, cy - len / 2, 4.4f, len, 2)
+                        ctx.fill()
+                        ctx.fillStyle = "rgba(255, 255, 255, 0.6)"
+                        ctx.fillRect(cx - 2.2f, cy - 0.6f, 4.4f, 1.2f)
+                    }
+                    if (n == 1) {
+                        stick(x + w / 2, y + h / 2, h - 12, "#b91c1c")
+                        ctx.fillStyle = "#15803d"
+                        ctx.beginPath()
+                        ctx.arc(x + w / 2, y + 10, 4, 0, PI * 2)
+                        ctx.fill()
+                    } else {
+                        val len = if (n &lt;= 4) 13f else if (n &lt;= 6) 11f else 9f
+                        SPOTS.getValue(n).forEachIndexed { k, (sx, sy) -&gt;
+                            stick(x + 3 + sx * (w - 6), y + 3 + sy * (h - 6), len, if (k % 4 == 3) "#b91c1c" else "#15803d")
+                        }
+                    }
+                }
+                type &lt; 27 -&gt; { // characters
+                    ctx.fillStyle = "#1e3a8a"
+                    ctx.font = "bold 13px serif"
+                    ctx.fillText(NUMERALS[type - 18], x + w / 2, y + 13)
+                    ctx.fillStyle = "#b91c1c"
+                    ctx.font = "bold 15px serif"
+                    ctx.fillText("萬", x + w / 2, y + 30)
+                    corner(ctx, "${type - 17}", x, y)
+                }
+                type &lt; 31 -&gt; { // winds
+                    ctx.fillStyle = "#1f2937"
+                    ctx.font = "bold 22px serif"
+                    ctx.fillText(WINDS[type - 27], x + w / 2, y + h / 2 + 2)
+                    corner(ctx, WIND_LETTERS[type - 27], x, y)
+                }
+                type == 31 -&gt; { ctx.fillStyle = "#b91c1c"; ctx.font = "bold 22px serif"; ctx.fillText("中", x + w / 2, y + h / 2 + 2) }
+                type == 32 -&gt; { ctx.fillStyle = "#15803d"; ctx.font = "bold 20px serif"; ctx.fillText("發", x + w / 2, y + h / 2 + 2) }
+                type == 33 -&gt; { ctx.strokeStyle = "#1d4ed8"; ctx.lineWidth = 2; ctx.strokeRect(x + 7, y + 8, w - 14, h - 16) }
+                type &lt; 38 -&gt; { // flowers
+                    val color = listOf("#db2777", "#ea580c", "#7c3aed", "#0891b2")[type - 34]
+                    for (k in 0 until 5) {
+                        val a = k * PI * 2 / 5
+                        ctx.fillStyle = color
+                        ctx.beginPath()
+                        ctx.ellipse(x + w / 2 + cos(a) * 6, y + h / 2 + sin(a) * 6, 5, 3.2, a, 0, PI * 2)
+                        ctx.fill()
+                    }
+                    ctx.fillStyle = "#facc15"
+                    ctx.beginPath()
+                    ctx.arc(x + w / 2, y + h / 2, 3, 0, PI * 2)
+                    ctx.fill()
+                    corner(ctx, "${type - 33}", x, y)
+                }
+                else -&gt; { // seasons
+                    val color = listOf("#65a30d", "#f59e0b", "#c2410c", "#0ea5e9")[type - 38]
+                    ctx.strokeStyle = color
+                    ctx.fillStyle = color
+                    ctx.lineWidth = 2
+                    ctx.beginPath()
+                    ctx.arc(x + w / 2, y + h / 2, 6, 0, PI * 2)
+                    ctx.fill()
+                    for (k in 0 until 8) {
+                        val a = k * PI / 4
+                        ctx.beginPath()
+                        ctx.moveTo(x + w / 2 + cos(a) * 9, y + h / 2 + sin(a) * 9)
+                        ctx.lineTo(x + w / 2 + cos(a) * 13, y + h / 2 + sin(a) * 13)
+                        ctx.stroke()
+                    }
+                    corner(ctx, "${type - 37}", x, y)
+                }
+            }
+            ctx.textBaseline = "alphabetic"
+        }
+    }
+
+    companion object {
+        const val WIDTH = 420f
+        const val HEIGHT = 440f
+        const val TW = 34f           // a tile's face
+        const val TH = 44f
+        const val DEPTH = 5f         // how much a tile above is shifted up and left
+        const val UX = TW / 2        // places are counted in half tiles
+        const val UY = TH / 2
+
+        // Each layout is blocks of tiles: [z, column, row, columns, rows], in whole tiles.
+        val LAYOUTS = mapOf(
+            "pyramid" to listOf(
+                listOf(0f, 0f, 0f, 10f, 7f),
+                listOf(1f, 1f, 1f, 8f, 5f),
+                listOf(2f, 2f, 2f, 6f, 3f),
+                listOf(3f, 3f, 3f, 4f, 1f),
+            ),
+            "fortress" to listOf(
+                listOf(0f, 0f, 0f, 10f, 1f), listOf(0f, 0f, 7f, 10f, 1f), listOf(0f, 0f, 1f, 1f, 6f), listOf(0f, 9f, 1f, 1f, 6f),
+                listOf(0f, 2f, 2f, 6f, 4f),
+                listOf(1f, 2f, 2f, 6f, 4f), listOf(1f, 0f, 0f, 2f, 2f), listOf(1f, 8f, 0f, 2f, 2f), listOf(1f, 0f, 6f, 2f, 2f), listOf(1f, 8f, 6f, 2f, 2f),
+                listOf(2f, 3f, 3f, 4f, 2f), listOf(2f, 0.5f, 0.5f, 1f, 1f), listOf(2f, 8.5f, 0.5f, 1f, 1f), listOf(2f, 0.5f, 6.5f, 1f, 1f), listOf(2f, 8.5f, 6.5f, 1f, 1f),
+                listOf(3f, 4f, 3.5f, 2f, 1f),
+            ),
+        )
+        val WINDS = listOf("東", "南", "西", "北")
+        val WIND_LETTERS = listOf("E", "S", "W", "N")
+        val NUMERALS = listOf("一", "二", "三", "四", "五", "六", "七", "八", "九")
+        val SPOTS = mapOf(
+            1 to listOf(0.5f to 0.5f),
+            2 to listOf(0.5f to 0.28f, 0.5f to 0.72f),
+            3 to listOf(0.25f to 0.22f, 0.5f to 0.5f, 0.75f to 0.78f),
+            4 to listOf(0.3f to 0.3f, 0.7f to 0.3f, 0.3f to 0.7f, 0.7f to 0.7f),
+            5 to listOf(0.28f to 0.25f, 0.72f to 0.25f, 0.5f to 0.5f, 0.28f to 0.75f, 0.72f to 0.75f),
+            6 to listOf(0.3f to 0.22f, 0.7f to 0.22f, 0.3f to 0.5f, 0.7f to 0.5f, 0.3f to 0.78f, 0.7f to 0.78f),
+            7 to listOf(0.22f to 0.16f, 0.5f to 0.26f, 0.78f to 0.36f, 0.3f to 0.62f, 0.7f to 0.62f, 0.3f to 0.84f, 0.7f to 0.84f),
+            8 to listOf(0.3f to 0.14f, 0.7f to 0.14f, 0.3f to 0.38f, 0.7f to 0.38f, 0.3f to 0.62f, 0.7f to 0.62f, 0.3f to 0.86f, 0.7f to 0.86f),
+            9 to listOf(0.22f to 0.2f, 0.5f to 0.2f, 0.78f to 0.2f, 0.22f to 0.5f, 0.5f to 0.5f, 0.78f to 0.5f, 0.22f to 0.8f, 0.5f to 0.8f, 0.78f to 0.8f),
+        )
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the classic turtle layout.</li>
+    <li>Make the dealing harder: avoid pairs that are next to each other.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/mahjong-solitaire/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

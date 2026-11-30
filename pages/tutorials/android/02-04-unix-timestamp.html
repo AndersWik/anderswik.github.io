@@ -1,0 +1,383 @@
+---
+layout: default
+title: "Unix timestamp converter"
+permalink: /tutorials/android/unix-timestamp/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: [kotlin, android, unix time, epoch, milliseconds, ISO 8601, SimpleDateFormat, TimeZone, Locale, Handler, Runnable, postDelayed, onDestroy, Long, relative time]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Unix timestamp converter</h1>
+<p>A Unix timestamp is the number of seconds since 1 January 1970, at midnight in UTC. Computers keep time that way, and this tool turns timestamps into dates and back: seconds, milliseconds, a date and time in your time zone or in UTC, and ISO 8601, like <code>2026-11-01T11:00:00.000Z</code>. Under the boxes it says the date in words, and how long ago or how far away it is.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/unix-timestamp/app.webp" alt="Unix Timestamp Converter" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.unixtimestamp</code> and the app name <strong>Timestamp</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.unixtimestamp</code>.</p>
+
+  <h2>Step 2: One way in, one way out</h2>
+  <p>As in the <a href="/tutorials/android/data-conversion/">data size converter</a>, everything goes through one middle format, here <strong>milliseconds since 1970</strong>, which is what <code>System.currentTimeMillis()</code> gives. Each format needs a way in and a way out, not a rule for every pair:</p>
+<pre><code class="language-kotlin">private fun toMilliseconds(text: String, format: String): Long? = when (format) {
+    "seconds" -&gt; text.toDoubleOrNull()?.let { (it * 1000).roundToLong() }
+    "milliseconds" -&gt; text.toDoubleOrNull()?.roundToLong()
+    "datetime" -&gt; parseDateTime(text)
+    else -&gt; parseIso(text)
+}</code></pre>
+<pre><code class="language-kotlin">private fun fromMilliseconds(ms: Long, format: String): String = when (format) {
+    "seconds" -&gt; floor(ms / 1000.0).toLong().toString()
+    "milliseconds" -&gt; ms.toString()
+    "datetime" -&gt; dateFormat("yyyy-MM-dd HH:mm:ss").format(java.util.Date(ms))
+    else -&gt; dateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", TimeZone.getTimeZone("UTC")).format(java.util.Date(ms))
+}</code></pre>
+  <p><code>?.let { ... }</code> runs the block only if the value isn't null: if the text isn't a number, the result is <code>null</code>, which means "can't read that". The numbers are a <code>Long</code>, a whole number with 64 bits, because the milliseconds since 1970 are far more than an <code>Int</code> can hold.</p>
+<pre><code class="language-kotlin">private fun dateFormat(pattern: String, zone: TimeZone = zone()) =
+    SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone; isLenient = false }</code></pre>
+  <p><code>SimpleDateFormat</code> writes and reads dates with a pattern: <code>yyyy</code> is the year, <code>MM</code> the month, <code>HH</code> the hour from 0 to 23. Each format gets the time zone that is chosen, or UTC for ISO 8601, which always is.</p>
+
+  <h2>Step 3: Reading dates</h2>
+<pre><code class="language-kotlin">// Read "YYYY-MM-DD", "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" in the
+// chosen time zone. Returns milliseconds, or null if it can't be read.
+private fun parseDateTime(text: String): Long? {
+    val match = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T](\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?$").find(text)
+        ?: return parseOther(text)
+    // Missing time parts become 0.
+    val p = match.groupValues.drop(1).map { if (it.isEmpty()) 0 else it.toInt() }
+    // A non-lenient calendar refuses impossible values like 2026-02-31 or 24:00.
+    val cal = Calendar.getInstance(zone()).apply {
+        isLenient = false
+        clear()
+        set(p[0], p[1] - 1, p[2], p[3], p[4], p[5])
+    }
+    return try { cal.timeInMillis } catch (e: Exception) { null }
+}</code></pre>
+  <p>The usual way, "2026-11-01 12:00", is read with a <strong>regular expression</strong>: its groups in parentheses catch the year, month, day, hour, minute and second, and the parts that are left out become 0. A <code>Calendar</code> turns them into milliseconds in the chosen time zone. <code>isLenient = false</code> makes it refuse dates like 31 February, instead of quietly moving them to March: then <code>timeInMillis</code> throws, and <code>catch</code> gives <code>null</code>.</p>
+<pre><code class="language-kotlin">// Other ways of writing a date, e.g. "Nov 1 2026 12:00".
+private fun parseOther(text: String): Long? {
+    for (pattern in listOf("MMM d yyyy HH:mm:ss", "MMM d yyyy HH:mm", "MMM d yyyy", "d MMM yyyy HH:mm", "d MMM yyyy",
+        "MMMM d, yyyy HH:mm", "MMMM d, yyyy", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm", "yyyy/MM/dd")) {
+        val pos = ParsePosition(0)
+        val d = dateFormat(pattern, TimeZone.getDefault()).parse(text, pos)
+        if (d != null &amp;&amp; pos.index == text.length) return d.time
+    }
+    return null
+}</code></pre>
+  <p>Other ways of writing a date are tried one pattern after the other. A <code>ParsePosition</code> says how far the pattern read, and the first one that reads the whole text wins.</p>
+
+  <h2>Step 4: In words</h2>
+<pre><code class="language-kotlin">// "3 hours ago", "in 2 days", "yesterday"...
+private fun relativeTime(ms: Long): String {
+    val units = listOf("year" to 31556926L, "month" to 2629743L, "week" to 604800L, "day" to 86400L,
+        "hour" to 3600L, "minute" to 60L, "second" to 1L)
+    val seconds = ((ms - System.currentTimeMillis()) / 1000.0).roundToLong()
+    for ((unit, size) in units) {
+        if (abs(seconds) &gt;= size || unit == "second") {
+            val n = Math.round(seconds.toDouble() / size)
+            val special = mapOf(
+                "second" to listOf("now", "now", "now"),
+                "day" to listOf("yesterday", "today", "tomorrow"),
+                "week" to listOf("last week", "this week", "next week"),
+                "month" to listOf("last month", "this month", "next month"),
+                "year" to listOf("last year", "this year", "next year"),
+                "minute" to listOf(null, "this minute", null),
+                "hour" to listOf(null, "this hour", null),
+            )[unit]
+            if (n in -1..1) special?.get((n + 1).toInt())?.let { return it }
+            val name = if (abs(n) == 1L) unit else unit + "s"
+            return if (n &lt; 0) "${-n} $name ago" else "in $n $name"
+        }
+    }
+    return ""
+}</code></pre>
+  <p>Find the biggest unit that fits, from years down to seconds, and round to it. A few cases have their own words: one day back is "yesterday", not "1 day ago". <code>for ((unit, size) in units)</code> takes each pair apart into two names as it goes.</p>
+<pre><code class="language-kotlin">// A friendly description, e.g. "Sunday 1 November 2026 at 12:00:00 CET (in 3 hours)"
+private fun describe(ms: Long): String {
+    val text = SimpleDateFormat("EEEE d MMMM yyyy 'at' HH:mm:ss z", Locale.UK)
+        .apply { timeZone = zone() }.format(java.util.Date(ms))
+    return "$text (${relativeTime(ms)})"
+}</code></pre>
+
+  <h2>Step 5: A clock that ticks</h2>
+<pre><code class="language-kotlin">private val ticker = object : Runnable {
+    override fun run() {
+        nowSeconds.text = (System.currentTimeMillis() / 1000).toString()
+        handler.postDelayed(this, 1000)
+    }
+}</code></pre>
+  <p>The current timestamp at the top changes every second. A <code>Handler</code> runs code on the main thread later: <code>postDelayed(this, 1000)</code> runs the <code>Runnable</code> again in a second, so it keeps itself going, like <code>setTimeout</code> calling itself on the web.</p>
+<pre><code class="language-kotlin">override fun onDestroy() {
+    super.onDestroy()
+    handler.removeCallbacks(ticker)
+}</code></pre>
+  <p>When the activity is closed, the handler must be told to stop, or it would keep running, and keep the whole activity in memory, for as long as the app is.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>1700000000 seconds should be 2023-11-14 22:13:20 in UTC.</li>
+    <li>Switch the left format to ISO 8601 and type <code>2000-01-01</code>: the seconds should be 946684800.</li>
+    <li>Tap Use now: the details should say "now".</li>
+    <li>Type something that isn't a date: "Can't read that value".</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/unixtimestamp/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.unixtimestamp
+
+// Unix timestamp converter: seconds, milliseconds, date/time and ISO 8601.
+//
+// The trick: turn every value into milliseconds since 1970-01-01 00:00:00 UTC
+// first, then from milliseconds into the format we want. That way we need
+// one rule per format instead of one rule for every pair of formats.
+//
+//   Unix timestamp (seconds)      = milliseconds / 1000
+//   Unix timestamp (milliseconds) = milliseconds
+//   Date/Time                     = "2026-11-01 12:00:00" in the chosen time zone
+//   ISO 8601                      = "2026-11-01T11:00:00.000Z", always UTC
+//
+// You can type in either field; the other one is updated.
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToLong
+
+class MainActivity : AppActivity() {
+
+    private val formats = listOf("seconds", "milliseconds", "datetime", "iso")
+    private val formatNames = listOf(
+        "Unix timestamp (seconds)", "Unix timestamp (milliseconds)",
+        "Date/Time (YYYY-MM-DD HH:MM:SS)", "ISO 8601 (UTC)",
+    )
+
+    private lateinit var leftFormat: Spinner
+    private lateinit var rightFormat: Spinner
+    private lateinit var leftValue: EditText
+    private lateinit var rightValue: EditText
+    private lateinit var details: TextView
+    private lateinit var nowSeconds: TextView
+    private var utc = false
+    private var updating = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            nowSeconds.text = (System.currentTimeMillis() / 1000).toString()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page()
+        card.addView(title("Unix Timestamp Convertor"))
+        card.addView(text("Seconds, milliseconds, date/time and ISO 8601", 15f, C.MUTED))
+        val now = row(Gravity.CENTER_VERTICAL)
+        now.addView(text("Current Unix timestamp: ", 15f, C.TEXT), LinearLayout.LayoutParams(WRAP, WRAP))
+        nowSeconds = text("", 15f, C.TEXT, bold = true)
+        now.addView(nowSeconds, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(now, lp().apply { topMargin = dp(8) })
+        card.addView(button("Use now", Style.OUTLINE, 14f) { useNow() }, LinearLayout.LayoutParams(WRAP, WRAP))
+
+        card.addView(label("From:").margins(0, 12, 0, 0))
+        leftFormat = select(formatNames, 0) { updateRight() }
+        card.addView(leftFormat)
+        leftValue = input("1700000000").apply { textSize = 20f }
+        card.addView(leftValue)
+
+        card.addView(label("To:").margins(0, 12, 0, 0))
+        rightFormat = select(formatNames, 2) { updateRight() }
+        card.addView(rightFormat)
+        rightValue = input().apply { textSize = 20f }
+        card.addView(rightValue)
+
+        card.addView(label("Time zone:").margins(0, 12, 0, 0))
+        // Show which time zone "Local" is, e.g. "Local (Europe/Stockholm)"
+        card.addView(select(listOf("Local (${TimeZone.getDefault().id})", "UTC")) { utc = it == 1; updateRight() })
+
+        card.addView(label("Details:").margins(0, 12, 0, 0))
+        details = text("–", 16f, C.TEXT, gravity = Gravity.START).margins(0, 4, 0, 0)
+        card.addView(details)
+
+        leftValue.addTextChangedListener(watch { updateRight() })
+        rightValue.addTextChangedListener(watch { updateLeft() })
+
+        card.addView(space(16))
+        card.addView(accordion("Durations in seconds") {
+            it.addView(table(listOf(
+                listOf("1 Minute", "60 Seconds"), listOf("1 Hour", "3600 Seconds"),
+                listOf("1 Day", "86400 Seconds"), listOf("1 Week", "604800 Seconds"),
+                listOf("1 Month (30.44 days)", "2629743 Seconds"), listOf("1 Year (365.24 days)", "31556926 Seconds"),
+            )))
+        })
+        card.addView(accordion("Notable timestamps") {
+            it.addView(table(listOf(
+                listOf("0", "1970-01-01 00:00:00 UTC (the Unix epoch)"),
+                listOf("1000000000", "2001-09-09 01:46:40 UTC"),
+                listOf("1234567890", "2009-02-13 23:31:30 UTC"),
+                listOf("2000000000", "2033-05-18 03:33:20 UTC"),
+                listOf("2147483647", "2038-01-19 03:14:07 UTC (largest signed 32-bit value, the \"Year 2038 problem\")"),
+            )))
+        })
+        setContentView(page)
+        handler.post(ticker)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacks(ticker)
+    }
+
+    private fun watch(changed: () -&gt; Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) { if (!updating) changed() }
+    }
+
+    private fun zone(): TimeZone = if (utc) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+
+    private fun dateFormat(pattern: String, zone: TimeZone = zone()) =
+        SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone; isLenient = false }
+
+    // Read "YYYY-MM-DD", "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" in the
+    // chosen time zone. Returns milliseconds, or null if it can't be read.
+    private fun parseDateTime(text: String): Long? {
+        val match = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T](\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?$").find(text)
+            ?: return parseOther(text)
+        // Missing time parts become 0.
+        val p = match.groupValues.drop(1).map { if (it.isEmpty()) 0 else it.toInt() }
+        // A non-lenient calendar refuses impossible values like 2026-02-31 or 24:00.
+        val cal = Calendar.getInstance(zone()).apply {
+            isLenient = false
+            clear()
+            set(p[0], p[1] - 1, p[2], p[3], p[4], p[5])
+        }
+        return try { cal.timeInMillis } catch (e: Exception) { null }
+    }
+
+    // Other ways of writing a date, e.g. "Nov 1 2026 12:00".
+    private fun parseOther(text: String): Long? {
+        for (pattern in listOf("MMM d yyyy HH:mm:ss", "MMM d yyyy HH:mm", "MMM d yyyy", "d MMM yyyy HH:mm", "d MMM yyyy",
+            "MMMM d, yyyy HH:mm", "MMMM d, yyyy", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm", "yyyy/MM/dd")) {
+            val pos = ParsePosition(0)
+            val d = dateFormat(pattern, TimeZone.getDefault()).parse(text, pos)
+            if (d != null &amp;&amp; pos.index == text.length) return d.time
+        }
+        return null
+    }
+
+    // ISO 8601, like Date.parse(): a date alone is UTC, a time needs a zone or is local.
+    private fun parseIso(text: String): Long? {
+        val withZone = listOf("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mmXXX")
+        for (pattern in withZone) {
+            val pos = ParsePosition(0)
+            val d = dateFormat(pattern, TimeZone.getTimeZone("UTC")).parse(text, pos)
+            if (d != null &amp;&amp; pos.index == text.length) return d.time
+        }
+        for ((pattern, zone) in listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS" to TimeZone.getDefault(), "yyyy-MM-dd'T'HH:mm:ss" to TimeZone.getDefault(),
+            "yyyy-MM-dd'T'HH:mm" to TimeZone.getDefault(), "yyyy-MM-dd" to TimeZone.getTimeZone("UTC"),
+            "yyyy-MM" to TimeZone.getTimeZone("UTC"), "yyyy" to TimeZone.getTimeZone("UTC"))) {
+            val pos = ParsePosition(0)
+            val d = dateFormat(pattern, zone).parse(text, pos)
+            if (d != null &amp;&amp; pos.index == text.length) return d.time
+        }
+        return parseOther(text)
+    }
+
+    private fun toMilliseconds(text: String, format: String): Long? = when (format) {
+        "seconds" -&gt; text.toDoubleOrNull()?.let { (it * 1000).roundToLong() }
+        "milliseconds" -&gt; text.toDoubleOrNull()?.roundToLong()
+        "datetime" -&gt; parseDateTime(text)
+        else -&gt; parseIso(text)
+    }
+
+    private fun fromMilliseconds(ms: Long, format: String): String = when (format) {
+        "seconds" -&gt; floor(ms / 1000.0).toLong().toString()
+        "milliseconds" -&gt; ms.toString()
+        "datetime" -&gt; dateFormat("yyyy-MM-dd HH:mm:ss").format(java.util.Date(ms))
+        else -&gt; dateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", TimeZone.getTimeZone("UTC")).format(java.util.Date(ms))
+    }
+
+    // "3 hours ago", "in 2 days", "yesterday"...
+    private fun relativeTime(ms: Long): String {
+        val units = listOf("year" to 31556926L, "month" to 2629743L, "week" to 604800L, "day" to 86400L,
+            "hour" to 3600L, "minute" to 60L, "second" to 1L)
+        val seconds = ((ms - System.currentTimeMillis()) / 1000.0).roundToLong()
+        for ((unit, size) in units) {
+            if (abs(seconds) &gt;= size || unit == "second") {
+                val n = Math.round(seconds.toDouble() / size)
+                val special = mapOf(
+                    "second" to listOf("now", "now", "now"),
+                    "day" to listOf("yesterday", "today", "tomorrow"),
+                    "week" to listOf("last week", "this week", "next week"),
+                    "month" to listOf("last month", "this month", "next month"),
+                    "year" to listOf("last year", "this year", "next year"),
+                    "minute" to listOf(null, "this minute", null),
+                    "hour" to listOf(null, "this hour", null),
+                )[unit]
+                if (n in -1..1) special?.get((n + 1).toInt())?.let { return it }
+                val name = if (abs(n) == 1L) unit else unit + "s"
+                return if (n &lt; 0) "${-n} $name ago" else "in $n $name"
+            }
+        }
+        return ""
+    }
+
+    // A friendly description, e.g. "Sunday 1 November 2026 at 12:00:00 CET (in 3 hours)"
+    private fun describe(ms: Long): String {
+        val text = SimpleDateFormat("EEEE d MMMM yyyy 'at' HH:mm:ss z", Locale.UK)
+            .apply { timeZone = zone() }.format(java.util.Date(ms))
+        return "$text (${relativeTime(ms)})"
+    }
+
+    // Read the value in one field, convert it, and write it into the other.
+    private fun update(from: EditText, fromFormat: Spinner, to: EditText, toFormat: Spinner) {
+        val text = from.text.toString().trim()
+        val ms = if (text.isEmpty()) null else toMilliseconds(text, formats[fromFormat.selectedItemPosition])
+        updating = true
+        // Dates only work for about ±275 000 years around 1970, as in JavaScript.
+        if (ms == null || abs(ms) &gt; 8_640_000_000_000_000L) {
+            to.setText("")
+            details.text = if (text.isEmpty()) "–" else "Can't read that value"
+        } else {
+            to.setText(fromMilliseconds(ms, formats[toFormat.selectedItemPosition]))
+            details.text = describe(ms)
+        }
+        updating = false
+    }
+
+    private fun updateRight() = update(leftValue, leftFormat, rightValue, rightFormat)
+    private fun updateLeft() = update(rightValue, rightFormat, leftValue, leftFormat)
+
+    // Fill the left field with the current time in its format.
+    private fun useNow() {
+        updating = true
+        leftValue.setText(fromMilliseconds(System.currentTimeMillis(), formats[leftFormat.selectedItemPosition]))
+        updating = false
+        updateRight()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a format for the day of the year, like "day 305 of 2026".</li>
+    <li>Show the time in three time zones at once under the details.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/unix-timestamp/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

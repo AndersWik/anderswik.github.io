@@ -1,0 +1,602 @@
+---
+layout: default
+title: "Pint"
+permalink: /tutorials/android/pint/
+chapter: "13"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, pint, accelerometer, tilt, polygon area, shoelace formula, polygon clipping, binary search, fluid surface, spring, CanvasView, sound, vibration]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pint</h1>
+<p>Pint: the phone is a pint glass. Tip it like a glass to drink, and see how fast you can empty it. The beer's surface stays level however you tip the glass, and pours out over the rim when it doesn't fit any more. There is a burp at the end.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/pint/menu.webp" alt="The menu of Pint" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/pint/game.webp" alt="Pint running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.pint</code> and the app name <strong>Pint</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.pint</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Which way is up</h2>
+<pre><code class="language-kotlin">override fun onSensorChanged(event: SensorEvent) {
+    val v = event.values
+    val size = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if (size &lt; 1) return
+    val now = floatArrayOf(v[0] / size, v[1] / size, v[2] / size)
+    // Smooth it a little, so a shaky hand doesn't make the beer jump.
+    val old = up
+    up = if (old == null) now else FloatArray(3) { old[it] + (now[it] - old[it]) * 0.3f }
+}</code></pre>
+<pre><code class="language-kotlin">private fun pourDone() {
+    state = "full"
+    upright = up
+    message = "Your pint is ready. Tip it to drink!"
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">// How far the glass is tipped from upright, and which way it leans on the screen.
+private fun readTilt(): Pair&lt;Float, Float&gt; {
+    val raw = up ?: return 0f to 0f
+    val start = upright ?: return 0f to 0f
+    // Turn the readings so that the upright position is straight up.
+    val lean = atan2(start[2], start[1])
+    val x = raw[0]
+    val y = raw[1] * cos(lean) + raw[2] * sin(lean)
+    val tipNow = acos(y.coerceIn(-1f, 1f))
+    var angleNow = angle
+    if (hypot(-x, y) &gt; 0.25f) angleNow = atan2(-x, y)
+    return tipNow to angleNow
+}</code></pre>
+  <p>The accelerometer, turned to length 1, points up as seen from the phone. When the pint is ready, the way you hold the phone counts as upright. After that, the tilt is the angle between up now and up then: <code>acos</code> of how much they point the same way. <code>atan2</code> gives which way the glass leans on the screen.</p>
+
+  <h2>Step 3: The glass and its area</h2>
+<pre><code class="language-kotlin">val GLASS = listOf(floatArrayOf(40f, 40f), floatArrayOf(320f, 40f), floatArrayOf(290f, 520f), floatArrayOf(70f, 520f))</code></pre>
+<pre><code class="language-kotlin">private fun area(shape: List&lt;FloatArray&gt;): Float {
+    var sum = 0f
+    shape.forEachIndexed { i, p -&gt; val q = shape[(i + 1) % shape.size]; sum += p[0] * q[1] - q[0] * p[1] }
+    return abs(sum) / 2
+}</code></pre>
+  <p>The glass is a shape of four corners, wider at the top. Its area comes from the <strong>shoelace formula</strong>: add up <code>x₁y₂ − x₂y₁</code> for every edge, and halve it.</p>
+
+  <h2>Step 4: Below the surface</h2>
+<pre><code class="language-kotlin">private fun gravity(radians: Float) = floatArrayOf(sin(radians), cos(radians))</code></pre>
+<pre><code class="language-kotlin">// The part of a shape "below" a level, going the way of g.
+private fun below(shape: List&lt;FloatArray&gt;, g: FloatArray, level: Float): List&lt;FloatArray&gt; {
+    val result = mutableListOf&lt;FloatArray&gt;()
+    shape.forEachIndexed { i, p -&gt;
+        val q = shape[(i + 1) % shape.size]
+        val pIn = dot(p, g) &gt;= level
+        val qIn = dot(q, g) &gt;= level
+        if (pIn) result.add(p)
+        if (pIn != qIn) {
+            val t = (level - dot(p, g)) / (dot(q, g) - dot(p, g))
+            result.add(floatArrayOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+        }
+    }
+    return result
+}</code></pre>
+  <p>With gravity pointing along <code>g</code>, the "height" of a point is its dot product with <code>g</code>. <code>below</code> cuts the glass along a level: it keeps the corners under it, and adds a new corner where an edge crosses it. The result is the shape the beer fills.</p>
+<pre><code class="language-kotlin">// Where the surface is, for this much beer.
+private fun surfaceLevel(g: FloatArray, beer: Float): Float {
+    val levels = GLASS.map { dot(it, g) }
+    var low = levels.min()
+    var high = levels.max()
+    repeat(30) {
+        val middle = (low + high) / 2
+        if (area(below(GLASS, g, middle)) &gt; beer) low = middle else high = middle
+    }
+    return (low + high) / 2
+}</code></pre>
+  <p>Where is the surface, for this much beer? The area under a level grows as the level goes up, so a <strong>binary search</strong> finds it: try the middle, and keep the half where the answer must be. Thirty halvings are more than precise enough.</p>
+<pre><code class="language-kotlin">// How much the glass holds when tipped this far.
+private fun capacity(radians: Float): Float {
+    val g = gravity(radians)
+    return area(below(GLASS, g, max(dot(GLASS[0], g), dot(GLASS[1], g))))
+}</code></pre>
+  <p>The glass holds as much as is below the lower corner of the rim. Tipped further, it holds less, and what doesn't fit pours out.</p>
+
+  <h2>Step 5: Drinking</h2>
+<pre><code class="language-kotlin">private fun update() {
+    val seconds = STEP
+    if (state != "ready") { val (t, a) = readTilt(); tip = t; angle = a }
+    sloshSpeed += ((angle - shown) * 60 - sloshSpeed * 7) * seconds
+    shown += sloshSpeed * seconds
+    if (state == "refilling") {
+        refillClock += STEP * 1000
+        val t = min(1f, refillClock / REFILL_TIME)
+        amount = GLASS_AREA * FULL * t
+        foam = FOAM_START * t
+        if (Random.nextFloat() &lt; 0.05f) Sound.play(Tone(5000.0, 200, Wave.NOISE, 0.02)) // fizz
+        if (t == 1f) runOnUiThread { pourDone() }
+    } else if (state == "full" || state == "drinking") {
+        val room = capacity(tip)
+        flowing = if (amount &gt; room) (amount - room) * FLOW + GLASS_AREA * 0.02f else 0f
+        amount = max(0f, amount - flowing * seconds)
+        foam = max(FOAM_LEAST, foam - 1.5f * seconds)
+        if (flowing &gt; 0) {
+            if (state == "full") { state = "drinking"; clock = 0f; message = "Glug, glug, glug..."; runOnUiThread { show() } }
+            glugClock += STEP * 1000
+            if (glugClock &gt; 160) { glugClock = 0f; Sound.play(Tone(220.0 + Random.nextDouble() * 120, 120, Wave.NOISE, 0.4)) }
+        }
+        if (state == "drinking") clock += STEP * 1000
+        if (amount &lt; GLASS_AREA * 0.004f) finishRound()
+    }
+    moveBubbles(seconds)
+}</code></pre>
+  <p>The beer pours out faster the more there is over the rim. The surface on the screen doesn't jump to the new angle: it follows it like a spring, so the beer sloshes when you tip the glass quickly.</p>
+<pre><code class="language-kotlin">private fun finishRound() {
+    state = "empty"
+    amount = 0f
+    flowing = 0f
+    val time = clock / 1000
+    val best = best()
+    var text = "Cheers! You emptied the pint in ${String.format("%.1f", time)} seconds."
+    if (best == 0f || time &lt; best) {
+        if (best != 0f) text += " A new best!"
+        prefs.edit().putFloat("best", time).apply()
+    } else {
+        text += " Your best is ${String.format("%.1f", best)} seconds."
+    }
+    message = text
+    // A burp: a low buzz that wobbles.
+    Sound.play(Tone(95.0, 750, Wave.SAWTOOTH, 0.35, toFreq = 70.0, attackMs = 80))
+    vibrate(200)
+    runOnUiThread { show() }
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Hold the phone upright, then tip it a little: the surface stays level.</li>
+    <li>Tip it more: beer pours over the rim, glug, glug.</li>
+    <li>Empty it: your time, and a burp.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/pint/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.pint
+
+// Pint: the phone is a pint glass. Tip it like a glass to drink, and see
+// how fast you can empty it.
+//
+// The beer is an area inside the glass's outline. However the glass is
+// tipped, the surface stays level: for the way gravity points, a binary
+// search finds the height where the part of the glass under the surface
+// holds exactly that much beer. Whatever doesn't fit under the rim pours
+// out.
+//
+// The accelerometer gives which way is up, seen from the phone. When the
+// pint is ready, the way you hold the phone counts as upright. The glass is
+// a canvas of 360 x 560, like the web version.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private class Bubble(var x: Float, var y: Float, val size: Float, val speed: Float)
+
+    private var state = "ready"      // "ready", "full", "drinking", "empty", "refilling"
+    private var amount = GLASS_AREA * FULL // beer left, as an area in square pixels
+    private var foam = FOAM_START
+    private var tip = 0f             // how far the glass is tipped: 0 is upright
+    private var angle = 0f           // the tip we can see on the screen, to the left or right
+    private var shown = 0f           // the angle the surface is drawn at: it sloshes a little behind
+    private var sloshSpeed = 0f
+    private var flowing = 0f         // how much beer is pouring out right now, per second
+    private var clock = 0f           // ms since the first sip
+    private var refillClock = 0f
+    private var glugClock = 0f
+    private var bubbles = mutableListOf&lt;Bubble&gt;()
+    private var up: FloatArray? = null       // which way is up, seen from the phone
+    private var upright: FloatArray? = null  // the same, when the pint was ready
+    private var message = "Tap Start, then tip your phone like a glass to drink."
+
+    private lateinit var sensors: SensorManager
+    private lateinit var glass: GlassView
+    private lateinit var messageText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = state != "ready"
+
+    override fun onNewGame() {
+        state = "ready"
+        amount = GLASS_AREA * FULL
+        foam = FOAM_START
+        clock = 0f
+        message = "Tap Start, then tip your phone like a glass to drink."
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val v = event.values
+        val size = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if (size &lt; 1) return
+        val now = floatArrayOf(v[0] / size, v[1] / size, v[2] / size)
+        // Smooth it a little, so a shaky hand doesn't make the beer jump.
+        val old = up
+        up = if (old == null) now else FloatArray(3) { old[it] + (now[it] - old[it]) * 0.3f }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Pint"))
+        glass = GlassView(this)
+        card.addView(glass, LinearLayout.LayoutParams(MATCH, resources.displayMetrics.heightPixels - dp(320)))
+        messageText = text("", 16f, C.TEXT).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        startButton = button("Start", Style.GOLD, 17f) { start() }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Your phone is a pint glass, full of beer. Tap Start, and hold it upright.",
+            "Tip it like a glass: towards your face to drink, or to the side to pour it out. The beer stays level, however you hold the phone, just like real beer.",
+            "The clock runs from the first sip until the glass is empty. Can you beat your best time?",
+            "Tap Pour another for a new pint.",
+            "No real beer is used. 🍺",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) message = "This phone has no tilt sensor, so the glass can't be tipped."
+        show()
+        glass.startLoop()
+        return page
+    }
+
+    private fun start() {
+        if (state == "ready") pourDone()
+        else { state = "refilling"; refillClock = 0f; bubbles.clear(); message = "Pouring..." }
+        show()
+    }
+
+    private fun pourDone() {
+        state = "full"
+        upright = up
+        message = "Your pint is ready. Tip it to drink!"
+        show()
+    }
+
+    private fun best() = prefs.getFloat("best", 0f)
+
+    // --- The beer --------------------------------------------------------------------------
+
+    private fun dot(p: FloatArray, g: FloatArray) = p[0] * g[0] + p[1] * g[1]
+
+    private fun area(shape: List&lt;FloatArray&gt;): Float {
+        var sum = 0f
+        shape.forEachIndexed { i, p -&gt; val q = shape[(i + 1) % shape.size]; sum += p[0] * q[1] - q[0] * p[1] }
+        return abs(sum) / 2
+    }
+
+    // The part of a shape "below" a level, going the way of g.
+    private fun below(shape: List&lt;FloatArray&gt;, g: FloatArray, level: Float): List&lt;FloatArray&gt; {
+        val result = mutableListOf&lt;FloatArray&gt;()
+        shape.forEachIndexed { i, p -&gt;
+            val q = shape[(i + 1) % shape.size]
+            val pIn = dot(p, g) &gt;= level
+            val qIn = dot(q, g) &gt;= level
+            if (pIn) result.add(p)
+            if (pIn != qIn) {
+                val t = (level - dot(p, g)) / (dot(q, g) - dot(p, g))
+                result.add(floatArrayOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+            }
+        }
+        return result
+    }
+
+    private fun gravity(radians: Float) = floatArrayOf(sin(radians), cos(radians))
+
+    // Where the surface is, for this much beer.
+    private fun surfaceLevel(g: FloatArray, beer: Float): Float {
+        val levels = GLASS.map { dot(it, g) }
+        var low = levels.min()
+        var high = levels.max()
+        repeat(30) {
+            val middle = (low + high) / 2
+            if (area(below(GLASS, g, middle)) &gt; beer) low = middle else high = middle
+        }
+        return (low + high) / 2
+    }
+
+    // How much the glass holds when tipped this far.
+    private fun capacity(radians: Float): Float {
+        val g = gravity(radians)
+        return area(below(GLASS, g, max(dot(GLASS[0], g), dot(GLASS[1], g))))
+    }
+
+    // How far the glass is tipped from upright, and which way it leans on the screen.
+    private fun readTilt(): Pair&lt;Float, Float&gt; {
+        val raw = up ?: return 0f to 0f
+        val start = upright ?: return 0f to 0f
+        // Turn the readings so that the upright position is straight up.
+        val lean = atan2(start[2], start[1])
+        val x = raw[0]
+        val y = raw[1] * cos(lean) + raw[2] * sin(lean)
+        val tipNow = acos(y.coerceIn(-1f, 1f))
+        var angleNow = angle
+        if (hypot(-x, y) &gt; 0.25f) angleNow = atan2(-x, y)
+        return tipNow to angleNow
+    }
+
+    private fun update() {
+        val seconds = STEP
+        if (state != "ready") { val (t, a) = readTilt(); tip = t; angle = a }
+        sloshSpeed += ((angle - shown) * 60 - sloshSpeed * 7) * seconds
+        shown += sloshSpeed * seconds
+        if (state == "refilling") {
+            refillClock += STEP * 1000
+            val t = min(1f, refillClock / REFILL_TIME)
+            amount = GLASS_AREA * FULL * t
+            foam = FOAM_START * t
+            if (Random.nextFloat() &lt; 0.05f) Sound.play(Tone(5000.0, 200, Wave.NOISE, 0.02)) // fizz
+            if (t == 1f) runOnUiThread { pourDone() }
+        } else if (state == "full" || state == "drinking") {
+            val room = capacity(tip)
+            flowing = if (amount &gt; room) (amount - room) * FLOW + GLASS_AREA * 0.02f else 0f
+            amount = max(0f, amount - flowing * seconds)
+            foam = max(FOAM_LEAST, foam - 1.5f * seconds)
+            if (flowing &gt; 0) {
+                if (state == "full") { state = "drinking"; clock = 0f; message = "Glug, glug, glug..."; runOnUiThread { show() } }
+                glugClock += STEP * 1000
+                if (glugClock &gt; 160) { glugClock = 0f; Sound.play(Tone(220.0 + Random.nextDouble() * 120, 120, Wave.NOISE, 0.4)) }
+            }
+            if (state == "drinking") clock += STEP * 1000
+            if (amount &lt; GLASS_AREA * 0.004f) finishRound()
+        }
+        moveBubbles(seconds)
+    }
+
+    private fun finishRound() {
+        state = "empty"
+        amount = 0f
+        flowing = 0f
+        val time = clock / 1000
+        val best = best()
+        var text = "Cheers! You emptied the pint in ${String.format("%.1f", time)} seconds."
+        if (best == 0f || time &lt; best) {
+            if (best != 0f) text += " A new best!"
+            prefs.edit().putFloat("best", time).apply()
+        } else {
+            text += " Your best is ${String.format("%.1f", best)} seconds."
+        }
+        message = text
+        // A burp: a low buzz that wobbles.
+        Sound.play(Tone(95.0, 750, Wave.SAWTOOTH, 0.35, toFreq = 70.0, attackMs = 80))
+        vibrate(200)
+        runOnUiThread { show() }
+    }
+
+    private fun vibrate(ms: Long) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)) else @Suppress("DEPRECATION") v.vibrate(ms)
+    }
+
+    private fun moveBubbles(seconds: Float) {
+        val g = gravity(shown)
+        val level = surfaceLevel(g, amount)
+        if (amount &gt; GLASS_AREA * 0.02f &amp;&amp; Random.nextFloat() &lt; 0.6f) {
+            bubbles.add(Bubble(90 + Random.nextFloat() * 180, 515f, 0.8f + Random.nextFloat() * 1.8f, 30 + Random.nextFloat() * 50))
+        }
+        bubbles.removeAll { b -&gt;
+            b.x -= g[0] * b.speed * seconds
+            b.y -= g[1] * b.speed * seconds
+            b.x += sin(b.y / 9) * 0.2f
+            !(dot(floatArrayOf(b.x, b.y), g) &gt; level &amp;&amp; b.y &gt; 40)
+        }
+    }
+
+    private fun show() {
+        if (!::glass.isInitialized) return
+        messageText.text = message
+        startButton.text = if (state == "ready") "Start" else "Pour another"
+        startButton.enabled(state == "ready" || state == "empty")
+    }
+
+    inner class GlassView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init { contentDescription = "A pint of beer" }
+
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) { this@MainActivity.update(); leftover -= STEP }
+        }
+
+        private fun shapePath(ctx: Ctx, shape: List&lt;FloatArray&gt;) {
+            ctx.beginPath()
+            shape.forEachIndexed { i, p -&gt; if (i == 0) ctx.moveTo(p[0], p[1]) else ctx.lineTo(p[0], p[1]) }
+            ctx.closePath()
+        }
+
+        override fun draw(ctx: Ctx) {
+            val pub = ctx.createLinearGradient(0, 0, 0, HEIGHT)
+            pub.addColorStop(0, "#3a2416")
+            pub.addColorStop(1, "#1c110a")
+            ctx.fillStyle = pub
+            ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            for ((lx, ly, rgb) in listOf(Triple(60f, 90f, "255, 190, 90"), Triple(300f, 150f, "255, 160, 70"), Triple(180f, 40f, "255, 220, 150"))) {
+                val glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, 90)
+                glow.addColorStop(0, "rgba($rgb, 0.35)")
+                glow.addColorStop(1, "rgba($rgb, 0)")
+                ctx.fillStyle = glow
+                ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            }
+            ctx.fillStyle = "#5e3a1c" // the bar
+            ctx.fillRect(0, 528, WIDTH, HEIGHT - 528)
+            shapePath(ctx, GLASS)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.07)"
+            ctx.fill()
+            drawBeer(ctx)
+            drawStream(ctx)
+            drawGlass(ctx)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)"
+            ctx.font = "bold 16px Arial"
+            ctx.textAlign = "left"
+            ctx.fillText("${(amount / (GLASS_AREA * FULL) * PINT_ML).roundToInt()} ml", 14, 548)
+            ctx.textAlign = "right"
+            val best = best()
+            if (state == "drinking" || state == "empty") ctx.fillText(String.format("%.1f s", clock / 1000), WIDTH - 14, 548)
+            else if (best &gt; 0) ctx.fillText(String.format("Best %.1f s", best), WIDTH - 14, 548)
+        }
+
+        private fun lineEnds(g: FloatArray, level: Float): List&lt;FloatArray&gt;? {
+            val points = mutableListOf&lt;FloatArray&gt;()
+            GLASS.forEachIndexed { i, p -&gt;
+                val q = GLASS[(i + 1) % GLASS.size]
+                val dp = dot(p, g) - level
+                val dq = dot(q, g) - level
+                if ((dp &lt; 0) != (dq &lt; 0)) {
+                    val t = dp / (dp - dq)
+                    points.add(floatArrayOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+                }
+            }
+            return if (points.size == 2) points else null
+        }
+
+        private fun drawBeer(ctx: Ctx) {
+            if (amount &lt;= 0) return
+            val g = gravity(shown)
+            val level = surfaceLevel(g, amount)
+            val beer = below(GLASS, g, level)
+            shapePath(ctx, beer)
+            val color = ctx.createLinearGradient(0, 40, 0, 520)
+            color.addColorStop(0, "#ffcf3f")
+            color.addColorStop(1, "#c9780a")
+            ctx.fillStyle = color
+            ctx.fill()
+            ctx.save()
+            shapePath(ctx, beer)
+            ctx.clip()
+            ctx.fillStyle = "rgba(255, 250, 220, 0.75)"
+            for (b in bubbles) { ctx.beginPath(); ctx.arc(b.x, b.y, b.size, 0, PI * 2); ctx.fill() }
+            ctx.restore()
+            // The foam: a band on top of the beer, with a bumpy top.
+            val thick = min(foam, amount / GLASS_AREA * 400)
+            val head = below(below(GLASS, g, level - thick), floatArrayOf(-g[0], -g[1]), -level)
+            if (head.size &gt; 2) {
+                ctx.save()
+                shapePath(ctx, GLASS)
+                ctx.clip()
+                shapePath(ctx, head)
+                ctx.fillStyle = "#fff8e6"
+                ctx.fill()
+                lineEnds(g, level - thick)?.let { (a, b) -&gt;
+                    val length = hypot(b[0] - a[0], b[1] - a[1])
+                    var d = 0f
+                    while (d &lt;= length) {
+                        ctx.beginPath()
+                        ctx.arc(a[0] + (b[0] - a[0]) * d / length, a[1] + (b[1] - a[1]) * d / length, 5 + (d * 7 % 3), 0, PI * 2)
+                        ctx.fill()
+                        d += 11
+                    }
+                }
+                ctx.strokeStyle = "rgba(200, 140, 40, 0.5)"
+                ctx.lineWidth = 2
+                lineEnds(g, level)?.let { (a, b) -&gt; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke() }
+                ctx.restore()
+            }
+        }
+
+        private fun drawStream(ctx: Ctx) {
+            if (flowing &lt;= 0 || abs(shown) &lt; 0.3f) return
+            val g = gravity(shown)
+            val corner = if (dot(GLASS[0], g) &gt; dot(GLASS[1], g)) GLASS[0] else GLASS[1]
+            ctx.strokeStyle = "rgba(240, 170, 30, 0.9)"
+            ctx.lineWidth = min(18f, 3 + flowing / GLASS_AREA * 40)
+            ctx.lineCap = "round"
+            ctx.beginPath()
+            ctx.moveTo(corner[0], corner[1])
+            val side = if (shown &gt; 0) 1 else -1
+            ctx.quadraticCurveTo(corner[0] + side * 30, corner[1] + 10, corner[0] + side * 30 + g[0] * 600, corner[1] + g[1] * 600)
+            ctx.stroke()
+        }
+
+        private fun drawGlass(ctx: Ctx) {
+            shapePath(ctx, GLASS)
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.45)"
+            ctx.lineWidth = 5
+            ctx.lineJoin = "round"
+            ctx.stroke()
+            ctx.fillStyle = "rgba(255, 255, 255, 0.25)" // the thick bottom
+            ctx.beginPath()
+            ctx.moveTo(70, 520)
+            ctx.lineTo(290, 520)
+            ctx.lineTo(292, 534)
+            ctx.lineTo(68, 534)
+            ctx.closePath()
+            ctx.fill()
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)" // shine
+            ctx.lineWidth = 6
+            ctx.beginPath(); ctx.moveTo(62, 70); ctx.lineTo(86, 490); ctx.stroke()
+            ctx.lineWidth = 2
+            ctx.beginPath(); ctx.moveTo(76, 70); ctx.lineTo(98, 470); ctx.stroke()
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val FULL = 0.86f           // a fresh pint fills this part of the glass; the rest is foam
+        const val FLOW = 2.5f            // how fast beer over the rim pours out, per second
+        const val FOAM_START = 34f       // foam on a fresh pint...
+        const val FOAM_LEAST = 10f       // ...that slowly settles to this
+        const val REFILL_TIME = 1800f    // ms to pour a new pint
+        const val PINT_ML = 568          // a British pint
+        const val WIDTH = 360f
+        const val HEIGHT = 560f
+        val GLASS = listOf(floatArrayOf(40f, 40f), floatArrayOf(320f, 40f), floatArrayOf(290f, 520f), floatArrayOf(70f, 520f))
+        val GLASS_AREA = run {
+            var sum = 0f
+            GLASS.forEachIndexed { i, p -&gt; val q = GLASS[(i + 1) % GLASS.size]; sum += p[0] * q[1] - q[0] * p[1] }
+            abs(sum) / 2
+        }
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make a wine glass, with a curved shape of many corners.</li>
+    <li>Add a "careful waiter" mode: walk with a full glass without spilling.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/pint/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

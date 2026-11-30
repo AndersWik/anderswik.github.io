@@ -1,0 +1,396 @@
+---
+layout: default
+title: "Time zone converter"
+permalink: /tutorials/android/timezone-converter/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: [kotlin, android, time zone, TimeZone, UTC, offset, summer time, daylight saving, Calendar, instant, AutoCompleteTextView, ArrayAdapter, DatePickerDialog]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Time zone converter</h1>
+<p>When it is 15:00 in Stockholm, what time is it in New York? Pick two time zones and a date and time, and see the time in the other zone, how far ahead or behind it is, and whether it is another day there. It knows summer time, and says so when you pick a time that doesn't exist because the clocks jump forward that night.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/timezone-converter/app.webp" alt="Time Zone Converter" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.timezoneconverter</code> and the app name <strong>Time Zones</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.timezoneconverter</code>.</p>
+
+  <h2>Step 2: Instants and wall clocks</h2>
+  <p>A moment in time is one <strong>instant</strong>, milliseconds since 1970 in UTC. The same instant shows a different time on the wall clocks of different places. Going from an instant to a wall clock is easy, a <code>Calendar</code> in that zone does it:</p>
+<pre><code class="language-kotlin">private data class Wall(val year: Int, val month: Int, val day: Int, val hour: Int, val minute: Int, val second: Int = 0)</code></pre>
+<pre><code class="language-kotlin">private fun wallTime(zone: String, instant: Long): Wall {
+    val c = Calendar.getInstance(TimeZone.getTimeZone(zone)).apply { timeInMillis = instant }
+    return Wall(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
+        c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND))
+}</code></pre>
+<pre><code class="language-kotlin">// How many minutes the zone is ahead of UTC at an instant: 60 for
+// Stockholm in winter, 120 in summer, -300 for New York in winter.
+private fun offsetMinutes(zone: String, instant: Long) = TimeZone.getTimeZone(zone).getOffset(instant) / 60000</code></pre>
+  <p><code>getOffset</code> says how far a zone is ahead of UTC at an instant: Stockholm is one hour ahead in winter and two in summer. Java's <code>TimeZone</code> knows the rules of every place in the world, and when they changed.</p>
+
+  <h2>Step 3: From a wall clock to an instant</h2>
+<pre><code class="language-kotlin">// The instant when the wall clock in a zone shows this time. We guess and correct:
+//   1. Pretend the time is UTC. That is wrong by the zone's offset.
+//   2. Take away the offset at that guess.
+//   3. Near a summer time change the offset at the guess can be the
+//      wrong one, so take away the offset at the new instant instead.
+private fun wallTimeToInstant(w: Wall, zone: String): Long {
+    val guess = utc(w.year, w.month, w.day, w.hour, w.minute)
+    val first = guess - offsetMinutes(zone, guess) * 60000L
+    return guess - offsetMinutes(zone, first) * 60000L
+}</code></pre>
+  <p>The other way has no ready function, because the offset depends on the instant, which is what we are looking for. So guess and correct: pretend the time is UTC, and take away the offset at that guess. Near a summer time change, the guess can be on the other side of the change, so the offset is looked up once more, at the corrected instant.</p>
+
+  <h2>Step 4: Picking a zone</h2>
+<pre><code class="language-kotlin">private val zones = TimeZone.getAvailableIDs().filter { '/' in it || it == "UTC" }.sorted()</code></pre>
+<pre><code class="language-kotlin">private fun zoneInput() = AutoCompleteTextView(this).apply {
+    setAdapter(ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, zones))
+    threshold = 1
+    isSingleLine = true
+    textSize = 20f
+    typeface = Fonts.regular
+    setTextColor(C.TEXT)
+    background = rounded(Color.WHITE, dpf(6), dp(1), 0xffced4da.toInt())
+    setPadding(dp(12), dp(10), dp(12), dp(10))
+    layoutParams = lp()
+}</code></pre>
+  <p>There are hundreds of zones, too many for a drop-down list. An <code>AutoCompleteTextView</code> is a text box that shows the names that match what you type, and an <code>ArrayAdapter</code> gives it the list. A name the app doesn't know gets a red border.</p>
+
+  <h2>Step 5: Converting</h2>
+<pre><code class="language-kotlin">private fun convert() {
+    val from = fromInput.text.toString().trim()
+    val to = toInput.text.toString().trim()
+    val w = wall
+    // A red box for a time zone we don't know.
+    fromInput.background = rounded(Color.WHITE, dpf(6), dp(if (isZone(from)) 1 else 2), if (isZone(from)) 0xffced4da.toInt() else C.DANGER)
+    toInput.background = rounded(Color.WHITE, dpf(6), dp(if (isZone(to)) 1 else 2), if (isZone(to)) 0xffced4da.toInt() else C.DANGER)
+    if (!isZone(from) || !isZone(to) || w == null) {
+        toTimeText.text = "--:--"
+        toDateText.text = ""
+        fromText.text = ""
+        differenceText.text = if (w == null) "Choose a date and time." else "Choose a time zone from the list."
+        noteText.visibility = View.GONE
+        return
+    }
+    prefs.edit().putString("from", from).putString("to", to).apply()
+
+    val instant = wallTimeToInstant(w, from)
+    val fromOffset = offsetMinutes(from, instant)
+    val toOffset = offsetMinutes(to, instant)
+    fromText.text = "${formatTime(instant, from)} in ${placeName(from)} (${offsetText(fromOffset)}) is"
+    toTimeText.text = formatTime(instant, to)
+    toDateText.text = "${formatDate(instant, to)} in ${placeName(to)} (${offsetText(toOffset)})"
+
+    // How far ahead or behind, and if it is another day there.
+    val ahead = toOffset - fromOffset
+    var difference = if (ahead == 0) "The same time in both places."
+    else placeName(to) + " is " + durationText(abs(ahead)) + (if (ahead &gt; 0) " ahead of " else " behind ") + placeName(from) + "."
+    val fromDay = wallTime(from, instant)
+    val toDay = wallTime(to, instant)
+    val dayChange = Math.round((utc(toDay.year, toDay.month, toDay.day) - utc(fromDay.year, fromDay.month, fromDay.day)) / 86400000.0)
+    if (dayChange == 1L) difference += " It is the next day there."
+    else if (dayChange == -1L) difference += " It is the day before there."
+    differenceText.text = difference
+
+    // When the clocks jump forward for summer time, an hour is skipped.
+    // A time in that hour doesn't exist, and the instant we found shows
+    // another time on the clock.
+    if (fromDay.hour != w.hour || fromDay.minute != w.minute) {
+        noteText.text = "%d-%02d-%02d %02d:%02d".format(w.year, w.month, w.day, w.hour, w.minute) +
+            " doesn't exist in ${placeName(from)}: the clocks jump forward that night. It is shown as ${formatTime(instant, from)}."
+        noteText.visibility = View.VISIBLE
+    } else {
+        noteText.visibility = View.GONE
+    }
+}</code></pre>
+  <p>Find the instant, and show it in the other zone. The difference between the zones is the difference of their offsets, and the day change is found by comparing the two dates. If the wall clock in the "from" zone shows another time than was asked for, that time was skipped by summer time.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Europe/Stockholm to America/New_York at 15:00 on a day in January: 09:00, six hours behind.</li>
+    <li>Asia/Tokyo at 08:00 to Europe/London: it is the day before there.</li>
+    <li>Europe/Stockholm, 02:30 on the last Sunday of March: the note says that time doesn't exist.</li>
+    <li>Type a zone that doesn't exist: a red border.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/timezoneconverter/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.timezoneconverter
+
+// Time Zone Converter: a date and time in one time zone, shown in another.
+//
+// A moment in time is kept as an "instant": milliseconds since
+// 1 January 1970 UTC. The same instant is a different wall clock time in
+// every time zone. Java's TimeZone knows every time zone's rules, also
+// summer time:
+//
+//   instant -&gt; wall time in a zone    a Calendar in that zone
+//   wall time in a zone -&gt; instant    no ready function: see wallTimeToInstant()
+//
+// Time zones have names like "Europe/Stockholm" (the IANA names).
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.graphics.Color
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.floor
+
+class MainActivity : AppActivity() {
+
+    private data class Wall(val year: Int, val month: Int, val day: Int, val hour: Int, val minute: Int, val second: Int = 0)
+
+    private val zones = TimeZone.getAvailableIDs().filter { '/' in it || it == "UTC" }.sorted()
+
+    private lateinit var whenButton: Button
+    private lateinit var fromInput: AutoCompleteTextView
+    private lateinit var toInput: AutoCompleteTextView
+    private lateinit var fromText: TextView
+    private lateinit var toTimeText: TextView
+    private lateinit var toDateText: TextView
+    private lateinit var differenceText: TextView
+    private lateinit var noteText: TextView
+    private var wall: Wall? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        card.addView(title("Time Zone Converter"))
+        card.addView(text("What time is it there, when it is this time here?", 15f, C.MUTED))
+
+        card.addView(gold("Date and time").margins(0, 16, 0, 0))
+        val whenRow = row(Gravity.CENTER_VERTICAL)
+        whenButton = button("", Style.OUTLINE, 18f) { pickDate() }
+        whenRow.addView(whenButton, LinearLayout.LayoutParams(0, dp(52), 2f))
+        whenRow.addView(button("Now", Style.SECONDARY) { setNow() }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(8) })
+        card.addView(whenRow, lp())
+
+        card.addView(gold("From time zone").margins(0, 12, 0, 0))
+        fromInput = zoneInput()
+        card.addView(fromInput)
+        card.addView(button("⇄", Style.OUTLINE, 24f) { swap() }.apply { contentDescription = "Swap the time zones" }
+            .margins(0, 8, 0, 0))
+        card.addView(gold("To time zone").margins(0, 8, 0, 0))
+        toInput = zoneInput()
+        card.addView(toInput)
+
+        val result = box().apply { setPadding(dp(12), dp(20), dp(12), dp(20)) }
+        fromText = text("", 15f, C.MUTED)
+        toTimeText = text("--:--", 64f, C.INK, bold = true).apply { fontFeatureSettings = "tnum" }
+        toDateText = text("", 18f, C.TEXT)
+        differenceText = text("", 16f, GOLD).margins(0, 12, 0, 0)
+        noteText = text("", 14f, RED).margins(0, 8, 0, 0).apply { visibility = View.GONE }
+        listOf(fromText, toTimeText, toDateText, differenceText, noteText).forEach { result.addView(it) }
+        card.addView(result, lp().apply { topMargin = dp(20) })
+        card.addView(text("Type to search: \"Tokyo\", \"New_York\" or \"UTC\". Your phone's time zone is chosen at the start.",
+            13f, C.MUTED).margins(0, 20, 0, 0))
+        setContentView(page)
+
+        // The saved zones, or this phone's zone and New York.
+        val savedFrom = prefs.getString("from", null)
+        val savedTo = prefs.getString("to", null)
+        fromInput.setText(if (isZone(savedFrom)) savedFrom else TimeZone.getDefault().id)
+        toInput.setText(if (isZone(savedTo)) savedTo else DEFAULT_TO)
+        fromInput.addTextChangedListener(watch())
+        toInput.addTextChangedListener(watch())
+        setNow()
+    }
+
+    private fun gold(s: String) = text(s, 15f, GOLD, gravity = Gravity.START)
+
+    private fun zoneInput() = AutoCompleteTextView(this).apply {
+        setAdapter(ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, zones))
+        threshold = 1
+        isSingleLine = true
+        textSize = 20f
+        typeface = Fonts.regular
+        setTextColor(C.TEXT)
+        background = rounded(Color.WHITE, dpf(6), dp(1), 0xffced4da.toInt())
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        layoutParams = lp()
+    }
+
+    private fun watch() = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) = convert()
+    }
+
+    // --- Time zones --------------------------------------------------------------
+
+    // Is this a time zone we know?
+    private fun isZone(name: String?) = name != null &amp;&amp; name.isNotEmpty() &amp;&amp; name in TimeZone.getAvailableIDs()
+
+    // "America/New_York" -&gt; "New York"
+    private fun placeName(zone: String) = zone.split("/").last().replace('_', ' ')
+
+    // --- Wall time and instants ----------------------------------------------------
+
+    private fun wallTime(zone: String, instant: Long): Wall {
+        val c = Calendar.getInstance(TimeZone.getTimeZone(zone)).apply { timeInMillis = instant }
+        return Wall(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
+            c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND))
+    }
+
+    private fun utc(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, second: Int = 0): Long =
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(year, month - 1, day, hour, minute, second)
+        }.timeInMillis
+
+    // How many minutes the zone is ahead of UTC at an instant: 60 for
+    // Stockholm in winter, 120 in summer, -300 for New York in winter.
+    private fun offsetMinutes(zone: String, instant: Long) = TimeZone.getTimeZone(zone).getOffset(instant) / 60000
+
+    // The instant when the wall clock in a zone shows this time. We guess and correct:
+    //   1. Pretend the time is UTC. That is wrong by the zone's offset.
+    //   2. Take away the offset at that guess.
+    //   3. Near a summer time change the offset at the guess can be the
+    //      wrong one, so take away the offset at the new instant instead.
+    private fun wallTimeToInstant(w: Wall, zone: String): Long {
+        val guess = utc(w.year, w.month, w.day, w.hour, w.minute)
+        val first = guess - offsetMinutes(zone, guess) * 60000L
+        return guess - offsetMinutes(zone, first) * 60000L
+    }
+
+    // --- Text ------------------------------------------------------------------------
+
+    // 90 -&gt; "UTC+01:30", -300 -&gt; "UTC-05:00", 0 -&gt; "UTC"
+    private fun offsetText(minutes: Int): String {
+        if (minutes == 0) return "UTC"
+        val m = abs(minutes)
+        return "UTC" + (if (minutes &gt; 0) "+" else "-") + "%02d:%02d".format(m / 60, m % 60)
+    }
+
+    // 330 -&gt; "5 hours 30 minutes"
+    private fun durationText(minutes: Int): String {
+        val hours = minutes / 60
+        val rest = minutes % 60
+        val parts = mutableListOf&lt;String&gt;()
+        if (hours &gt; 0) parts += "$hours " + if (hours == 1) "hour" else "hours"
+        if (rest &gt; 0) parts += "$rest minutes"
+        return parts.joinToString(" ")
+    }
+
+    // The time and the date the way the phone writes them.
+    private fun formatTime(instant: Long, zone: String) =
+        DateFormat.getTimeInstance(DateFormat.SHORT).apply { timeZone = TimeZone.getTimeZone(zone) }.format(instant)
+
+    private fun formatDate(instant: Long, zone: String) =
+        DateFormat.getDateInstance(DateFormat.FULL).apply { timeZone = TimeZone.getTimeZone(zone) }.format(instant)
+
+    private fun showWhen() {
+        val w = wall ?: return
+        whenButton.text = "%d-%02d-%02d %02d:%02d".format(w.year, w.month, w.day, w.hour, w.minute)
+    }
+
+    // --- Converting ------------------------------------------------------------------
+
+    private fun convert() {
+        val from = fromInput.text.toString().trim()
+        val to = toInput.text.toString().trim()
+        val w = wall
+        // A red box for a time zone we don't know.
+        fromInput.background = rounded(Color.WHITE, dpf(6), dp(if (isZone(from)) 1 else 2), if (isZone(from)) 0xffced4da.toInt() else C.DANGER)
+        toInput.background = rounded(Color.WHITE, dpf(6), dp(if (isZone(to)) 1 else 2), if (isZone(to)) 0xffced4da.toInt() else C.DANGER)
+        if (!isZone(from) || !isZone(to) || w == null) {
+            toTimeText.text = "--:--"
+            toDateText.text = ""
+            fromText.text = ""
+            differenceText.text = if (w == null) "Choose a date and time." else "Choose a time zone from the list."
+            noteText.visibility = View.GONE
+            return
+        }
+        prefs.edit().putString("from", from).putString("to", to).apply()
+
+        val instant = wallTimeToInstant(w, from)
+        val fromOffset = offsetMinutes(from, instant)
+        val toOffset = offsetMinutes(to, instant)
+        fromText.text = "${formatTime(instant, from)} in ${placeName(from)} (${offsetText(fromOffset)}) is"
+        toTimeText.text = formatTime(instant, to)
+        toDateText.text = "${formatDate(instant, to)} in ${placeName(to)} (${offsetText(toOffset)})"
+
+        // How far ahead or behind, and if it is another day there.
+        val ahead = toOffset - fromOffset
+        var difference = if (ahead == 0) "The same time in both places."
+        else placeName(to) + " is " + durationText(abs(ahead)) + (if (ahead &gt; 0) " ahead of " else " behind ") + placeName(from) + "."
+        val fromDay = wallTime(from, instant)
+        val toDay = wallTime(to, instant)
+        val dayChange = Math.round((utc(toDay.year, toDay.month, toDay.day) - utc(fromDay.year, fromDay.month, fromDay.day)) / 86400000.0)
+        if (dayChange == 1L) difference += " It is the next day there."
+        else if (dayChange == -1L) difference += " It is the day before there."
+        differenceText.text = difference
+
+        // When the clocks jump forward for summer time, an hour is skipped.
+        // A time in that hour doesn't exist, and the instant we found shows
+        // another time on the clock.
+        if (fromDay.hour != w.hour || fromDay.minute != w.minute) {
+            noteText.text = "%d-%02d-%02d %02d:%02d".format(w.year, w.month, w.day, w.hour, w.minute) +
+                " doesn't exist in ${placeName(from)}: the clocks jump forward that night. It is shown as ${formatTime(instant, from)}."
+            noteText.visibility = View.VISIBLE
+        } else {
+            noteText.visibility = View.GONE
+        }
+    }
+
+    // --- Buttons -----------------------------------------------------------------------
+
+    // The time now, as the wall clock shows it in the "from" zone.
+    private fun setNow() {
+        val from = fromInput.text.toString().trim()
+        val zone = if (isZone(from)) from else TimeZone.getDefault().id
+        val w = wallTime(zone, floor(System.currentTimeMillis() / 60000.0).toLong() * 60000)
+        wall = w.copy(second = 0)
+        showWhen()
+        convert()
+    }
+
+    private fun swap() {
+        val from = fromInput.text.toString()
+        fromInput.setText(toInput.text.toString())
+        toInput.setText(from)
+        fromInput.dismissDropDown()
+        toInput.dismissDropDown()
+        convert()
+    }
+
+    private fun pickDate() {
+        val w = wall ?: wallTime(TimeZone.getDefault().id, System.currentTimeMillis())
+        DatePickerDialog(this, { _, y, m, d -&gt;
+            TimePickerDialog(this, { _, h, min -&gt;
+                wall = Wall(y, m + 1, d, h, min)
+                showWhen()
+                convert()
+            }, w.hour, w.minute, true).show()
+        }, w.year, w.month - 1, w.day).show()
+    }
+
+    companion object {
+        const val DEFAULT_TO = "America/New_York"
+        const val GOLD = 0xffc98a00.toInt()
+        const val RED = 0xffd63a2f.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the time in a list of favorite zones at once, like a world clock.</li>
+    <li>Find a meeting time: the hours that are between 9 and 17 in both zones.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/timezone-converter/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

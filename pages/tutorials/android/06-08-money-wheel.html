@@ -1,0 +1,475 @@
+---
+layout: default
+title: "Money Wheel"
+permalink: /tutorials/android/money-wheel/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, money wheel, big six, canvas, CanvasView, flatMap, sortedBy, easing, lambda, sound, Random]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Money Wheel</h1>
+<p>The Money Wheel, or Big Six: a big upright wheel with 54 places. Put your chip on a symbol and spin. The rarer a symbol, the more it pays: there are 24 ones that pay 1 to 1, and only one Joker and one Star, which pay 40 to 1. The pegs tick as they pass the pointer.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/money-wheel/menu.webp" alt="The menu of Money Wheel" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/money-wheel/game.webp" alt="Money Wheel running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.moneywheel</code> and the app name <strong>Money Wheel</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.moneywheel</code>.</p>
+
+  <h2>Step 2: Making the wheel</h2>
+<pre><code class="language-kotlin">private class Symbol(val id: String, val label: String, val pays: Int, val count: Int, val start: Double, val color: String, val text: String)</code></pre>
+<pre><code class="language-kotlin">private val symbols = listOf(
+    Symbol("1", "1", 1, 24, 0.5, "#e8b830", "#3a2a00"), Symbol("2", "2", 2, 15, 0.2, "#3d7bd9", "#ffffff"),
+    Symbol("5", "5", 5, 7, 0.4, "#8e4fd0", "#ffffff"), Symbol("10", "10", 10, 4, 0.7, "#2a9d62", "#ffffff"),
+    Symbol("20", "20", 20, 2, 0.1, "#d23c3c", "#ffffff"), Symbol("joker", "JOKER", 40, 1, 0.25, "#1d1d1d", "#f6d77a"),
+    Symbol("star", "★", 40, 1, 0.75, "#f6d77a", "#1d1d1d"),
+)</code></pre>
+<pre><code class="language-kotlin">private val wheel = symbols.flatMap { s -&gt; (0 until s.count).map { k -&gt; s to (k + s.start) / s.count } }
+    .sortedBy { it.second }.map { it.first }</code></pre>
+  <p>Each symbol has a count, how many places it gets. They should be spread evenly round the wheel, not in clumps. Each symbol's places get positions <code>(k + start) / count</code> of the way round, for k from 0 to count − 1, and the wheel is all the places sorted by position: the 24 ones come every 1/24 of the way, the two 20s half a wheel apart. <code>start</code> shifts each symbol a little, so they don't line up with each other.</p>
+
+  <h2>Step 3: Spinning</h2>
+<pre><code class="language-kotlin">private fun spin() {
+    if (coins == 0) {
+        coins = START_COINS
+        bet = 10
+        save()
+        status = "You have $START_COINS new coins. Good luck!"
+        showNumbers()
+        return
+    }
+    if (choice == null) {
+        status = "Tap a symbol first, to put your chip on it."
+        showNumbers()
+        return
+    }
+    bet = min(bet, coins)
+    coins -= bet
+    spinning = true
+    winner = null
+    status = "Round and round it goes..."
+    showNumbers()
+    val index = Random.nextInt(wheel.size)
+    // Stop somewhere inside the place, not always in the middle.
+    val inside = 0.15 + Random.nextDouble() * 0.7
+    val startAngle = wheelAngle
+    var target = -PI / 2 - (index + inside) * slice
+    while (target &lt; startAngle) target += PI * 2
+    target += PI * 2 * 4
+    var lastPeg = Math.floor((-PI / 2 - startAngle) / slice).toInt()
+    wheelView.run = { elapsed -&gt;
+        val t = min(1.0, elapsed / SPIN_TIME)
+        wheelAngle = startAngle + (target - startAngle) * easeOut(t)
+        lights = (elapsed / 0.12).toInt()
+        val peg = Math.floor((-PI / 2 - wheelAngle) / slice).toInt()
+        if (peg != lastPeg) { lastPeg = peg; Sound.play(Tone(1800.0, 25, Wave.SQUARE, 0.04, toFreq = 900.0, attackMs = 1)) }
+        if (t &gt;= 1) finish(wheel[index])
+    }
+    wheelView.restart()
+}</code></pre>
+  <p>As in <a href="/tutorials/android/roulette/">Roulette</a>, the result is picked first, and the wheel is turned to stop there, with an easing that slows it down, this time a little more: <code>(1 − t)⁴</code>. It stops somewhere inside the place, not in the middle, so it looks like chance.</p>
+  <p>Every time a peg passes the pointer, which is when the place under the pointer changes, there is a tick: a very short square wave. Slowing down, the ticks come further and further apart, as on a real wheel.</p>
+<pre><code class="language-kotlin">private fun finish(s: Symbol) {
+    wheelView.run = null
+    wheelView.stopLoop()
+    spinning = false
+    winner = s.id
+    val name = if (s.id == "joker") "the Joker" else if (s.id == "star") "the Star" else "a ${s.label}"
+    var text = "It stopped on $name. "
+    if (s.id == choice) {
+        val win = bet * s.pays
+        coins += bet + win // the bet back, and the win
+        text += "You win $win coins!"
+        Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else {
+        text += "You lose." + if (coins == 0) " You are out of coins." else ""
+    }
+    status = text
+    save()
+    showNumbers()
+}</code></pre>
+
+  <h2>Step 4: Drawing the wheel</h2>
+<pre><code class="language-kotlin">/** The wheel, drawn like the web version's 400 x 400 canvas. */
+inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+    var run: ((Double) -&gt; Unit)? = null
+    private var elapsed = 0.0
+
+    init { contentDescription = "The money wheel" }
+
+    fun restart() { elapsed = 0.0; startLoop() }
+
+    override fun update(dt: Float) {
+        elapsed += dt
+        run?.invoke(elapsed)
+    }
+
+    private fun circle(ctx: Ctx, x: Double, y: Double, r: Double, fill: Any) {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, PI * 2); ctx.fillStyle = fill; ctx.fill()
+    }
+
+    override fun draw(ctx: Ctx) {
+        val c = C0
+        val wood = ctx.createRadialGradient(c, c, R * 0.85, c, c, R)
+        wood.addColorStop(0, "#4a2a12"); wood.addColorStop(0.5, "#9a6434"); wood.addColorStop(1, "#4a2a12")
+        circle(ctx, c, c, R, wood)
+        wheel.forEachIndexed { index, s -&gt;
+            val start = wheelAngle + index * slice
+            ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R * RIM, start, start + slice); ctx.closePath()
+            ctx.fillStyle = s.color; ctx.fill()
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.85)"; ctx.lineWidth = 1.5; ctx.stroke()
+            ctx.save()
+            ctx.translate(c, c)
+            ctx.rotate(start + slice / 2)
+            ctx.fillStyle = s.text
+            ctx.font = "bold " + (if (s.label.length &gt; 2) 12 else 17) + "px Arial"
+            ctx.textAlign = "center"; ctx.textBaseline = "middle"
+            ctx.fillText(s.label, R * LABELS, 0)
+            ctx.restore()
+        }
+        val shine = ctx.createLinearGradient(0, c - R, 0, c + R)
+        shine.addColorStop(0, "rgba(255, 255, 255, 0.25)"); shine.addColorStop(0.5, "rgba(255, 255, 255, 0)"); shine.addColorStop(1, "rgba(0, 0, 0, 0.15)")
+        circle(ctx, c, c, R * RIM, shine)
+        wheel.indices.forEach { i -&gt;
+            val a = wheelAngle + i * slice
+            circle(ctx, c + cos(a) * R * PEGS, c + sin(a) * R * PEGS, 3.0, "#f6d77a")
+        }
+        for (i in 0 until 36) {
+            val a = i * PI * 2 / 36
+            val on = !spinning || (i + lights) % 3 == 0
+            circle(ctx, c + cos(a) * R * 0.95, c + sin(a) * R * 0.95, 4.0, if (on) "#fff3c0" else "#7a5a2a")
+        }
+        val hub = ctx.createRadialGradient(c - 15, c - 15, 4, c, c, R * HUB)
+        hub.addColorStop(0, "#fff3c0"); hub.addColorStop(0.6, "#e8b455"); hub.addColorStop(1, "#9a6a1c")
+        circle(ctx, c, c, R * HUB, hub)
+        ctx.fillStyle = "#6b4423"; ctx.font = "bold 40px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle"
+        ctx.fillText("$", c, c + 2)
+        // The pointer at the top: the pegs push it as they pass.
+        val between = (((-PI / 2 - wheelAngle) % slice) + slice) % slice / slice
+        val push = if (spinning) max(0.0, 1 - between / 0.35) * 0.4 else 0.0
+        ctx.save()
+        ctx.translate(c, 6); ctx.rotate(push)
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(12, 0); ctx.lineTo(0, 40); ctx.closePath()
+        ctx.fillStyle = "#b3202a"; ctx.fill()
+        ctx.strokeStyle = "#f6d77a"; ctx.lineWidth = 2; ctx.stroke()
+        ctx.restore()
+        circle(ctx, c, 6.0, 6.0, "#f6d77a")
+    }
+}</code></pre>
+  <p>Each place is a slice of a circle, filled with its symbol's color and with the label turned to point out from the middle. The lights round the edge chase while it turns.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Tap Spin without a chip: it asks for one.</li>
+    <li>Put your chip on 1 and spin: it should win about every second spin.</li>
+    <li>Listen: the ticks slow down with the wheel.</li>
+    <li>Win on 5: the bet comes back, and five times as much.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/moneywheel/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.moneywheel
+
+// Money Wheel (Big Six): 54 places, and the rarer a symbol, the more it pays.
+//
+// The places of each symbol are spread round the wheel evenly: each symbol
+// gets places at (k + start) / count of the way round, and the wheel is all
+// the places sorted by that.
+
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Symbol(val id: String, val label: String, val pays: Int, val count: Int, val start: Double, val color: String, val text: String)
+
+    private val symbols = listOf(
+        Symbol("1", "1", 1, 24, 0.5, "#e8b830", "#3a2a00"), Symbol("2", "2", 2, 15, 0.2, "#3d7bd9", "#ffffff"),
+        Symbol("5", "5", 5, 7, 0.4, "#8e4fd0", "#ffffff"), Symbol("10", "10", 10, 4, 0.7, "#2a9d62", "#ffffff"),
+        Symbol("20", "20", 20, 2, 0.1, "#d23c3c", "#ffffff"), Symbol("joker", "JOKER", 40, 1, 0.25, "#1d1d1d", "#f6d77a"),
+        Symbol("star", "★", 40, 1, 0.75, "#f6d77a", "#1d1d1d"),
+    )
+    private val wheel = symbols.flatMap { s -&gt; (0 until s.count).map { k -&gt; s to (k + s.start) / s.count } }
+        .sortedBy { it.second }.map { it.first }
+    private val slice = PI * 2 / wheel.size
+
+    private var coins = START_COINS
+    private var bet = 10
+    private var choice: String? = null
+    private var spinning = false
+    private var winner: String? = null
+    private var status = "Put your chip on a symbol, and press Spin."
+    private var wheelAngle = 0.0
+    private var lights = 0
+
+    private lateinit var wheelView: WheelView
+    private lateinit var spots: Map&lt;String, FrameLayout&gt;
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var spinButton: Button
+
+    override val canContinue get() = winner != null
+
+    override fun onNewGame() {
+        coins = prefs.getInt("coins", START_COINS)
+        bet = prefs.getInt("bet", 10)
+        choice = null; winner = null
+        status = "Put your chip on a symbol, and press Spin."
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Money Wheel"))
+        val felt = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(16)) }
+        wheelView = WheelView(this)
+        felt.addView(wheelView, LinearLayout.LayoutParams(dp(300), dp(300)))
+        // The spots to bet on, four and three to a row.
+        val grid = column()
+        spots = symbols.chunked(4).flatMap { group -&gt;
+            val line = row(Gravity.CENTER)
+            val made = group.map { s -&gt;
+                val spot = FrameLayout(this).apply {
+                    background = rounded(Css.color(s.color), dpf(10), dp(2), 0xccffffff.toInt())
+                    contentDescription = (if (s.id == "joker") "Joker" else if (s.id == "star") "Star" else s.label) + ", pays ${s.pays} to 1"
+                    setOnClickListener { choose(s.id) }
+                }
+                spot.addView(text(android.text.SpannableStringBuilder(if (s.id == "joker") "J" else s.label).append("\n")
+                    .append("pays ${s.pays}", android.text.style.AbsoluteSizeSpan(11, true), 0), 20f, Css.color(s.text), bold = true),
+                    FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP).apply { topMargin = dp(8) })
+                line.addView(spot, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                s.id to spot
+            }
+            if (group.size &lt; 4) line.addView(View(this), LinearLayout.LayoutParams(0, 1, (4 - group.size).toFloat()))
+            grid.addView(line, lp())
+            made
+        }.toMap()
+        felt.addView(grid, lp().apply { topMargin = dp(12) })
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 10, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = roundButton("−", "Bet less") { changeBet(-BET_STEP) }
+        betText = text("", 24f, C.TEXT, bold = true)
+        betPlus = roundButton("+", "Bet more") { changeBet(BET_STEP) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(40), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        spinButton = mainButton("Spin") { spin() }
+        card.addView(spinButton)
+        card.addView(rules(listOf(
+            "Tap a symbol under the wheel to put your chip on it, and press Spin.",
+            "If the wheel stops with your symbol under the pointer, you win. A 1 pays as much as you bet, a 2 twice as much, a 5 five times, and so on. The Joker and the Star pay 40 times your bet.",
+            "The wheel has 54 places: 24 ones, 15 twos, 7 fives, 4 tens, 2 twenties, one Joker and one Star. The bigger the win, the fewer places it has.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        showNumbers()
+        return page
+    }
+
+    private fun save() = prefs.edit().putInt("coins", coins).putInt("bet", bet).apply()
+
+    private fun showNumbers() {
+        if (!::betText.isInitialized) return
+        betText.text = bet.toString()
+        coinsText.text = "Coins $coins"
+        betMinus.enabled(!spinning &amp;&amp; bet &gt; BET_STEP)
+        betPlus.enabled(!spinning &amp;&amp; bet &lt; min(MAX_BET, max(coins, BET_STEP)))
+        spinButton.enabled(!spinning)
+        spinButton.text = if (coins == 0) "Start over" else "Spin"
+        statusText.text = status
+        spots.forEach { (id, spot) -&gt;
+            while (spot.childCount &gt; 1) spot.removeViewAt(1)
+            val s = symbols.first { it.id == id }
+            spot.background = rounded(Css.color(s.color), dpf(10), dp(if (id == winner) 3 else 2), if (id == winner) 0xfff6d77a.toInt() else 0xccffffff.toInt())
+            if (id == choice) spot.addView(betChip(bet.toString()), FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(4) })
+        }
+        wheelView.invalidate()
+    }
+
+    private fun easeOut(t: Double) = 1 - (1 - t).pow(4)
+
+    private fun spin() {
+        if (coins == 0) {
+            coins = START_COINS
+            bet = 10
+            save()
+            status = "You have $START_COINS new coins. Good luck!"
+            showNumbers()
+            return
+        }
+        if (choice == null) {
+            status = "Tap a symbol first, to put your chip on it."
+            showNumbers()
+            return
+        }
+        bet = min(bet, coins)
+        coins -= bet
+        spinning = true
+        winner = null
+        status = "Round and round it goes..."
+        showNumbers()
+        val index = Random.nextInt(wheel.size)
+        // Stop somewhere inside the place, not always in the middle.
+        val inside = 0.15 + Random.nextDouble() * 0.7
+        val startAngle = wheelAngle
+        var target = -PI / 2 - (index + inside) * slice
+        while (target &lt; startAngle) target += PI * 2
+        target += PI * 2 * 4
+        var lastPeg = Math.floor((-PI / 2 - startAngle) / slice).toInt()
+        wheelView.run = { elapsed -&gt;
+            val t = min(1.0, elapsed / SPIN_TIME)
+            wheelAngle = startAngle + (target - startAngle) * easeOut(t)
+            lights = (elapsed / 0.12).toInt()
+            val peg = Math.floor((-PI / 2 - wheelAngle) / slice).toInt()
+            if (peg != lastPeg) { lastPeg = peg; Sound.play(Tone(1800.0, 25, Wave.SQUARE, 0.04, toFreq = 900.0, attackMs = 1)) }
+            if (t &gt;= 1) finish(wheel[index])
+        }
+        wheelView.restart()
+    }
+
+    private fun finish(s: Symbol) {
+        wheelView.run = null
+        wheelView.stopLoop()
+        spinning = false
+        winner = s.id
+        val name = if (s.id == "joker") "the Joker" else if (s.id == "star") "the Star" else "a ${s.label}"
+        var text = "It stopped on $name. "
+        if (s.id == choice) {
+            val win = bet * s.pays
+            coins += bet + win // the bet back, and the win
+            text += "You win $win coins!"
+            Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            text += "You lose." + if (coins == 0) " You are out of coins." else ""
+        }
+        status = text
+        save()
+        showNumbers()
+    }
+
+    private fun choose(id: String) {
+        if (spinning) return
+        choice = id
+        status = "Press Spin!"
+        showNumbers()
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(BET_STEP, min(MAX_BET, max(coins, BET_STEP)))
+        save()
+        showNumbers()
+    }
+
+    /** The wheel, drawn like the web version's 400 x 400 canvas. */
+    inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+        var run: ((Double) -&gt; Unit)? = null
+        private var elapsed = 0.0
+
+        init { contentDescription = "The money wheel" }
+
+        fun restart() { elapsed = 0.0; startLoop() }
+
+        override fun update(dt: Float) {
+            elapsed += dt
+            run?.invoke(elapsed)
+        }
+
+        private fun circle(ctx: Ctx, x: Double, y: Double, r: Double, fill: Any) {
+            ctx.beginPath(); ctx.arc(x, y, r, 0, PI * 2); ctx.fillStyle = fill; ctx.fill()
+        }
+
+        override fun draw(ctx: Ctx) {
+            val c = C0
+            val wood = ctx.createRadialGradient(c, c, R * 0.85, c, c, R)
+            wood.addColorStop(0, "#4a2a12"); wood.addColorStop(0.5, "#9a6434"); wood.addColorStop(1, "#4a2a12")
+            circle(ctx, c, c, R, wood)
+            wheel.forEachIndexed { index, s -&gt;
+                val start = wheelAngle + index * slice
+                ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R * RIM, start, start + slice); ctx.closePath()
+                ctx.fillStyle = s.color; ctx.fill()
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.85)"; ctx.lineWidth = 1.5; ctx.stroke()
+                ctx.save()
+                ctx.translate(c, c)
+                ctx.rotate(start + slice / 2)
+                ctx.fillStyle = s.text
+                ctx.font = "bold " + (if (s.label.length &gt; 2) 12 else 17) + "px Arial"
+                ctx.textAlign = "center"; ctx.textBaseline = "middle"
+                ctx.fillText(s.label, R * LABELS, 0)
+                ctx.restore()
+            }
+            val shine = ctx.createLinearGradient(0, c - R, 0, c + R)
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.25)"); shine.addColorStop(0.5, "rgba(255, 255, 255, 0)"); shine.addColorStop(1, "rgba(0, 0, 0, 0.15)")
+            circle(ctx, c, c, R * RIM, shine)
+            wheel.indices.forEach { i -&gt;
+                val a = wheelAngle + i * slice
+                circle(ctx, c + cos(a) * R * PEGS, c + sin(a) * R * PEGS, 3.0, "#f6d77a")
+            }
+            for (i in 0 until 36) {
+                val a = i * PI * 2 / 36
+                val on = !spinning || (i + lights) % 3 == 0
+                circle(ctx, c + cos(a) * R * 0.95, c + sin(a) * R * 0.95, 4.0, if (on) "#fff3c0" else "#7a5a2a")
+            }
+            val hub = ctx.createRadialGradient(c - 15, c - 15, 4, c, c, R * HUB)
+            hub.addColorStop(0, "#fff3c0"); hub.addColorStop(0.6, "#e8b455"); hub.addColorStop(1, "#9a6a1c")
+            circle(ctx, c, c, R * HUB, hub)
+            ctx.fillStyle = "#6b4423"; ctx.font = "bold 40px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle"
+            ctx.fillText("$", c, c + 2)
+            // The pointer at the top: the pegs push it as they pass.
+            val between = (((-PI / 2 - wheelAngle) % slice) + slice) % slice / slice
+            val push = if (spinning) max(0.0, 1 - between / 0.35) * 0.4 else 0.0
+            ctx.save()
+            ctx.translate(c, 6); ctx.rotate(push)
+            ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(12, 0); ctx.lineTo(0, 40); ctx.closePath()
+            ctx.fillStyle = "#b3202a"; ctx.fill()
+            ctx.strokeStyle = "#f6d77a"; ctx.lineWidth = 2; ctx.stroke()
+            ctx.restore()
+            circle(ctx, c, 6.0, 6.0, "#f6d77a")
+        }
+    }
+
+    companion object {
+        const val START_COINS = 100
+        const val BET_STEP = 5
+        const val MAX_BET = 50
+        const val SPIN_TIME = 5.5 // seconds
+        const val C0 = 200.0
+        const val R = 196.0
+        const val RIM = 0.9    // the wooden rim with its lights is outside this
+        const val PEGS = 0.86  // the pegs between the places
+        const val LABELS = 0.7 // the middle of the labels
+        const val HUB = 0.32   // the gold hub in the middle
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the player bet on several symbols at once.</li>
+    <li>Make the pointer flap up as each peg passes, like a real wheel's leather flap.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/money-wheel/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

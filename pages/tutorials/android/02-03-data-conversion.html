@@ -1,0 +1,185 @@
+---
+layout: default
+title: "Data size converter"
+permalink: /tutorials/android/data-conversion/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: [kotlin, android, units, bit, byte, kilobyte, binary, pow, Map, getValue, Spinner, select, TextWatcher, inputType, two-way binding, table, accordion]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Data size converter</h1>
+<p>How many megabytes is 3 gigabits? This tool converts between bit, byte, KB, MB, GB and TB, in both directions: type in either box and the other one follows. A kilobyte can be 1000 bytes or 1024, so you can pick the base too.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/data-conversion/app.webp" alt="Data conversion" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.dataconversion</code> and the app name <strong>Data Units</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.dataconversion</code>.</p>
+
+  <h2>Step 2: Everything goes through bits</h2>
+<pre><code class="language-kotlin">private val units = listOf("bit", "byte", "KB", "MB", "GB", "TB")</code></pre>
+<pre><code class="language-kotlin">// How many steps of 1000 (or 1024) above a byte each unit is.
+private val steps = mapOf("byte" to 0, "KB" to 1, "MB" to 2, "GB" to 3, "TB" to 4)</code></pre>
+<pre><code class="language-kotlin">private fun bitsIn(unit: String): Double {
+    if (unit == "bit") return 1.0
+    val base = if (binary) 1024.0 else 1000.0
+    return 8 * base.pow(steps.getValue(unit))
+}</code></pre>
+<pre><code class="language-kotlin">private fun convert(value: Double, fromUnit: String, toUnit: String) = value * bitsIn(fromUnit) / bitsIn(toUnit)</code></pre>
+  <p>With six units there are thirty ways to convert, one for every pair. Instead, every unit knows how many bits it is: a byte is 8, a KB 8 × 1000 (or 1024), an MB 8 × 1000², and so on. To convert, multiply up to bits and divide down to the other unit. One rule covers all thirty pairs.</p>
+  <p><code>mapOf("byte" to 0, ...)</code> makes a <code>Map</code>, a table from names to values. <code>getValue</code> reads one and fails loudly if it isn't there, which <code>steps[unit]</code> wouldn't: it would give <code>null</code>.</p>
+
+  <h2>Step 3: Two boxes that follow each other</h2>
+<pre><code class="language-kotlin">private fun update(from: EditText, fromUnit: Spinner, to: EditText, toUnit: Spinner) {
+    val textValue = from.text.toString()
+    val value = textValue.toDoubleOrNull()
+    updating = true
+    if (textValue.isEmpty() || value == null) {
+        to.setText("")
+    } else {
+        val result = convert(value, units[fromUnit.selectedItemPosition], units[toUnit.selectedItemPosition])
+        to.setText(jsNumber(precision(result, 12)))
+    }
+    updating = false
+}</code></pre>
+<pre><code class="language-kotlin">private fun watcher(changed: () -&gt; Unit) = object : TextWatcher {
+    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+    override fun afterTextChanged(s: Editable?) { if (!updating) changed() }
+}</code></pre>
+  <p>Here is a trap. Typing in the left box changes the right box, and changing the right box is a change, so its watcher would change the left box back, which would change the right one... <code>updating</code> is set while we write into a box ourselves, and the watchers do nothing then.</p>
+  <p><code>watcher</code> takes a function, <code>changed</code>, and gives back a <code>TextWatcher</code> that calls it. Both boxes use it, each with its own function:</p>
+<pre><code class="language-kotlin">leftValue.addTextChangedListener(watcher { updateRight() })
+rightValue.addTextChangedListener(watcher { updateLeft() })</code></pre>
+<pre><code class="language-kotlin">private fun numberInput() = input().apply {
+    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+    textSize = 20f
+}</code></pre>
+  <p>The <code>inputType</code> tells the phone's keyboard what is typed here, so it shows digits, a decimal point and a minus instead of letters.</p>
+
+  <h2>Step 4: The tables</h2>
+<pre><code class="language-kotlin">private fun row(bits: Int, per: Double, unit: String) = listOf("$bits Bits", jsNumber(precision(bits / per, 12)) + " " + unit)</code></pre>
+  <p>Under the converter, three accordions hold tables of common values, made with the toolkit's <code>table</code>. A table is only made when its accordion is first opened, so the app starts fast even with a few hundred rows in them.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>8 bit should be 1 byte. Switch the right box to KB: 0.001.</li>
+    <li>Change the base to Binary: 1 KB to bytes should be 1024.</li>
+    <li>Type in the right box: the left one should follow.</li>
+    <li>Type a minus alone: the other box should go empty, not show NaN.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/dataconversion/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.dataconversion
+
+// Data conversion: bit, byte, KB, MB, GB and TB.
+//
+// Everything is first turned into bits, then into the other unit:
+//   1 byte = 8 bits
+//   1 KB   = 1000 bytes (decimal) or 1024 bytes (binary)
+//   1 MB   = 1000 KB or 1024 KB, and so on.
+
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.widget.EditText
+import android.widget.Spinner
+import kotlin.math.pow
+
+class MainActivity : AppActivity() {
+
+    private val units = listOf("bit", "byte", "KB", "MB", "GB", "TB")
+
+    // How many steps of 1000 (or 1024) above a byte each unit is.
+    private val steps = mapOf("byte" to 0, "KB" to 1, "MB" to 2, "GB" to 3, "TB" to 4)
+
+    private lateinit var leftUnit: Spinner
+    private lateinit var rightUnit: Spinner
+    private lateinit var leftValue: EditText
+    private lateinit var rightValue: EditText
+    private var binary = false
+
+    // Set while we change a box ourselves, so it doesn't update the other one back.
+    private var updating = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page()
+        card.addView(title("Data conversion"))
+        card.addView(text("bit, byte, KB, MB, GB and TB", 15f, C.MUTED).margins(0, 0, 0, 12))
+
+        card.addView(label("From:"))
+        leftUnit = select(units, 0) { updateRight() }
+        card.addView(leftUnit)
+        leftValue = numberInput()
+        card.addView(leftValue)
+
+        card.addView(label("To:").margins(0, 12, 0, 0))
+        rightUnit = select(units, 1) { updateRight() }
+        card.addView(rightUnit)
+        rightValue = numberInput()
+        card.addView(rightValue)
+
+        card.addView(label("Base:").margins(0, 12, 0, 0))
+        card.addView(select(listOf("Decimal: 1000", "Binary: 1024")) { binary = it == 1; updateRight() })
+
+        leftValue.addTextChangedListener(watcher { updateRight() })
+        rightValue.addTextChangedListener(watcher { updateLeft() })
+
+        card.addView(space(16))
+        card.addView(accordion("Bit to Byte") { it.addView(table((1..80).map { b -&gt; row(b, 8.0, "Bytes") })) })
+        val kb = (1..40) + (1..40).map { it * 100 }
+        card.addView(accordion("Bit to KB") { it.addView(table(kb.map { b -&gt; row(b, 8000.0, "KB") })) })
+        card.addView(accordion("Bit to MB") { it.addView(table((1..80).map { b -&gt; row(b * 1000, 8e6, "MB") })) })
+        setContentView(page)
+    }
+
+    private fun row(bits: Int, per: Double, unit: String) = listOf("$bits Bits", jsNumber(precision(bits / per, 12)) + " " + unit)
+
+    private fun numberInput() = input().apply {
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        textSize = 20f
+    }
+
+    private fun watcher(changed: () -&gt; Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        override fun afterTextChanged(s: Editable?) { if (!updating) changed() }
+    }
+
+    private fun bitsIn(unit: String): Double {
+        if (unit == "bit") return 1.0
+        val base = if (binary) 1024.0 else 1000.0
+        return 8 * base.pow(steps.getValue(unit))
+    }
+
+    private fun convert(value: Double, fromUnit: String, toUnit: String) = value * bitsIn(fromUnit) / bitsIn(toUnit)
+
+    private fun update(from: EditText, fromUnit: Spinner, to: EditText, toUnit: Spinner) {
+        val textValue = from.text.toString()
+        val value = textValue.toDoubleOrNull()
+        updating = true
+        if (textValue.isEmpty() || value == null) {
+            to.setText("")
+        } else {
+            val result = convert(value, units[fromUnit.selectedItemPosition], units[toUnit.selectedItemPosition])
+            to.setText(jsNumber(precision(result, 12)))
+        }
+        updating = false
+    }
+
+    private fun updateRight() = update(leftValue, leftUnit, rightValue, rightUnit)
+    private fun updateLeft() = update(rightValue, rightUnit, leftValue, leftUnit)
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add PB, a petabyte, a thousand terabytes. It needs one entry in <code>units</code> and one in <code>steps</code>.</li>
+    <li>Add a "Swap" button that swaps the two units.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/data-conversion/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

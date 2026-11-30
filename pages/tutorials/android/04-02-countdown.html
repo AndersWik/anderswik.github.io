@@ -1,0 +1,339 @@
+---
+layout: default
+title: "Countdown"
+permalink: /tutorials/android/countdown/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: [kotlin, android, countdown, DatePickerDialog, TimePickerDialog, Calendar, Handler, Runnable, onResume, onPause, ObjectAnimator, BitmapFactory, ImageView, SharedPreferences]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Countdown</h1>
+<p>Count down to a date and time, in days, hours, minutes and seconds, with your own title. When the time comes, the digits blink, and a picture of your choice is shown. The web version reads its settings from the page address; the app saves them on the phone instead.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/countdown/app.webp" alt="Countdown" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.countdown</code> and the app name <strong>Countdown</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.countdown</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.INTERNET" /&gt;</code>: to go online.</li>
+</ul>
+
+  <h2>Step 2: Picking a date</h2>
+<pre><code class="language-kotlin">private fun pickDate() {
+    DatePickerDialog(this, { _, y, m, d -&gt;
+        picked.set(y, m, d)
+        TimePickerDialog(this, { _, h, min -&gt;
+            picked.set(Calendar.HOUR_OF_DAY, h)
+            picked.set(Calendar.MINUTE, min)
+            picked.set(Calendar.SECOND, 0)
+            picked.set(Calendar.MILLISECOND, 0)
+            showPicked()
+        }, picked.get(Calendar.HOUR_OF_DAY), picked.get(Calendar.MINUTE), true).show()
+    }, picked.get(Calendar.YEAR), picked.get(Calendar.MONTH), picked.get(Calendar.DAY_OF_MONTH)).show()
+}</code></pre>
+  <p>Android has dialogs for picking a date and a time. A <code>DatePickerDialog</code> is given a function to call with the date that was picked, and that function opens a <code>TimePickerDialog</code> for the time. The months in a <code>Calendar</code> count from 0, January, and the dialogs do too, so the month can go straight in. The <code>true</code> at the end asks for a 24-hour clock.</p>
+
+  <h2>Step 3: Starting</h2>
+<pre><code class="language-kotlin">private fun start() {
+    endTime = picked.timeInMillis
+    imageUrl = urlInput.text.toString().trim()
+    val title = titleInput.text.toString().trim()
+    prefs.edit().putLong("to", endTime).putString("title", title).putString("url", imageUrl).apply()
+    (titleText.getChildAt(0) as TextView).text = title.ifEmpty { "Countdown" }
+    blinks.forEach { it.cancel() }
+    blinks.clear()
+    digits.forEach { it.alpha = 1f }
+    imageView.visibility = View.GONE
+    finished = false
+    handler.removeCallbacks(ticker)
+    handler.post(ticker)
+}</code></pre>
+  <p>The end time is saved as milliseconds since 1970 in <code>prefs</code>, with the title and the picture's address, so the countdown is still there the next time the app opens.</p>
+
+  <h2>Step 4: Ticking</h2>
+<pre><code class="language-kotlin">private val ticker = object : Runnable {
+    override fun run() {
+        tick()
+        if (!finished) handler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// Called once every second.
+private fun tick() {
+    val secondsLeft = ceil((endTime - System.currentTimeMillis()) / 1000.0).toLong()
+    if (secondsLeft &lt;= 0) {
+        showTimeLeft(0)
+        finish0()
+    } else {
+        showTimeLeft(secondsLeft)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun showTimeLeft(totalSeconds: Long) {
+    val days = totalSeconds / (24 * 60 * 60)
+    val hours = totalSeconds / (60 * 60) % 24
+    val minutes = totalSeconds / 60 % 60
+    val seconds = totalSeconds % 60
+    listOf(days, hours, minutes, seconds).forEachIndexed { i, v -&gt; digits[i].text = "%02d".format(v) }
+}</code></pre>
+  <p>Every second, work out how much time is left from the clock, instead of counting down a number: a phone can pause an app, and a counter would fall behind, but the clock is always right. <code>1000 - currentTimeMillis() % 1000</code> waits until the next whole second, so the digits change at the same time as the phone's clock. <code>/</code> and <code>%</code> on whole numbers split the seconds into days, hours, minutes and seconds.</p>
+<pre><code class="language-kotlin">override fun onResume() {
+    super.onResume()
+    if (endTime &gt; 0) {
+        finished = false
+        handler.post(ticker)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    handler.removeCallbacks(ticker)
+}</code></pre>
+  <p>While the app isn't on the screen there is no reason to tick. <code>onPause</code> stops the ticker, and <code>onResume</code> starts it again when you come back, and the first tick shows the right time at once.</p>
+
+  <h2>Step 5: When it is done</h2>
+<pre><code class="language-kotlin">private fun finish0() {
+    finished = true
+    if (blinks.isEmpty()) {
+        digits.forEach {
+            blinks += ObjectAnimator.ofFloat(it, "alpha", 1f, 0f).apply {
+                duration = 400
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+            }
+        }
+    }
+    if (imageUrl.isNotEmpty() &amp;&amp; imageView.visibility != View.VISIBLE) {
+        background({ URL(imageUrl).openStream().use { BitmapFactory.decodeStream(it) } }) { result -&gt;
+            result.getOrNull()?.let {
+                imageView.setImageBitmap(it)
+                imageView.visibility = View.VISIBLE
+            }
+        }
+    }
+}</code></pre>
+  <p>An <code>ObjectAnimator</code> changes a property of a view over time, here <code>alpha</code> from 1 to 0 in 400 ms, and back with <code>REVERSE</code>, forever. The picture is downloaded in <code>background</code>, and <code>BitmapFactory.decodeStream</code> turns the bytes into a <code>Bitmap</code>, a picture in memory, for an <code>ImageView</code>.</p>
+  <p>The function is called <code>finish0</code>, not <code>finish</code>: every activity already has a <code>finish()</code>, which closes it, and a function of our own with that name would clash with it.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Pick a time two minutes from now and tap Start: the minutes and seconds should count down.</li>
+    <li>Close the app and open it again: the countdown is still going.</li>
+    <li>Give it a picture address and wait for the end: the digits blink and the picture shows.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/countdown/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.countdown
+
+// Countdown to a date and time, with a title and an image when it is done.
+//
+// The web version reads the settings from the page address; here they are
+// saved on the phone:
+//
+//   to     the date and time to count down to
+//   title  text shown as the heading (optional)
+//   url    an image to show when the countdown is done (optional)
+//
+// Every second we work out how long is left and split it into
+// days, hours, minutes and seconds.
+
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.ceil
+
+class MainActivity : AppActivity() {
+
+    private lateinit var titleText: LinearLayout
+    private lateinit var digits: List&lt;TextView&gt;
+    private lateinit var imageView: ImageView
+    private lateinit var whenButton: android.widget.Button
+    private lateinit var titleInput: EditText
+    private lateinit var urlInput: EditText
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var endTime = 0L          // 0 when there is no countdown
+    private var imageUrl = ""
+    private var picked: Calendar = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
+    private val blinks = mutableListOf&lt;ObjectAnimator&gt;()
+    private var finished = false
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            tick()
+            if (!finished) handler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        titleText = title(prefs.getString("title", "")!!.ifEmpty { "Countdown" })
+        card.addView(titleText)
+
+        val grid = column()
+        val shown = mutableListOf&lt;TextView&gt;()
+        for (pair in listOf(listOf("Days", "Hours"), listOf("Minutes", "Seconds"))) {
+            val row = row(Gravity.TOP)
+            for (name in pair) {
+                val (view, value) = bigNumber(name, GOLD_TEXT, 30f)
+                row.addView(view, LinearLayout.LayoutParams(0, WRAP, 1f))
+                shown += value
+            }
+            grid.addView(row, lp())
+        }
+        digits = shown
+        card.addView(grid, lp())
+
+        imageView = ImageView(this).apply { adjustViewBounds = true; visibility = View.GONE }
+        card.addView(imageView, lp())
+
+        // The form.
+        val form = card()
+        form.addView(label("Count down to"))
+        whenButton = button("", Style.OUTLINE) { pickDate() }
+        form.addView(whenButton)
+        form.addView(label("Title").margins(0, 8, 0, 0))
+        titleInput = input(value = prefs.getString("title", "")!!)
+        form.addView(titleInput)
+        form.addView(label("Image when done").margins(0, 8, 0, 0))
+        urlInput = input("https://", prefs.getString("url", "")!!).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        form.addView(urlInput)
+        form.addView(button("Start countdown", Style.SECONDARY) { start() }.margins(0, 12, 0, 0))
+        card.addView(form, lp().apply { topMargin = dp(24) })
+
+        card.addView(accordion("How to use") { body -&gt;
+            listOf(
+                "Pick the date and time to count down to, and tap Start countdown.",
+                "Title is a title to show at the top.",
+                "Image when done is the address of an image to show when the countdown is finished.",
+                "The countdown is saved, so it is still there when you open the app again.",
+            ).forEach { body.addView(text(it, 15f, C.TEXT, gravity = Gravity.START).margins(0, 8, 0, 0)) }
+        }.margins(0, 16, 0, 0))
+        setContentView(page)
+
+        endTime = prefs.getLong("to", 0L)
+        imageUrl = prefs.getString("url", "")!!
+        if (endTime &gt; 0) picked.timeInMillis = endTime
+        showPicked()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (endTime &gt; 0) {
+            finished = false
+            handler.post(ticker)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(ticker)
+    }
+
+    private fun pickDate() {
+        DatePickerDialog(this, { _, y, m, d -&gt;
+            picked.set(y, m, d)
+            TimePickerDialog(this, { _, h, min -&gt;
+                picked.set(Calendar.HOUR_OF_DAY, h)
+                picked.set(Calendar.MINUTE, min)
+                picked.set(Calendar.SECOND, 0)
+                picked.set(Calendar.MILLISECOND, 0)
+                showPicked()
+            }, picked.get(Calendar.HOUR_OF_DAY), picked.get(Calendar.MINUTE), true).show()
+        }, picked.get(Calendar.YEAR), picked.get(Calendar.MONTH), picked.get(Calendar.DAY_OF_MONTH)).show()
+    }
+
+    private fun showPicked() {
+        whenButton.text = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(picked.time)
+    }
+
+    private fun start() {
+        endTime = picked.timeInMillis
+        imageUrl = urlInput.text.toString().trim()
+        val title = titleInput.text.toString().trim()
+        prefs.edit().putLong("to", endTime).putString("title", title).putString("url", imageUrl).apply()
+        (titleText.getChildAt(0) as TextView).text = title.ifEmpty { "Countdown" }
+        blinks.forEach { it.cancel() }
+        blinks.clear()
+        digits.forEach { it.alpha = 1f }
+        imageView.visibility = View.GONE
+        finished = false
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+    }
+
+    private fun showTimeLeft(totalSeconds: Long) {
+        val days = totalSeconds / (24 * 60 * 60)
+        val hours = totalSeconds / (60 * 60) % 24
+        val minutes = totalSeconds / 60 % 60
+        val seconds = totalSeconds % 60
+        listOf(days, hours, minutes, seconds).forEachIndexed { i, v -&gt; digits[i].text = "%02d".format(v) }
+    }
+
+    // Called once every second.
+    private fun tick() {
+        val secondsLeft = ceil((endTime - System.currentTimeMillis()) / 1000.0).toLong()
+        if (secondsLeft &lt;= 0) {
+            showTimeLeft(0)
+            finish0()
+        } else {
+            showTimeLeft(secondsLeft)
+        }
+    }
+
+    private fun finish0() {
+        finished = true
+        if (blinks.isEmpty()) {
+            digits.forEach {
+                blinks += ObjectAnimator.ofFloat(it, "alpha", 1f, 0f).apply {
+                    duration = 400
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    start()
+                }
+            }
+        }
+        if (imageUrl.isNotEmpty() &amp;&amp; imageView.visibility != View.VISIBLE) {
+            background({ URL(imageUrl).openStream().use { BitmapFactory.decodeStream(it) } }) { result -&gt;
+                result.getOrNull()?.let {
+                    imageView.setImageBitmap(it)
+                    imageView.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play a sound when the countdown ends, with the Sound kit from the <a href="/tutorials/android/egg-clock/">egg clock</a>.</li>
+    <li>Keep a list of countdowns, and show the nearest one first.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/countdown/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,556 @@
+---
+layout: default
+title: "Kvarn"
+permalink: /tutorials/android/kvarn/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, nine men's morris, kvarn, mill, minimax, graph, neighbors, Char, arrayOfNulls, nullable, custom view, Canvas, onTouchEvent]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Kvarn</h1>
+<p>Nine Men's Morris, called Kvarn in Swedish: each player has nine pieces, places them on the 24 points of the board, and then moves them along the lines. Three in a row along a line is a <strong>mill</strong>, and lets you take one of the other player's pieces. With only three pieces left, they can fly to any point. With two, or no move, you lose.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/kvarn/menu.webp" alt="The menu of Nine Men's Morris" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/kvarn/game.webp" alt="Nine Men's Morris running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.kvarn</code> and the app name <strong>Morris</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.kvarn</code>.</p>
+
+  <h2>Step 2: The board as numbers</h2>
+<pre><code class="language-kotlin">// Where the points are, on a 7 x 7 grid.
+val POINTS = listOf(
+    0 to 0, 3 to 0, 6 to 0,
+    1 to 1, 3 to 1, 5 to 1,
+    2 to 2, 3 to 2, 4 to 2,
+    0 to 3, 1 to 3, 2 to 3, 4 to 3, 5 to 3, 6 to 3,
+    2 to 4, 3 to 4, 4 to 4,
+    1 to 5, 3 to 5, 5 to 5,
+    0 to 6, 3 to 6, 6 to 6,
+).map { intArrayOf(it.first, it.second) }</code></pre>
+<pre><code class="language-kotlin">val MILLS = listOf(
+    listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8), listOf(9, 10, 11),
+    listOf(12, 13, 14), listOf(15, 16, 17), listOf(18, 19, 20), listOf(21, 22, 23),
+    listOf(0, 9, 21), listOf(3, 10, 18), listOf(6, 11, 15), listOf(1, 4, 7),
+    listOf(16, 19, 22), listOf(8, 12, 17), listOf(5, 13, 20), listOf(2, 14, 23),
+)</code></pre>
+<pre><code class="language-kotlin">// The points next to each point, along the lines.
+val NEIGHBORS: List&lt;List&lt;Int&gt;&gt; = List(24) { mutableListOf&lt;Int&gt;() }.also { n -&gt;
+    for ((a, b, c) in MILLS) { n[a].add(b); n[b].add(a); n[b].add(c); n[c].add(b) }
+}</code></pre>
+  <p>The 24 points are numbered row by row, and placed on a 7 by 7 grid. The rules only need two lists: the sixteen mills, and which points are next to each other. Two points are next to each other when they are side by side in a mill, so <code>NEIGHBORS</code> is worked out from <code>MILLS</code>. <code>also</code> runs a block on a new value and gives it back: here, it fills the empty lists.</p>
+<pre><code class="language-kotlin">private var board = arrayOfNulls&lt;Char&gt;(24) // 'r', 'b' or null
+private var toPlace = mutableMapOf('r' to PIECES, 'b' to PIECES)
+private var player = 'r'
+private var selected: Int? = null
+private var removing = false
+private var winner: Char? = null</code></pre>
+  <p>The board is 24 <code>Char?</code>s: <code>'r'</code> for red, <code>'b'</code> for blue, <code>null</code> for empty.</p>
+
+  <h2>Step 3: The rules</h2>
+<pre><code class="language-kotlin">private fun inMill(point: Int, who: Char) = MILLS.any { mill -&gt; point in mill &amp;&amp; mill.all { board[it] == who } }</code></pre>
+<pre><code class="language-kotlin">// Pieces in a mill can only be removed when all of them are.
+private fun removable(who: Char): List&lt;Int&gt; {
+    val pieces = piecesOf(who)
+    val free = pieces.filter { !inMill(it, who) }
+    return free.ifEmpty { pieces }
+}</code></pre>
+<pre><code class="language-kotlin">private fun moves(who: Char): List&lt;Turn&gt; {
+    if (toPlace.getValue(who) &gt; 0) return board.indices.filter { board[it] == null }.map { Turn(null, it, null) }
+    val pieces = piecesOf(who)
+    val flying = pieces.size == 3
+    val list = mutableListOf&lt;Turn&gt;()
+    for (from in pieces) {
+        val targets = if (flying) board.indices.toList() else NEIGHBORS[from]
+        for (to in targets) if (board[to] == null) list.add(Turn(from, to, null))
+    }
+    return list
+}</code></pre>
+<pre><code class="language-kotlin">private fun hasLost(who: Char) = toPlace.getValue(who) == 0 &amp;&amp; (piecesOf(who).size &lt; 3 || moves(who).isEmpty())</code></pre>
+  <p>While a player still has pieces to place, a move is any empty point. After that, a piece moves to an empty neighbor, or, with three pieces left, to any empty point. A piece in a mill may only be taken when all of the player's pieces are in mills.</p>
+<pre><code class="language-kotlin">private class Turn(val from: Int?, val to: Int, val remove: Int?)</code></pre>
+<pre><code class="language-kotlin">private fun doTurn(t: Turn, who: Char) {
+    if (t.from == null) toPlace[who] = toPlace.getValue(who) - 1 else board[t.from] = null
+    board[t.to] = who
+    t.remove?.let { board[it] = null }
+}</code></pre>
+<pre><code class="language-kotlin">private fun undoTurn(t: Turn, who: Char) {
+    t.remove?.let { board[it] = other(who) }
+    board[t.to] = null
+    if (t.from == null) toPlace[who] = toPlace.getValue(who) + 1 else board[t.from] = who
+}</code></pre>
+
+  <h2>Step 4: Tapping the points</h2>
+<pre><code class="language-kotlin">private fun clickPoint(point: Int) {
+    if (winner != null || isComputersTurn()) return
+    if (removing) {
+        if (board[point] == other(player) &amp;&amp; point in removable(other(player))) {
+            board[point] = null
+            Sound.play(Tone(300.0, 160, Wave.TRIANGLE, 0.15, toFreq = 150.0))
+            endTurn()
+        }
+        return
+    }
+    if (board[point] == player &amp;&amp; toPlace.getValue(player) == 0) {
+        selected = point // pick up a piece, or pick another one
+        show()
+        return
+    }
+    val from = if (toPlace.getValue(player) &gt; 0) null else selected
+    val move = moves(player).firstOrNull { it.from == from &amp;&amp; it.to == point } ?: return
+    doTurn(move, player)
+    click()
+    if (inMill(point, player) &amp;&amp; piecesOf(other(player)).isNotEmpty()) {
+        removing = true // wait for a tap on a piece to remove
+        selected = null
+        Sound.play(Tone(660.0, 120, Wave.TRIANGLE, 0.12), Tone(880.0, 160, Wave.TRIANGLE, 0.12, delayMs = 100))
+        show()
+    } else {
+        endTurn()
+    }
+}</code></pre>
+  <p>A tap does different things at different times: place a piece, pick one up, move it, or take one of the other player's after a mill. <code>removing</code> says the game is waiting for a piece to take.</p>
+<pre><code class="language-kotlin">private fun endTurn() {
+    selected = null
+    removing = false
+    player = other(player)
+    if (hasLost(player)) {
+        winner = other(player)
+        if (mode == "pvp" || winner == HUMAN) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    }
+    show()
+    if (winner == null &amp;&amp; isComputersTurn()) computerSoon()
+}</code></pre>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-kotlin">private fun allTurns(who: Char): List&lt;Turn&gt; {
+    val turns = mutableListOf&lt;Turn&gt;()
+    for (move in moves(who)) {
+        doTurn(move, who)
+        val mill = inMill(move.to, who)
+        val targets = if (mill) removable(other(who)) else emptyList()
+        undoTurn(move, who)
+        if (targets.isEmpty()) turns.add(move)
+        targets.forEach { turns.add(Turn(move.from, move.to, it)) }
+    }
+    return turns
+}</code></pre>
+  <p>For the computer, a move that makes a mill is several turns, one for each piece it could take, so <code>minimax</code> can pick the best one to take too.</p>
+<pre><code class="language-kotlin">private fun scoreBoard(): Int {
+    var score = 10 * (piecesOf(COMPUTER).size + toPlace.getValue(COMPUTER))
+    score -= 10 * (piecesOf(HUMAN).size + toPlace.getValue(HUMAN))
+    for (mill in MILLS) {
+        val mine = mill.count { board[it] == COMPUTER }
+        val theirs = mill.count { board[it] == HUMAN }
+        if (mine == 2 &amp;&amp; theirs == 0) score += 1 else if (theirs == 2 &amp;&amp; mine == 0) score -= 1
+    }
+    return score
+}</code></pre>
+<pre><code class="language-kotlin">private fun minimax(who: Char, depth: Int): Int {
+    if (hasLost(who)) return if (who == COMPUTER) -1000 - depth else 1000 + depth
+    if (depth == 0) return scoreBoard()
+    var best = if (who == COMPUTER) Int.MIN_VALUE else Int.MAX_VALUE
+    for (turn in allTurns(who)) {
+        doTurn(turn, who)
+        val score = minimax(other(who), depth - 1)
+        undoTurn(turn, who)
+        best = if (who == COMPUTER) maxOf(best, score) else minOf(best, score)
+    }
+    return best
+}</code></pre>
+<pre><code class="language-kotlin">private fun computerTurn() {
+    val depth = if (mode == "easy") 1 else 3
+    var best: Turn? = null
+    var bestScore = Int.MIN_VALUE
+    for (turn in allTurns(COMPUTER).shuffled()) {
+        doTurn(turn, COMPUTER)
+        val score = minimax(HUMAN, depth - 1)
+        undoTurn(turn, COMPUTER)
+        if (score &gt; bestScore) { bestScore = score; best = turn }
+    }
+    best?.let { doTurn(it, COMPUTER) }
+    click()
+    endTurn()
+}</code></pre>
+  <p>The easy computer looks one turn ahead, the hard one three. The turns are shuffled first, so among moves that are just as good it picks one at random, and doesn't play the same game every time. A win sooner is better than a win later, so a win scores 1000 plus the depth that is left.</p>
+
+  <h2>Step 6: The board on the screen</h2>
+  <p>The board view draws the three squares and the lines between them on a grid of 600 units, like the web version, with the pieces on top and a ring round the one that is picked up. A tap goes to the nearest point, if it is close enough: <code>minByOrNull</code> finds the point with the smallest distance.</p>
+<pre><code class="language-kotlin">override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (event.action == MotionEvent.ACTION_UP) {
+        val near = board.indices.minByOrNull { Math.hypot((event.x - x(it)).toDouble(), (event.y - y(it)).toDouble()) }
+        if (near != null &amp;&amp; Math.hypot((event.x - x(near)).toDouble(), (event.y - y(near)).toDouble()) &lt; 40 * unit()) clickPoint(near)
+        performClick()
+    }
+    return true
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Make a mill: it waits for you to tap a blue piece, and won't take one from a mill while there are others.</li>
+    <li>When all pieces are placed, tap one of yours, then a neighbor point: it moves.</li>
+    <li>Get the computer down to three pieces: they fly.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/kvarn/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.kvarn
+
+// Nine Men's Morris (Kvarn): get three in a row along a line to take a piece.
+//
+// The 24 points are numbered row by row, and a mill is three points on one
+// line. The computer tries every turn (a turn that makes a mill is one turn
+// for each piece it could remove) and looks a few turns ahead with minimax.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private class Turn(val from: Int?, val to: Int, val remove: Int?)
+
+    private val modes = listOf("pvp", "easy", "hard")
+    private var mode = "easy"
+
+    private var board = arrayOfNulls&lt;Char&gt;(24) // 'r', 'b' or null
+    private var toPlace = mutableMapOf('r' to PIECES, 'b' to PIECES)
+    private var player = 'r'
+    private var selected: Int? = null
+    private var removing = false
+    private var winner: Char? = null
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = started &amp;&amp; winner == null
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        menu.addView(choice("Play against", listOf("A friend", "Computer (easy)", "Computer (hard)"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        board = arrayOfNulls(24)
+        toPlace = mutableMapOf('r' to PIECES, 'b' to PIECES)
+        player = 'r'
+        selected = null
+        removing = false
+        winner = null
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Nine Men's Morris"))
+        boardView = BoardView(this)
+        card.addView(boardView, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text("", 17f, C.TEXT).margins(0, 16, 0, 10)
+        statusText.minLines = 2
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Two players, red and blue, have nine pieces each. Red starts.",
+            "Placing: take turns placing your pieces, one at a time, on any free point.",
+            "Mills: three of your pieces in a row along one of the lines is a mill. Make a mill, and you remove one of the other player's pieces. Pieces in a mill can't be removed, unless all their pieces are in mills.",
+            "Moving: when all pieces are placed, take turns moving one of your pieces along a line to a free point next to it. Moving a piece out of a mill and back in makes a new mill.",
+            "Jumping: with only three pieces left, you may move a piece to any free point.",
+            "Winning: the other player loses when they have fewer than three pieces, or can't move.",
+            "Play against a friend on the same phone, or the computer: pick in the menu.",
+        )))
+        show()
+        if (winner == null &amp;&amp; isComputersTurn()) computerSoon()
+        return page
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private fun other(who: Char) = if (who == 'r') 'b' else 'r'
+    private fun piecesOf(who: Char) = board.indices.filter { board[it] == who }
+    private fun inMill(point: Int, who: Char) = MILLS.any { mill -&gt; point in mill &amp;&amp; mill.all { board[it] == who } }
+
+    // Pieces in a mill can only be removed when all of them are.
+    private fun removable(who: Char): List&lt;Int&gt; {
+        val pieces = piecesOf(who)
+        val free = pieces.filter { !inMill(it, who) }
+        return free.ifEmpty { pieces }
+    }
+
+    private fun moves(who: Char): List&lt;Turn&gt; {
+        if (toPlace.getValue(who) &gt; 0) return board.indices.filter { board[it] == null }.map { Turn(null, it, null) }
+        val pieces = piecesOf(who)
+        val flying = pieces.size == 3
+        val list = mutableListOf&lt;Turn&gt;()
+        for (from in pieces) {
+            val targets = if (flying) board.indices.toList() else NEIGHBORS[from]
+            for (to in targets) if (board[to] == null) list.add(Turn(from, to, null))
+        }
+        return list
+    }
+
+    private fun hasLost(who: Char) = toPlace.getValue(who) == 0 &amp;&amp; (piecesOf(who).size &lt; 3 || moves(who).isEmpty())
+
+    private fun doTurn(t: Turn, who: Char) {
+        if (t.from == null) toPlace[who] = toPlace.getValue(who) - 1 else board[t.from] = null
+        board[t.to] = who
+        t.remove?.let { board[it] = null }
+    }
+
+    private fun undoTurn(t: Turn, who: Char) {
+        t.remove?.let { board[it] = other(who) }
+        board[t.to] = null
+        if (t.from == null) toPlace[who] = toPlace.getValue(who) + 1 else board[t.from] = who
+    }
+
+    private fun isComputersTurn() = mode != "pvp" &amp;&amp; player == COMPUTER
+
+    private fun endTurn() {
+        selected = null
+        removing = false
+        player = other(player)
+        if (hasLost(player)) {
+            winner = other(player)
+            if (mode == "pvp" || winner == HUMAN) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        }
+        show()
+        if (winner == null &amp;&amp; isComputersTurn()) computerSoon()
+    }
+
+    private fun clickPoint(point: Int) {
+        if (winner != null || isComputersTurn()) return
+        if (removing) {
+            if (board[point] == other(player) &amp;&amp; point in removable(other(player))) {
+                board[point] = null
+                Sound.play(Tone(300.0, 160, Wave.TRIANGLE, 0.15, toFreq = 150.0))
+                endTurn()
+            }
+            return
+        }
+        if (board[point] == player &amp;&amp; toPlace.getValue(player) == 0) {
+            selected = point // pick up a piece, or pick another one
+            show()
+            return
+        }
+        val from = if (toPlace.getValue(player) &gt; 0) null else selected
+        val move = moves(player).firstOrNull { it.from == from &amp;&amp; it.to == point } ?: return
+        doTurn(move, player)
+        click()
+        if (inMill(point, player) &amp;&amp; piecesOf(other(player)).isNotEmpty()) {
+            removing = true // wait for a tap on a piece to remove
+            selected = null
+            Sound.play(Tone(660.0, 120, Wave.TRIANGLE, 0.12), Tone(880.0, 160, Wave.TRIANGLE, 0.12, delayMs = 100))
+            show()
+        } else {
+            endTurn()
+        }
+    }
+
+    private fun click() = Sound.play(Tone(500.0, 60, Wave.TRIANGLE, 0.15, attackMs = 1))
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun allTurns(who: Char): List&lt;Turn&gt; {
+        val turns = mutableListOf&lt;Turn&gt;()
+        for (move in moves(who)) {
+            doTurn(move, who)
+            val mill = inMill(move.to, who)
+            val targets = if (mill) removable(other(who)) else emptyList()
+            undoTurn(move, who)
+            if (targets.isEmpty()) turns.add(move)
+            targets.forEach { turns.add(Turn(move.from, move.to, it)) }
+        }
+        return turns
+    }
+
+    private fun scoreBoard(): Int {
+        var score = 10 * (piecesOf(COMPUTER).size + toPlace.getValue(COMPUTER))
+        score -= 10 * (piecesOf(HUMAN).size + toPlace.getValue(HUMAN))
+        for (mill in MILLS) {
+            val mine = mill.count { board[it] == COMPUTER }
+            val theirs = mill.count { board[it] == HUMAN }
+            if (mine == 2 &amp;&amp; theirs == 0) score += 1 else if (theirs == 2 &amp;&amp; mine == 0) score -= 1
+        }
+        return score
+    }
+
+    private fun minimax(who: Char, depth: Int): Int {
+        if (hasLost(who)) return if (who == COMPUTER) -1000 - depth else 1000 + depth
+        if (depth == 0) return scoreBoard()
+        var best = if (who == COMPUTER) Int.MIN_VALUE else Int.MAX_VALUE
+        for (turn in allTurns(who)) {
+            doTurn(turn, who)
+            val score = minimax(other(who), depth - 1)
+            undoTurn(turn, who)
+            best = if (who == COMPUTER) maxOf(best, score) else minOf(best, score)
+        }
+        return best
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) computerTurn() }, COMPUTER_DELAY)
+    }
+
+    private fun computerTurn() {
+        val depth = if (mode == "easy") 1 else 3
+        var best: Turn? = null
+        var bestScore = Int.MIN_VALUE
+        for (turn in allTurns(COMPUTER).shuffled()) {
+            doTurn(turn, COMPUTER)
+            val score = minimax(HUMAN, depth - 1)
+            undoTurn(turn, COMPUTER)
+            if (score &gt; bestScore) { bestScore = score; best = turn }
+        }
+        best?.let { doTurn(it, COMPUTER) }
+        click()
+        endTurn()
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show() {
+        if (!::statusText.isInitialized) return
+        val name = NAMES.getValue(player)
+        val w = winner
+        statusText.text = when {
+            w != null -&gt; if (mode != "pvp") (if (w == HUMAN) "You win! 🎉" else "The computer wins.") else "${NAMES.getValue(w)} wins!"
+            isComputersTurn() -&gt; "$name is thinking..."
+            removing -&gt; "$name: a mill! Remove one of ${NAMES.getValue(other(player))}'s pieces."
+            toPlace.getValue(player) &gt; 0 -&gt; "$name: place a piece (${toPlace.getValue(player)} left)."
+            piecesOf(player).size == 3 -&gt; "$name: move a piece. With three left, it can jump anywhere."
+            else -&gt; "$name: move a piece to a free point next to it."
+        }
+        boardView.invalidate()
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        // Sizes are in units of a 600 wide board, like the web version.
+        private fun unit() = width / 600f
+        private fun x(point: Int) = (MARGIN + POINTS[point][0] * SPACING) * unit()
+        private fun y(point: Int) = (MARGIN + POINTS[point][1] * SPACING) * unit()
+
+        override fun onDraw(canvas: Canvas) {
+            val u = unit()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xfff4e3c1.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(10), dpf(10), paint)
+            paint.color = 0xff333333.toInt()
+            paint.strokeWidth = 4 * u
+            paint.strokeCap = Paint.Cap.ROUND
+            for (mill in MILLS) canvas.drawLine(x(mill[0]), y(mill[0]), x(mill[2]), y(mill[2]), paint)
+            val sel = selected
+            val targets = if (sel == null) emptyList() else moves(player).filter { it.from == sel }.map { it.to }
+            for (point in board.indices) {
+                val piece = board[point]
+                if (piece != null) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = if (piece == 'r') 0xffe03030.toInt() else 0xff3050e0.toInt()
+                    paint.setShadowLayer(4 * u, 0f, 2 * u, 0x66000000)
+                    canvas.drawCircle(x(point), y(point), 22 * u, paint)
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 3 * u
+                    paint.color = Color.WHITE
+                    canvas.drawCircle(x(point), y(point), 22 * u, paint)
+                } else {
+                    val target = point in targets
+                    paint.style = Paint.Style.FILL
+                    paint.color = if (target) 0xff32cd32.toInt() else 0xff333333.toInt()
+                    canvas.drawCircle(x(point), y(point), (if (target) 10 else 7) * u, paint)
+                }
+            }
+            val rings = when {
+                sel != null -&gt; listOf(sel)
+                removing &amp;&amp; !isComputersTurn() -&gt; removable(other(player))
+                else -&gt; emptyList()
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 4 * u
+            paint.color = 0xffffd700.toInt()
+            for (point in rings) canvas.drawCircle(x(point), y(point), 28 * u, paint)
+            paint.style = Paint.Style.FILL
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val near = board.indices.minByOrNull { Math.hypot((event.x - x(it)).toDouble(), (event.y - y(it)).toDouble()) }
+                if (near != null &amp;&amp; Math.hypot((event.x - x(near)).toDouble(), (event.y - y(near)).toDouble()) &lt; 40 * unit()) clickPoint(near)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val PIECES = 9
+        const val HUMAN = 'r'
+        const val COMPUTER = 'b'
+        const val COMPUTER_DELAY = 600L // ms before the computer moves
+        const val MARGIN = 60f
+        const val SPACING = (600f - 2 * MARGIN) / 6
+        val NAMES = mapOf('r' to "Red", 'b' to "Blue")
+
+        // Where the points are, on a 7 x 7 grid.
+        val POINTS = listOf(
+            0 to 0, 3 to 0, 6 to 0,
+            1 to 1, 3 to 1, 5 to 1,
+            2 to 2, 3 to 2, 4 to 2,
+            0 to 3, 1 to 3, 2 to 3, 4 to 3, 5 to 3, 6 to 3,
+            2 to 4, 3 to 4, 4 to 4,
+            1 to 5, 3 to 5, 5 to 5,
+            0 to 6, 3 to 6, 6 to 6,
+        ).map { intArrayOf(it.first, it.second) }
+
+        val MILLS = listOf(
+            listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8), listOf(9, 10, 11),
+            listOf(12, 13, 14), listOf(15, 16, 17), listOf(18, 19, 20), listOf(21, 22, 23),
+            listOf(0, 9, 21), listOf(3, 10, 18), listOf(6, 11, 15), listOf(1, 4, 7),
+            listOf(16, 19, 22), listOf(8, 12, 17), listOf(5, 13, 20), listOf(2, 14, 23),
+        )
+
+        // The points next to each point, along the lines.
+        val NEIGHBORS: List&lt;List&lt;Int&gt;&gt; = List(24) { mutableListOf&lt;Int&gt;() }.also { n -&gt;
+            for ((a, b, c) in MILLS) { n[a].add(b); n[b].add(a); n[b].add(c); n[c].add(b) }
+        }
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the points a picked-up piece can move to.</li>
+    <li>Add Twelve Men's Morris, with diagonal lines and twelve pieces each.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/kvarn/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

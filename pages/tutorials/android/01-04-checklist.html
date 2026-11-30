@@ -1,0 +1,420 @@
+---
+layout: default
+title: "Checklist"
+permalink: /tutorials/android/checklist/
+chapter: "01"
+chapter_title: "Everyday"
+keywords: [kotlin, android, data class, MutableList, JSONArray, JSONObject, SharedPreferences, CheckBox, InputMethodManager, keyboard, visibility, custom view, Canvas, Path]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Checklist</h1>
+<p>A checklist that remembers its items: add some, tick them off, delete them, and clear the ones that are done. The list is saved after every change, so it is still there the next time the app is opened, like the web version that saves to <code>localStorage</code>.</p>
+  <p>It is the first app with a list that changes, and it uses the same pattern as the web version: the items are a list in the code, and after every change we save the list and draw it all again.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/checklist/app.webp" alt="Checklist" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.checklist</code> and the app name <strong>Checklist</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.checklist</code>.</p>
+
+  <h2>Step 2: The items</h2>
+<pre><code class="language-kotlin">private data class Item(val text: String, var done: Boolean)</code></pre>
+<pre><code class="language-kotlin">private var items = mutableListOf&lt;Item&gt;()</code></pre>
+  <p>A <strong>data class</strong> is a class for holding values: Kotlin gives it a constructor, <code>equals</code> and a <code>toString</code> by itself. <code>text</code> is a <code>val</code>, because an item's text never changes, and <code>done</code> a <code>var</code>, because it is ticked on and off.</p>
+
+  <h2>Step 3: Saving as JSON</h2>
+<pre><code class="language-kotlin">private fun save() {
+    val array = JSONArray()
+    items.forEach { array.put(JSONObject().put("text", it.text).put("done", it.done)) }
+    prefs.edit().putString("items", array.toString()).apply()
+}</code></pre>
+<pre><code class="language-kotlin">private fun load(): MutableList&lt;Item&gt; = try {
+    val saved = JSONArray(prefs.getString("items", "[]"))
+    MutableList(saved.length()) { i -&gt;
+        val o = saved.getJSONObject(i)
+        Item(o.getString("text"), o.optBoolean("done"))
+    }
+} catch (e: Exception) {
+    mutableListOf()
+}</code></pre>
+  <p>SharedPreferences only keep simple values, so the list is turned into a JSON text, like <code>[{"text":"Buy milk","done":false}]</code>, with Android's own <code>JSONArray</code> and <code>JSONObject</code>. <code>load</code> turns it back. <code>try</code> gives a value in Kotlin, so if the saved text is broken, <code>load</code> just gives an empty list.</p>
+  <p><code>MutableList(saved.length()) { i -> ... }</code> makes a list of that length, with the item the block gives for each index.</p>
+
+  <h2>Step 4: Drawing the list</h2>
+<pre><code class="language-kotlin">private fun render() {
+    list.removeAllViews()
+    items.forEachIndexed { index, item -&gt;
+        val li = row(Gravity.CENTER_VERTICAL).apply { setPadding(dp(4), dp(6), dp(4), dp(6)) }
+        val box = CheckBox(this).apply {
+            isChecked = item.done
+            buttonTintList = ColorStateList.valueOf(GREEN)
+            setOnClickListener { toggle(index) }
+        }
+        val label = text(item.text, 16f, if (item.done) MUTED else TEXT, gravity = Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            if (item.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+            setOnClickListener { toggle(index) }
+        }
+        val del = Button(this).apply {
+            text = "×"
+            textSize = 20f
+            setTextColor(MUTED)
+            background = null
+            stateListAnimator = null
+            alpha = 0.6f
+            contentDescription = "Delete ${item.text}"
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { remove(index) }
+        }
+        li.addView(box, LinearLayout.LayoutParams(WRAP, WRAP))
+        li.addView(label, LinearLayout.LayoutParams(0, WRAP, 1f))
+        li.addView(del, LinearLayout.LayoutParams(dp(36), dp(36)))
+        list.addView(li, lp())
+        list.addView(View(this).apply { setBackgroundColor(0xfff0eff3.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+    }
+    val done = items.count { it.done }
+    showEmpty()
+    footer.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+    count.text = "$done of ${items.size} done"
+    clearButton.isEnabled = done &gt; 0
+    clearButton.setTextColor(if (done &gt; 0) GREEN else 0x806b6878.toInt())
+}</code></pre>
+  <p>Every item is a row: a <code>CheckBox</code>, the text, which takes all the room that is left with weight 1, and a × to delete it. A done item is grey and crossed out: <code>paintFlags</code> are settings for how the text is drawn, and <code>or Paint.STRIKE_THRU_TEXT_FLAG</code> adds a line through it. Each row's buttons know their item by its <code>index</code>, from <code>forEachIndexed</code>.</p>
+  <p>Drawing everything again after every change is simple, and fast enough for a list of this size. Long lists on Android use a <code>RecyclerView</code>, which only makes the rows that are on the screen.</p>
+
+  <h2>Step 5: Adding items</h2>
+<pre><code class="language-kotlin">private fun openForm() {
+    addButton.visibility = View.GONE
+    input.visibility = View.VISIBLE
+    input.requestFocus()
+    (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, 0)
+    showEmpty()
+}</code></pre>
+<pre><code class="language-kotlin">private fun submit() {
+    val text = input.text.toString().trim()
+    if (text.isNotEmpty()) {
+        items.add(Item(text, false))
+        save()
+        render()
+        input.setText("")
+    }
+}</code></pre>
+  <p>"Add an item" is a button that turns into a text field. A field doesn't open the keyboard by itself, so <code>openForm</code> asks the <code>InputMethodManager</code>, Android's keyboard service, to show it. A view's <code>visibility</code> can be <code>VISIBLE</code>, <code>INVISIBLE</code> (hidden, but its room kept) or <code>GONE</code> (hidden, and no room).</p>
+<pre><code class="language-kotlin">private fun toggle(index: Int) {
+    items[index].done = !items[index].done
+    save()
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun clearDone() {
+    items = items.filter { !it.done }.toMutableList()
+    save()
+    render()
+}</code></pre>
+
+  <h2>Step 6: The empty list</h2>
+  <p>An empty list shows a small picture of a list with a big green tick, the same picture as the web version's SVG. It is a <strong>custom view</strong>: a class of our own that draws itself on a <code>Canvas</code> in <code>onDraw</code>.</p>
+<pre><code class="language-kotlin">/** The picture of a list with a big green tick, for the empty list. */
+class EmptyPicture(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: Canvas) {
+        canvas.scale(width / 120f, height / 90f)
+        paint.shader = null
+        paint.color = 0xfff1f1f3.toInt()
+        canvas.drawRoundRect(RectF(52f, 24f, 104f, 74f), 9f, 9f, paint)
+        paint.color = 0xffc9c9cf.toInt()
+        for (y in listOf(39f, 49f, 59f)) {
+            canvas.drawCircle(63f, y, 2.5f, paint)
+            canvas.drawRoundRect(RectF(70f, y - 2.5f, 96f, y + 2.5f), 2.5f, 2.5f, paint)
+        }
+        paint.shader = LinearGradient(18f, 64f, 72f, 10f, 0xff6fd39a.toInt(), 0xff23824a.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawPath(Path().apply {
+            moveTo(18f, 38f); lineTo(32f, 54f); quadTo(48f, 22f, 72f, 10f); quadTo(46f, 30f, 33f, 64f); close()
+        }, paint)
+    }
+}</code></pre>
+  <p><code>canvas.scale</code> makes the picture fill the view: the shapes are drawn in the 120 by 90 units of the SVG, whatever size the view is. The tick is a <code>Path</code>, lines and curves like an SVG path, filled with a <code>LinearGradient</code> from light to dark green.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Add three items, tick one, and close the app. Open it again: they should all be there, with the tick.</li>
+    <li>The count at the bottom should say "1 of 3 done", and "Clear done" should remove only the ticked one.</li>
+    <li>Delete everything: the picture should come back.</li>
+    <li>Add an empty item: nothing should happen.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/checklist/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.checklist
+
+// A checklist that remembers its items.
+//
+// The state is a list of items, each { text: "Buy milk", done: false }.
+// Every change saves the list (as JSON) and redraws it, so the list is
+// still there the next time the app is opened.
+//
+// "Add an item" turns into a text field. Enter adds the item and keeps
+// the field open for the next one; leaving an empty field closes it again.
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : AppActivity() {
+
+    private data class Item(val text: String, var done: Boolean)
+
+    private var items = mutableListOf&lt;Item&gt;()
+
+    private lateinit var addButton: Button
+    private lateinit var input: EditText
+    private lateinit var list: LinearLayout
+    private lateinit var empty: View
+    private lateinit var footer: LinearLayout
+    private lateinit var count: TextView
+    private lateinit var clearButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        items = load()
+        val (page, card) = page(plain = true)
+        card.addView(title("Checklist"))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.WHITE, dpf(14), dp(1), 0xffe3e3e8.toInt())
+            elevation = dpf(2)
+            setPadding(dp(14), dp(16), dp(14), dp(14))
+            minimumHeight = dp(287)
+        }
+        box.addView(text("Checklist", 14f, MUTED, gravity = Gravity.START).margins(0, 0, 0, 8))
+
+        addButton = Button(this).apply {
+            text = "+  Add an item"
+            contentDescription = "Add an item"
+            isAllCaps = false
+            typeface = Fonts.bold
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = rounded(GREEN, dpf(999))
+            stateListAnimator = null
+            minHeight = dp(38); minimumHeight = dp(38)
+            setPadding(dp(16), 0, dp(18), 0)
+            setOnClickListener { openForm() }
+        }
+        box.addView(addButton, LinearLayout.LayoutParams(WRAP, dp(38)))
+
+        input = EditText(this).apply {
+            hint = "What needs doing?"
+            isSingleLine = true
+            textSize = 15f
+            typeface = Fonts.regular
+            setTextColor(TEXT)
+            background = rounded(Color.WHITE, dpf(999), dp(2), GREEN)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
+            visibility = View.GONE
+            setOnEditorActionListener { _, action, event -&gt;
+                if (action == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                    if (event == null || event.action == KeyEvent.ACTION_DOWN) submit()
+                    true
+                } else false
+            }
+            setOnFocusChangeListener { _, focus -&gt; if (!focus &amp;&amp; text.toString().trim().isEmpty()) closeForm() }
+        }
+        box.addView(input, lp())
+
+        list = column(Gravity.START)
+        box.addView(list, lp().apply { topMargin = dp(10) })
+
+        empty = column(Gravity.CENTER).apply {
+            addView(EmptyPicture(context), LinearLayout.LayoutParams(dp(96), dp(72)))
+            addView(text("Nothing here yet", 13f, MUTED).margins(0, 6, 0, 0))
+        }
+        box.addView(empty, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        footer = row(Gravity.CENTER_VERTICAL)
+        count = text("", 13f, MUTED, gravity = Gravity.START)
+        footer.addView(count, LinearLayout.LayoutParams(0, WRAP, 1f))
+        clearButton = Button(this).apply {
+            text = "Clear done"
+            isAllCaps = false
+            typeface = Fonts.bold
+            textSize = 13f
+            background = null
+            stateListAnimator = null
+            setOnClickListener { clearDone() }
+        }
+        footer.addView(clearButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        box.addView(footer, lp().apply { topMargin = dp(10) })
+
+        card.addView(box, LinearLayout.LayoutParams(dp(340), WRAP).apply { topMargin = dp(16) })
+        // A tap outside the field closes it, as leaving the field does on the web.
+        page.setOnClickListener { input.clearFocus() }
+        setContentView(page)
+        render()
+    }
+
+    // --- Saving ------------------------------------------------------------------
+
+    private fun load(): MutableList&lt;Item&gt; = try {
+        val saved = JSONArray(prefs.getString("items", "[]"))
+        MutableList(saved.length()) { i -&gt;
+            val o = saved.getJSONObject(i)
+            Item(o.getString("text"), o.optBoolean("done"))
+        }
+    } catch (e: Exception) {
+        mutableListOf()
+    }
+
+    private fun save() {
+        val array = JSONArray()
+        items.forEach { array.put(JSONObject().put("text", it.text).put("done", it.done)) }
+        prefs.edit().putString("items", array.toString()).apply()
+    }
+
+    // --- Drawing -----------------------------------------------------------------
+
+    private fun render() {
+        list.removeAllViews()
+        items.forEachIndexed { index, item -&gt;
+            val li = row(Gravity.CENTER_VERTICAL).apply { setPadding(dp(4), dp(6), dp(4), dp(6)) }
+            val box = CheckBox(this).apply {
+                isChecked = item.done
+                buttonTintList = ColorStateList.valueOf(GREEN)
+                setOnClickListener { toggle(index) }
+            }
+            val label = text(item.text, 16f, if (item.done) MUTED else TEXT, gravity = Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                if (item.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                setOnClickListener { toggle(index) }
+            }
+            val del = Button(this).apply {
+                text = "×"
+                textSize = 20f
+                setTextColor(MUTED)
+                background = null
+                stateListAnimator = null
+                alpha = 0.6f
+                contentDescription = "Delete ${item.text}"
+                setPadding(0, 0, 0, 0)
+                setOnClickListener { remove(index) }
+            }
+            li.addView(box, LinearLayout.LayoutParams(WRAP, WRAP))
+            li.addView(label, LinearLayout.LayoutParams(0, WRAP, 1f))
+            li.addView(del, LinearLayout.LayoutParams(dp(36), dp(36)))
+            list.addView(li, lp())
+            list.addView(View(this).apply { setBackgroundColor(0xfff0eff3.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        }
+        val done = items.count { it.done }
+        showEmpty()
+        footer.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        count.text = "$done of ${items.size} done"
+        clearButton.isEnabled = done &gt; 0
+        clearButton.setTextColor(if (done &gt; 0) GREEN else 0x806b6878.toInt())
+    }
+
+    // The picture shows only when the list is empty and nobody is typing.
+    private fun showEmpty() {
+        empty.visibility = if (items.isNotEmpty() || input.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    // --- Actions -----------------------------------------------------------------
+
+    private fun openForm() {
+        addButton.visibility = View.GONE
+        input.visibility = View.VISIBLE
+        input.requestFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, 0)
+        showEmpty()
+    }
+
+    private fun closeForm() {
+        input.setText("")
+        input.visibility = View.GONE
+        addButton.visibility = View.VISIBLE
+        showEmpty()
+    }
+
+    private fun submit() {
+        val text = input.text.toString().trim()
+        if (text.isNotEmpty()) {
+            items.add(Item(text, false))
+            save()
+            render()
+            input.setText("")
+        }
+    }
+
+    private fun toggle(index: Int) {
+        items[index].done = !items[index].done
+        save()
+        render()
+    }
+
+    private fun remove(index: Int) {
+        items.removeAt(index)
+        save()
+        render()
+    }
+
+    private fun clearDone() {
+        items = items.filter { !it.done }.toMutableList()
+        save()
+        render()
+    }
+
+    /** The picture of a list with a big green tick, for the empty list. */
+    class EmptyPicture(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            canvas.scale(width / 120f, height / 90f)
+            paint.shader = null
+            paint.color = 0xfff1f1f3.toInt()
+            canvas.drawRoundRect(RectF(52f, 24f, 104f, 74f), 9f, 9f, paint)
+            paint.color = 0xffc9c9cf.toInt()
+            for (y in listOf(39f, 49f, 59f)) {
+                canvas.drawCircle(63f, y, 2.5f, paint)
+                canvas.drawRoundRect(RectF(70f, y - 2.5f, 96f, y + 2.5f), 2.5f, 2.5f, paint)
+            }
+            paint.shader = LinearGradient(18f, 64f, 72f, 10f, 0xff6fd39a.toInt(), 0xff23824a.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawPath(Path().apply {
+                moveTo(18f, 38f); lineTo(32f, 54f); quadTo(48f, 22f, 72f, 10f); quadTo(46f, 30f, 33f, 64f); close()
+            }, paint)
+        }
+    }
+
+    companion object {
+        const val GREEN = 0xff2e9e5b.toInt()
+        const val TEXT = 0xff1f1a2e.toInt()
+        const val MUTED = 0xff6b6878.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Tap and hold an item to change its text.</li>
+    <li>Keep the done items at the bottom of the list.</li>
+    <li>Have more than one list, each saved under its own name.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/checklist/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

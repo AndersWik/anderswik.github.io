@@ -1,0 +1,400 @@
+---
+layout: default
+title: "Echo"
+permalink: /tutorials/android/echo/
+chapter: "11"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, echo, memory game, simon, sequence, sound, tones, Handler, postDelayed, timer bar, Runnable, custom view, reversed]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Echo</h1>
+<p>Echo: the bells play a tune, and you play it back. Each round adds a note, and plays a little faster. Get one wrong, or wait too long, and the game is over. Play with four bells, six, or backwards: the tune reversed.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/echo/menu.webp" alt="The menu of Echo" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/echo/game.webp" alt="Echo running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.echo</code> and the app name <strong>Echo</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.echo</code>.</p>
+
+  <h2>Step 2: The bells</h2>
+<pre><code class="language-kotlin">private val bells = listOf(0xff14b8a6 to 523.25, 0xfffb7185 to 587.33, 0xffa78bfa to 659.25,
+    0xfffbbf24 to 783.99, 0xffa3e635 to 880.0, 0xff38bdf8 to 1046.5).map { it.first.toInt() to it.second }</code></pre>
+  <p>Each bell has a color and a note: C, D, E, G, A and high C. These five notes, the <strong>pentatonic</strong> scale, sound good together in any order. A bell rings with its note and a soft note three times as high, which gives it a bell-like sound.</p>
+<pre><code class="language-kotlin">// Light a bell and ring it.
+private fun ring(k: Int, ms: Long) {
+    val (_, note) = bells[k]
+    Sound.play(Tone(note, (ms + 300).toInt(), Wave.SINE, 0.3, attackMs = 10), Tone(note * 3, (ms + 300).toInt(), Wave.SINE, 0.06, attackMs = 10))
+    pads[k].lit = true
+    pads[k].invalidate()
+    handler.postDelayed({ pads[k].lit = false; pads[k].invalidate() }, ms)
+}</code></pre>
+
+  <h2>Step 3: A round</h2>
+<pre><code class="language-kotlin">private fun nextRound() {
+    tune.add(Random.nextInt(bellCount()))
+    answer = if (mode == "back") tune.reversed() else tune.toList()
+    step = 0
+    phase = "listen"
+    status = "Listen…"
+    stopTimer()
+    show()
+    val thisGame = game
+    val ms = noteTime()
+    tune.forEachIndexed { n, k -&gt; handler.postDelayed({ if (thisGame == game) ring(k, ms) }, 600 + n * (ms + GAP)) }
+    handler.postDelayed({
+        if (thisGame == game) {
+            phase = "play"
+            status = if (mode == "back") "Your turn: play it backwards." else "Your turn: play it back."
+            show()
+            startTimer()
+        }
+    }, 600 + tune.size * (ms + GAP))
+}</code></pre>
+<pre><code class="language-kotlin">private fun noteTime() = maxOf(220, 520 - tune.size * 18).toLong()</code></pre>
+  <p>Every round adds a random note to the tune, and the bells play it, each note posted at its own time. The notes get shorter as the tune grows, from 520 milliseconds down to 220. In the backwards game the answer is <code>tune.reversed()</code>.</p>
+
+  <h2>Step 4: Playing it back</h2>
+<pre><code class="language-kotlin">private fun press(k: Int) {
+    if (phase != "play") return
+    ring(k, 250)
+    if (k != answer[step]) { lose("Wrong bell!", k); return }
+    step++
+    if (step == answer.size) {
+        phase = "listen"
+        stopTimer()
+        status = "Yes! " + if (tune.size == 1) "1 note." else "${tune.size} notes."
+        show()
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) nextRound() }, 900)
+        return
+    }
+    startTimer()
+}</code></pre>
+<pre><code class="language-kotlin">private fun lose(why: String, wrongBell: Int? = null) {
+    phase = "over"
+    stopTimer()
+    game++
+    val score = tune.size - 1 // the last tune you played back in full
+    val best = best()
+    if (score &gt; best) prefs.edit().putInt("best-$mode", score).apply()
+    Sound.play(Tone(140.0, 500, Wave.SAWTOOTH, 0.15, toFreq = 90.0))
+    wrongBell?.let { pads[it].wrong = true; pads[it].invalidate() }
+    val right = answer[step]
+    handler.postDelayed({ ring(right, 600) }, 500)
+    status = "$why You played back $score" + (if (score == 1) " note." else " notes.") + if (score &gt; best &amp;&amp; score &gt; 0) " A new best! 🎉" else ""
+    show()
+}</code></pre>
+  <p>When you lose, the bell you should have pressed rings, so you learn the tune.</p>
+
+  <h2>Step 5: The timer</h2>
+<pre><code class="language-kotlin">private val tick = object : Runnable {
+    override fun run() {
+        val left = maxOf(0L, deadline - SystemClock.uptimeMillis()).toFloat() / ANSWER_TIME
+        timerBar.layoutParams = timerBar.layoutParams.apply { width = ((timerBar.parent as View).width * left).toInt() }
+        timerBar.background = rounded(if (left &lt; 0.3f) 0xffe74c3c.toInt() else C.GOLD, dpf(4))
+        if (left &lt;= 0f) lose("Too slow!") else handler.postDelayed(this, 30)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun startTimer() {
+    stopTimer()
+    deadline = SystemClock.uptimeMillis() + ANSWER_TIME
+    handler.post(tick)
+}</code></pre>
+  <p>You have a few seconds for each note. A <code>Runnable</code> runs every 30 milliseconds and shrinks a bar to the time left, turning it red near the end. Each right note starts the timer again.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Press a bell while the tune plays: nothing happens.</li>
+    <li>Play a round right: the next tune is one note longer.</li>
+    <li>Wait: the bar runs out and you lose.</li>
+    <li>Play backwards: the answer is the tune from the end.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/echo/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.echo
+
+// Echo: the bells play a tune, and you play it back.
+//
+// Every round adds one random note to the end of the tune, and plays it a
+// little faster. You have ANSWER_TIME for each note. In the backwards game
+// the answer is the tune reversed.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private val bells = listOf(0xff14b8a6 to 523.25, 0xfffb7185 to 587.33, 0xffa78bfa to 659.25,
+        0xfffbbf24 to 783.99, 0xffa3e635 to 880.0, 0xff38bdf8 to 1046.5).map { it.first.toInt() to it.second }
+    private val modes = listOf("4", "6", "back")
+
+    private var mode = "4"
+    private var tune = mutableListOf&lt;Int&gt;()
+    private var answer = listOf&lt;Int&gt;()
+    private var step = 0
+    private var phase = "idle" // "idle", "listen", "play", "over"
+    private var deadline = 0L
+    private var game = 0
+    private var status = "Press Start, listen, and play the tune back."
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var roundText: TextView
+    private lateinit var bestText: TextView
+    private lateinit var pads: List&lt;BellView&gt;
+    private lateinit var timerBar: View
+    private lateinit var statusText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = false
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "4")!!
+        menu.addView(choice("Play", listOf("Four bells", "Six bells", "Backwards"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        game++
+        phase = "idle"
+        tune.clear()
+        status = "Press Start, listen, and play the tune back."
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    private fun bellCount() = if (mode == "6") 6 else 4
+    private fun noteTime() = maxOf(220, 520 - tune.size * 18).toLong()
+    private fun best() = prefs.getInt("best-$mode", 0)
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Echo"))
+        val score = row(Gravity.CENTER)
+        roundText = text("", 17f, C.TEXT)
+        bestText = text("", 17f, C.TEXT)
+        score.addView(roundText, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(28) })
+        score.addView(bestText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(score, lp().apply { setMargins(0, 0, 0, dp(16)) })
+
+        val cols = if (bellCount() == 6) 3 else 2
+        val grid = GridLayout(this).apply {
+            columnCount = cols
+            background = android.graphics.drawable.GradientDrawable().apply {
+                gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dpf(300); setGradientCenter(0.5f, 0.2f)
+                colors = intArrayOf(0xff2b3566.toInt(), 0xff141a33.toInt()); cornerRadius = dpf(20)
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        pads = List(bellCount()) { k -&gt;
+            BellView(this, k).also {
+                grid.addView(it, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                    width = 0; height = dp(if (cols == 3) 96 else 130); setMargins(dp(8), dp(8), dp(8), dp(8))
+                })
+            }
+        }
+        card.addView(grid, lp())
+        val track = android.widget.FrameLayout(this).apply { background = rounded(0xffe6e6e6.toInt(), dpf(4)) }
+        timerBar = View(this).apply { background = rounded(C.GOLD, dpf(4)) }
+        track.addView(timerBar, android.widget.FrameLayout.LayoutParams(0, MATCH))
+        card.addView(track, LinearLayout.LayoutParams(MATCH, dp(8)).apply { topMargin = dp(14) })
+        statusText = text(status, 17f, C.TEXT).margins(0, 14, 0, 10)
+        card.addView(statusText)
+        startButton = button("Start", Style.GOLD, 17f) { start() }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "The bells play a tune. Play it back, in the same order, by tapping them.",
+            "Every round the tune gets one note longer, and a little faster.",
+            "You have a few seconds for each note: the bar under the bells shows how long is left.",
+            "One wrong note, or too slow, and the game is over. Your score is the longest tune you played back.",
+            "In the backwards game, play the tune from its last note to its first.",
+        )))
+        show()
+        return page
+    }
+
+    private fun show() {
+        roundText.text = "Round ${tune.size}"
+        bestText.text = "Best ${best()}"
+        statusText.text = status
+        startButton.enabled(phase == "idle" || phase == "over")
+        startButton.text = if (phase == "over") "Play again" else "Start"
+    }
+
+    // Light a bell and ring it.
+    private fun ring(k: Int, ms: Long) {
+        val (_, note) = bells[k]
+        Sound.play(Tone(note, (ms + 300).toInt(), Wave.SINE, 0.3, attackMs = 10), Tone(note * 3, (ms + 300).toInt(), Wave.SINE, 0.06, attackMs = 10))
+        pads[k].lit = true
+        pads[k].invalidate()
+        handler.postDelayed({ pads[k].lit = false; pads[k].invalidate() }, ms)
+    }
+
+    private fun start() {
+        game++
+        tune.clear()
+        pads.forEach { it.wrong = false; it.invalidate() }
+        nextRound()
+    }
+
+    private fun nextRound() {
+        tune.add(Random.nextInt(bellCount()))
+        answer = if (mode == "back") tune.reversed() else tune.toList()
+        step = 0
+        phase = "listen"
+        status = "Listen…"
+        stopTimer()
+        show()
+        val thisGame = game
+        val ms = noteTime()
+        tune.forEachIndexed { n, k -&gt; handler.postDelayed({ if (thisGame == game) ring(k, ms) }, 600 + n * (ms + GAP)) }
+        handler.postDelayed({
+            if (thisGame == game) {
+                phase = "play"
+                status = if (mode == "back") "Your turn: play it backwards." else "Your turn: play it back."
+                show()
+                startTimer()
+            }
+        }, 600 + tune.size * (ms + GAP))
+    }
+
+    private fun press(k: Int) {
+        if (phase != "play") return
+        ring(k, 250)
+        if (k != answer[step]) { lose("Wrong bell!", k); return }
+        step++
+        if (step == answer.size) {
+            phase = "listen"
+            stopTimer()
+            status = "Yes! " + if (tune.size == 1) "1 note." else "${tune.size} notes."
+            show()
+            val thisGame = game
+            handler.postDelayed({ if (thisGame == game) nextRound() }, 900)
+            return
+        }
+        startTimer()
+    }
+
+    private fun lose(why: String, wrongBell: Int? = null) {
+        phase = "over"
+        stopTimer()
+        game++
+        val score = tune.size - 1 // the last tune you played back in full
+        val best = best()
+        if (score &gt; best) prefs.edit().putInt("best-$mode", score).apply()
+        Sound.play(Tone(140.0, 500, Wave.SAWTOOTH, 0.15, toFreq = 90.0))
+        wrongBell?.let { pads[it].wrong = true; pads[it].invalidate() }
+        val right = answer[step]
+        handler.postDelayed({ ring(right, 600) }, 500)
+        status = "$why You played back $score" + (if (score == 1) " note." else " notes.") + if (score &gt; best &amp;&amp; score &gt; 0) " A new best! 🎉" else ""
+        show()
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val left = maxOf(0L, deadline - SystemClock.uptimeMillis()).toFloat() / ANSWER_TIME
+            timerBar.layoutParams = timerBar.layoutParams.apply { width = ((timerBar.parent as View).width * left).toInt() }
+            timerBar.background = rounded(if (left &lt; 0.3f) 0xffe74c3c.toInt() else C.GOLD, dpf(4))
+            if (left &lt;= 0f) lose("Too slow!") else handler.postDelayed(this, 30)
+        }
+    }
+
+    private fun startTimer() {
+        stopTimer()
+        deadline = SystemClock.uptimeMillis() + ANSWER_TIME
+        handler.post(tick)
+    }
+
+    private fun stopTimer() {
+        handler.removeCallbacks(tick)
+        if (::timerBar.isInitialized) timerBar.layoutParams = timerBar.layoutParams.apply { width = 0 }
+    }
+
+    /** A bell: round at the top, glowing when it rings. */
+    inner class BellView(context: Context, private val k: Int) : View(context) {
+        var lit = false
+        var wrong = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "Bell ${k + 1}" }
+
+        override fun onDraw(canvas: Canvas) {
+            val color = bells[k].first
+            val s = if (lit) 1.04f else 0.98f
+            val w = width * s
+            val h = height * s
+            val r = RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+            if (lit) {
+                paint.color = color
+                paint.setShadowLayer(28f, 0f, 0f, color)
+            }
+            paint.alpha = if (lit) 255 else 140
+            paint.shader = RadialGradient(r.centerX(), r.top + r.height() * 0.6f, r.width() * 0.7f, color, shade(color, -0.55f), Shader.TileMode.CLAMP)
+            val path = android.graphics.Path().apply {
+                addRoundRect(r, floatArrayOf(w / 2, h / 2, w / 2, h / 2, w * 0.18f, h * 0.18f, w * 0.18f, h * 0.18f), android.graphics.Path.Direction.CW)
+            }
+            canvas.drawPath(path, paint)
+            paint.clearShadowLayer()
+            paint.shader = RadialGradient(r.left + w * 0.34f, r.top + h * 0.26f, w * 0.18f, 0x99ffffff.toInt(), 0x00ffffff, Shader.TileMode.CLAMP)
+            canvas.drawPath(path, paint)
+            paint.shader = null
+            paint.alpha = 255
+            paint.color = 0xb3ffffff.toInt()
+            paint.textSize = 14 * resources.displayMetrics.density
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText("${k + 1}", r.right - 10 * resources.displayMetrics.density, r.bottom - 8 * resources.displayMetrics.density, paint)
+            if (wrong) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4 * resources.displayMetrics.density
+                paint.color = Color.RED
+                canvas.drawPath(path, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_DOWN) { performClick(); press(k) }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val ANSWER_TIME = 4000L // ms to play each note back
+        const val GAP = 140L          // ms of silence between the notes of the tune
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a mode where the tune is new every round, not one note longer.</li>
+    <li>Let two players take turns adding a note to the tune.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/echo/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
