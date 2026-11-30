@@ -1,0 +1,408 @@
+---
+layout: default
+title: "Mines"
+permalink: /tutorials/android/mines/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, mines, probability, multiplier, house edge, shuffled, Set, GradientDrawable, LayerDrawable, String.format, ViewPropertyAnimator]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Mines</h1>
+<p>Mines: 25 tiles hide a few bombs and many gems. Turn tiles one at a time: every gem makes your win bigger, a bomb takes it all. Cash out when you dare. You choose how many bombs there are: more bombs, bigger wins.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/mines/menu.webp" alt="The menu of Mines" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/mines/game.webp" alt="Mines running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.mines</code> and the app name <strong>Mines</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.mines</code>.</p>
+
+  <h2>Step 2: What a gem is worth</h2>
+<pre><code class="language-kotlin">private fun multiplier(gems: Int, bombCount: Int): Double {
+    var chance = 1.0
+    for (i in 0 until gems) chance *= (TILES - bombCount - i).toDouble() / (TILES - i)
+    return HOUSE / chance
+}</code></pre>
+  <p>With 3 bombs, the first tile is a gem 22 times in 25. The second is a gem 21 times in the 24 that are left, and so on: the chance of finding <em>n</em> gems in a row is all of those multiplied. A fair game would pay the bet divided by that chance. The game pays <code>HOUSE</code>, 97% of that, which is how a casino earns.</p>
+<pre><code class="language-kotlin">private fun cashValue() = floor(bet * multiplier(opened.size, bombCount)).toInt()</code></pre>
+
+  <h2>Step 3: Playing</h2>
+<pre><code class="language-kotlin">private fun start() {
+    if (coins == 0) {
+        coins = START_COINS
+        bet = 10
+        save()
+        status = "You have $START_COINS new coins. Good luck!"
+        show()
+        return
+    }
+    bet = min(bet, coins)
+    coins -= bet
+    bombs = (0 until TILES).shuffled().take(bombCount).toSet()
+    opened.clear()
+    hit = null
+    playing = true
+    status = "Turn over a tile. Find gems, avoid the bombs!"
+    save()
+    show()
+}</code></pre>
+  <p>The bombs are the first few of the 25 tile numbers shuffled, kept as a <code>Set</code>, so <code>i in bombs</code> is quick.</p>
+<pre><code class="language-kotlin">private fun openTile(i: Int) {
+    if (!playing || i in opened) return
+    if (i in bombs) {
+        hit = i
+        playing = false
+        status = "Boom! You lose $bet coins." + if (coins == 0) " You are out of coins." else ""
+        Sound.play(Tone(120.0, 500, Wave.NOISE, 0.3, attackMs = 2), Tone(90.0, 400, Wave.SQUARE, 0.12, toFreq = 40.0))
+        save()
+        show()
+        tiles[i].animate().scaleX(1.2f).scaleY(1.2f).setDuration(150).withEndAction { tiles[i].animate().scaleX(1f).scaleY(1f).setDuration(200).start() }.start()
+        return
+    }
+    opened.add(i)
+    Sound.play(Tone(1046.0 + opened.size * 60, 120, Wave.TRIANGLE, 0.12, attackMs = 2))
+    if (opened.size == TILES - bombCount) {
+        status = "You found every gem!"
+        cashOut()
+        return
+    }
+    status = "${opened.size}" + (if (opened.size == 1) " gem" else " gems") + ". Cash out ${cashValue()}, or keep going?"
+    show()
+}</code></pre>
+  <p>Each gem has a higher tone than the one before. A bomb is noise and a falling square wave, and the tile grows and shrinks back.</p>
+<pre><code class="language-kotlin">private fun cashOut() {
+    val win = cashValue()
+    coins += win
+    playing = false
+    status = (if (opened.size == TILES - bombCount) "$status " else "") + "You cash out $win coins!"
+    Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    save()
+    show()
+}</code></pre>
+
+  <h2>Step 4: The tiles</h2>
+<pre><code class="language-kotlin">private fun showGrid() {
+    val over = !playing &amp;&amp; (opened.isNotEmpty() || hit != null)
+    tiles.forEachIndexed { i, tile -&gt;
+        val isBomb = i in bombs
+        val isOpen = i in opened || i == hit
+        tile.isEnabled = playing &amp;&amp; !isOpen
+        tile.contentDescription = "Tile ${i + 1}"
+        tile.alpha = 1f
+        tile.translationY = 0f
+        if (isOpen || over) {
+            tile.text = if (isBomb) "💣" else "💎"
+            tile.contentDescription = if (isBomb) "Bomb" else "Gem"
+            tile.background = when {
+                i == hit -&gt; GradientDrawable().apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(36)
+                    colors = intArrayOf(0xffff8a65.toInt(), 0xffb3202a.toInt()); cornerRadius = dpf(10)
+                }
+                isBomb -&gt; rounded(0xff12402a.toInt(), dpf(10))
+                else -&gt; GradientDrawable().apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(36)
+                    colors = intArrayOf(0x5978dcff, 0xff12402a.toInt()); cornerRadius = dpf(10)
+                }
+            }
+            tile.translationY = dpf(4)
+            if (!isOpen) tile.alpha = 0.45f // shown at the end, not turned by you
+        } else {
+            tile.text = ""
+            // A raised green tile with a darker edge under it.
+            val face = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xff3c9d6b.toInt(), 0xff226b45.toInt())).apply { cornerRadius = dpf(10) }
+            tile.background = LayerDrawable(arrayOf(rounded(0xff154a2f.toInt(), dpf(10)), face)).apply { setLayerInset(1, 0, 0, 0, dp(4)) }
+        }
+    }
+}</code></pre>
+  <p>A closed tile is a <code>LayerDrawable</code> of two layers: a dark green one, and a lighter gradient one on top that leaves 4 dp of the dark one at the bottom, which looks like a raised tile. An open tile is moved down those 4 dp, so it looks pressed in. At the end of a game, every tile is shown, and the ones you didn't turn are faded.</p>
+<pre><code class="language-kotlin">private fun showNumbers() {
+    if (!::betText.isInitialized) return
+    betText.text = bet.toString()
+    coinsText.text = "Coins $coins"
+    betMinus.enabled(!playing &amp;&amp; bet &gt; BET_STEP)
+    betPlus.enabled(!playing &amp;&amp; bet &lt; min(MAX_BET, max(coins, BET_STEP)))
+    bombsSelect.isEnabled = !playing
+    if (playing) {
+        playButton.text = "Cash out ${cashValue()}"
+        playButton.background = rounded(0xff2ed47a.toInt(), dpf(5), dp(5), 0xff1f9c58.toInt())
+        playButton.enabled(opened.isNotEmpty()) // nothing to cash out yet
+    } else {
+        playButton.text = if (coins == 0) "Start over" else "Start"
+        playButton.background = rounded(C.GOLD, dpf(5), dp(5), 0xffc99a3b.toInt())
+        playButton.enabled(true)
+    }
+    val gems = if (playing) opened.size + 1 else 1
+    nextText.text = if (gems &gt; TILES - bombCount) "" else "Next gem: ${"%.2f".format(multiplier(gems, bombCount))}x"
+    statusText.text = status
+}</code></pre>
+  <p><code>"%.2f".format(x)</code> writes a number with two decimals, like <code>1.13</code>.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>With 1 bomb, each gem is worth a little: "Next gem" shows 1.01x.</li>
+    <li>With 20 bombs, one gem pays almost five times the bet.</li>
+    <li>Hit a bomb: every tile is turned, and you can see where the gems were.</li>
+    <li>Try to change the number of bombs during a game: you can't.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/mines/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.mines
+
+// Mines: find gems among 25 tiles, and cash out before you hit a bomb.
+//
+// The win after a number of gems is the bet divided by the chance of
+// finding that many gems in a row, times HOUSE (the casino keeps 3%). The
+// chance of the first gem is (25 - bombs) / 25, of the second
+// (24 - bombs) / 24, and so on.
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+class MainActivity : GameActivity() {
+
+    private val bombChoices = listOf(1, 3, 5, 10, 20)
+
+    private var coins = START_COINS
+    private var bet = 10
+    private var bombCount = 3
+    private var bombs = setOf&lt;Int&gt;()
+    private var opened = mutableListOf&lt;Int&gt;()
+    private var playing = false
+    private var hit: Int? = null
+    private var status = "Choose your bet and the number of bombs, and press Start."
+
+    private lateinit var tiles: List&lt;TextView&gt;
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var bombsSelect: Spinner
+    private lateinit var nextText: TextView
+    private lateinit var playButton: Button
+
+    override val canContinue get() = playing
+
+    override fun onNewGame() {
+        coins = prefs.getInt("coins", START_COINS)
+        bet = prefs.getInt("bet", 10)
+        bombCount = prefs.getInt("bombs", 3)
+        playing = false; opened.clear(); hit = null; bombs = emptySet()
+        status = "Choose your bet and the number of bombs, and press Start."
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Mines"))
+        val felt = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(16)) }
+        val grid = GridLayout(this).apply { columnCount = 5 }
+        tiles = List(TILES) { i -&gt;
+            TextView(this).apply {
+                textSize = 28f
+                gravity = Gravity.CENTER
+                setOnClickListener { openTile(i) }
+                grid.addView(this, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                    width = 0; height = dp(58); setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+        }
+        felt.addView(grid, lp())
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 10, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = roundButton("−", "Bet less") { changeBet(-BET_STEP) }
+        betText = text("", 24f, C.TEXT, bold = true)
+        betPlus = roundButton("+", "Bet more") { changeBet(BET_STEP) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(40), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(8)) })
+        val bombRow = row(Gravity.CENTER_VERTICAL)
+        bombRow.addView(text("Bombs:", 16f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+        bombsSelect = select(bombChoices.map { it.toString() }, bombChoices.indexOf(bombCount).coerceAtLeast(0)) {
+            bombCount = bombChoices[it]
+            prefs.edit().putInt("bombs", bombCount).apply()
+            showNumbers()
+        }
+        bombRow.addView(bombsSelect, LinearLayout.LayoutParams(dp(90), WRAP))
+        nextText = text("", 15f, C.MUTED, gravity = Gravity.END)
+        bombRow.addView(nextText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(bombRow, lp().apply { bottomMargin = dp(10) })
+        playButton = mainButton("Start") { if (playing) cashOut() else start() }
+        card.addView(playButton)
+        card.addView(rules(listOf(
+            "Choose your bet and how many bombs to hide among the 25 tiles, and press Start.",
+            "Tap tiles to turn them over. A gem makes your win bigger. A bomb loses your bet.",
+            "Press Cash out at any time to take your win and stop. Every gem makes the next tile more dangerous, so the trick is knowing when to stop.",
+            "More bombs make every gem worth more. With 1 bomb, the first gem only adds 1 percent; with 20 bombs, the first gem gives 4.85 times your bet.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        show()
+        return page
+    }
+
+    private fun save() = prefs.edit().putInt("coins", coins).putInt("bet", bet).apply()
+
+    private fun multiplier(gems: Int, bombCount: Int): Double {
+        var chance = 1.0
+        for (i in 0 until gems) chance *= (TILES - bombCount - i).toDouble() / (TILES - i)
+        return HOUSE / chance
+    }
+
+    private fun cashValue() = floor(bet * multiplier(opened.size, bombCount)).toInt()
+
+    private fun showGrid() {
+        val over = !playing &amp;&amp; (opened.isNotEmpty() || hit != null)
+        tiles.forEachIndexed { i, tile -&gt;
+            val isBomb = i in bombs
+            val isOpen = i in opened || i == hit
+            tile.isEnabled = playing &amp;&amp; !isOpen
+            tile.contentDescription = "Tile ${i + 1}"
+            tile.alpha = 1f
+            tile.translationY = 0f
+            if (isOpen || over) {
+                tile.text = if (isBomb) "💣" else "💎"
+                tile.contentDescription = if (isBomb) "Bomb" else "Gem"
+                tile.background = when {
+                    i == hit -&gt; GradientDrawable().apply {
+                        gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(36)
+                        colors = intArrayOf(0xffff8a65.toInt(), 0xffb3202a.toInt()); cornerRadius = dpf(10)
+                    }
+                    isBomb -&gt; rounded(0xff12402a.toInt(), dpf(10))
+                    else -&gt; GradientDrawable().apply {
+                        gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dpf(36)
+                        colors = intArrayOf(0x5978dcff, 0xff12402a.toInt()); cornerRadius = dpf(10)
+                    }
+                }
+                tile.translationY = dpf(4)
+                if (!isOpen) tile.alpha = 0.45f // shown at the end, not turned by you
+            } else {
+                tile.text = ""
+                // A raised green tile with a darker edge under it.
+                val face = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xff3c9d6b.toInt(), 0xff226b45.toInt())).apply { cornerRadius = dpf(10) }
+                tile.background = LayerDrawable(arrayOf(rounded(0xff154a2f.toInt(), dpf(10)), face)).apply { setLayerInset(1, 0, 0, 0, dp(4)) }
+            }
+        }
+    }
+
+    private fun showNumbers() {
+        if (!::betText.isInitialized) return
+        betText.text = bet.toString()
+        coinsText.text = "Coins $coins"
+        betMinus.enabled(!playing &amp;&amp; bet &gt; BET_STEP)
+        betPlus.enabled(!playing &amp;&amp; bet &lt; min(MAX_BET, max(coins, BET_STEP)))
+        bombsSelect.isEnabled = !playing
+        if (playing) {
+            playButton.text = "Cash out ${cashValue()}"
+            playButton.background = rounded(0xff2ed47a.toInt(), dpf(5), dp(5), 0xff1f9c58.toInt())
+            playButton.enabled(opened.isNotEmpty()) // nothing to cash out yet
+        } else {
+            playButton.text = if (coins == 0) "Start over" else "Start"
+            playButton.background = rounded(C.GOLD, dpf(5), dp(5), 0xffc99a3b.toInt())
+            playButton.enabled(true)
+        }
+        val gems = if (playing) opened.size + 1 else 1
+        nextText.text = if (gems &gt; TILES - bombCount) "" else "Next gem: ${"%.2f".format(multiplier(gems, bombCount))}x"
+        statusText.text = status
+    }
+
+    private fun show() {
+        showGrid()
+        showNumbers()
+    }
+
+    private fun start() {
+        if (coins == 0) {
+            coins = START_COINS
+            bet = 10
+            save()
+            status = "You have $START_COINS new coins. Good luck!"
+            show()
+            return
+        }
+        bet = min(bet, coins)
+        coins -= bet
+        bombs = (0 until TILES).shuffled().take(bombCount).toSet()
+        opened.clear()
+        hit = null
+        playing = true
+        status = "Turn over a tile. Find gems, avoid the bombs!"
+        save()
+        show()
+    }
+
+    private fun openTile(i: Int) {
+        if (!playing || i in opened) return
+        if (i in bombs) {
+            hit = i
+            playing = false
+            status = "Boom! You lose $bet coins." + if (coins == 0) " You are out of coins." else ""
+            Sound.play(Tone(120.0, 500, Wave.NOISE, 0.3, attackMs = 2), Tone(90.0, 400, Wave.SQUARE, 0.12, toFreq = 40.0))
+            save()
+            show()
+            tiles[i].animate().scaleX(1.2f).scaleY(1.2f).setDuration(150).withEndAction { tiles[i].animate().scaleX(1f).scaleY(1f).setDuration(200).start() }.start()
+            return
+        }
+        opened.add(i)
+        Sound.play(Tone(1046.0 + opened.size * 60, 120, Wave.TRIANGLE, 0.12, attackMs = 2))
+        if (opened.size == TILES - bombCount) {
+            status = "You found every gem!"
+            cashOut()
+            return
+        }
+        status = "${opened.size}" + (if (opened.size == 1) " gem" else " gems") + ". Cash out ${cashValue()}, or keep going?"
+        show()
+    }
+
+    private fun cashOut() {
+        val win = cashValue()
+        coins += win
+        playing = false
+        status = (if (opened.size == TILES - bombCount) "$status " else "") + "You cash out $win coins!"
+        Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        save()
+        show()
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(BET_STEP, min(MAX_BET, max(coins, BET_STEP)))
+        save()
+        showNumbers()
+    }
+
+    companion object {
+        const val TILES = 25
+        const val START_COINS = 100
+        const val BET_STEP = 5
+        const val MAX_BET = 50
+        const val HOUSE = 0.97 // the casino keeps 3 percent
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add an "Auto" button that turns a random closed tile.</li>
+    <li>Make the grid bigger, 6 by 6, and see what that does to the wins.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/mines/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

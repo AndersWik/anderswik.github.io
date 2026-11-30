@@ -1,0 +1,474 @@
+---
+layout: default
+title: "Code playground"
+permalink: /tutorials/android/code-playground/
+chapter: "03"
+chapter_title: "Playgrounds"
+keywords: [kotlin, android, WebView, WebChromeClient, onConsoleMessage, loadDataWithBaseURL, javaScriptEnabled, Handler, debounce, tabs, SpannableStringBuilder, JSON, SharedPreferences]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Code playground</h1>
+<p>Write HTML, CSS and JavaScript on your phone, and see the result at once, with a console under it for <code>console.log</code> and errors. Add a library like Bootstrap from a list, save the page as a file, and find your code there again the next time.</p>
+  <p>The result is shown in a <code>WebView</code>: a browser inside the app. It is the same engine as Chrome on the phone, so the page works the way it would on the web.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/code-playground/app.webp" alt="Code Playground" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.codeplayground</code> and the app name <strong>Playground</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.codeplayground</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.INTERNET" /&gt;</code>: to go online.</li>
+</ul>
+
+  <h2>Step 2: Four boxes as tabs</h2>
+<pre><code class="language-kotlin">private fun codeBox() = EditText(this).apply {
+    typeface = Typeface.MONOSPACE
+    textSize = 14f
+    setTextColor(0xffe6e6e6.toInt())
+    setHintTextColor(0xff888888.toInt())
+    background = rounded(DARK, dpf(8), dp(1), 0xffcccccc.toInt())
+    setPadding(dp(12), dp(8), dp(12), dp(8))
+    gravity = Gravity.TOP or Gravity.START
+    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    isSingleLine = false
+    setHorizontallyScrolling(true)
+    minLines = 10
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) { if (!loading) changed() }
+    })
+}</code></pre>
+<pre><code class="language-kotlin">private fun showBox(index: Int) {
+    boxNames.forEachIndexed { i, name -&gt; boxes.getValue(name).visibility = if (i == index) View.VISIBLE else View.GONE }
+    tabs.forEachIndexed { i, b -&gt; b.style(if (i == index) Style.DARK else Style.OUTLINE) }
+    tabHint.text = if (index == 0) "Libraries and other tags for &lt;head&gt;" else ""
+    tabHint.visibility = if (index == 0) View.VISIBLE else View.GONE
+}</code></pre>
+  <p>A phone is too small for four code boxes and a result side by side, so the boxes are tabs: all four are made, and only one is visible. <code>boxes</code> is a <code>Map</code> from the box's name to the box, made with <code>associateWith</code>.</p>
+
+  <h2>Step 3: Building the page</h2>
+<pre><code class="language-kotlin">private fun buildPage(code: Map&lt;String, String&gt;): Pair&lt;String, Int&gt; {
+    val top = listOf(
+        "&lt;!DOCTYPE html&gt;", "&lt;html lang=\"en\"&gt;", "&lt;head&gt;", "&lt;meta charset=\"utf-8\"&gt;",
+        "&lt;meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"&gt;", "&lt;title&gt;Playground&lt;/title&gt;",
+        code.getValue("head"), "&lt;style&gt;", escapeEnd(code.getValue("css"), "style"), "&lt;/style&gt;", "&lt;/head&gt;", "&lt;body&gt;",
+        code.getValue("html"), "&lt;script&gt;",
+    ).joinToString("\n") + "\n"
+    val text = top + escapeEnd(code.getValue("js"), "script") + "\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n"
+    return text to top.split("\n").size
+}</code></pre>
+<pre><code class="language-kotlin">// "&lt;/script&gt;" inside the JavaScript would end the script tag early.
+private fun escapeEnd(code: String, tag: String) = code.replace(Regex("&lt;/$tag", RegexOption.IGNORE_CASE), "&lt;\\\\/$tag")</code></pre>
+  <p>The four boxes are put together into one page, the same way as on the web. The JavaScript goes in a <code>&lt;script&gt;</code> tag, so a <code>&lt;/script&gt;</code> written in it would end the tag too early: it is written as <code>&lt;\/script&gt;</code>, which JavaScript reads the same. The function also says on which line of the page the JavaScript starts, for the console.</p>
+<pre><code class="language-kotlin">private fun run() {
+    handler.removeCallbacks(runLater)
+    clearConsole()
+    val (text, first) = buildPage(readCode())
+    jsFirstLine = first
+    preview.loadDataWithBaseURL("https://playground.local/", text, "text/html", "utf-8", null)
+}</code></pre>
+  <p><code>loadDataWithBaseURL</code> shows a page from a string. The base URL is the address the page thinks it has, so links and <code>localStorage</code> work as for a real page.</p>
+
+  <h2>Step 4: The console</h2>
+<pre><code class="language-kotlin">webChromeClient = object : WebChromeClient() {
+    override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+        val type = when (m.messageLevel()) {
+            ConsoleMessage.MessageLevel.ERROR -&gt; "error"
+            ConsoleMessage.MessageLevel.WARNING -&gt; "warn"
+            else -&gt; "log"
+        }
+        // Errors have a line number; console.log() lines come from the page too.
+        addConsoleLine(type, m.message(), if (type == "error") m.lineNumber() else 0)
+        return true
+    }
+}</code></pre>
+  <p>A <code>WebChromeClient</code> gets told about what happens in the page, and <code>onConsoleMessage</code> about every <code>console.log</code> and every error, with the line it happened on.</p>
+<pre><code class="language-kotlin">private fun addConsoleLine(type: String, message: String, line: Int) {
+    val where = when {
+        line &lt;= 0 -&gt; ""
+        line &gt;= jsFirstLine -&gt; "JavaScript line ${line - jsFirstLine + 1}: "
+        else -&gt; "Page line $line: "
+    }
+    val item = TextView(this).apply {
+        typeface = Typeface.MONOSPACE
+        textSize = 13f
+        setTextColor(when (type) { "error" -&gt; 0xffff8b8b.toInt(); "warn" -&gt; C.GOLD; else -&gt; 0xffe6e6e6.toInt() })
+        text = android.text.SpannableStringBuilder().apply {
+            if (where.isNotEmpty()) append(where, android.text.style.ForegroundColorSpan(0xff9aa0a6.toInt()), 0)
+            append(message)
+        }
+        setPadding(0, dp(2), 0, dp(2))
+    }
+    consoleList.addView(item)
+    consoleList.addView(View(this).apply { setBackgroundColor(0xff2c2f35.toInt()) }, LinearLayout.LayoutParams(MATCH, 1))
+    while (consoleList.childCount &gt; MAX_CONSOLE_LINES * 2) consoleList.removeViewAt(0)
+    consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
+}</code></pre>
+  <p>The line number is for the whole page, so it is turned into the line in the JavaScript box. A <code>SpannableStringBuilder</code> builds text with parts in other colors: the "JavaScript line 3:" is grey, the message white.</p>
+
+  <h2>Step 5: Running while you type</h2>
+<pre><code class="language-kotlin">private fun runSoon() {
+    handler.removeCallbacks(runLater)
+    if (autoRun.isChecked) handler.postDelayed(runLater, RUN_DELAY)
+}</code></pre>
+<pre><code class="language-kotlin">private fun changed() {
+    save()
+    runSoon()
+}</code></pre>
+  <p>Running the page after every key would make it flicker, and run half-written code. <code>runSoon</code> waits a moment, and every new key cancels the wait and starts it again, so the page runs when you stop typing. This is called <strong>debouncing</strong>. The code is saved at every change.</p>
+
+  <h2>Step 6: Saving the page</h2>
+<pre><code class="language-kotlin">private fun download() {
+    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "text/html"
+        putExtra(Intent.EXTRA_TITLE, "playground.html")
+    }, SAVE_FILE)
+}</code></pre>
+  <p>The page is saved as an HTML file where the user picks, with <code>ACTION_CREATE_DOCUMENT</code>, as in <a href="/tutorials/android/make-request/">Make Request</a>. It opens in any browser.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Change the text in the HTML box: the result should follow after a moment.</li>
+    <li>Write <code>console.log("hi")</code> in the JavaScript: "hi" should show in the console.</li>
+    <li>Write <code>nope()</code>: an error, with the right line of the JavaScript box.</li>
+    <li>Add Bootstrap from the list: its <code>&lt;link&gt;</code> should appear in the Head box.</li>
+    <li>Close the app and open it: your code is still there.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/codeplayground/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.codeplayground
+
+// Code Playground: write HTML, CSS and JavaScript and see the result at once.
+//
+// The four boxes are put together into one page (see buildPage), which is
+// shown in a WebView. The WebView tells us about console.log() and errors,
+// and we show them in the console under the result, with the line in the
+// JavaScript box they came from.
+//
+// The code is saved after every change, so it is still there next time.
+// On a phone the four boxes are tabs, so the result fits on the screen.
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+
+class MainActivity : AppActivity() {
+
+    private data class Library(val group: String, val name: String, val tags: List&lt;String&gt;)
+
+    private val libraries = listOf(
+        Library("CSS frameworks", "Bootstrap 5.3 (CSS and JS)", listOf(
+            "&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css\"&gt;",
+            "&lt;script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\"&gt;&lt;/script&gt;")),
+        Library("CSS frameworks", "Bootstrap 5.3 (only CSS)", listOf(
+            "&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css\"&gt;")),
+        Library("CSS frameworks", "Tailwind CSS 3.4", listOf("&lt;script src=\"https://cdn.tailwindcss.com/3.4.17\"&gt;&lt;/script&gt;")),
+        Library("CSS frameworks", "Pico CSS 2", listOf("&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css\"&gt;")),
+        Library("CSS frameworks", "Normalize.css 8", listOf("&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.min.css\"&gt;")),
+        Library("CSS frameworks", "Animate.css 4", listOf("&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/animate.css@4.1.1/animate.min.css\"&gt;")),
+        Library("Icons", "Bootstrap Icons 1.11", listOf("&lt;link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css\"&gt;")),
+        Library("Icons", "Font Awesome 6.5", listOf("&lt;link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css\"&gt;")),
+        Library("JavaScript", "jQuery 3.7", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js\"&gt;&lt;/script&gt;")),
+        Library("JavaScript", "Vue 3.4", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/vue@3.4.21/dist/vue.global.prod.js\"&gt;&lt;/script&gt;")),
+        Library("JavaScript", "Alpine.js 3.13", listOf("&lt;script defer src=\"https://cdn.jsdelivr.net/npm/alpinejs@3.13.10/dist/cdn.min.js\"&gt;&lt;/script&gt;")),
+        Library("JavaScript", "Lodash 4.17", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js\"&gt;&lt;/script&gt;")),
+        Library("JavaScript", "Day.js 1.11", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/dayjs@1.11.10/dayjs.min.js\"&gt;&lt;/script&gt;")),
+        Library("Charts", "Chart.js 4.4", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js\"&gt;&lt;/script&gt;")),
+        Library("Charts", "D3 7.9", listOf("&lt;script src=\"https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js\"&gt;&lt;/script&gt;")),
+    )
+
+    private val example = mapOf(
+        "head" to "",
+        "html" to "&lt;h1&gt;Hello, world!&lt;/h1&gt;\n&lt;button id=\"hello\"&gt;Click me&lt;/button&gt;\n&lt;p id=\"clicks\"&gt;0 clicks&lt;/p&gt;",
+        "css" to "body {\n  font-family: sans-serif;\n  padding: 16px;\n}\n\nh1 {\n  color: #e8b455;\n}",
+        "js" to "const button = document.getElementById(\"hello\");\nconst clicksText = document.getElementById(\"clicks\");\nlet clicks = 0;\n\n" +
+            "button.addEventListener(\"click\", function () {\n  clicks++;\n  clicksText.textContent = clicks + \" clicks\";\n" +
+            "  console.log(\"Clicked\", clicks, \"times\");\n});",
+    )
+
+    private val boxNames = listOf("head", "html", "css", "js")
+    private val tabLabels = listOf("Head", "HTML", "CSS", "JavaScript")
+    private lateinit var boxes: Map&lt;String, EditText&gt;
+    private lateinit var tabs: List&lt;Button&gt;
+    private lateinit var tabHint: TextView
+    private lateinit var autoRun: CheckBox
+    private lateinit var resetButton: Button
+    private lateinit var preview: WebView
+    private lateinit var consoleList: LinearLayout
+    private lateinit var consoleScroll: ScrollView
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val runLater = Runnable { run() }
+    private var jsFirstLine = 0 // the line in the page where the JavaScript box starts
+    private var loading = false
+    private var sureReset = false
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        card.addView(title("Code Playground"))
+        card.addView(text("Write HTML, CSS and JavaScript and see the result at once. Your code is saved on this phone.", 15f, C.MUTED))
+
+        val toolbar = FlowLayout(this, dp(8), center = true)
+        toolbar.addView(select(listOf("Add a library…") + libraries.map { "${it.group}: ${it.name}" }) { i -&gt;
+            if (i &gt; 0) addLibrary(libraries[i - 1])
+        }.apply { (this as android.widget.Spinner).tag = "library" })
+        toolbar.addView(button("Run", Style.SECONDARY) { run() })
+        autoRun = CheckBox(this).apply {
+            text = "Run as I type"
+            isChecked = true
+            setOnCheckedChangeListener { _, _ -&gt; save(); runSoon() }
+        }
+        toolbar.addView(autoRun)
+        toolbar.addView(button("Save", Style.OUTLINE) { download() })
+        resetButton = button("Reset", Style.OUTLINE) { reset() }
+        toolbar.addView(resetButton)
+        card.addView(toolbar, lp().apply { setMargins(0, dp(12), 0, dp(12)) })
+
+        val tabRow = row(Gravity.CENTER)
+        tabs = tabLabels.mapIndexed { i, label -&gt;
+            button(label, Style.OUTLINE, 14f) { showBox(i) }.also {
+                tabRow.addView(it, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+            }
+        }
+        card.addView(tabRow, lp())
+        tabHint = text("", 13f, C.MUTED, gravity = Gravity.START)
+        card.addView(tabHint)
+        boxes = boxNames.associateWith { codeBox() }
+        boxes.values.forEach { card.addView(it, lp().apply { topMargin = dp(4) }) }
+
+        card.addView(text("Result", 16f, C.TEXT, gravity = Gravity.START).apply { typeface = Fonts.medium }.margins(0, 12, 0, 4))
+        preview = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            background = rounded(Color.WHITE, dpf(8), dp(1), 0xffcccccc.toInt())
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                    val type = when (m.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -&gt; "error"
+                        ConsoleMessage.MessageLevel.WARNING -&gt; "warn"
+                        else -&gt; "log"
+                    }
+                    // Errors have a line number; console.log() lines come from the page too.
+                    addConsoleLine(type, m.message(), if (type == "error") m.lineNumber() else 0)
+                    return true
+                }
+            }
+        }
+        card.addView(preview, LinearLayout.LayoutParams(MATCH, dp(380)))
+
+        val consoleHead = row(Gravity.CENTER_VERTICAL)
+        consoleHead.addView(text("Console", 16f, C.TEXT, gravity = Gravity.START).apply { typeface = Fonts.medium }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        consoleHead.addView(button("Clear", Style.OUTLINE, 13f) { clearConsole() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(consoleHead, lp().apply { topMargin = dp(12) })
+        consoleList = column(Gravity.START).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        consoleScroll = ScrollView(this).apply {
+            background = rounded(DARK, dpf(8))
+            minimumHeight = dp(80)
+            addView(consoleList)
+        }
+        card.addView(consoleScroll, LinearLayout.LayoutParams(MATCH, dp(160)))
+        setContentView(page)
+
+        fill(load())
+        showBox(1)
+        run()
+    }
+
+    private fun codeBox() = EditText(this).apply {
+        typeface = Typeface.MONOSPACE
+        textSize = 14f
+        setTextColor(0xffe6e6e6.toInt())
+        setHintTextColor(0xff888888.toInt())
+        background = rounded(DARK, dpf(8), dp(1), 0xffcccccc.toInt())
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        gravity = Gravity.TOP or Gravity.START
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        isSingleLine = false
+        setHorizontallyScrolling(true)
+        minLines = 10
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { if (!loading) changed() }
+        })
+    }
+
+    private fun showBox(index: Int) {
+        boxNames.forEachIndexed { i, name -&gt; boxes.getValue(name).visibility = if (i == index) View.VISIBLE else View.GONE }
+        tabs.forEachIndexed { i, b -&gt; b.style(if (i == index) Style.DARK else Style.OUTLINE) }
+        tabHint.text = if (index == 0) "Libraries and other tags for &lt;head&gt;" else ""
+        tabHint.visibility = if (index == 0) View.VISIBLE else View.GONE
+    }
+
+    // --- Building the page ----------------------------------------------------------------
+
+    private fun readCode() = boxNames.associateWith { boxes.getValue(it).text.toString() }
+
+    // "&lt;/script&gt;" inside the JavaScript would end the script tag early.
+    private fun escapeEnd(code: String, tag: String) = code.replace(Regex("&lt;/$tag", RegexOption.IGNORE_CASE), "&lt;\\\\/$tag")
+
+    private fun buildPage(code: Map&lt;String, String&gt;): Pair&lt;String, Int&gt; {
+        val top = listOf(
+            "&lt;!DOCTYPE html&gt;", "&lt;html lang=\"en\"&gt;", "&lt;head&gt;", "&lt;meta charset=\"utf-8\"&gt;",
+            "&lt;meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"&gt;", "&lt;title&gt;Playground&lt;/title&gt;",
+            code.getValue("head"), "&lt;style&gt;", escapeEnd(code.getValue("css"), "style"), "&lt;/style&gt;", "&lt;/head&gt;", "&lt;body&gt;",
+            code.getValue("html"), "&lt;script&gt;",
+        ).joinToString("\n") + "\n"
+        val text = top + escapeEnd(code.getValue("js"), "script") + "\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n"
+        return text to top.split("\n").size
+    }
+
+    private fun addConsoleLine(type: String, message: String, line: Int) {
+        val where = when {
+            line &lt;= 0 -&gt; ""
+            line &gt;= jsFirstLine -&gt; "JavaScript line ${line - jsFirstLine + 1}: "
+            else -&gt; "Page line $line: "
+        }
+        val item = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 13f
+            setTextColor(when (type) { "error" -&gt; 0xffff8b8b.toInt(); "warn" -&gt; C.GOLD; else -&gt; 0xffe6e6e6.toInt() })
+            text = android.text.SpannableStringBuilder().apply {
+                if (where.isNotEmpty()) append(where, android.text.style.ForegroundColorSpan(0xff9aa0a6.toInt()), 0)
+                append(message)
+            }
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        consoleList.addView(item)
+        consoleList.addView(View(this).apply { setBackgroundColor(0xff2c2f35.toInt()) }, LinearLayout.LayoutParams(MATCH, 1))
+        while (consoleList.childCount &gt; MAX_CONSOLE_LINES * 2) consoleList.removeViewAt(0)
+        consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun clearConsole() = consoleList.removeAllViews()
+
+    private fun run() {
+        handler.removeCallbacks(runLater)
+        clearConsole()
+        val (text, first) = buildPage(readCode())
+        jsFirstLine = first
+        preview.loadDataWithBaseURL("https://playground.local/", text, "text/html", "utf-8", null)
+    }
+
+    private fun runSoon() {
+        handler.removeCallbacks(runLater)
+        if (autoRun.isChecked) handler.postDelayed(runLater, RUN_DELAY)
+    }
+
+    // --- Saving ----------------------------------------------------------------------------
+
+    private fun save() {
+        val state = JSONObject()
+        readCode().forEach { (k, v) -&gt; state.put(k, v) }
+        state.put("autoRun", autoRun.isChecked)
+        prefs.edit().putString("code", state.toString()).apply()
+    }
+
+    private fun load(): Map&lt;String, Any&gt; = try {
+        val saved = JSONObject(prefs.getString("code", null)!!)
+        if (saved.opt("html") is String) saved.keys().asSequence().associateWith { saved.get(it) } else example
+    } catch (e: Exception) {
+        example
+    }
+
+    private fun fill(code: Map&lt;String, Any&gt;) {
+        loading = true
+        boxNames.forEach { boxes.getValue(it).setText(code[it] as? String ?: "") }
+        (code["autoRun"] as? Boolean)?.let { autoRun.isChecked = it }
+        loading = false
+    }
+
+    private fun changed() {
+        save()
+        runSoon()
+    }
+
+    // --- Buttons ---------------------------------------------------------------------------
+
+    private fun addLibrary(library: Library) {
+        val head = boxes.getValue("head")
+        val newTags = library.tags.filter { !head.text.contains(it) }
+        if (newTags.isNotEmpty()) {
+            val before = head.text.toString().trimEnd()
+            head.setText((if (before.isNotEmpty()) "$before\n" else "") + newTags.joinToString("\n"))
+        }
+        (window.decorView.findViewWithTag&lt;android.widget.Spinner&gt;("library"))?.setSelection(0)
+        showBox(0)
+    }
+
+    private fun download() {
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/html"
+            putExtra(Intent.EXTRA_TITLE, "playground.html")
+        }, SAVE_FILE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode == SAVE_FILE &amp;&amp; resultCode == Activity.RESULT_OK) {
+            contentResolver.openOutputStream(uri)?.use { it.write(buildPage(readCode()).first.toByteArray()) }
+            toast("Saved")
+        }
+    }
+
+    // Reset asks once: the first tap only changes the button.
+    private fun reset() {
+        if (sureReset) {
+            sureReset = false
+            resetButton.text = "Reset"
+            fill(example)
+            save()
+            run()
+            return
+        }
+        sureReset = true
+        resetButton.text = "Tap again to reset"
+        handler.postDelayed({ sureReset = false; resetButton.text = "Reset" }, 3000)
+    }
+
+    companion object {
+        const val RUN_DELAY = 600L // ms to wait after the last key before running
+        const val MAX_CONSOLE_LINES = 200
+        const val SAVE_FILE = 1
+        const val DARK = 0xff1b1d21.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a button that shares the page with another app, with an <code>Intent.ACTION_SEND</code>.</li>
+    <li>Color the code: keywords in one color, strings in another, with a <code>SpannableStringBuilder</code>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/code-playground/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

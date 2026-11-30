@@ -1,0 +1,584 @@
+---
+layout: default
+title: "Shake Dice"
+permalink: /tutorials/android/shake-dice/
+chapter: "13"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, shake dice, accelerometer, shake detection, gravity, SecureRandom, fair dice, physics, collision, vibration, CanvasView, D4, D20]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Shake Dice</h1>
+<p>Shake Dice: shake the phone to roll up to six dice, from D4 to D20, in a felt tray. The dice rattle while you shake, and when you stop they are thrown as hard as you shook. The phone ticks every time a die hits the wall. And it keeps a record of your hardest shake.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/shake-dice/menu.webp" alt="The menu of Shake Dice" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/shake-dice/game.webp" alt="Shake Dice running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.shakedice</code> and the app name <strong>Shake Dice</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.shakedice</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Feeling a shake</h2>
+<pre><code class="language-kotlin">override fun onSensorChanged(event: SensorEvent) {
+    if (!inGame) return
+    val a = event.values
+    val force = abs(sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) - SensorManager.GRAVITY_EARTH)
+    meter = max(meter, force)
+    if (force &lt; SHAKE_START) return
+    if (!shaking) { shaking = true; strongReadings = 0; peak = 0f }
+    strongReadings++
+    peak = max(peak, force)
+    lastStrong = SystemClock.uptimeMillis()
+    if (strongReadings &gt;= SHAKE_READINGS) rattle(force)
+}</code></pre>
+  <p>A phone lying still feels gravity, 9.8 m/s², pulling down. So the length of the accelerometer's reading, minus 9.8, is how hard the phone is being shaken, whatever way it is held. A strong reading starts a shake; a few strong readings in a row count as a real shake, so a bump on the table doesn't roll the dice. The hardest reading is kept as <code>peak</code>.</p>
+<pre><code class="language-kotlin">private fun update() {
+    meter *= 0.96f
+    if (shaking &amp;&amp; SystemClock.uptimeMillis() - lastStrong &gt; SHAKE_END) {
+        shaking = false
+        if (strongReadings &gt;= SHAKE_READINGS) {
+            if (peak &gt; record()) prefs.edit().putFloat("record", peak).apply()
+            throwDice(peak)
+            message = strengthName(peak) + " Rolling..."
+            show()
+        }
+    }
+    if (rolling) {
+        moveDice()
+        if (!shaking &amp;&amp; dice.all { hypot(it.vx, it.vy) &lt; 0.15f }) finishRound()
+    }
+}</code></pre>
+  <p>When no strong reading has come for a moment, the shake is over, and the dice are thrown with the peak force.</p>
+
+  <h2>Step 3: Fair dice</h2>
+<pre><code class="language-kotlin">private val secure = SecureRandom()</code></pre>
+<pre><code class="language-kotlin">private fun randomInt(n: Int) = secure.nextInt(n) + 1</code></pre>
+<pre><code class="language-kotlin">private fun throwDice(force: Float) {
+    val power = min(1f, force / HARDEST)
+    for (die in dice) {
+        die.value = randomInt(sides)
+        val direction = Random.nextFloat() * PI.toFloat() * 2
+        val speed = (2 + power * 20) * (0.8f + Random.nextFloat() * 0.4f)
+        die.vx = cos(direction) * speed
+        die.vy = sin(direction) * speed
+        die.spin = (Random.nextFloat() - 0.5f) * (0.2f + power * 0.5f)
+    }
+    rolling = true
+}</code></pre>
+  <p>The numbers come from <code>SecureRandom</code>, the random numbers made for passwords and keys, so no pattern can be found in them. How hard you shake changes how the dice fly, not the numbers: the numbers are picked first, and a tumbling die shows random faces until it settles on its number.</p>
+<pre><code class="language-kotlin">// While you shake, the dice jiggle about.
+private fun rattle(force: Float) {
+    val kick = min(force, HARDEST) * 0.12f
+    for (die in dice) {
+        die.vx += (Random.nextFloat() - 0.5f) * kick
+        die.vy += (Random.nextFloat() - 0.5f) * kick
+        die.spin += (Random.nextFloat() - 0.5f) * 0.05f
+    }
+    rolling = true
+}</code></pre>
+
+  <h2>Step 4: Rolling in the tray</h2>
+<pre><code class="language-kotlin">private fun moveDice() {
+    for (die in dice) {
+        die.x += die.vx
+        die.y += die.vy
+        die.angle += die.spin
+        bounceOffWalls(die)
+        val speed = hypot(die.vx, die.vy)
+        if (speed &gt; 0) {
+            val slower = max(0f, speed * FRICTION - ROLLING) / speed
+            die.vx *= slower
+            die.vy *= slower
+        }
+        die.spin *= 0.97f
+        // A fast die shows a new face now and then, as it tumbles.
+        if (hypot(die.vx, die.vy) &gt; 1) { if (Random.nextFloat() &lt; hypot(die.vx, die.vy) / 15) die.face = randomInt(sides) } else die.face = die.value
+    }
+    for (i in dice.indices) for (j in i + 1 until dice.size) collide(dice[i], dice[j])
+}</code></pre>
+<pre><code class="language-kotlin">private fun bounceOffWalls(die: Die) {
+    val r = SIZE
+    var hit = 0f
+    if (die.x &lt; r) { die.x = r; hit = abs(die.vx); die.vx = abs(die.vx) * BOUNCE }
+    else if (die.x &gt; WIDTH - r) { die.x = WIDTH - r; hit = abs(die.vx); die.vx = -abs(die.vx) * BOUNCE }
+    if (die.y &lt; TRAY_TOP + r) { die.y = TRAY_TOP + r; hit = max(hit, abs(die.vy)); die.vy = abs(die.vy) * BOUNCE }
+    else if (die.y &gt; TRAY_BOTTOM - r) { die.y = TRAY_BOTTOM - r; hit = max(hit, abs(die.vy)); die.vy = -abs(die.vy) * BOUNCE }
+    if (hit &gt; 4 &amp;&amp; !shaking) {
+        vibrate(10) // a tick when a die hits the wall hard
+        Sound.play(Tone(300.0, 40, Wave.SQUARE, min(0.15f, hit * 0.01f).toDouble(), toFreq = 150.0, attackMs = 1))
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun collide(a: Die, b: Die) {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val distance = hypot(dx, dy)
+    val minimum = SIZE * 1.8f
+    if (distance &gt;= minimum || distance == 0f) return
+    val nx = dx / distance
+    val ny = dy / distance
+    val push = (minimum - distance) / 2
+    a.x -= nx * push; a.y -= ny * push
+    b.x += nx * push; b.y += ny * push
+    val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+    if (closing &gt; 0) { a.vx -= closing * nx; a.vy -= closing * ny; b.vx += closing * nx; b.vy += closing * ny }
+}</code></pre>
+  <p>The dice are round things for the physics: they slide, slow down, bounce off the walls and push each other apart. A die that moves fast shows a new face now and then, more often the faster it goes; when it slows down it shows its real number.</p>
+<pre><code class="language-kotlin">private fun finishRound() {
+    rolling = false
+    dice.forEach { it.face = it.value }
+    val values = dice.map { it.value }
+    val name = (if (dice.size &gt; 1) "${dice.size} × " else "") + "D$sides"
+    message = "$name: " + if (dice.size &gt; 1) values.joinToString(" + ") + " = ${values.sum()}" else "${values.sum()}"
+    vibrate(40)
+    show()
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Tap the phone on the table: no roll.</li>
+    <li>Shake gently, then hard: the dice fly further, and the message says how hard it was.</li>
+    <li>Choose 6 × D20 and shake.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/shakedice/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.shakedice
+
+// Shake Dice: shake the phone to roll D4 to D20 dice in a felt tray.
+//
+// The accelerometer measures how hard you shake: how far the force is from
+// plain gravity. A few strong readings in a row count as a shake (one bump
+// doesn't), the dice rattle while you shake, and when you stop, they are
+// thrown as hard as your hardest reading.
+//
+// The numbers come from SecureRandom, so they are fair: shaking harder
+// changes the throw, not the odds. The tray is a canvas of 360 x 400.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.security.SecureRandom
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private class Die(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f, var angle: Float = 0f, var spin: Float = 0f, var value: Int, var face: Int)
+
+    private val secure = SecureRandom()
+    private var sides = 6
+    private var count = 2
+    private var dice = mutableListOf&lt;Die&gt;()
+    private var rolling = false
+    private var shaking = false
+    private var strongReadings = 0
+    private var peak = 0f                // the hardest reading in this shake, m/s²
+    private var lastStrong = 0L          // when the last strong reading came
+    private var meter = 0f               // the shake meter, m/s², falls back slowly
+    private var message = "Shake the phone to roll, or tap Roll."
+
+    private lateinit var sensors: SensorManager
+    private lateinit var tray: TrayView
+    private lateinit var messageText: TextView
+    private lateinit var sidesRow: LinearLayout
+    private lateinit var countRow: LinearLayout
+
+    override fun onNewGame() {
+        sides = prefs.getInt("sides", 6)
+        count = prefs.getInt("count", 2)
+        placeDice()
+        message = "Shake the phone to roll, or tap Roll."
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (!inGame) return
+        val a = event.values
+        val force = abs(sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) - SensorManager.GRAVITY_EARTH)
+        meter = max(meter, force)
+        if (force &lt; SHAKE_START) return
+        if (!shaking) { shaking = true; strongReadings = 0; peak = 0f }
+        strongReadings++
+        peak = max(peak, force)
+        lastStrong = SystemClock.uptimeMillis()
+        if (strongReadings &gt;= SHAKE_READINGS) rattle(force)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Shake Dice"))
+        sidesRow = row(Gravity.CENTER)
+        card.addView(sidesRow, lp())
+        countRow = row(Gravity.CENTER)
+        card.addView(countRow, lp().apply { setMargins(0, dp(6), 0, dp(10)) })
+        tray = TrayView(this)
+        card.addView(tray, lp())
+        messageText = text("", 17f, C.TEXT, bold = true).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        card.addView(button("Roll", Style.GOLD, 17f) { throwDice(BUTTON_FORCE); message = "Rolling..."; show() }.apply { typeface = Fonts.bold },
+            LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Choose the kind of dice, D4 to D20, and how many.",
+            "Shake the phone, then stop. The harder you shake, the harder the dice are thrown: they fly faster, bounce more and roll longer.",
+            "The numbers are fair: shaking harder changes the throw, not the odds.",
+            "The bar under the dice shows how hard you shake, and the white line your hardest shake so far.",
+            "Hold on to the phone!",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) message = "This phone can't feel a shake: tap Roll."
+        show()
+        tray.startLoop()
+        return page
+    }
+
+    private fun choose(newSides: Int = sides, newCount: Int = count) {
+        sides = newSides
+        count = newCount
+        prefs.edit().putInt("sides", sides).putInt("count", count).apply()
+        placeDice()
+        message = "Shake the phone to roll, or tap Roll."
+        show()
+    }
+
+    private fun randomInt(n: Int) = secure.nextInt(n) + 1
+    private fun record() = prefs.getFloat("record", 0f)
+
+    private fun placeDice() {
+        dice.clear()
+        val gap = min(SIZE * 2.6f, (WIDTH - SIZE * 2) / max(1, count - 1))
+        val first = WIDTH / 2 - gap * (count - 1) / 2
+        for (i in 0 until count) dice.add(Die(first + gap * i, (TRAY_TOP + TRAY_BOTTOM) / 2, value = sides, face = sides))
+        rolling = false
+    }
+
+    // While you shake, the dice jiggle about.
+    private fun rattle(force: Float) {
+        val kick = min(force, HARDEST) * 0.12f
+        for (die in dice) {
+            die.vx += (Random.nextFloat() - 0.5f) * kick
+            die.vy += (Random.nextFloat() - 0.5f) * kick
+            die.spin += (Random.nextFloat() - 0.5f) * 0.05f
+        }
+        rolling = true
+    }
+
+    private fun throwDice(force: Float) {
+        val power = min(1f, force / HARDEST)
+        for (die in dice) {
+            die.value = randomInt(sides)
+            val direction = Random.nextFloat() * PI.toFloat() * 2
+            val speed = (2 + power * 20) * (0.8f + Random.nextFloat() * 0.4f)
+            die.vx = cos(direction) * speed
+            die.vy = sin(direction) * speed
+            die.spin = (Random.nextFloat() - 0.5f) * (0.2f + power * 0.5f)
+        }
+        rolling = true
+    }
+
+    private fun strengthName(force: Float) = when {
+        force &lt; 14 -&gt; "A gentle shake."
+        force &lt; 22 -&gt; "A good shake."
+        force &lt; 32 -&gt; "A hard shake!"
+        else -&gt; "A wild shake!"
+    }
+
+    private fun moveDice() {
+        for (die in dice) {
+            die.x += die.vx
+            die.y += die.vy
+            die.angle += die.spin
+            bounceOffWalls(die)
+            val speed = hypot(die.vx, die.vy)
+            if (speed &gt; 0) {
+                val slower = max(0f, speed * FRICTION - ROLLING) / speed
+                die.vx *= slower
+                die.vy *= slower
+            }
+            die.spin *= 0.97f
+            // A fast die shows a new face now and then, as it tumbles.
+            if (hypot(die.vx, die.vy) &gt; 1) { if (Random.nextFloat() &lt; hypot(die.vx, die.vy) / 15) die.face = randomInt(sides) } else die.face = die.value
+        }
+        for (i in dice.indices) for (j in i + 1 until dice.size) collide(dice[i], dice[j])
+    }
+
+    private fun bounceOffWalls(die: Die) {
+        val r = SIZE
+        var hit = 0f
+        if (die.x &lt; r) { die.x = r; hit = abs(die.vx); die.vx = abs(die.vx) * BOUNCE }
+        else if (die.x &gt; WIDTH - r) { die.x = WIDTH - r; hit = abs(die.vx); die.vx = -abs(die.vx) * BOUNCE }
+        if (die.y &lt; TRAY_TOP + r) { die.y = TRAY_TOP + r; hit = max(hit, abs(die.vy)); die.vy = abs(die.vy) * BOUNCE }
+        else if (die.y &gt; TRAY_BOTTOM - r) { die.y = TRAY_BOTTOM - r; hit = max(hit, abs(die.vy)); die.vy = -abs(die.vy) * BOUNCE }
+        if (hit &gt; 4 &amp;&amp; !shaking) {
+            vibrate(10) // a tick when a die hits the wall hard
+            Sound.play(Tone(300.0, 40, Wave.SQUARE, min(0.15f, hit * 0.01f).toDouble(), toFreq = 150.0, attackMs = 1))
+        }
+    }
+
+    private fun collide(a: Die, b: Die) {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val distance = hypot(dx, dy)
+        val minimum = SIZE * 1.8f
+        if (distance &gt;= minimum || distance == 0f) return
+        val nx = dx / distance
+        val ny = dy / distance
+        val push = (minimum - distance) / 2
+        a.x -= nx * push; a.y -= ny * push
+        b.x += nx * push; b.y += ny * push
+        val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+        if (closing &gt; 0) { a.vx -= closing * nx; a.vy -= closing * ny; b.vx += closing * nx; b.vy += closing * ny }
+    }
+
+    private fun vibrate(ms: Long) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)) else @Suppress("DEPRECATION") v.vibrate(ms)
+    }
+
+    private fun finishRound() {
+        rolling = false
+        dice.forEach { it.face = it.value }
+        val values = dice.map { it.value }
+        val name = (if (dice.size &gt; 1) "${dice.size} × " else "") + "D$sides"
+        message = "$name: " + if (dice.size &gt; 1) values.joinToString(" + ") + " = ${values.sum()}" else "${values.sum()}"
+        vibrate(40)
+        show()
+    }
+
+    private fun update() {
+        meter *= 0.96f
+        if (shaking &amp;&amp; SystemClock.uptimeMillis() - lastStrong &gt; SHAKE_END) {
+            shaking = false
+            if (strongReadings &gt;= SHAKE_READINGS) {
+                if (peak &gt; record()) prefs.edit().putFloat("record", peak).apply()
+                throwDice(peak)
+                message = strengthName(peak) + " Rolling..."
+                show()
+            }
+        }
+        if (rolling) {
+            moveDice()
+            if (!shaking &amp;&amp; dice.all { hypot(it.vx, it.vy) &lt; 0.15f }) finishRound()
+        }
+    }
+
+    private fun show() {
+        if (!::tray.isInitialized) return
+        messageText.text = message
+        sidesRow.removeAllViews()
+        for (s in listOf(4, 6, 8, 10, 12, 20)) {
+            sidesRow.addView(button("D$s", if (s == sides) Style.DARK else Style.OUTLINE, 14f) { choose(newSides = s) },
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        countRow.removeAllViews()
+        countRow.addView(text("Dice:", 15f, C.TEXT), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+        for (n in 1..4) {
+            countRow.addView(button("$n", if (n == count) Style.DARK else Style.OUTLINE, 14f) { choose(newCount = n) },
+                LinearLayout.LayoutParams(dp(52), WRAP).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+    }
+
+    inner class TrayView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init { contentDescription = "The dice tray" }
+
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) { this@MainActivity.update(); leftover -= STEP }
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "#6b4423"
+            ctx.beginPath()
+            ctx.roundRect(0, 0, WIDTH, HEIGHT, 10)
+            ctx.fill()
+            val felt = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, 40, WIDTH / 2, HEIGHT / 2, WIDTH * 0.75f)
+            felt.addColorStop(0, "#2f7d4f")
+            felt.addColorStop(1, "#1d5636")
+            ctx.fillStyle = felt
+            ctx.fillRect(0, TRAY_TOP, WIDTH, TRAY_BOTTOM - TRAY_TOP)
+            dice.forEach { drawDie(ctx, it) }
+            ctx.fillStyle = "#ffffff"
+            ctx.font = "bold 16px Arial"
+            ctx.textBaseline = "middle"
+            ctx.textAlign = "left"
+            ctx.fillText((if (dice.size &gt; 1) "${dice.size} × " else "") + "D$sides", 14, TRAY_TOP / 2)
+            if (!rolling &amp;&amp; !shaking &amp;&amp; dice.size &gt; 1) {
+                ctx.textAlign = "right"
+                ctx.fillText("Total ${dice.sumOf { it.value }}", WIDTH - 14, TRAY_TOP / 2)
+            }
+            // The shake meter, with a line for the hardest shake so far.
+            val barLeft = 70f
+            val barWidth = WIDTH - barLeft - 16
+            val barY = TRAY_BOTTOM + 18
+            ctx.textAlign = "left"
+            ctx.font = "bold 14px Arial"
+            ctx.fillText("Shake", 14, barY + 7)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+            ctx.fillRect(barLeft, barY, barWidth, 14)
+            val fill = min(1f, meter / HARDEST)
+            ctx.fillStyle = "hsl(${(120 - 120 * fill).roundToInt()}, 70%, 50%)"
+            ctx.fillRect(barLeft, barY, barWidth * fill, 14)
+            val record = record()
+            if (record &gt; 0) {
+                ctx.fillStyle = "#ffffff"
+                ctx.fillRect(barLeft + barWidth * min(1f, record / HARDEST) - 1, barY - 3, 3, 20)
+            }
+            ctx.textBaseline = "alphabetic"
+        }
+
+        private fun drawDie(ctx: Ctx, die: Die) {
+            val r = SIZE
+            ctx.save()
+            ctx.translate(die.x + 4, die.y + 5)
+            ctx.rotate(die.angle)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"
+            shape(ctx, r)
+            ctx.fill()
+            ctx.restore()
+            ctx.save()
+            ctx.translate(die.x, die.y)
+            ctx.rotate(die.angle)
+            ctx.fillStyle = COLORS.getValue(sides)
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.45)"
+            ctx.lineWidth = 2
+            shape(ctx, r)
+            ctx.fill()
+            ctx.stroke()
+            edges(ctx, r)
+            val dark = sides == 6 || sides == 20
+            if (sides == 6) {
+                ctx.fillStyle = "#222222"
+                for ((px, py) in PIPS.getValue(die.face)) {
+                    ctx.beginPath()
+                    ctx.arc(px * r * 0.42f, py * r * 0.42f, r * 0.13f, 0, PI * 2)
+                    ctx.fill()
+                }
+            } else {
+                ctx.fillStyle = if (dark) "#222222" else "#ffffff"
+                ctx.font = "bold ${(if (die.face &gt;= 10) r * 0.62f else r * 0.78f).roundToInt()}px Arial"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                val y = if (sides == 4) r * 0.18f else 0f // a triangle's middle is low
+                ctx.fillText("${die.face}", 0, y)
+                if ((die.face == 6 || die.face == 9) &amp;&amp; sides &gt;= 10) ctx.fillRect(-r * 0.2f, y + r * 0.34f, r * 0.4f, 3) // underline 6 and 9
+                ctx.textBaseline = "alphabetic"
+            }
+            ctx.restore()
+        }
+
+        private fun shape(ctx: Ctx, r: Float) {
+            ctx.beginPath()
+            when (sides) {
+                6 -&gt; ctx.roundRect(-r * 0.75f, -r * 0.75f, r * 1.5f, r * 1.5f, r * 0.22f)
+                10 -&gt; {
+                    ctx.moveTo(0, -r * 1.1f) // a kite, like a D10's faces
+                    ctx.lineTo(r * 0.95f, -r * 0.1f)
+                    ctx.lineTo(0, r * 0.95f)
+                    ctx.lineTo(-r * 0.95f, -r * 0.1f)
+                    ctx.closePath()
+                }
+                else -&gt; {
+                    val corners = mapOf(4 to 3, 8 to 4, 12 to 5, 20 to 6).getValue(sides)
+                    val size = mapOf(4 to 1.2f, 8 to 1.05f, 12 to 1.0f, 20 to 1.05f).getValue(sides)
+                    polygon(ctx, corners, r * size)
+                }
+            }
+        }
+
+        private fun edges(ctx: Ctx, r: Float) {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)"
+            ctx.lineWidth = 1.5
+            ctx.beginPath()
+            when (sides) {
+                8 -&gt; { ctx.moveTo(-r * 1.05f, 0); ctx.lineTo(r * 1.05f, 0) }
+                12 -&gt; polygon(ctx, 5, r * 0.62f)
+                20 -&gt; polygon(ctx, 3, r * 0.78f)
+                else -&gt; return
+            }
+            ctx.stroke()
+        }
+
+        private fun polygon(ctx: Ctx, corners: Int, radius: Float) {
+            for (i in 0 until corners) {
+                val a = -PI / 2 + i * PI * 2 / corners
+                val x = cos(a) * radius
+                val y = sin(a) * radius
+                if (i == 0) ctx.moveTo(x, y) else ctx.lineTo(x, y)
+            }
+            ctx.closePath()
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val SHAKE_START = 8f       // m/s² away from gravity: this is a shake
+        const val SHAKE_READINGS = 3     // strong readings it takes to count as a shake, not a bump
+        const val SHAKE_END = 250L       // ms of calm after a shake before the dice are thrown
+        const val HARDEST = 40f          // m/s²: shaking this hard throws as hard as it gets
+        const val BUTTON_FORCE = 18f     // the Roll button throws like a good shake
+        const val FRICTION = 0.995f      // air and felt take half a percent of the speed every step...
+        const val ROLLING = 0.05f        // ...and the felt takes this much more, so a fast die rolls longer
+        const val BOUNCE = 0.8f          // how much speed is left after hitting a wall
+        const val SIZE = 34f             // a die's radius
+        const val WIDTH = 360f
+        const val HEIGHT = 400f
+        const val TRAY_TOP = 40f
+        const val TRAY_BOTTOM = HEIGHT - 50
+        val COLORS = mapOf(4 to "#d9534f", 6 to "#f5f1e6", 8 to "#3b7dd8", 10 to "#2e9e5b", 12 to "#8a4fc7", 20 to "#e8b455")
+        val PIPS = mapOf(
+            1 to listOf(0 to 0), 2 to listOf(-1 to -1, 1 to 1), 3 to listOf(-1 to -1, 0 to 0, 1 to 1),
+            4 to listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1), 5 to listOf(-1 to -1, 1 to -1, 0 to 0, -1 to 1, 1 to 1),
+            6 to listOf(-1 to -1, 1 to -1, -1 to 0, 1 to 0, -1 to 1, 1 to 1),
+        )
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the shake meter as a graph over the last few seconds.</li>
+    <li>Add a "keep" button for each die, as in <a href="/tutorials/android/yatzy/">Yatzy</a>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/shake-dice/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

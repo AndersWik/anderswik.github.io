@@ -1,0 +1,514 @@
+---
+layout: default
+title: "Sic Bo"
+permalink: /tutorials/android/sic-bo/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, sic bo, dice, Dice.kt, DieView, lambda, function type, Bet, Canvas, Path, LinearGradient, RadialGradient, Runnable, Handler]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sic Bo</h1>
+<p>Sic Bo, the old Chinese dice game: three dice are shaken under a glass dome, and you bet on what they show. Small or Big, a total from 4 to 17, a triple, or a single number. It is the first of the dice games, and introduces the dice kit, <code>Dice.kt</code>, which draws all the dice of the later games.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/sic-bo/menu.webp" alt="The menu of Sic Bo" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/sic-bo/game.webp" alt="Sic Bo running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.sicbo</code> and the app name <strong>Sic Bo</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.sicbo</code>.</p>
+
+  <h2>Step 2: The dice kit</h2>
+  <p>The web versions draw their dice as SVG, on a grid of 100 by 100. <code>Dice.kt</code> draws the same shapes on a <code>Canvas</code>: a six-sided die is a rounded white square with pips, and the D4, D8, D10, D12 and D20 are flat shapes with the number on top.</p>
+<pre><code class="language-kotlin">val kinds = mapOf(
+    4 to Kind("50,8 94,88 6,88", "", 0xffff7a6b.toInt(), 0xffc0392b.toInt(), 0xffffffff.toInt(), 62f),
+    6 to Kind("", "", 0xffffffff.toInt(), 0xffe6e1d6.toInt(), 0xff1c1c1c.toInt(), 50f),
+    8 to Kind("50,4 92,50 50,96 8,50", "8,50 92,50", 0xff7cb3ff.toInt(), 0xff1d4fa8.toInt(), 0xffffffff.toInt(), 50f),
+    10 to Kind("50,4 92,42 50,96 8,42", "8,42 50,62 92,42 M50,62 50,96", 0xff6ee7a8.toInt(), 0xff15803d.toInt(), 0xffffffff.toInt(), 40f),
+    12 to Kind("50,4 94,36 77,92 23,92 6,36", "", 0xffc4a5ff.toInt(), 0xff6d28d9.toInt(), 0xffffffff.toInt(), 54f),
+    20 to Kind("50,3 92,27 92,73 50,97 8,73 8,27",
+        "50,22 82,74 18,74 50,22 M50,3 50,22 M92,27 82,74 M92,73 82,74 M8,27 18,74 M8,73 18,74 M50,97 50,74",
+        0xffffc46b.toInt(), 0xffd97706.toInt(), 0xff3b2300.toInt(), 56f),
+)</code></pre>
+  <p>Each kind of die has its outline as the same list of points as the SVG's <code>points</code>, its lines, two colors for the gradient, the color of the number, and where the number goes. <code>path</code> turns such a text into a <code>Path</code>; an <code>M</code> starts a new line, as in SVG:</p>
+<pre><code class="language-kotlin">// "50,8 94,88 6,88 M50,62 50,96" -&gt; a path; M starts a new line.
+private fun path(points: String, close: Boolean): Path {
+    val p = Path()
+    points.split("M").filter { it.isNotBlank() }.forEach { part -&gt;
+        part.trim().split(" ").map { xy -&gt; xy.split(",").map { it.toFloat() } }.forEachIndexed { i, (x, y) -&gt;
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+        }
+        if (close) p.close()
+    }
+    return p
+}</code></pre>
+<pre><code class="language-kotlin">// Where the pips go on a six-sided die.
+val spots = mapOf(
+    1 to listOf(50 to 50), 2 to listOf(28 to 28, 72 to 72), 3 to listOf(28 to 28, 50 to 50, 72 to 72),
+    4 to listOf(28 to 28, 72 to 28, 28 to 72, 72 to 72), 5 to listOf(28 to 28, 72 to 28, 50 to 50, 28 to 72, 72 to 72),
+    6 to listOf(28 to 26, 72 to 26, 28 to 50, 72 to 50, 28 to 74, 72 to 74),
+)</code></pre>
+<pre><code class="language-kotlin">/**
+ * Draw a die with [sides] showing [value] (null: no number) in the square
+ * at [left], [top] of [size] pixels, turned [tilt] degrees.
+ */
+fun draw(canvas: Canvas, sides: Int, value: Int?, left: Float, top: Float, size: Float, tilt: Float = 0f,
+         shadow: Boolean = true, pipColor: Int? = null, light: Int? = null, dark: Int? = null) {
+    val kind = kinds[sides] ?: kinds.getValue(6)
+    canvas.save()
+    canvas.translate(left, top)
+    canvas.rotate(tilt, size / 2, size / 2)
+    canvas.scale(size / 100f, size / 100f)
+    paint.reset()
+    paint.isAntiAlias = true
+    paint.shader = LinearGradient(0f, 0f, 100f, 100f, light ?: kind.light, dark ?: kind.dark, Shader.TileMode.CLAMP)
+    if (shadow) paint.setShadowLayer(6f, 0f, 6f, 0x73000000)
+    val body = if (sides == 6) Path().apply { addRoundRect(RectF(6f, 6f, 94f, 94f), 16f, 16f, Path.Direction.CW) }
+    else path(kind.shape, true)
+    canvas.drawPath(body, paint)
+    paint.clearShadowLayer()
+    paint.shader = null
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2f
+    paint.strokeJoin = Paint.Join.ROUND
+    paint.color = if (sides == 6) 0x40000000 else 0x4d000000
+    canvas.drawPath(body, paint)
+    if (kind.lines.isNotEmpty()) {
+        paint.color = 0x59ffffff
+        paint.strokeWidth = 1.5f
+        canvas.drawPath(path(kind.lines, false), paint)
+    }
+    paint.style = Paint.Style.FILL
+    if (value != null) {
+        if (sides == 6) {
+            paint.color = pipColor ?: if (value == 1) 0xffc0392b.toInt() else 0xff1c1c1c.toInt()
+            spots[value]?.forEach { (x, y) -&gt; canvas.drawCircle(x.toFloat(), y.toFloat(), 8f, paint) }
+        } else {
+            paint.color = kind.ink
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = if (sides == 4 || value.toString().length &gt; 1) 26f else 32f
+            canvas.drawText(value.toString(), 50f, kind.y + paint.textSize * 0.35f, paint)
+            // 6 and 9 get a line under them, so you can tell them apart.
+            if ((value == 6 || value == 9) &amp;&amp; sides &gt; 6) {
+                paint.strokeWidth = 2f
+                canvas.drawLine(44f, kind.y + 16, 56f, kind.y + 16, paint)
+            }
+        }
+    }
+    canvas.restore()
+}</code></pre>
+  <p><code>draw</code> moves the canvas to the die's square, turns it, and scales it so the 100 units fill <code>size</code> pixels: after that, all the numbers can be the SVG's own. <code>canvas.save()</code> and <code>canvas.restore()</code> put the canvas back as it was, so the next thing drawn isn't moved and turned too.</p>
+  <p>For a die that is a view of its own, there is <code>DieView</code>:</p>
+<pre><code class="language-kotlin">/** A view that shows one die. */
+class DieView(context: Context, var sides: Int = 6, var value: Int? = 1) : View(context) {
+    var tilt = 0f
+    var pipColor: Int? = null // the colors of a six-sided die; null for the usual white die
+    var light: Int? = null
+    var dark: Int? = null
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height) * 0.86f
+        Dice.draw(canvas, sides, value, (width - s) / 2, (height - s) / 2 - s * 0.03f, s, tilt,
+            pipColor = pipColor, light = light, dark = dark)
+    }
+}</code></pre>
+
+  <h2>Step 3: Bets as functions</h2>
+<pre><code class="language-kotlin">private class Bet(val label: String, val small: String, val number: Int, val wins: (List&lt;Int&gt;) -&gt; Int)</code></pre>
+  <p>Every bet has a function, <code>wins</code>, that is given the three dice and says how many times the bet it pays: 0 when it loses. <code>(List&lt;Int&gt;) -&gt; Int</code> is the <strong>type of a function</strong> that takes a list of numbers and gives a number, and each bet is given a lambda for it.</p>
+<pre><code class="language-kotlin">private val totalPays = mapOf(4 to 60, 5 to 30, 6 to 17, 7 to 12, 8 to 8, 9 to 6, 10 to 6, 11 to 6, 12 to 6, 13 to 8, 14 to 12, 15 to 17, 16 to 30, 17 to 60)</code></pre>
+<pre><code class="language-kotlin">private fun isTriple(d: List&lt;Int&gt;) = d[0] == d[1] &amp;&amp; d[1] == d[2]</code></pre>
+<pre><code class="language-kotlin">private val wide = listOf(
+    Bet("Small", "4 to 10, pays 1", 0) { d -&gt; if (d.sum() &lt;= 10 &amp;&amp; !isTriple(d)) 1 else 0 },
+    Bet("Any triple", "pays 30", 0) { d -&gt; if (isTriple(d)) 30 else 0 },
+    Bet("Big", "11 to 17, pays 1", 0) { d -&gt; if (d.sum() &gt;= 11 &amp;&amp; !isTriple(d)) 1 else 0 },
+)</code></pre>
+<pre><code class="language-kotlin">private val totals = (4..17).map { t -&gt; Bet(t.toString(), "pays ${totalPays[t]}", 0) { d -&gt; if (d.sum() == t) totalPays.getValue(t) else 0 } }</code></pre>
+<pre><code class="language-kotlin">private val numbers = (1..6).map { n -&gt; Bet("Number $n", "", n) { d -&gt; d.count { it == n } } }</code></pre>
+  <p>With all the bets alike, the rest of the game doesn't need to know what kind of bet it is: <code>c.wins(dice)</code> works for all of them. A number pays once for every die that shows it, so <code>d.count { it == n }</code> is all it takes.</p>
+
+  <h2>Step 4: Shaking the dome</h2>
+<pre><code class="language-kotlin">private fun roll() {
+    if (coins == 0) {
+        coins = START_COINS
+        bet = 10
+        save()
+        status = "You have $START_COINS new coins. Good luck!"
+        showNumbers()
+        return
+    }
+    val c = choice ?: run { status = "Tap a box on the table first, to put your chip on it."; showNumbers(); return }
+    bet = min(bet, coins)
+    coins -= bet
+    rolling = true
+    status = "Shaking..."
+    showNumbers()
+    dome.shaking = true
+    dome.startLoop()
+    val shake = object : Runnable {
+        override fun run() {
+            dice = List(3) { rollDie() }
+            Sound.play(Tone(500.0 + Random.nextDouble() * 700, 30, Wave.SQUARE, 0.04, toFreq = 250.0, attackMs = 1))
+            handler.postDelayed(this, 80)
+        }
+    }
+    handler.post(shake)
+    handler.postDelayed({
+        handler.removeCallbacks(shake)
+        dice = List(3) { rollDie() }
+        rolling = false
+        finishRoll()
+    }, ROLL_TIME)
+}</code></pre>
+  <p>While the dome shakes, a <code>Runnable</code> throws new dice every 80 milliseconds, with a short click, and posts itself again: <code>this</code> inside an <code>object : Runnable</code> is the runnable itself. After <code>ROLL_TIME</code>, <code>removeCallbacks</code> stops it, and the last dice are the real ones.</p>
+<pre><code class="language-kotlin">private fun finishRoll() {
+    dome.shaking = false
+    dome.stopLoop()
+    rolled = true
+    val c = choice ?: return
+    var text = dice.joinToString(" + ") + " = ${dice.sum()}" + (if (isTriple(dice)) ", a triple!" else ".") + " "
+    val times = c.wins(dice)
+    if (times &gt; 0) {
+        val win = bet * times
+        coins += bet + win // the bet back, and the win
+        text += "You win $win coins!"
+        Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else {
+        text += "You lose." + if (coins == 0) " You are out of coins." else ""
+    }
+    status = text
+    save()
+    showNumbers()
+}</code></pre>
+  <p>The win comes on top of the bet, which is given back: a total of 4 pays 60, so 10 coins on it come back as 610.</p>
+
+  <h2>Step 5: The dome</h2>
+<pre><code class="language-kotlin">/** The glass dome with the three dice under it. They tumble while it is shaken. */
+inner class DomeView(context: Context) : CanvasView(context, 240f, 126f) {
+    var shaking = false
+    private var time = 0f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun update(dt: Float) { time += dt }
+
+    override fun draw(ctx: Ctx) {
+        val canvas = ctx.canvas
+        // The dome: a glass oval with a shine at the top left.
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(120f, 63f, 120f, intArrayOf(0x0dffffff, 0x0dffffff, 0x4dffffff), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawOval(5f, 3f, 235f, 120f, paint)
+        paint.shader = RadialGradient(72f, 32f, 60f, 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP)
+        canvas.drawOval(5f, 3f, 235f, 120f, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = 0x80ffffff.toInt()
+        canvas.drawOval(5f, 3f, 235f, 120f, paint)
+        // The dice: red pips on the 1 and the 4, as on Chinese dice.
+        for (i in 0 until 3) {
+            val x = 120f - 30 - 60 + i * 60f
+            val tilt = if (shaking) ((time * 1200 + i * 120) % 360) else 0f
+            val dy = if (shaking) kotlin.math.sin(time * 20 + i).toFloat() * 6 else 0f
+            val v = dice[i]
+            Dice.draw(canvas, 6, v, x, 38f + dy, 50f, tilt, pipColor = if (v == 1 || v == 4) 0xffc8102e.toInt() else 0xff1d1d1d.toInt(),
+                light = 0xffffffff.toInt(), dark = 0xffdcdcdc.toInt())
+        }
+    }
+}</code></pre>
+  <p>The dome is a <code>CanvasView</code>, from <a href="/tutorials/android/slot-machine/">Slot machine</a>, on a 240 by 126 grid. Two <code>RadialGradient</code>s make the glass: a light edge, and a shine at the top left. While it shakes, each die turns and bobs, each a little out of step with the others, with <code>+ i * 120</code> and <code>+ i</code>.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap Roll without a bet: it asks for one.</li>
+    <li>Bet on Small and roll until a triple comes: Small loses, even on 1 + 1 + 1.</li>
+    <li>Bet on a number: two dice with it pay twice.</li>
+    <li>The 1 and the 4 have red pips, as on Chinese dice.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/sicbo/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.sicbo
+
+// Sic Bo: three dice under a glass dome.
+//
+// Every bet is a function from the three dice to how many times the bet
+// it pays: 0 when it loses. Small pays 1 on 4-10, Big 1 on 11-17 (both
+// lose on a triple), a total pays more the rarer it is, and a number pays
+// once for every die that shows it.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.style.AbsoluteSizeSpan
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Bet(val label: String, val small: String, val number: Int, val wins: (List&lt;Int&gt;) -&gt; Int)
+
+    private val totalPays = mapOf(4 to 60, 5 to 30, 6 to 17, 7 to 12, 8 to 8, 9 to 6, 10 to 6, 11 to 6, 12 to 6, 13 to 8, 14 to 12, 15 to 17, 16 to 30, 17 to 60)
+
+    private fun isTriple(d: List&lt;Int&gt;) = d[0] == d[1] &amp;&amp; d[1] == d[2]
+
+    private val wide = listOf(
+        Bet("Small", "4 to 10, pays 1", 0) { d -&gt; if (d.sum() &lt;= 10 &amp;&amp; !isTriple(d)) 1 else 0 },
+        Bet("Any triple", "pays 30", 0) { d -&gt; if (isTriple(d)) 30 else 0 },
+        Bet("Big", "11 to 17, pays 1", 0) { d -&gt; if (d.sum() &gt;= 11 &amp;&amp; !isTriple(d)) 1 else 0 },
+    )
+    private val totals = (4..17).map { t -&gt; Bet(t.toString(), "pays ${totalPays[t]}", 0) { d -&gt; if (d.sum() == t) totalPays.getValue(t) else 0 } }
+    private val numbers = (1..6).map { n -&gt; Bet("Number $n", "", n) { d -&gt; d.count { it == n } } }
+
+    private var coins = START_COINS
+    private var bet = 10
+    private var choice: Bet? = null
+    private var rolling = false
+    private var dice = listOf(1, 2, 3)
+    private var rolled = false
+    private var status = "Put your chip on the table, and press Roll."
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var dome: DomeView
+    private val boxes = mutableListOf&lt;Pair&lt;Bet, FrameLayout&gt;&gt;()
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var rollButton: Button
+
+    override val canContinue get() = rolled
+
+    override fun onNewGame() {
+        coins = prefs.getInt("coins", START_COINS)
+        bet = prefs.getInt("bet", 10)
+        choice = null; rolled = false
+        status = "Put your chip on the table, and press Roll."
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        if (rolling) { rolling = false; dice = List(3) { rollDie() }; finishRoll() }
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Sic Bo"))
+        val felt = felt().apply { setPadding(dp(14), dp(18), dp(14), dp(16)) }
+        dome = DomeView(this)
+        felt.addView(dome, LinearLayout.LayoutParams(dp(240), dp(126)))
+        boxes.clear()
+        val board = column()
+        fun line(bets: List&lt;Bet&gt;, height: Int) {
+            val r = row(Gravity.CENTER)
+            bets.forEach { b -&gt; r.addView(box(b), LinearLayout.LayoutParams(0, dp(height), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }) }
+            board.addView(r, lp())
+        }
+        line(wide, 60)
+        line(totals.take(7), 54)
+        line(totals.drop(7), 54)
+        line(numbers, 50)
+        felt.addView(board, lp().apply { topMargin = dp(12) })
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 10, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = roundButton("−", "Bet less") { changeBet(-BET_STEP) }
+        betText = text("", 24f, C.TEXT, bold = true)
+        betPlus = roundButton("+", "Bet more") { changeBet(BET_STEP) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(40), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        rollButton = mainButton("Roll") { roll() }
+        card.addView(rollButton)
+        card.addView(rules(listOf(
+            "Three dice are shaken under a glass dome. Tap a box on the table to put your chip on it, and press Roll.",
+            "Small wins if the dice add up to 4 to 10, and Big if they add up to 11 to 17. Both pay as much as you bet, but both lose on three of the same.",
+            "Any triple wins on three of the same, and pays 30 times your bet.",
+            "A total, 4 to 17, wins if the dice add up to exactly that. The rarer the total, the more it pays: up to 60 times your bet.",
+            "A number, 1 to 6, wins once for every die that shows it: as much as you bet for one die, twice for two, three times for three.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        showNumbers()
+        return page
+    }
+
+    private fun box(b: Bet): FrameLayout {
+        val f = FrameLayout(this).apply {
+            contentDescription = b.label
+            setOnClickListener { choose(b) }
+        }
+        if (b.number &gt; 0) {
+            f.addView(DieView(this, 6, b.number).apply { tilt = 0f }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+        } else {
+            val size = if (b in wide) 18f else 16f
+            val label = SpannableStringBuilder(b.label)
+            if (b.small.isNotEmpty()) label.append("\n").append(b.small, AbsoluteSizeSpan(if (b in wide) 11 else 9, true), 0)
+            f.addView(text(label, size, Color.WHITE, bold = true), FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
+        }
+        boxes += b to f
+        return f
+    }
+
+    private fun save() = prefs.edit().putInt("coins", coins).putInt("bet", bet).apply()
+    private fun rollDie() = 1 + Random.nextInt(6)
+
+    private fun showNumbers() {
+        if (!::betText.isInitialized) return
+        betText.text = bet.toString()
+        coinsText.text = "Coins $coins"
+        betMinus.enabled(!rolling &amp;&amp; bet &gt; BET_STEP)
+        betPlus.enabled(!rolling &amp;&amp; bet &lt; min(MAX_BET, max(coins, BET_STEP)))
+        rollButton.enabled(!rolling)
+        rollButton.text = if (coins == 0) "Start over" else "Roll"
+        statusText.text = status
+        boxes.forEach { (b, f) -&gt;
+            while (f.childCount &gt; 1) f.removeViewAt(1)
+            val won = rolled &amp;&amp; !rolling &amp;&amp; b.wins(dice) &gt; 0
+            f.background = rounded(0, dpf(8), dp(if (won) 3 else 2), if (won) 0xfff6d77a.toInt() else 0xb3ffffff.toInt())
+            if (b === choice) f.addView(betChip(bet.toString(), 26), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(2), dp(2)) })
+        }
+        dome.invalidate()
+    }
+
+    private fun roll() {
+        if (coins == 0) {
+            coins = START_COINS
+            bet = 10
+            save()
+            status = "You have $START_COINS new coins. Good luck!"
+            showNumbers()
+            return
+        }
+        val c = choice ?: run { status = "Tap a box on the table first, to put your chip on it."; showNumbers(); return }
+        bet = min(bet, coins)
+        coins -= bet
+        rolling = true
+        status = "Shaking..."
+        showNumbers()
+        dome.shaking = true
+        dome.startLoop()
+        val shake = object : Runnable {
+            override fun run() {
+                dice = List(3) { rollDie() }
+                Sound.play(Tone(500.0 + Random.nextDouble() * 700, 30, Wave.SQUARE, 0.04, toFreq = 250.0, attackMs = 1))
+                handler.postDelayed(this, 80)
+            }
+        }
+        handler.post(shake)
+        handler.postDelayed({
+            handler.removeCallbacks(shake)
+            dice = List(3) { rollDie() }
+            rolling = false
+            finishRoll()
+        }, ROLL_TIME)
+    }
+
+    private fun finishRoll() {
+        dome.shaking = false
+        dome.stopLoop()
+        rolled = true
+        val c = choice ?: return
+        var text = dice.joinToString(" + ") + " = ${dice.sum()}" + (if (isTriple(dice)) ", a triple!" else ".") + " "
+        val times = c.wins(dice)
+        if (times &gt; 0) {
+            val win = bet * times
+            coins += bet + win // the bet back, and the win
+            text += "You win $win coins!"
+            Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            text += "You lose." + if (coins == 0) " You are out of coins." else ""
+        }
+        status = text
+        save()
+        showNumbers()
+    }
+
+    private fun betName(b: Bet) = when {
+        b.number &gt; 0 -&gt; "the number ${b.number}"
+        b.label.all { it.isDigit() } -&gt; "a total of ${b.label}"
+        else -&gt; b.label
+    }
+
+    private fun choose(b: Bet) {
+        if (rolling) return
+        choice = b
+        status = "Your bet: ${betName(b)}. Press Roll!"
+        showNumbers()
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(BET_STEP, min(MAX_BET, max(coins, BET_STEP)))
+        save()
+        showNumbers()
+    }
+
+    /** The glass dome with the three dice under it. They tumble while it is shaken. */
+    inner class DomeView(context: Context) : CanvasView(context, 240f, 126f) {
+        var shaking = false
+        private var time = 0f
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun update(dt: Float) { time += dt }
+
+        override fun draw(ctx: Ctx) {
+            val canvas = ctx.canvas
+            // The dome: a glass oval with a shine at the top left.
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(120f, 63f, 120f, intArrayOf(0x0dffffff, 0x0dffffff, 0x4dffffff), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawOval(5f, 3f, 235f, 120f, paint)
+            paint.shader = RadialGradient(72f, 32f, 60f, 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP)
+            canvas.drawOval(5f, 3f, 235f, 120f, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = 0x80ffffff.toInt()
+            canvas.drawOval(5f, 3f, 235f, 120f, paint)
+            // The dice: red pips on the 1 and the 4, as on Chinese dice.
+            for (i in 0 until 3) {
+                val x = 120f - 30 - 60 + i * 60f
+                val tilt = if (shaking) ((time * 1200 + i * 120) % 360) else 0f
+                val dy = if (shaking) kotlin.math.sin(time * 20 + i).toFloat() * 6 else 0f
+                val v = dice[i]
+                Dice.draw(canvas, 6, v, x, 38f + dy, 50f, tilt, pipColor = if (v == 1 || v == 4) 0xffc8102e.toInt() else 0xff1d1d1d.toInt(),
+                    light = 0xffffffff.toInt(), dark = 0xffdcdcdc.toInt())
+            }
+        }
+    }
+
+    companion object {
+        const val START_COINS = 100
+        const val BET_STEP = 5
+        const val MAX_BET = 50
+        const val ROLL_TIME = 1200L // ms the dome is shaken
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the "double" bets: two dice showing the same number, which pay 10.</li>
+    <li>Let the player put chips on several boxes in one roll.</li>
+    <li>Use <code>DieView</code> to make a dice roller with D20s.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/sic-bo/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

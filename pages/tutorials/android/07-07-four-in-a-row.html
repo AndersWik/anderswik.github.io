@@ -1,0 +1,465 @@
+---
+layout: default
+title: "Four in a Row"
+permalink: /tutorials/android/four-in-a-row/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, four in a row, connect four, minimax, scoring, Elvis operator, find, Triple, animation, gravity, custom view, postInvalidateOnAnimation]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Four in a Row</h1>
+<p>Four in a Row: drop red and yellow discs into a board of seven columns, and get four in a line, across, down or along a diagonal. Play a friend, or the computer: the easy one wins and blocks when it can, the hard one looks ahead with minimax.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/four-in-a-row/menu.webp" alt="The menu of Four in a Row" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/four-in-a-row/game.webp" alt="Four in a Row running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.fourinarow</code> and the app name <strong>4 in a Row</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.fourinarow</code>.</p>
+
+  <h2>Step 2: Dropping a disc</h2>
+<pre><code class="language-kotlin">private var grid = Array(ROWS) { IntArray(COLS) } // 0 empty, 1 red, 2 yellow
+private var player = 1
+private var moves = 0
+private var over = false
+private var winning = listOf&lt;Pair&lt;Int, Int&gt;&gt;()
+private var status = ""
+private var lastDrop: Triple&lt;Int, Int, Long&gt;? = null // row, column and time of the last disc, to animate it</code></pre>
+<pre><code class="language-kotlin">private fun freeRow(col: Int): Int {
+    for (row in ROWS - 1 downTo 0) if (grid[row][col] == 0) return row
+    return -1
+}</code></pre>
+<pre><code class="language-kotlin">private fun play(col: Int) {
+    if (over) return
+    val row = freeRow(col)
+    if (row == -1) return // the column is full
+    grid[row][col] = player
+    moves++
+    lastDrop = Triple(row, col, SystemClock.uptimeMillis())
+    Sound.play(Tone(300.0 + row * 40, 90, Wave.TRIANGLE, 0.2, toFreq = 150.0, delayMs = 120 + row * 30, attackMs = 1))
+    val win = findWin(row, col)
+    if (win != null) {
+        winning = win
+        status = "${names[player]} wins!"
+        over = true
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else if (moves == ROWS * COLS) {
+        status = "It's a draw!"
+        over = true
+    } else {
+        player = if (player == 1) 2 else 1
+        showTurn()
+        if (isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+    }
+    show()
+}</code></pre>
+  <p>A disc falls to the lowest free row of its column. The tone is lower the further it falls, and comes when it lands: <code>delayMs</code> grows with the row.</p>
+
+  <h2>Step 3: Four in a line</h2>
+<pre><code class="language-kotlin">private val directions = listOf(0 to 1, 1 to 0, 1 to 1, 1 to -1)</code></pre>
+<pre><code class="language-kotlin">private fun lineFrom(row: Int, col: Int, dr: Int, dc: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val who = grid[row][col]
+    val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    var r = row + dr
+    var c = col + dc
+    while (r in 0 until ROWS &amp;&amp; c in 0 until COLS &amp;&amp; grid[r][c] == who) {
+        line += r to c
+        r += dr; c += dc
+    }
+    return line
+}</code></pre>
+<pre><code class="language-kotlin">private fun findWin(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt;? {
+    for ((dr, dc) in directions) {
+        val line = listOf(row to col) + lineFrom(row, col, dr, dc) + lineFrom(row, col, -dr, -dc)
+        if (line.size &gt;= 4) return line
+    }
+    return null
+}</code></pre>
+  <p>Only the new disc can have made a line, so we only look from there. For each of the four directions, count the discs of the same color one way, and the other way: with the new disc, four or more is a win.</p>
+
+  <h2>Step 4: The easy computer</h2>
+<pre><code class="language-kotlin">private val middleFirst = listOf(3, 2, 4, 1, 5, 0, 6)</code></pre>
+<pre><code class="language-kotlin">private fun winsIn(col: Int, who: Int): Boolean {
+    val row = freeRow(col)
+    if (row == -1) return false
+    grid[row][col] = who
+    val wins = findWin(row, col) != null
+    grid[row][col] = 0
+    return wins
+}</code></pre>
+<pre><code class="language-kotlin">private fun easyMove(): Int {
+    val open = middleFirst.filter { freeRow(it) != -1 }
+    return open.find { winsIn(it, COMPUTER) } ?: open.find { winsIn(it, HUMAN) } ?: open[0]
+}</code></pre>
+  <p>The Elvis operator chains the choices: a column that wins, or else one that blocks, or else the most middle one, since a disc in the middle is part of more lines.</p>
+
+  <h2>Step 5: The hard computer</h2>
+<pre><code class="language-kotlin">private fun hardMove(): Int {
+    var bestCol = -1
+    var bestScore = Int.MIN_VALUE
+    for (col in middleFirst) {
+        val row = freeRow(col)
+        if (row == -1) continue
+        grid[row][col] = COMPUTER
+        val score = minimax(row, col, DEPTH - 1)
+        grid[row][col] = 0
+        if (score &gt; bestScore) { bestScore = score; bestCol = col }
+    }
+    return bestCol
+}</code></pre>
+<pre><code class="language-kotlin">private fun minimax(row: Int, col: Int, depth: Int): Int {
+    val who = grid[row][col]
+    if (findWin(row, col) != null) return if (who == COMPUTER) 1000 + depth else -1000 - depth
+    if (depth == 0) return scoreBoard()
+    val next = if (who == COMPUTER) HUMAN else COMPUTER
+    var best = if (next == COMPUTER) Int.MIN_VALUE else Int.MAX_VALUE
+    var anyMove = false
+    for (c in 0 until COLS) {
+        val r = freeRow(c)
+        if (r == -1) continue
+        anyMove = true
+        grid[r][c] = next
+        val score = minimax(r, c, depth - 1)
+        grid[r][c] = 0
+        best = if (next == COMPUTER) maxOf(best, score) else minOf(best, score)
+    }
+    return if (anyMove) best else 0 // the board is full: a draw
+}</code></pre>
+<pre><code class="language-kotlin">// Every line of four that only one color has a part in is worth something.
+private fun scoreBoard(): Int {
+    var score = 0
+    for (row in 0 until ROWS) for (col in 0 until COLS) for ((dr, dc) in directions) {
+        val endRow = row + 3 * dr
+        val endCol = col + 3 * dc
+        if (endRow !in 0 until ROWS || endCol !in 0 until COLS) continue
+        var mine = 0
+        var theirs = 0
+        for (i in 0 until 4) {
+            when (grid[row + i * dr][col + i * dc]) { COMPUTER -&gt; mine++; HUMAN -&gt; theirs++ }
+        }
+        score += when {
+            mine &gt; 0 &amp;&amp; theirs &gt; 0 -&gt; 0
+            mine == 3 -&gt; 5
+            mine == 2 -&gt; 2
+            theirs == 3 -&gt; -5
+            theirs == 2 -&gt; -2
+            else -&gt; 0
+        }
+    }
+    return score
+}</code></pre>
+  <p>The hard computer tries every column, and every answer, <code>DEPTH</code> moves deep. When it can't see to the end of the game, it scores the board: every four squares in a line that hold only its own discs are worth something, and more the fuller they are, and the same for yours counts against it.</p>
+
+  <h2>Step 6: The falling disc</h2>
+<pre><code class="language-kotlin">// The last disc falls from the top of its column.
+lastDrop?.let { (lr, lc, t) -&gt;
+    if (lr == row &amp;&amp; lc == col) {
+        val fall = (pad() + cell / 2 + row * cell) - (pad() - cell / 2)
+        val p = ((now - t) / (120f + row * 30f)).coerceIn(0f, 1f)
+        if (p &lt; 1) { cy = pad() - cell / 2 + fall * p * p; animating = true }
+    }
+}</code></pre>
+  <p><code>lastDrop</code> is the row, the column and the time of the last disc, as a <code>Triple</code>. While it is falling, it is drawn higher up, at <code>fall * p * p</code>: squared, so it speeds up like a real falling thing.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Tap a full column: nothing happens.</li>
+    <li>Make three in a row against the easy computer: it blocks.</li>
+    <li>Win: the four discs glow green.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/fourinarow/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.fourinarow
+
+// Four in a Row: drop discs, and get four in a line.
+//
+// The easy computer wins if it can, blocks you if it must, and otherwise
+// plays near the middle. The hard computer uses minimax: it tries every
+// move DEPTH moves ahead, assumes you always answer with your best move,
+// and picks the move that does best. Positions it can't see to the end are
+// scored by counting lines of four that still only have its own discs.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private val names = mapOf(1 to "Red", 2 to "Yellow")
+    private val middleFirst = listOf(3, 2, 4, 1, 5, 0, 6)
+    private val directions = listOf(0 to 1, 1 to 0, 1 to 1, 1 to -1)
+    private val modes = listOf("pvp", "easy", "hard")
+
+    private var mode = "easy"
+    private var grid = Array(ROWS) { IntArray(COLS) } // 0 empty, 1 red, 2 yellow
+    private var player = 1
+    private var moves = 0
+    private var over = false
+    private var winning = listOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    private var status = ""
+    private var lastDrop: Triple&lt;Int, Int, Long&gt;? = null // row, column and time of the last disc, to animate it
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var board: BoardView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = moves &gt; 0 &amp;&amp; !over
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        menu.addView(choice("Play against", listOf("A friend", "Computer (easy)", "Computer (hard)"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        grid = Array(ROWS) { IntArray(COLS) }
+        player = 1; moves = 0; over = false; winning = emptyList(); lastDrop = null
+        showTurn()
+    }
+
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Four in a Row"))
+        board = BoardView(this)
+        card.addView(board, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text(status, 18f, C.TEXT).margins(0, 16, 0, 10)
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(text("Playing against " + mapOf("pvp" to "a friend", "easy" to "the computer (easy)", "hard" to "the computer (hard)")[mode],
+            14f, C.MUTED).margins(0, 14, 0, 0))
+        show()
+        if (isComputersTurn() &amp;&amp; !over) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+        return page
+    }
+
+    private fun isComputersTurn() = mode != "pvp" &amp;&amp; player == COMPUTER
+
+    private fun showTurn() {
+        status = if (isComputersTurn()) "${names[player]} is thinking..." else "${names[player]}'s turn"
+    }
+
+    private fun show() {
+        if (!::board.isInitialized) return
+        statusText.text = status
+        board.invalidate()
+    }
+
+    private fun freeRow(col: Int): Int {
+        for (row in ROWS - 1 downTo 0) if (grid[row][col] == 0) return row
+        return -1
+    }
+
+    private fun lineFrom(row: Int, col: Int, dr: Int, dc: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val who = grid[row][col]
+        val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        var r = row + dr
+        var c = col + dc
+        while (r in 0 until ROWS &amp;&amp; c in 0 until COLS &amp;&amp; grid[r][c] == who) {
+            line += r to c
+            r += dr; c += dc
+        }
+        return line
+    }
+
+    private fun findWin(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt;? {
+        for ((dr, dc) in directions) {
+            val line = listOf(row to col) + lineFrom(row, col, dr, dc) + lineFrom(row, col, -dr, -dc)
+            if (line.size &gt;= 4) return line
+        }
+        return null
+    }
+
+    private fun play(col: Int) {
+        if (over) return
+        val row = freeRow(col)
+        if (row == -1) return // the column is full
+        grid[row][col] = player
+        moves++
+        lastDrop = Triple(row, col, SystemClock.uptimeMillis())
+        Sound.play(Tone(300.0 + row * 40, 90, Wave.TRIANGLE, 0.2, toFreq = 150.0, delayMs = 120 + row * 30, attackMs = 1))
+        val win = findWin(row, col)
+        if (win != null) {
+            winning = win
+            status = "${names[player]} wins!"
+            over = true
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else if (moves == ROWS * COLS) {
+            status = "It's a draw!"
+            over = true
+        } else {
+            player = if (player == 1) 2 else 1
+            showTurn()
+            if (isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+        }
+        show()
+    }
+
+    private fun computerMove() {
+        if (over || !isComputersTurn()) return
+        play(if (mode == "easy") easyMove() else hardMove())
+    }
+
+    private fun winsIn(col: Int, who: Int): Boolean {
+        val row = freeRow(col)
+        if (row == -1) return false
+        grid[row][col] = who
+        val wins = findWin(row, col) != null
+        grid[row][col] = 0
+        return wins
+    }
+
+    private fun easyMove(): Int {
+        val open = middleFirst.filter { freeRow(it) != -1 }
+        return open.find { winsIn(it, COMPUTER) } ?: open.find { winsIn(it, HUMAN) } ?: open[0]
+    }
+
+    private fun hardMove(): Int {
+        var bestCol = -1
+        var bestScore = Int.MIN_VALUE
+        for (col in middleFirst) {
+            val row = freeRow(col)
+            if (row == -1) continue
+            grid[row][col] = COMPUTER
+            val score = minimax(row, col, DEPTH - 1)
+            grid[row][col] = 0
+            if (score &gt; bestScore) { bestScore = score; bestCol = col }
+        }
+        return bestCol
+    }
+
+    private fun minimax(row: Int, col: Int, depth: Int): Int {
+        val who = grid[row][col]
+        if (findWin(row, col) != null) return if (who == COMPUTER) 1000 + depth else -1000 - depth
+        if (depth == 0) return scoreBoard()
+        val next = if (who == COMPUTER) HUMAN else COMPUTER
+        var best = if (next == COMPUTER) Int.MIN_VALUE else Int.MAX_VALUE
+        var anyMove = false
+        for (c in 0 until COLS) {
+            val r = freeRow(c)
+            if (r == -1) continue
+            anyMove = true
+            grid[r][c] = next
+            val score = minimax(r, c, depth - 1)
+            grid[r][c] = 0
+            best = if (next == COMPUTER) maxOf(best, score) else minOf(best, score)
+        }
+        return if (anyMove) best else 0 // the board is full: a draw
+    }
+
+    // Every line of four that only one color has a part in is worth something.
+    private fun scoreBoard(): Int {
+        var score = 0
+        for (row in 0 until ROWS) for (col in 0 until COLS) for ((dr, dc) in directions) {
+            val endRow = row + 3 * dr
+            val endCol = col + 3 * dc
+            if (endRow !in 0 until ROWS || endCol !in 0 until COLS) continue
+            var mine = 0
+            var theirs = 0
+            for (i in 0 until 4) {
+                when (grid[row + i * dr][col + i * dc]) { COMPUTER -&gt; mine++; HUMAN -&gt; theirs++ }
+            }
+            score += when {
+                mine &gt; 0 &amp;&amp; theirs &gt; 0 -&gt; 0
+                mine == 3 -&gt; 5
+                mine == 2 -&gt; 2
+                theirs == 3 -&gt; -5
+                theirs == 2 -&gt; -2
+                else -&gt; 0
+            }
+        }
+        return score
+    }
+
+    /** The blue board with its holes. A tap on a column drops a disc in it. */
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val cell = (w - pad() * 2) / COLS
+            setMeasuredDimension(w, (cell * ROWS + pad() * 2).toInt())
+        }
+
+        private fun pad() = 10 * resources.displayMetrics.density
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val cell = (width - pad() * 2) / COLS
+            val r = (cell - 6 * d) / 2
+            paint.color = 0xff00458a.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 10 * d, 10 * d, paint)
+            val now = SystemClock.uptimeMillis()
+            var animating = false
+            for (row in 0 until ROWS) for (col in 0 until COLS) {
+                val cx = pad() + col * cell + cell / 2
+                var cy = pad() + row * cell + cell / 2
+                paint.color = Color.WHITE
+                canvas.drawCircle(cx, cy, r, paint)
+                val who = grid[row][col]
+                if (who == 0) continue
+                // The last disc falls from the top of its column.
+                lastDrop?.let { (lr, lc, t) -&gt;
+                    if (lr == row &amp;&amp; lc == col) {
+                        val fall = (pad() + cell / 2 + row * cell) - (pad() - cell / 2)
+                        val p = ((now - t) / (120f + row * 30f)).coerceIn(0f, 1f)
+                        if (p &lt; 1) { cy = pad() - cell / 2 + fall * p * p; animating = true }
+                    }
+                }
+                if ((row to col) in winning) {
+                    paint.color = 0xff32cd32.toInt()
+                    paint.setShadowLayer(10 * d, 0f, 0f, 0xff32cd32.toInt())
+                    canvas.drawCircle(cx, cy, r + 4 * d, paint)
+                    paint.clearShadowLayer()
+                }
+                paint.color = if (who == 1) Color.RED else Color.YELLOW
+                canvas.drawCircle(cx, cy, r, paint)
+            }
+            if (animating) postInvalidateOnAnimation()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                performClick()
+                val col = ((event.x - pad()) / ((width - pad() * 2) / COLS)).toInt()
+                if (col in 0 until COLS &amp;&amp; !isComputersTurn()) play(col)
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val ROWS = 6
+        const val COLS = 7
+        const val HUMAN = 1
+        const val COMPUTER = 2
+        const val DEPTH = 5             // moves the hard computer looks ahead
+        const val COMPUTER_DELAY = 500L // ms before the computer moves
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show a disc above the column your finger is on, before you let go.</li>
+    <li>Make the board 8 by 7, and see if the hard computer still plays well.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/four-in-a-row/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

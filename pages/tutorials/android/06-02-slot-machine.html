@@ -1,0 +1,1133 @@
+---
+layout: default
+title: "Slot machine"
+permalink: /tutorials/android/slot-machine/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, canvas, Ctx.kt, CanvasView, game loop, Choreographer, update, draw, gradient, createLinearGradient, roundRect, shadow, Handler, Runnable, Random, sound, animation]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Slot machine</h1>
+<p>A slot machine with three reels of card suits. A spin costs a coin, the reels stop one after the other, or at once with Stop, and three of the same suit is the jackpot, with a fanfare and flashing lights. The machine is a red cabinet with a marquee of chasing lights, a tray and a lever that is pulled at every spin.</p>
+  <p>The web version builds the cabinet out of CSS. On Android it is drawn on a <strong>canvas</strong>, and this tutorial shows the toolkit's canvas kit, <code>Ctx.kt</code>, which many of the games use.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/slot-machine/menu.webp" alt="The menu of Slot Machine" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/slot-machine/game.webp" alt="Slot Machine running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.slotmachine</code> and the app name <strong>Slot Machine</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.slotmachine</code>.</p>
+
+  <h2>Step 2: The canvas kit</h2>
+  <p>Many of the web games draw on a <code>&lt;canvas&gt;</code> with JavaScript: <code>ctx.fillStyle = "#e8b455"; ctx.beginPath(); ctx.arc(...); ctx.fill()</code>. Android has a <code>Canvas</code> too, but it works differently: colors are numbers, every drawing call takes a <code>Paint</code> with the style, and gradients are <code>Shader</code>s. To port the web games line by line, the kit has a class <code>Ctx</code> with the same functions as the web's canvas, on top of Android's.</p>
+<pre><code class="language-kotlin">private fun setup(style: Any, fill: Boolean): Paint {
+    paint.reset()
+    paint.isAntiAlias = true
+    paint.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
+    when (style) {
+        is Gradient -&gt; { paint.shader = style.shader(s.alpha); paint.color = Color.BLACK }
+        is Int -&gt; paint.color = Css.withAlpha(style, s.alpha)
+        else -&gt; paint.color = Css.withAlpha(Css.color(style.toString()), s.alpha)
+    }
+    if (!fill) {
+        paint.strokeWidth = s.lineWidth
+        paint.strokeCap = when (s.lineCap) { "round" -&gt; Paint.Cap.ROUND; "square" -&gt; Paint.Cap.SQUARE; else -&gt; Paint.Cap.BUTT }
+        paint.strokeJoin = when (s.lineJoin) { "round" -&gt; Paint.Join.ROUND; "bevel" -&gt; Paint.Join.BEVEL; else -&gt; Paint.Join.MITER }
+        s.dash?.let { paint.pathEffect = DashPathEffect(it, 0f) }
+    }
+    val shadow = Css.withAlpha(Css.color(s.shadowColor), s.alpha)
+    if (Color.alpha(shadow) &gt; 0 &amp;&amp; (s.shadowBlur &gt; 0 || s.shadowOffsetX != 0f || s.shadowOffsetY != 0f)) {
+        paint.setShadowLayer(max(0.01f, s.shadowBlur / 2), s.shadowOffsetX, s.shadowOffsetY, shadow)
+    }
+    if (s.composite == "lighter") paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+    return paint
+}</code></pre>
+  <p>Every web style is kept in a small <code>State</code>, as the web canvas does, and when something is drawn, <code>setup</code> turns it into a <code>Paint</code>: a CSS color like <code>"rgba(0, 0, 0, 0.45)"</code> is read by the kit's <code>Css.color</code>, a gradient becomes a shader. <code>save</code> and <code>restore</code> keep a stack of states, as on the web.</p>
+<pre><code class="language-kotlin">/**
+ * A view with a game loop. The game draws on a logical canvas of [w] x [h]
+ * (the size of the web game's &lt;canvas&gt;), scaled to fit the view and centered.
+ * Touches are given in the same logical coordinates.
+ */
+abstract class CanvasView(context: Context, var w: Float, var h: Float) : View(context), Choreographer.FrameCallback {
+    protected val ctx = Ctx()
+    private var running = false
+    private var lastFrame = 0L
+    var scale = 1f
+        private set
+    private var offsetX = 0f
+    private var offsetY = 0f
+
+    /** Called every frame while running, with the seconds since the last frame. */
+    open fun update(dt: Float) {}
+
+    abstract fun draw(ctx: Ctx)
+
+    open fun onPointer(action: Int, x: Float, y: Float, id: Int) {}
+
+    /** Start or stop the frame loop. A view that only changes on taps can call invalidate() instead. */
+    fun startLoop() {
+        if (running) return
+        running = true
+        lastFrame = 0L
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    fun stopLoop() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    val isRunning get() = running
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running) return
+        val dt = if (lastFrame == 0L) 1 / 60f else ((frameTimeNanos - lastFrame) / 1e9f).coerceIn(0f, 0.05f)
+        lastFrame = frameTimeNanos
+        update(dt)
+        invalidate()
+        if (running) Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopLoop()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Keep the shape of the game: as wide as allowed, and tall to match.
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val height = MeasureSpec.getSize(heightMeasureSpec)
+        val hMode = MeasureSpec.getMode(heightMeasureSpec)
+        var mw = width
+        var mh = (width * h / w).toInt()
+        if (hMode != MeasureSpec.UNSPECIFIED &amp;&amp; mh &gt; height) {
+            mh = height
+            if (hMode == MeasureSpec.AT_MOST) mw = (height * w / h).toInt().coerceAtMost(width)
+        }
+        if (hMode == MeasureSpec.EXACTLY) mh = height
+        setMeasuredDimension(mw, mh)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        scale = min(width / w, height / h)
+        offsetX = (width - w * scale) / 2
+        offsetY = (height - h * scale) / 2
+        canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(scale, scale)
+        ctx.begin(canvas)
+        draw(ctx)
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val i = event.actionIndex
+        fun lx(k: Int) = (event.getX(k) - offsetX) / scale
+        fun ly(k: Int) = (event.getY(k) - offsetY) / scale
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -&gt;
+                onPointer(MotionEvent.ACTION_DOWN, lx(i), ly(i), event.getPointerId(i))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -&gt; {
+                onPointer(MotionEvent.ACTION_UP, lx(i), ly(i), event.getPointerId(i))
+                if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+            }
+            MotionEvent.ACTION_MOVE -&gt; for (k in 0 until event.pointerCount) onPointer(MotionEvent.ACTION_MOVE, lx(k), ly(k), event.getPointerId(k))
+            MotionEvent.ACTION_CANCEL -&gt; onPointer(MotionEvent.ACTION_CANCEL, 0f, 0f, -1)
+        }
+        return true
+    }
+
+    override fun performClick() = super.performClick()
+}</code></pre>
+  <p><code>CanvasView</code> is a view with a <strong>game loop</strong>. A game says how big its canvas is, the same size as the web game's <code>&lt;canvas&gt;</code>, here 330 by 300, and draws in those units; the view scales the drawing to fit the screen. <code>startLoop</code> asks the <code>Choreographer</code>, which runs the screen's frames, to call <code>doFrame</code> before every frame, about 60 times a second. Each frame it calls <code>update(dt)</code>, with the seconds since the last frame, and then draws the frame with <code>draw(ctx)</code>, like <code>requestAnimationFrame</code> on the web. Touches come to <code>onPointer</code>, in canvas units.</p>
+  <p>Add <code>Ctx.kt</code> next to <code>MainActivity.kt</code>; the whole file is below.</p>
+<p><strong>Ctx.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.slotmachine
+
+// A small copy of the web's canvas 2D API (CanvasRenderingContext2D) on top
+// of Android's Canvas, so the drawing code of the web games can be ported
+// line by line: ctx.fillStyle = "#e8b455"; ctx.beginPath(); ctx.arc(...); ctx.fill().
+//
+// Colors are CSS colors ("#e8b455", "rgba(0, 0, 0, 0.45)", "hsl(200, 50%, 40%)",
+// "white"), or gradients made with createLinearGradient / createRadialGradient.
+// Fonts are CSS fonts like "bold 15px Arial": the size and bold are used, the
+// family is always Ubuntu (or monospace).
+//
+// CanvasView is a View with a game loop: it calls update(dt) and draw(ctx)
+// every frame, with the drawing scaled to fit a fixed logical size, the
+// same width and height as the web game's &lt;canvas&gt;.
+//
+// Shared by the canvas games (scripts/template/common).
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** A canvas gradient: add the color stops, then use it as a fill or stroke style. */
+class Gradient internal constructor(private val radial: Boolean, private val v: FloatArray) {
+    private val stops = mutableListOf&lt;Pair&lt;Float, Int&gt;&gt;()
+    private var shader: Shader? = null
+
+    fun addColorStop(offset: Number, color: String) {
+        stops += offset.toFloat() to Css.color(color)
+        stops.sortBy { it.first }
+        shader = null
+    }
+
+    internal fun shader(alpha: Float): Shader {
+        shader?.let { if (alpha == 1f) return it }
+        val colors = IntArray(max(2, stops.size)) { i -&gt; Css.withAlpha(stops.getOrElse(i) { stops.lastOrNull() ?: (1f to 0) }.second, alpha) }
+        val positions = FloatArray(colors.size) { i -&gt; stops.getOrNull(i)?.first ?: 1f }
+        val s = if (!radial) LinearGradient(v[0], v[1], v[2], v[3], colors, positions, Shader.TileMode.CLAMP)
+        else {
+            // Canvas radial gradients go from one circle to another. Android's go from a
+            // point outwards: centre it on the first circle (where the highlight is),
+            // reach out to cover the second, and stretch the stops from r0.
+            val r0 = v[2]
+            val dist = kotlin.math.hypot(v[3] - v[0], v[4] - v[1])
+            val r1 = max(v[5] + dist, 0.01f)
+            val pos = FloatArray(colors.size) { i -&gt; ((r0 + positions[i] * (r1 - r0)) / r1).coerceIn(0f, 1f) }
+            val c = if (r0 &gt; 0) intArrayOf(colors[0]) + colors else colors
+            val p = if (r0 &gt; 0) floatArrayOf(0f) + pos else pos
+            RadialGradient(v[0], v[1], r1, c, p, Shader.TileMode.CLAMP)
+        }
+        if (alpha == 1f) shader = s
+        return s
+    }
+}
+
+/** Reading CSS colors and fonts. */
+object Css {
+    private val cache = HashMap&lt;String, Int&gt;()
+    private val named = mapOf(
+        "white" to 0xffffffff.toInt(), "black" to 0xff000000.toInt(), "red" to 0xffff0000.toInt(), "green" to 0xff008000.toInt(),
+        "blue" to 0xff0000ff.toInt(), "yellow" to 0xffffff00.toInt(), "orange" to 0xffffa500.toInt(), "gray" to 0xff808080.toInt(),
+        "grey" to 0xff808080.toInt(), "transparent" to 0, "gold" to 0xffffd700.toInt(), "silver" to 0xffc0c0c0.toInt(),
+        "lime" to 0xff00ff00.toInt(), "cyan" to 0xff00ffff.toInt(), "magenta" to 0xffff00ff.toInt(), "purple" to 0xff800080.toInt(),
+        "pink" to 0xffffc0cb.toInt(), "brown" to 0xffa52a2a.toInt(), "navy" to 0xff000080.toInt(), "teal" to 0xff008080.toInt(),
+        "darkred" to 0xff8b0000.toInt(), "darkgreen" to 0xff006400.toInt(), "lightgray" to 0xffd3d3d3.toInt(),
+        "lightgrey" to 0xffd3d3d3.toInt(), "darkgray" to 0xffa9a9a9.toInt(), "skyblue" to 0xff87ceeb.toInt(),
+        "crimson" to 0xffdc143c.toInt(), "tomato" to 0xffff6347.toInt(), "coral" to 0xffff7f50.toInt(),
+    )
+
+    fun color(css: String): Int = cache.getOrPut(css) { parse(css.trim().lowercase()) }
+
+    private fun parse(s: String): Int {
+        named[s]?.let { return it }
+        if (s.startsWith("#")) {
+            val h = s.substring(1)
+            return when (h.length) {
+                3 -&gt; Color.rgb(h[0].digitToInt(16) * 17, h[1].digitToInt(16) * 17, h[2].digitToInt(16) * 17)
+                4 -&gt; Color.argb(h[3].digitToInt(16) * 17, h[0].digitToInt(16) * 17, h[1].digitToInt(16) * 17, h[2].digitToInt(16) * 17)
+                6 -&gt; (0xff000000 or h.toLong(16)).toInt()
+                8 -&gt; Color.argb(h.substring(6, 8).toInt(16), h.substring(0, 2).toInt(16), h.substring(2, 4).toInt(16), h.substring(4, 6).toInt(16))
+                else -&gt; Color.BLACK
+            }
+        }
+        val inside = s.substringAfter("(").substringBefore(")").replace("/", " ").split(Regex("[ ,]+")).filter { it.isNotEmpty() }
+        fun num(i: Int, scale: Float = 1f) = inside.getOrNull(i)?.let { if (it.endsWith("%")) it.dropLast(1).toFloat() / 100f * scale else it.toFloat() }
+        if (s.startsWith("rgb")) {
+            val a = num(3, 1f) ?: 1f
+            return Color.argb((a * 255).toInt().coerceIn(0, 255), (num(0, 255f) ?: 0f).toInt().coerceIn(0, 255),
+                (num(1, 255f) ?: 0f).toInt().coerceIn(0, 255), (num(2, 255f) ?: 0f).toInt().coerceIn(0, 255))
+        }
+        if (s.startsWith("hsl")) {
+            val h = (num(0) ?: 0f)
+            val sat = num(1, 1f) ?: 0f
+            val l = num(2, 1f) ?: 0f
+            val a = num(3, 1f) ?: 1f
+            return Color.HSVToColor((a * 255).toInt(), hslToHsv(h, sat, l))
+        }
+        return Color.BLACK
+    }
+
+    private fun hslToHsv(h: Float, s: Float, l: Float): FloatArray {
+        val v = l + s * min(l, 1 - l)
+        val sv = if (v == 0f) 0f else 2 * (1 - l / v)
+        return floatArrayOf(((h % 360) + 360) % 360, sv, v)
+    }
+
+    fun withAlpha(color: Int, alpha: Float) =
+        if (alpha &gt;= 1f) color else Color.argb((Color.alpha(color) * alpha).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+
+    /** "bold 15px Arial" -&gt; size 15 and bold. */
+    fun font(css: String): Pair&lt;Float, Typeface&gt; {
+        val size = Regex("([0-9.]+)px").find(css)?.groupValues?.get(1)?.toFloat() ?: 10f
+        val bold = Regex("\\b(bold|[6-9]00)\\b").containsMatchIn(css)
+        val mono = css.contains("mono")
+        val face = when {
+            mono -&gt; if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
+            bold -&gt; Fonts.bold
+            else -&gt; Fonts.regular
+        }
+        return size to face
+    }
+}
+
+class TextMetrics(val width: Float)
+
+class Ctx {
+    lateinit var canvas: Canvas
+        private set
+
+    private class State(
+        var fill: Any = "#000000", var stroke: Any = "#000000", var lineWidth: Float = 1f, var alpha: Float = 1f,
+        var font: String = "10px sans-serif", var textAlign: String = "start", var textBaseline: String = "alphabetic",
+        var shadowColor: String = "rgba(0,0,0,0)", var shadowBlur: Float = 0f, var shadowOffsetX: Float = 0f,
+        var shadowOffsetY: Float = 0f, var lineCap: String = "butt", var lineJoin: String = "miter",
+        var dash: FloatArray? = null, var composite: String = "source-over",
+    ) {
+        fun copy() = State(fill, stroke, lineWidth, alpha, font, textAlign, textBaseline, shadowColor, shadowBlur,
+            shadowOffsetX, shadowOffsetY, lineCap, lineJoin, dash, composite)
+    }
+
+    private var s = State()
+    private val stack = ArrayList&lt;State&gt;()
+    private var path = Path()
+    private var hasPoint = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+
+    fun begin(c: Canvas) {
+        canvas = c
+        s = State()
+        stack.clear()
+        path = Path()
+        hasPoint = false
+    }
+
+    // --- Styles ----------------------------------------------------------------------
+
+    var fillStyle: Any
+        get() = s.fill
+        set(v) { s.fill = v }
+    var strokeStyle: Any
+        get() = s.stroke
+        set(v) { s.stroke = v }
+    var lineWidth: Number
+        get() = s.lineWidth
+        set(v) { s.lineWidth = v.toFloat() }
+    var globalAlpha: Number
+        get() = s.alpha
+        set(v) { s.alpha = v.toFloat().coerceIn(0f, 1f) }
+    var font: String
+        get() = s.font
+        set(v) { s.font = v }
+    var textAlign: String
+        get() = s.textAlign
+        set(v) { s.textAlign = v }
+    var textBaseline: String
+        get() = s.textBaseline
+        set(v) { s.textBaseline = v }
+    var shadowColor: String
+        get() = s.shadowColor
+        set(v) { s.shadowColor = v }
+    var shadowBlur: Number
+        get() = s.shadowBlur
+        set(v) { s.shadowBlur = v.toFloat() }
+    var shadowOffsetX: Number
+        get() = s.shadowOffsetX
+        set(v) { s.shadowOffsetX = v.toFloat() }
+    var shadowOffsetY: Number
+        get() = s.shadowOffsetY
+        set(v) { s.shadowOffsetY = v.toFloat() }
+    var lineCap: String
+        get() = s.lineCap
+        set(v) { s.lineCap = v }
+    var lineJoin: String
+        get() = s.lineJoin
+        set(v) { s.lineJoin = v }
+    var globalCompositeOperation: String
+        get() = s.composite
+        set(v) { s.composite = v }
+
+    fun setLineDash(segments: List&lt;Number&gt;) {
+        s.dash = if (segments.isEmpty()) null else segments.map { it.toFloat() }.let { if (it.size % 2 == 1) it + it else it }.toFloatArray()
+    }
+
+    fun createLinearGradient(x0: Number, y0: Number, x1: Number, y1: Number) =
+        Gradient(false, floatArrayOf(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat()))
+
+    fun createRadialGradient(x0: Number, y0: Number, r0: Number, x1: Number, y1: Number, r1: Number) =
+        Gradient(true, floatArrayOf(x0.toFloat(), y0.toFloat(), r0.toFloat(), x1.toFloat(), y1.toFloat(), r1.toFloat()))
+
+    private fun setup(style: Any, fill: Boolean): Paint {
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
+        when (style) {
+            is Gradient -&gt; { paint.shader = style.shader(s.alpha); paint.color = Color.BLACK }
+            is Int -&gt; paint.color = Css.withAlpha(style, s.alpha)
+            else -&gt; paint.color = Css.withAlpha(Css.color(style.toString()), s.alpha)
+        }
+        if (!fill) {
+            paint.strokeWidth = s.lineWidth
+            paint.strokeCap = when (s.lineCap) { "round" -&gt; Paint.Cap.ROUND; "square" -&gt; Paint.Cap.SQUARE; else -&gt; Paint.Cap.BUTT }
+            paint.strokeJoin = when (s.lineJoin) { "round" -&gt; Paint.Join.ROUND; "bevel" -&gt; Paint.Join.BEVEL; else -&gt; Paint.Join.MITER }
+            s.dash?.let { paint.pathEffect = DashPathEffect(it, 0f) }
+        }
+        val shadow = Css.withAlpha(Css.color(s.shadowColor), s.alpha)
+        if (Color.alpha(shadow) &gt; 0 &amp;&amp; (s.shadowBlur &gt; 0 || s.shadowOffsetX != 0f || s.shadowOffsetY != 0f)) {
+            paint.setShadowLayer(max(0.01f, s.shadowBlur / 2), s.shadowOffsetX, s.shadowOffsetY, shadow)
+        }
+        if (s.composite == "lighter") paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+        return paint
+    }
+
+    // --- State and transforms ----------------------------------------------------------
+
+    fun save() { stack += s.copy(); canvas.save() }
+    fun restore() {
+        if (stack.isNotEmpty()) s = stack.removeAt(stack.size - 1)
+        canvas.restore()
+    }
+    fun translate(x: Number, y: Number) = canvas.translate(x.toFloat(), y.toFloat())
+    fun rotate(radians: Number) = canvas.rotate(Math.toDegrees(radians.toDouble()).toFloat())
+    fun scale(x: Number, y: Number) = canvas.scale(x.toFloat(), y.toFloat())
+
+    // --- Rectangles ----------------------------------------------------------------------
+
+    fun fillRect(x: Number, y: Number, w: Number, h: Number) =
+        canvas.drawRect(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat(), setup(s.fill, true))
+
+    fun strokeRect(x: Number, y: Number, w: Number, h: Number) =
+        canvas.drawRect(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat(), setup(s.stroke, false))
+
+    fun clearRect(x: Number, y: Number, w: Number, h: Number) {
+        paint.reset()
+        paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+        canvas.drawRect(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat(), paint)
+    }
+
+    // --- Paths ---------------------------------------------------------------------------
+
+    fun beginPath() { path = Path(); hasPoint = false }
+    fun closePath() { path.close() }
+    fun moveTo(x: Number, y: Number) {
+        lastX = x.toFloat(); lastY = y.toFloat()
+        path.moveTo(lastX, lastY); hasPoint = true
+    }
+    fun lineTo(x: Number, y: Number) {
+        lastX = x.toFloat(); lastY = y.toFloat()
+        if (hasPoint) path.lineTo(lastX, lastY) else path.moveTo(lastX, lastY)
+        hasPoint = true
+    }
+    fun quadraticCurveTo(cx: Number, cy: Number, x: Number, y: Number) {
+        if (!hasPoint) moveTo(cx, cy)
+        lastX = x.toFloat(); lastY = y.toFloat()
+        path.quadTo(cx.toFloat(), cy.toFloat(), lastX, lastY)
+    }
+    fun bezierCurveTo(c1x: Number, c1y: Number, c2x: Number, c2y: Number, x: Number, y: Number) {
+        if (!hasPoint) moveTo(c1x, c1y)
+        lastX = x.toFloat(); lastY = y.toFloat()
+        path.cubicTo(c1x.toFloat(), c1y.toFloat(), c2x.toFloat(), c2y.toFloat(), lastX, lastY)
+    }
+
+    private fun sweep(start: Double, end: Double, ccw: Boolean): Double {
+        val full = 2 * PI
+        return if (!ccw) {
+            if (end - start &gt;= full) full else ((end - start) % full + full) % full
+        } else {
+            if (start - end &gt;= full) -full else -(((start - end) % full + full) % full)
+        }
+    }
+
+    fun arc(x: Number, y: Number, r: Number, start: Number, end: Number, ccw: Boolean = false) =
+        ellipse(x, y, r, r, 0, start, end, ccw)
+
+    fun ellipse(x: Number, y: Number, rx: Number, ry: Number, rotation: Number, start: Number, end: Number, ccw: Boolean = false) {
+        val cx = x.toFloat(); val cy = y.toFloat()
+        val a = rx.toFloat(); val b = ry.toFloat()
+        val st = start.toDouble()
+        var sw = Math.toDegrees(sweep(st, end.toDouble(), ccw)).toFloat()
+        if (abs(sw) &gt;= 360f) sw = if (sw &gt; 0) 359.99f else -359.99f
+        rect.set(cx - a, cy - b, cx + a, cy + b)
+        val rot = rotation.toFloat()
+        if (rot == 0f) {
+            path.arcTo(rect, Math.toDegrees(st).toFloat(), sw, !hasPoint)
+        } else {
+            val p = Path()
+            p.arcTo(rect, Math.toDegrees(st).toFloat(), sw, true)
+            p.transform(Matrix().apply { setRotate(Math.toDegrees(rot.toDouble()).toFloat(), cx, cy) })
+            path.addPath(p)
+        }
+        hasPoint = true
+    }
+
+    fun rect(x: Number, y: Number, w: Number, h: Number) {
+        path.addRect(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat(), Path.Direction.CW)
+        hasPoint = true
+    }
+
+    fun roundRect(x: Number, y: Number, w: Number, h: Number, r: Number = 0) {
+        val rr = min(r.toFloat(), min(abs(w.toFloat()), abs(h.toFloat())) / 2)
+        path.addRoundRect(RectF(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat()), rr, rr, Path.Direction.CW)
+        hasPoint = true
+    }
+
+    fun fill() = canvas.drawPath(path, setup(s.fill, true))
+    fun stroke() = canvas.drawPath(path, setup(s.stroke, false))
+    fun clip() { canvas.clipPath(path) }
+    fun isPointInPath(x: Number, y: Number): Boolean {
+        val r = android.graphics.Region()
+        val b = RectF()
+        path.computeBounds(b, true)
+        r.setPath(path, android.graphics.Region(b.left.toInt() - 1, b.top.toInt() - 1, b.right.toInt() + 1, b.bottom.toInt() + 1))
+        return r.contains(x.toInt(), y.toInt())
+    }
+
+    // --- Text ----------------------------------------------------------------------------
+
+    private fun textPaint(style: Any, fill: Boolean): Paint {
+        val p = setup(style, fill)
+        val (size, face) = Css.font(s.font)
+        p.textSize = size
+        p.typeface = face
+        p.textAlign = when (s.textAlign) { "center" -&gt; Paint.Align.CENTER; "right", "end" -&gt; Paint.Align.RIGHT; else -&gt; Paint.Align.LEFT }
+        return p
+    }
+
+    private fun baselineShift(p: Paint): Float {
+        val m = p.fontMetrics
+        return when (s.textBaseline) {
+            "middle" -&gt; -(m.ascent + m.descent) / 2
+            "top", "hanging" -&gt; -m.ascent * 0.8f
+            "bottom", "ideographic" -&gt; -m.descent
+            else -&gt; 0f
+        }
+    }
+
+    private fun drawText(text: String, x: Number, y: Number, maxWidth: Number?, fill: Boolean) {
+        val p = textPaint(if (fill) s.fill else s.stroke, fill)
+        val w = p.measureText(text)
+        val dy = baselineShift(p)
+        val mw = maxWidth?.toFloat()
+        if (mw != null &amp;&amp; w &gt; mw &amp;&amp; w &gt; 0) {
+            canvas.save()
+            canvas.translate(x.toFloat(), y.toFloat())
+            canvas.scale(mw / w, 1f)
+            canvas.drawText(text, 0f, dy, p)
+            canvas.restore()
+        } else {
+            canvas.drawText(text, x.toFloat(), y.toFloat() + dy, p)
+        }
+    }
+
+    fun fillText(text: Any, x: Number, y: Number, maxWidth: Number? = null) = drawText(text.toString(), x, y, maxWidth, true)
+    fun strokeText(text: Any, x: Number, y: Number, maxWidth: Number? = null) = drawText(text.toString(), x, y, maxWidth, false)
+    fun measureText(text: Any) = TextMetrics(textPaint(s.fill, true).measureText(text.toString()))
+
+    // --- Images ----------------------------------------------------------------------------
+
+    fun drawImage(image: Bitmap, x: Number, y: Number, w: Number = image.width, h: Number = image.height) {
+        paint.reset()
+        paint.isFilterBitmap = true
+        paint.alpha = (s.alpha * 255).toInt()
+        canvas.drawBitmap(image, null, RectF(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat()), paint)
+    }
+
+    fun drawImage(image: Bitmap, sx: Number, sy: Number, sw: Number, sh: Number, x: Number, y: Number, w: Number, h: Number) {
+        paint.reset()
+        paint.isFilterBitmap = true
+        paint.alpha = (s.alpha * 255).toInt()
+        canvas.drawBitmap(image, Rect(sx.toInt(), sy.toInt(), sx.toInt() + sw.toInt(), sy.toInt() + sh.toInt()),
+            RectF(x.toFloat(), y.toFloat(), x.toFloat() + w.toFloat(), y.toFloat() + h.toFloat()), paint)
+    }
+}
+
+/**
+ * A view with a game loop. The game draws on a logical canvas of [w] x [h]
+ * (the size of the web game's &lt;canvas&gt;), scaled to fit the view and centered.
+ * Touches are given in the same logical coordinates.
+ */
+abstract class CanvasView(context: Context, var w: Float, var h: Float) : View(context), Choreographer.FrameCallback {
+    protected val ctx = Ctx()
+    private var running = false
+    private var lastFrame = 0L
+    var scale = 1f
+        private set
+
+    /** True to keep a scrolling page from taking the finger's moves, for games that use swipes and drags. */
+    var grabTouch = false
+    private var offsetX = 0f
+    private var offsetY = 0f
+
+    /** Called every frame while running, with the seconds since the last frame. */
+    open fun update(dt: Float) {}
+
+    abstract fun draw(ctx: Ctx)
+
+    open fun onPointer(action: Int, x: Float, y: Float, id: Int) {}
+
+    /** Start or stop the frame loop. A view that only changes on taps can call invalidate() instead. */
+    fun startLoop() {
+        if (running) return
+        running = true
+        lastFrame = 0L
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    fun stopLoop() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    val isRunning get() = running
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running) return
+        val dt = if (lastFrame == 0L) 1 / 60f else ((frameTimeNanos - lastFrame) / 1e9f).coerceIn(0f, 0.05f)
+        lastFrame = frameTimeNanos
+        update(dt)
+        invalidate()
+        if (running) Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopLoop()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Keep the shape of the game: as wide as allowed, and tall to match.
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val height = MeasureSpec.getSize(heightMeasureSpec)
+        val hMode = MeasureSpec.getMode(heightMeasureSpec)
+        var mw = width
+        var mh = (width * h / w).toInt()
+        if (hMode != MeasureSpec.UNSPECIFIED &amp;&amp; mh &gt; height) {
+            mh = height
+            if (hMode == MeasureSpec.AT_MOST) mw = (height * w / h).toInt().coerceAtMost(width)
+        }
+        if (hMode == MeasureSpec.EXACTLY) mh = height
+        setMeasuredDimension(mw, mh)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        scale = min(width / w, height / h)
+        offsetX = (width - w * scale) / 2
+        offsetY = (height - h * scale) / 2
+        canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(scale, scale)
+        ctx.begin(canvas)
+        draw(ctx)
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val i = event.actionIndex
+        fun lx(k: Int) = (event.getX(k) - offsetX) / scale
+        fun ly(k: Int) = (event.getY(k) - offsetY) / scale
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -&gt; {
+                if (grabTouch) parent?.requestDisallowInterceptTouchEvent(true)
+                onPointer(MotionEvent.ACTION_DOWN, lx(i), ly(i), event.getPointerId(i))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -&gt; {
+                onPointer(MotionEvent.ACTION_UP, lx(i), ly(i), event.getPointerId(i))
+                if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+            }
+            MotionEvent.ACTION_MOVE -&gt; for (k in 0 until event.pointerCount) onPointer(MotionEvent.ACTION_MOVE, lx(k), ly(k), event.getPointerId(k))
+            MotionEvent.ACTION_CANCEL -&gt; onPointer(MotionEvent.ACTION_CANCEL, 0f, 0f, -1)
+        }
+        return true
+    }
+
+    override fun performClick() = super.performClick()
+}</code></pre>
+
+  <h2>Step 3: The machine</h2>
+<pre><code class="language-kotlin">inner class MachineView(context: Context) : CanvasView(context, 330f, 300f) {
+    var time = 0.0
+    private var pulledAt = -10.0
+
+    fun pull() { pulledAt = time }
+
+    override fun update(dt: Float) { time += dt }</code></pre>
+  <p>The machine is a <code>CanvasView</code>. Its <code>update</code> only keeps the time, for the chasing lights and the lever. <code>inner</code> lets it see the activity's state, like <code>results</code> and <code>jackpotAt</code>.</p>
+<pre><code class="language-kotlin">// The red body.
+ctx.save()
+ctx.shadowColor = "rgba(0,0,0,0.5)"; ctx.shadowBlur = 20; ctx.shadowOffsetY = 10
+val body = ctx.createLinearGradient(0, 30, 0, 290)
+body.addColorStop(0, "#d42a2a"); body.addColorStop(0.55, "#a3121c"); body.addColorStop(1, "#6e0a12")
+ctx.fillStyle = body
+ctx.beginPath(); ctx.roundRect(x0, 30, bw, 258, 20); ctx.fill()
+ctx.restore()
+ctx.strokeStyle = gold; ctx.lineWidth = 4
+ctx.beginPath(); ctx.roundRect(x0, 30, bw, 258, 20); ctx.stroke()</code></pre>
+  <p>This is the web code, almost word for word: a vertical gradient from red to dark red, a rounded rectangle with a shadow, and a gold edge. Kotlin needs no <code>const</code> or <code>let</code>, but <code>val</code>, and its lines need no <code>;</code>, except to put two on one line.</p>
+<pre><code class="language-kotlin">// The marquee, with lights that chase round (faster after a jackpot).
+val mq = ctx.createLinearGradient(0, 4, 0, 84)
+mq.addColorStop(0, "#5c0710"); mq.addColorStop(1, "#2b0306")
+ctx.fillStyle = mq
+ctx.beginPath(); ctx.roundRect(x0 - 4, 4, bw + 8, 80, 18); ctx.fill()
+ctx.strokeStyle = gold; ctx.lineWidth = 4; ctx.stroke()
+val phase = ((time / (if (won) 0.24 else 1.2)) * 2).toInt() % 2
+val on = if (won) "#ffffff" else "#fff3b0"
+val off = if (won) "#c27a12" else "#8f5a14"
+var i = 0
+var lx = x0 + 7.0
+while (lx &lt; x0 + bw - 2) {
+    val lit = (i + phase) % 2 == 0
+    ctx.fillStyle = if (lit) on else off
+    ctx.beginPath(); ctx.arc(lx, 13, 3, 0, PI * 2); ctx.fill()
+    ctx.fillStyle = if (lit) off else on
+    ctx.beginPath(); ctx.arc(lx, 75, 3, 0, PI * 2); ctx.fill()
+    lx += 14; i++
+}</code></pre>
+  <p>The lights are dots in a row, every other one lit. Which ones depends on the time, so they seem to chase round, and after a jackpot they go five times as fast and white.</p>
+
+  <h2>Step 4: Spinning</h2>
+<pre><code class="language-kotlin">private fun spin() {
+    if (spinning || coins == 0) return
+    coins--
+    ticks = 0
+    stopAt = IntArray(3) { FIRST_STOP + it * NEXT_STOP }
+    message = "Spinning..."
+    messageText.text = message
+    jackpotAt = -1.0
+    spinning = true
+    machine.pull()
+    showButtons()
+    handler.postDelayed(ticker, TICK)
+}</code></pre>
+<pre><code class="language-kotlin">private val ticker = object : Runnable {
+    override fun run() {
+        ticks++
+        var turning = 0
+        for (i in 0 until 3) {
+            if (ticks &lt;= stopAt[i]) {
+                results[i] = randomSymbol()
+                turning++
+            }
+        }
+        if (turning &gt; 0) {
+            click()
+            handler.postDelayed(this, TICK)
+        } else {
+            spinning = false
+            checkWin()
+            showButtons()
+        }
+    }
+}</code></pre>
+  <p>The reels don't really turn: every <code>TICK</code> milliseconds each reel that is still going shows a new random symbol, with a click. Reel 1 stops after <code>FIRST_STOP</code> ticks and each next reel <code>NEXT_STOP</code> ticks later. When none are turning, the spin is over.</p>
+<pre><code class="language-kotlin">// Stop the next reel that is still turning, at once.
+private fun stopNext() {
+    val next = stopAt.indexOfFirst { it &gt; ticks }
+    if (next != -1) stopAt[next] = ticks
+}</code></pre>
+<pre><code class="language-kotlin">private fun checkWin() {
+    message = when {
+        results.all { it == results[0] } -&gt; {
+            coins += JACKPOT
+            jackpotAt = machine.time
+            fanfare()
+            "Jackpot! +$JACKPOT coins"
+        }
+        coins == 0 -&gt; "No coins left!"
+        else -&gt; { thunk(); "Try again!" }
+    }
+    messageText.text = message
+}</code></pre>
+<pre><code class="language-kotlin">override fun onLeaveGame() {
+    handler.removeCallbacksAndMessages(null)
+    spinning = false
+}</code></pre>
+  <p>Back to the menu stops the ticker, and a spin that was half done is lost, but the coin was paid. The view stops its own loop when it leaves the screen.</p>
+
+  <h2>Step 5: Sounds</h2>
+<pre><code class="language-kotlin">private fun click() = Sound.play(Tone(900.0, 20, Wave.SQUARE, 0.04, toFreq = 600.0, attackMs = 1))</code></pre>
+<pre><code class="language-kotlin">private fun thunk() = Sound.play(Tone(220.0, 120, Wave.TRIANGLE, 0.2, toFreq = 110.0, attackMs = 1))</code></pre>
+<pre><code class="language-kotlin">private fun fanfare() = Sound.melody(listOf(523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5), 120, Wave.SQUARE, 0.12)</code></pre>
+  <p>A click is a very short square wave sliding down: 20 ms is too short to hear as a note. A thunk is a low triangle wave, and the fanfare a run of notes up and down the C major chord.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap Spin: the lever goes down, the reels click, and stop one after the other.</li>
+    <li>Tap Stop during a spin: the next reel stops at once.</li>
+    <li>Spin until you win: a fanfare, the lights flash and JACKPOT! glows.</li>
+    <li>Spend every coin: Spin is dimmed, and New game starts again.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/slotmachine/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.slotmachine
+
+// Slot Machine: three reels of card suits.
+//
+// A spin costs one coin. The reels change symbol every TICK ms, and stop
+// one after the other: the first after FIRST_STOP ticks, the next ones
+// NEXT_STOP ticks later. Stop makes the next reel stop at once. Three of
+// the same suit is the jackpot.
+//
+// The machine is drawn on a canvas, like the web version's CSS cabinet:
+// a red body, a marquee with chasing lights, the reels, a tray and a lever.
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private val symbols = listOf("♣", "♦", "♥", "♠")
+    private val red = listOf("♦", "♥")
+
+    private var coins = START_COINS
+    private var results = mutableListOf("♠", "♥", "♦") // the symbol showing on each reel
+    private var stopAt = IntArray(3)
+    private var ticks = 0
+    private var spinning = false
+    private var jackpotAt = -1.0 // when the jackpot was won, in machine time, or -1
+    private var message = "Try your luck!"
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var machine: MachineView
+    private lateinit var coinsText: TextView
+    private lateinit var messageText: TextView
+    private lateinit var spinButton: Button
+    private lateinit var stopButton: Button
+    private lateinit var restartButton: Button
+
+    override val canContinue get() = coins != START_COINS || message != "Try your luck!"
+
+    override fun onNewGame() {
+        coins = START_COINS
+        message = "Try your luck!"
+        jackpotAt = -1.0
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Slot Machine"))
+        machine = MachineView(this)
+        card.addView(machine, LinearLayout.LayoutParams(MATCH, WRAP))
+        coinsText = text("", 20f, 0xffffe08a.toInt(), bold = true).apply {
+            background = rounded(0x59000000, dpf(999), dp(2), GOLD_DARK)
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+        }
+        card.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(18) })
+
+        val controls = row(Gravity.CENTER)
+        spinButton = slotButton("Spin", intArrayOf(0xffffe08a.toInt(), C.GOLD, 0xffc98a2a.toInt()), 0xff2a1600.toInt(), 0xff7a4e0e.toInt()) { spin() }
+        stopButton = slotButton("Stop", intArrayOf(0xffff6b6b.toInt(), 0xffd42a2a.toInt(), 0xffa3121c.toInt()), Color.WHITE, 0xff5c0710.toInt()) { stopNext() }
+        restartButton = slotButton("New game", intArrayOf(0xffffe08a.toInt(), C.GOLD, 0xffc98a2a.toInt()), 0xff2a1600.toInt(), 0xff7a4e0e.toInt()) {
+            onNewGame(); showButtons(); messageText.text = message
+        }
+        for (b in listOf(spinButton, stopButton, restartButton)) {
+            controls.addView(b, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
+        }
+        card.addView(controls, lp().apply { topMargin = dp(16) })
+
+        messageText = text(message, 22f, 0xffffb340.toInt(), bold = true).apply {
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            setShadowLayer(dpf(8), 0f, 0f, 0xb3ffa028.toInt())
+            background = rounded(0xff120606.toInt(), dpf(8), dp(2), 0xff4a1c1c.toInt())
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+        card.addView(messageText, lp().apply { topMargin = dp(20) })
+        showButtons()
+        machine.startLoop()
+        return page
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        spinning = false
+    }
+
+    /** A chunky button with a coloured edge under it, like a real machine's buttons. */
+    private fun slotButton(label: String, colors: IntArray, ink: Int, edge: Int, onClick: () -&gt; Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 18f
+        typeface = Fonts.bold
+        setTextColor(ink)
+        val face = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, colors)
+            .apply { cornerRadius = dpf(10) }
+        val under = rounded(edge, dpf(10))
+        background = android.graphics.drawable.LayerDrawable(arrayOf(under, face)).apply { setLayerInset(1, 0, 0, 0, dp(5)) }
+        stateListAnimator = null
+        setPadding(dp(6), 0, dp(6), dp(5))
+        setOnClickListener { onClick() }
+    }
+
+    private fun showButtons() {
+        spinButton.isEnabled = !spinning &amp;&amp; coins &gt; 0
+        stopButton.isEnabled = spinning
+        restartButton.visibility = if (!spinning &amp;&amp; coins == 0) View.VISIBLE else View.GONE
+        for (b in listOf(spinButton, stopButton)) b.alpha = if (b.isEnabled) 1f else 0.45f
+        coinsText.text = "Coins: $coins"
+    }
+
+    private fun randomSymbol() = symbols[Random.nextInt(symbols.size)]
+
+    private fun spin() {
+        if (spinning || coins == 0) return
+        coins--
+        ticks = 0
+        stopAt = IntArray(3) { FIRST_STOP + it * NEXT_STOP }
+        message = "Spinning..."
+        messageText.text = message
+        jackpotAt = -1.0
+        spinning = true
+        machine.pull()
+        showButtons()
+        handler.postDelayed(ticker, TICK)
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            ticks++
+            var turning = 0
+            for (i in 0 until 3) {
+                if (ticks &lt;= stopAt[i]) {
+                    results[i] = randomSymbol()
+                    turning++
+                }
+            }
+            if (turning &gt; 0) {
+                click()
+                handler.postDelayed(this, TICK)
+            } else {
+                spinning = false
+                checkWin()
+                showButtons()
+            }
+        }
+    }
+
+    // Stop the next reel that is still turning, at once.
+    private fun stopNext() {
+        val next = stopAt.indexOfFirst { it &gt; ticks }
+        if (next != -1) stopAt[next] = ticks
+    }
+
+    private fun checkWin() {
+        message = when {
+            results.all { it == results[0] } -&gt; {
+                coins += JACKPOT
+                jackpotAt = machine.time
+                fanfare()
+                "Jackpot! +$JACKPOT coins"
+            }
+            coins == 0 -&gt; "No coins left!"
+            else -&gt; { thunk(); "Try again!" }
+        }
+        messageText.text = message
+    }
+
+    // --- Sounds --------------------------------------------------------------------
+
+    private fun click() = Sound.play(Tone(900.0, 20, Wave.SQUARE, 0.04, toFreq = 600.0, attackMs = 1))
+    private fun thunk() = Sound.play(Tone(220.0, 120, Wave.TRIANGLE, 0.2, toFreq = 110.0, attackMs = 1))
+    private fun fanfare() = Sound.melody(listOf(523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5), 120, Wave.SQUARE, 0.12)
+
+    /** The machine, drawn on a 330 x 300 canvas. */
+    inner class MachineView(context: Context) : CanvasView(context, 330f, 300f) {
+        var time = 0.0
+        private var pulledAt = -10.0
+
+        fun pull() { pulledAt = time }
+
+        override fun update(dt: Float) { time += dt }
+
+        override fun draw(ctx: Ctx) {
+            val x0 = 6.0
+            val bw = 290.0
+            val gold = "#e8b455"
+            val won = jackpotAt &gt;= 0 &amp;&amp; time - jackpotAt &lt; 4.0
+
+            // The red body.
+            ctx.save()
+            ctx.shadowColor = "rgba(0,0,0,0.5)"; ctx.shadowBlur = 20; ctx.shadowOffsetY = 10
+            val body = ctx.createLinearGradient(0, 30, 0, 290)
+            body.addColorStop(0, "#d42a2a"); body.addColorStop(0.55, "#a3121c"); body.addColorStop(1, "#6e0a12")
+            ctx.fillStyle = body
+            ctx.beginPath(); ctx.roundRect(x0, 30, bw, 258, 20); ctx.fill()
+            ctx.restore()
+            ctx.strokeStyle = gold; ctx.lineWidth = 4
+            ctx.beginPath(); ctx.roundRect(x0, 30, bw, 258, 20); ctx.stroke()
+
+            // The marquee, with lights that chase round (faster after a jackpot).
+            val mq = ctx.createLinearGradient(0, 4, 0, 84)
+            mq.addColorStop(0, "#5c0710"); mq.addColorStop(1, "#2b0306")
+            ctx.fillStyle = mq
+            ctx.beginPath(); ctx.roundRect(x0 - 4, 4, bw + 8, 80, 18); ctx.fill()
+            ctx.strokeStyle = gold; ctx.lineWidth = 4; ctx.stroke()
+            val phase = ((time / (if (won) 0.24 else 1.2)) * 2).toInt() % 2
+            val on = if (won) "#ffffff" else "#fff3b0"
+            val off = if (won) "#c27a12" else "#8f5a14"
+            var i = 0
+            var lx = x0 + 7.0
+            while (lx &lt; x0 + bw - 2) {
+                val lit = (i + phase) % 2 == 0
+                ctx.fillStyle = if (lit) on else off
+                ctx.beginPath(); ctx.arc(lx, 13, 3, 0, PI * 2); ctx.fill()
+                ctx.fillStyle = if (lit) off else on
+                ctx.beginPath(); ctx.arc(lx, 75, 3, 0, PI * 2); ctx.fill()
+                lx += 14; i++
+            }
+
+            // JACKPOT! in gold, with a dark outline. It pops and glows after a win.
+            ctx.save()
+            ctx.translate(x0 + bw / 2, 46)
+            if (won) {
+                val t = time - jackpotAt
+                val pop = if (t &lt; 0.7) 0.4 + 0.6 * min(1.0, t / 0.7) * (1 + 0.3 * sin(t / 0.7 * PI)) else 1.0
+                ctx.scale(pop, pop)
+                ctx.rotate(if (t &lt; 0.7) (-8 * (1 - t / 0.7)) * PI / 180 else 0.0)
+                ctx.shadowColor = "rgba(255, 210, 80, 1)"
+                ctx.shadowBlur = 8 + 8 * sin(time * 7)
+            }
+            ctx.font = "bold 42px Arial"
+            ctx.textAlign = "center"; ctx.textBaseline = "middle"
+            val letters = ctx.createLinearGradient(0, -22, 0, 22)
+            letters.addColorStop(0, "#fffbe0"); letters.addColorStop(0.42, "#ffd84d"); letters.addColorStop(0.58, "#d98e0b"); letters.addColorStop(1, "#ffcf3f")
+            ctx.fillStyle = "#2a0800"
+            ctx.fillText("JACKPOT!", 0, 3)
+            ctx.fillStyle = letters
+            ctx.fillText("JACKPOT!", 0, 0)
+            ctx.shadowBlur = 0
+            ctx.strokeStyle = "#4a1400"; ctx.lineWidth = 1.5
+            ctx.strokeText("JACKPOT!", 0, 0)
+            ctx.restore()
+
+            // The reels behind glass.
+            val ry = 98.0
+            ctx.fillStyle = "#160707"
+            ctx.beginPath(); ctx.roundRect(x0 + 14, ry, bw - 28, 124, 12); ctx.fill()
+            ctx.strokeStyle = gold; ctx.lineWidth = 4; ctx.stroke()
+            val slotW = 72.0
+            val gap = 6.0
+            val startX = x0 + bw / 2 - (slotW * 3 + gap * 2) / 2
+            for (k in 0 until 3) {
+                val sx = startX + k * (slotW + gap)
+                val sy = ry + 14
+                val scale = if (won) 1 + 0.06 * kotlin.math.abs(sin((time - jackpotAt) * PI / 0.45)) else 1.0
+                ctx.save()
+                ctx.translate(sx + slotW / 2, sy + 48)
+                ctx.scale(scale, scale)
+                val g = ctx.createLinearGradient(0, -48, 0, 48)
+                g.addColorStop(0, "#8d8d8d"); g.addColorStop(0.22, "#f4f4f4"); g.addColorStop(0.5, "#ffffff"); g.addColorStop(0.78, "#f4f4f4"); g.addColorStop(1, "#8d8d8d")
+                ctx.fillStyle = g
+                ctx.beginPath(); ctx.roundRect(-slotW / 2, -48, slotW, 96, 6); ctx.fill()
+                if (won) { ctx.strokeStyle = gold; ctx.lineWidth = 3; ctx.stroke() }
+                ctx.fillStyle = if (results[k] in red) "#d0141e" else "#1d1d1d"
+                ctx.font = "50px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle"
+                ctx.fillText(results[k], 0, 2)
+                ctx.restore()
+            }
+            // The glass shine and the win line.
+            val shine = ctx.createLinearGradient(x0 + 14, ry, x0 + 120, ry + 124)
+            shine.addColorStop(0, "rgba(255,255,255,0.28)"); shine.addColorStop(0.38, "rgba(255,255,255,0)")
+            ctx.fillStyle = shine
+            ctx.beginPath(); ctx.roundRect(x0 + 16, ry + 2, bw - 32, 120, 8); ctx.fill()
+            ctx.fillStyle = "rgba(230, 40, 40, 0.3)"
+            ctx.fillRect(x0 + 16, ry + 61, bw - 32, 2)
+
+            // The coin tray.
+            val tw = bw * 0.62
+            val tray = ctx.createLinearGradient(0, 236, 0, 252)
+            tray.addColorStop(0, "#2a0306"); tray.addColorStop(1, "#5a0a10")
+            ctx.fillStyle = tray
+            ctx.beginPath(); ctx.roundRect(x0 + (bw - tw) / 2, 236, tw, 18, 9); ctx.fill()
+            ctx.strokeStyle = gold; ctx.lineWidth = 3; ctx.stroke()
+
+            // The lever: the ball drops when it is pulled, and springs back.
+            val pull = (time - pulledAt) / 0.6
+            val drop = if (pull in 0.0..1.0) (if (pull &lt; 0.4) pull / 0.4 else 1 - (pull - 0.4) / 0.6) else 0.0
+            val lever = x0 + bw + 4
+            val rodH = 92 - 78 * drop
+            ctx.fillStyle = ctx.createLinearGradient(lever, 0, lever + 26, 0).also {
+                it.addColorStop(0, "#6e6e6e"); it.addColorStop(0.5, "#d9d9d9"); it.addColorStop(1, "#6e6e6e")
+            }
+            ctx.beginPath(); ctx.roundRect(lever, 188, 26, 30, 6); ctx.fill()
+            ctx.fillStyle = ctx.createLinearGradient(lever + 9, 0, lever + 17, 0).also {
+                it.addColorStop(0, "#8a8a8a"); it.addColorStop(0.5, "#f2f2f2"); it.addColorStop(1, "#8a8a8a")
+            }
+            ctx.beginPath(); ctx.roundRect(lever + 9, 196 - rodH, 8, rodH, 4); ctx.fill()
+            val ball = ctx.createRadialGradient(lever + 9, 196 - rodH - 11, 1, lever + 13, 196 - rodH - 7, 13)
+            ball.addColorStop(0, "#ffffff"); ball.addColorStop(0.3, "#ff4a4a"); ball.addColorStop(1, "#9e0000")
+            ctx.fillStyle = ball
+            ctx.beginPath(); ctx.arc(lever + 13, 196 - rodH - 7, 13, 0, PI * 2); ctx.fill()
+
+            // The shower of coins after a jackpot.
+            if (won) {
+                val xs = listOf(6, 18, 30, 42, 54, 66, 78, 88, 12, 36, 60, 82)
+                val delays = listOf(0.0, 0.35, 0.1, 0.5, 0.2, 0.45, 0.05, 0.3, 0.7, 0.8, 0.65, 0.9)
+                val times = listOf(1.3, 1.5, 1.2, 1.4, 1.6, 1.25, 1.45, 1.35, 1.5, 1.3, 1.55, 1.4)
+                for (k in xs.indices) {
+                    val t = (time - jackpotAt - delays[k])
+                    if (t &lt; 0 || t &gt; times[k] * 2) continue
+                    val p = (t % times[k]) / times[k]
+                    val cy = 70 - 20 + 330 * p * p
+                    val cx = x0 + bw * xs[k] / 100.0 + 11
+                    val squeeze = kotlin.math.abs(kotlin.math.cos(p * 900 * PI / 180))
+                    ctx.globalAlpha = if (p &gt; 0.85) max(0.0, 1 - (p - 0.85) / 0.15) else 1.0
+                    ctx.save()
+                    ctx.translate(cx, cy)
+                    ctx.scale(max(0.1, squeeze), 1)
+                    val coin = ctx.createRadialGradient(-4, -4, 1, 0, 0, 11)
+                    coin.addColorStop(0, "#fff6c0"); coin.addColorStop(0.45, "#ffcf3f"); coin.addColorStop(1, "#b9780d")
+                    ctx.fillStyle = coin
+                    ctx.beginPath(); ctx.arc(0, 0, 11, 0, PI * 2); ctx.fill()
+                    ctx.strokeStyle = "#d99a1c"; ctx.lineWidth = 2; ctx.stroke()
+                    ctx.restore()
+                    ctx.globalAlpha = 1
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val START_COINS = 20
+        const val JACKPOT = 10
+        const val TICK = 60L       // ms between symbol changes while spinning
+        const val FIRST_STOP = 15  // ticks before the first reel stops...
+        const val NEXT_STOP = 8    // ...and between the next ones
+        const val GOLD_DARK = 0xffa8741c.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let two of a kind pay one coin back.</li>
+    <li>Make the reels really turn: draw the symbols moving down, and stop them in place.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/slot-machine/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

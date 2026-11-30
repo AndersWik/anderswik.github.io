@@ -1,0 +1,684 @@
+---
+layout: default
+title: "Shuffle"
+permalink: /tutorials/android/shuffle/
+chapter: "10"
+chapter_title: "Table sport"
+keywords: [kotlin, android, shuffleboard, table shuffleboard, physics, constant deceleration, sand, kinematics, sqrt, collision, scoring zones, simulation, computer player]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Shuffle</h1>
+<p>Shuffle, table shuffleboard: slide your four weights up the sanded table into the scoring zones, 1, 2 or 3 points, or 4 if one hangs over the far end. Knock the other player's weights off. After each round, only the player with the weight furthest up scores, for each of their weights further up than all the other player's. First to 15 wins.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/shuffle/menu.webp" alt="The menu of Shuffle" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/shuffle/game.webp" alt="Shuffle running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.shuffle</code> and the app name <strong>Shuffle</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.shuffle</code>.</p>
+
+  <h2>Step 2: Sliding on sand</h2>
+<pre><code class="language-kotlin">private fun physicsStep(list: List&lt;Weight&gt;, events: Events?) {
+    repeat(SUBSTEPS) {
+        val live = list.filter { !it.out }
+        for (w in live) {
+            w.x += w.vx / SUBSTEPS
+            w.y += w.vy / SUBSTEPS
+            if (w.x &lt; LEFT || w.x &gt; RIGHT || w.y &lt; END_Y) {
+                w.out = true // into a gutter, or off the end
+                events?.fell = true
+            }
+        }
+        for (i in live.indices) for (j in i + 1 until live.size) collide(live[i], live[j], events)
+    }
+    for (w in list) {
+        if (w.out) continue
+        val speed = hypot(w.vx, w.vy)
+        val slower = max(0f, speed - DECEL)
+        w.vx = if (speed &gt; 0) w.vx * slower / speed else 0f
+        w.vy = if (speed &gt; 0) w.vy * slower / speed else 0f
+    }
+}</code></pre>
+  <p>A weight on sand doesn't slow down by a share of its speed, like the puck in <a href="/tutorials/android/air-hockey/">Air Hockey</a>, but by the same amount every step: <code>DECEL</code>. Then it is easy to work out how fast to throw to get somewhere:</p>
+<pre><code class="language-kotlin">private fun speedFor(distance: Float) = sqrt(2 * DECEL * max(0f, distance))</code></pre>
+  <p>With the speed falling by the same amount every step, the distance a weight slides is v² / 2a. Turned round, the speed for a distance is √(2 a d).</p>
+<pre><code class="language-kotlin">private fun collide(a: Weight, b: Weight, events: Events?) {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val distance = hypot(dx, dy)
+    if (distance == 0f || distance &gt;= 2 * RADIUS) return
+    val nx = dx / distance
+    val ny = dy / distance
+    val overlap = 2 * RADIUS - distance
+    a.x -= nx * overlap / 2; a.y -= ny * overlap / 2
+    b.x += nx * overlap / 2; b.y += ny * overlap / 2
+    val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+    if (closing &lt;= 0) return
+    val push = (1 + BOUNCE) * closing / 2
+    a.vx -= push * nx; a.vy -= push * ny
+    b.vx += push * nx; b.vy += push * ny
+    if (events != null) events.hit = max(events.hit, closing)
+}</code></pre>
+  <p>The weights are all the same, so the collision is the one from <a href="/tutorials/android/novuss/">Novuss</a> with equal weights: the push is shared evenly.</p>
+
+  <h2>Step 3: Throwing</h2>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            if (!yourThrow()) return
+            if (hypot(x - startX, y - START_Y) &lt; RADIUS * 2.5f) drag = "aim"
+            else if (y &gt; FOUL_Y + 60) { drag = "place"; startX = max(LEFT + RADIUS, min(RIGHT - RADIUS, x)) }
+        }
+        MotionEvent.ACTION_MOVE -&gt; when (drag) {
+            "aim" -&gt; { pullX = x - startX; pullY = max(0f, y - START_Y) }
+            "place" -&gt; startX = max(LEFT + RADIUS, min(RIGHT - RADIUS, x))
+        }
+        MotionEvent.ACTION_UP -&gt; {
+            if (drag == "aim" &amp;&amp; yourThrow()) {
+                val pull = hypot(pullX, pullY)
+                if (pull &gt; 10 &amp;&amp; pullY &gt; 0) throwWeight(startX, atan2(-pullX, pullY), min(1f, pull / PULL) * MAX_SPEED)
+                else { pullX = 0f; pullY = 0f }
+            }
+            drag = null
+        }
+        MotionEvent.ACTION_CANCEL -&gt; { drag = null; pullX = 0f; pullY = 0f }
+    }
+}</code></pre>
+  <p>Press on the weight and pull back towards you: the direction is the opposite of the pull, and the strength how far you pulled. Or press low on the table to move the weight across first.</p>
+<pre><code class="language-kotlin">private fun clearShort(list: List&lt;Weight&gt;) = list.forEach { if (it.y &gt; FOUL_Y) it.out = true }</code></pre>
+  <p>A weight that doesn't get past the foul line is out, like in the real game.</p>
+
+  <h2>Step 4: Scoring</h2>
+<pre><code class="language-kotlin">// What a weight scores: the zone it is completely inside, or 4 hanging over the end.
+private fun value(w: Weight): Int {
+    if (w.y - RADIUS &lt; END_Y) return 4
+    val back = w.y + RADIUS
+    return when { back &lt;= LINE_3 -&gt; 3; back &lt;= LINE_2 -&gt; 2; back &lt;= LINE_1 -&gt; 1; else -&gt; 0 }
+}</code></pre>
+<pre><code class="language-kotlin">// Who scores, and how much: the side furthest up, for every weight further than all the other side's.
+private fun roundScore(list: List&lt;Weight&gt;): Pair&lt;Int?, Int&gt; {
+    val live = list.filter { !it.out }
+    if (live.isEmpty()) return null to 0
+    val leader = live.minByOrNull { it.y }!!.side
+    val theirBest = live.filter { it.side != leader }.minOfOrNull { it.y } ?: Float.MAX_VALUE
+    val points = live.filter { it.side == leader &amp;&amp; it.y &lt; theirBest }.sumOf { value(it) }
+    return (if (points &gt; 0) leader else null) to points
+}</code></pre>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-kotlin">private fun tryShot(list: List&lt;Weight&gt;, side: Int, x: Float, angle: Float, speed: Float): Float {
+    val test = list.map { it.copy() }.toMutableList()
+    test.add(Weight(side, x, START_Y, sin(angle) * speed, -cos(angle) * speed))
+    var n = 0
+    while (n &lt; 1500 &amp;&amp; !stopped(test)) { physicsStep(test, null); n++ }
+    clearShort(test)
+    return evaluate(test, side)
+}</code></pre>
+<pre><code class="language-kotlin">private fun evaluate(list: List&lt;Weight&gt;, side: Int): Float {
+    val (who, points) = roundScore(list)
+    var v = when (who) { side -&gt; points.toFloat(); null -&gt; 0f; else -&gt; -points.toFloat() }
+    for (w in list) if (!w.out) v += (if (w.side == side) 0.15f else -0.15f) * value(w)
+    return v
+}</code></pre>
+<pre><code class="language-kotlin">private fun computerShot(list: List&lt;Weight&gt;, side: Int, levelName: String): Shot {
+    val level = LEVELS[levelName] ?: LEVELS.getValue("medium")
+    val targets = list.filter { !it.out &amp;&amp; it.side != side }
+    var best: Shot? = null
+    var bestV = Float.NEGATIVE_INFINITY
+    repeat(level.tries) {
+        val x = LEFT + RADIUS + Random.nextFloat() * (RIGHT - LEFT - 2 * RADIUS)
+        val tx: Float
+        val ty: Float
+        val extra: Float
+        if (targets.isNotEmpty() &amp;&amp; Random.nextBoolean()) {
+            val target = targets.random()
+            tx = target.x + (Random.nextFloat() * 2 - 1) * RADIUS
+            ty = target.y
+            extra = 1 + Random.nextFloat() * 0.6f // hit it hard enough to move it
+        } else {
+            tx = LEFT + RADIUS + Random.nextFloat() * (RIGHT - LEFT - 2 * RADIUS)
+            ty = END_Y + Random.nextFloat() * (LINE_2 - END_Y)
+            extra = 1f
+        }
+        val angle = atan2(tx - x, START_Y - ty)
+        val speed = min(MAX_SPEED, speedFor(hypot(tx - x, START_Y - ty)) * extra)
+        val v = tryShot(list, side, x, angle, speed) + Random.nextFloat() * 0.01f
+        if (v &gt; bestV) { bestV = v; best = Shot(x, angle, speed) }
+    }
+    val b = best!!
+    fun wobble() = Random.nextFloat() * 2 - 1
+    return Shot(b.x, b.angle + wobble() * level.angle, min(MAX_SPEED, b.speed * (1 + wobble() * level.power)))
+}</code></pre>
+  <p>Half the computer's tries aim at one of your weights, hard enough to move it; the other half aim at a spot in the scoring zones, with just the right speed from <code>speedFor</code>. Each is played out on a copy of the table, and scored: the round's score, and a little for every weight in a zone. The hard computer tries 120 shots and wobbles very little; the easy one 12, with a lot of wobble.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Pull back a little: the weight stops before the foul line and is taken away.</li>
+    <li>Pull all the way: the weight falls off the far end.</li>
+    <li>Hit one of the computer's weights: it slides away, and yours stops.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/shuffle/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.shuffle
+
+// Shuffle: table shuffleboard. Slide your weights up the sanded table,
+// into the scoring zones, and knock the other player's off.
+//
+// The table is a canvas of 300 x 700, like the web version. The weights
+// slow down by the same amount every step (sand), and bounce off each other.
+//
+// The computer tries many shots at random, at the zones or at a weight to
+// knock away, plays each of them out on a copy of the table, and throws
+// the one that leaves the best score, with a little wobble on easier levels.
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Weight(val side: Int, var x: Float, var y: Float, var vx: Float, var vy: Float, var out: Boolean = false) {
+        fun copy() = Weight(side, x, y, vx, vy, out)
+    }
+    private class Events(var hit: Float = 0f, var fell: Boolean = false)
+    private class Shot(val x: Float, val angle: Float, val speed: Float)
+    private class Level(val tries: Int, val power: Float, val angle: Float)
+
+    private val modeKeys = listOf("easy", "medium", "hard", "pvp")
+    private var mode = "medium"
+
+    private var weights = mutableListOf&lt;Weight&gt;()
+    private var turn = RED
+    private var hammer = BLUE              // who throws last in the round: an advantage
+    private val thrown = IntArray(2)
+    private val score = IntArray(2)
+    private var phase = "aim"              // "aim", "thinking", "sliding", "pause", "over"
+    private var startX = (LEFT + RIGHT) / 2
+    private var drag: String? = null       // "aim" or "place", while the finger is down
+    private var pullX = 0f
+    private var pullY = 0f
+    private var status = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var table: TableView
+    private lateinit var scoreText: TextView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = started &amp;&amp; phase != "over"
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "medium")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play against").margins(0, 12, 0, 4))
+        val names = listOf("The computer (easy)", "The computer (medium)", "The computer (hard)", "A friend, taking turns")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        score.fill(0)
+        hammer = BLUE // the computer throws last in the first round
+        started = true
+        newRound(false)
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Shuffle"))
+        scoreText = text("", 20f, C.INK, bold = true).margins(0, 0, 0, 8)
+        card.addView(scoreText)
+        table = TableView(this)
+        // The table is tall: make it fit on the screen.
+        val height = resources.displayMetrics.heightPixels - dp(300)
+        card.addView(table, LinearLayout.LayoutParams(MATCH, height))
+        statusText = text("", 16f, C.TEXT).margins(0, 10, 0, 10)
+        statusText.minLines = 2
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show(); resume() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Each player has four weights: you red, the computer blue. Take turns sliding them up the table, towards the far end.",
+            "Press on your weight and pull back, like a slingshot, then let go: the further you pull, the harder the shot. Press anywhere else at the bottom to move the weight sideways first.",
+            "A weight that falls off the end or into a gutter is out, and so is one that doesn't get past the dashed line.",
+            "When all eight are played, only the player with the weight furthest up the table scores: for each of their weights that is further than all of the other player's. A weight scores 1, 2 or 3 for the zone it is completely inside, and 4 if it hangs over the end.",
+            "Knock the other player's weights off the table! The first to 15 points wins.",
+        )))
+        show()
+        table.startLoop()
+        resume()
+        return page
+    }
+
+    // Carry on where the game was left.
+    private fun resume() {
+        when (phase) {
+            "thinking" -&gt; nextThrow()
+            "aim" -&gt; if (isComputer(turn)) nextThrow()
+            "pause" -&gt; { val thisGame = game; handler.postDelayed({ if (thisGame == game) newRound() }, 1500) }
+        }
+    }
+
+    private fun other(side: Int) = 1 - side
+    private fun isComputer(side: Int) = side == BLUE &amp;&amp; mode != "pvp"
+    private fun name(side: Int) = if (mode == "pvp") (if (side == RED) "Red" else "Blue") else (if (side == RED) "You" else "The computer")
+
+    // --- The physics -----------------------------------------------------------------------
+
+    private fun collide(a: Weight, b: Weight, events: Events?) {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val distance = hypot(dx, dy)
+        if (distance == 0f || distance &gt;= 2 * RADIUS) return
+        val nx = dx / distance
+        val ny = dy / distance
+        val overlap = 2 * RADIUS - distance
+        a.x -= nx * overlap / 2; a.y -= ny * overlap / 2
+        b.x += nx * overlap / 2; b.y += ny * overlap / 2
+        val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+        if (closing &lt;= 0) return
+        val push = (1 + BOUNCE) * closing / 2
+        a.vx -= push * nx; a.vy -= push * ny
+        b.vx += push * nx; b.vy += push * ny
+        if (events != null) events.hit = max(events.hit, closing)
+    }
+
+    private fun physicsStep(list: List&lt;Weight&gt;, events: Events?) {
+        repeat(SUBSTEPS) {
+            val live = list.filter { !it.out }
+            for (w in live) {
+                w.x += w.vx / SUBSTEPS
+                w.y += w.vy / SUBSTEPS
+                if (w.x &lt; LEFT || w.x &gt; RIGHT || w.y &lt; END_Y) {
+                    w.out = true // into a gutter, or off the end
+                    events?.fell = true
+                }
+            }
+            for (i in live.indices) for (j in i + 1 until live.size) collide(live[i], live[j], events)
+        }
+        for (w in list) {
+            if (w.out) continue
+            val speed = hypot(w.vx, w.vy)
+            val slower = max(0f, speed - DECEL)
+            w.vx = if (speed &gt; 0) w.vx * slower / speed else 0f
+            w.vy = if (speed &gt; 0) w.vy * slower / speed else 0f
+        }
+    }
+
+    private fun stopped(list: List&lt;Weight&gt;) = list.all { it.out || (it.vx == 0f &amp;&amp; it.vy == 0f) }
+    private fun clearShort(list: List&lt;Weight&gt;) = list.forEach { if (it.y &gt; FOUL_Y) it.out = true }
+    private fun speedFor(distance: Float) = sqrt(2 * DECEL * max(0f, distance))
+
+    // What a weight scores: the zone it is completely inside, or 4 hanging over the end.
+    private fun value(w: Weight): Int {
+        if (w.y - RADIUS &lt; END_Y) return 4
+        val back = w.y + RADIUS
+        return when { back &lt;= LINE_3 -&gt; 3; back &lt;= LINE_2 -&gt; 2; back &lt;= LINE_1 -&gt; 1; else -&gt; 0 }
+    }
+
+    // Who scores, and how much: the side furthest up, for every weight further than all the other side's.
+    private fun roundScore(list: List&lt;Weight&gt;): Pair&lt;Int?, Int&gt; {
+        val live = list.filter { !it.out }
+        if (live.isEmpty()) return null to 0
+        val leader = live.minByOrNull { it.y }!!.side
+        val theirBest = live.filter { it.side != leader }.minOfOrNull { it.y } ?: Float.MAX_VALUE
+        val points = live.filter { it.side == leader &amp;&amp; it.y &lt; theirBest }.sumOf { value(it) }
+        return (if (points &gt; 0) leader else null) to points
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun evaluate(list: List&lt;Weight&gt;, side: Int): Float {
+        val (who, points) = roundScore(list)
+        var v = when (who) { side -&gt; points.toFloat(); null -&gt; 0f; else -&gt; -points.toFloat() }
+        for (w in list) if (!w.out) v += (if (w.side == side) 0.15f else -0.15f) * value(w)
+        return v
+    }
+
+    private fun tryShot(list: List&lt;Weight&gt;, side: Int, x: Float, angle: Float, speed: Float): Float {
+        val test = list.map { it.copy() }.toMutableList()
+        test.add(Weight(side, x, START_Y, sin(angle) * speed, -cos(angle) * speed))
+        var n = 0
+        while (n &lt; 1500 &amp;&amp; !stopped(test)) { physicsStep(test, null); n++ }
+        clearShort(test)
+        return evaluate(test, side)
+    }
+
+    private fun computerShot(list: List&lt;Weight&gt;, side: Int, levelName: String): Shot {
+        val level = LEVELS[levelName] ?: LEVELS.getValue("medium")
+        val targets = list.filter { !it.out &amp;&amp; it.side != side }
+        var best: Shot? = null
+        var bestV = Float.NEGATIVE_INFINITY
+        repeat(level.tries) {
+            val x = LEFT + RADIUS + Random.nextFloat() * (RIGHT - LEFT - 2 * RADIUS)
+            val tx: Float
+            val ty: Float
+            val extra: Float
+            if (targets.isNotEmpty() &amp;&amp; Random.nextBoolean()) {
+                val target = targets.random()
+                tx = target.x + (Random.nextFloat() * 2 - 1) * RADIUS
+                ty = target.y
+                extra = 1 + Random.nextFloat() * 0.6f // hit it hard enough to move it
+            } else {
+                tx = LEFT + RADIUS + Random.nextFloat() * (RIGHT - LEFT - 2 * RADIUS)
+                ty = END_Y + Random.nextFloat() * (LINE_2 - END_Y)
+                extra = 1f
+            }
+            val angle = atan2(tx - x, START_Y - ty)
+            val speed = min(MAX_SPEED, speedFor(hypot(tx - x, START_Y - ty)) * extra)
+            val v = tryShot(list, side, x, angle, speed) + Random.nextFloat() * 0.01f
+            if (v &gt; bestV) { bestV = v; best = Shot(x, angle, speed) }
+        }
+        val b = best!!
+        fun wobble() = Random.nextFloat() * 2 - 1
+        return Shot(b.x, b.angle + wobble() * level.angle, min(MAX_SPEED, b.speed * (1 + wobble() * level.power)))
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private fun newRound(start: Boolean = true) {
+        weights.clear()
+        thrown.fill(0)
+        turn = other(hammer)
+        if (start) nextThrow() else phase = "thinking"
+    }
+
+    private fun nextThrow() {
+        phase = "aim"
+        startX = (LEFT + RIGHT) / 2
+        pullX = 0f
+        pullY = 0f
+        val n = name(turn)
+        val left = WEIGHTS - thrown[turn]
+        status = (if (n == "You") "Your" else "$n's") + " throw: $left" + (if (left == 1) " weight" else " weights") + " left." +
+            if (isComputer(turn)) "" else " Pull back from the weight, and let go."
+        show()
+        if (isComputer(turn)) {
+            phase = "thinking"
+            val thisGame = game
+            val list = weights.map { it.copy() }
+            val side = turn
+            val level = mode
+            background({ computerShot(list, side, level) }) { result -&gt;
+                if (thisGame != game) return@background
+                val shot = result.getOrThrow()
+                phase = "aim"
+                startX = shot.x
+                val pull = shot.speed / MAX_SPEED * PULL
+                pullX = -sin(shot.angle) * pull
+                pullY = cos(shot.angle) * pull
+                handler.postDelayed({ if (thisGame == game &amp;&amp; phase == "aim") throwWeight(shot.x, shot.angle, shot.speed) }, COMPUTER_PAUSE)
+            }
+        }
+    }
+
+    private fun throwWeight(x: Float, angle: Float, speed: Float) {
+        weights.add(Weight(turn, x, START_Y, sin(angle) * speed, -cos(angle) * speed))
+        thrown[turn]++
+        pullX = 0f
+        pullY = 0f
+        phase = "sliding"
+        Sound.play(Tone(200.0, 400, Wave.NOISE, 0.08))
+    }
+
+    private fun afterShot() {
+        clearShort(weights)
+        if (thrown[RED] == WEIGHTS &amp;&amp; thrown[BLUE] == WEIGHTS) { endRound(); return }
+        turn = if (thrown[other(turn)] &lt; WEIGHTS) other(turn) else turn
+        nextThrow()
+    }
+
+    private fun endRound() {
+        val (who, points) = roundScore(weights)
+        val text: String
+        if (who != null) {
+            score[who] += points
+            text = (if (name(who) == "You") "You score " else "${name(who)} scores ") + "$points."
+            hammer = other(who)
+            val notes = if (who == RED || mode == "pvp") listOf(523.0, 659.0, 784.0) else listOf(392.0, 330.0, 262.0)
+            notes.forEachIndexed { k, f -&gt; Sound.play(Tone(f, 180, Wave.TRIANGLE, 0.12, delayMs = k * 90)) }
+        } else {
+            text = "Nobody scores."
+        }
+        phase = "pause"
+        val winner = listOf(RED, BLUE).firstOrNull { score[it] &gt;= WIN &amp;&amp; score[it] &gt; score[other(it)] }
+        if (winner != null) {
+            phase = "over"
+            val n = name(winner)
+            status = "$text " + (if (n == "You") "You win, " else "$n wins, ") + "${score[winner]} to ${score[other(winner)]}!" + if (n == "You") " 🎉" else ""
+            show()
+            return
+        }
+        status = "$text Next round…"
+        show()
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) newRound() }, 2200)
+    }
+
+    private fun yourThrow() = phase == "aim" &amp;&amp; !isComputer(turn)
+
+    private fun show() {
+        if (!::table.isInitialized) return
+        scoreText.text = "${if (mode == "pvp") "Red" else "You"}  ${score[RED]} – ${score[BLUE]}  ${if (mode == "pvp") "Blue" else "Computer"}"
+        statusText.text = status
+    }
+
+    inner class TableView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init {
+            contentDescription = "The shuffleboard table"
+            grabTouch = true
+        }
+
+        override fun update(dt: Float) {
+            if (phase != "sliding") { leftover = 0f; return }
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP &amp;&amp; phase == "sliding") {
+                val events = Events()
+                physicsStep(weights, events)
+                if (events.hit &gt; 0.2f) Sound.play(Tone(2400.0, 120, Wave.SINE, min(0.25f, events.hit * 0.06f).toDouble(), toFreq = 1800.0),
+                    Tone(3300.0, 80, Wave.SINE, min(0.12f, events.hit * 0.03f).toDouble(), toFreq = 2600.0))
+                if (events.fell) Sound.play(Tone(160.0, 250, Wave.SINE, 0.25, toFreq = 60.0))
+                if (stopped(weights)) afterShot()
+                leftover -= STEP
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    if (!yourThrow()) return
+                    if (hypot(x - startX, y - START_Y) &lt; RADIUS * 2.5f) drag = "aim"
+                    else if (y &gt; FOUL_Y + 60) { drag = "place"; startX = max(LEFT + RADIUS, min(RIGHT - RADIUS, x)) }
+                }
+                MotionEvent.ACTION_MOVE -&gt; when (drag) {
+                    "aim" -&gt; { pullX = x - startX; pullY = max(0f, y - START_Y) }
+                    "place" -&gt; startX = max(LEFT + RADIUS, min(RIGHT - RADIUS, x))
+                }
+                MotionEvent.ACTION_UP -&gt; {
+                    if (drag == "aim" &amp;&amp; yourThrow()) {
+                        val pull = hypot(pullX, pullY)
+                        if (pull &gt; 10 &amp;&amp; pullY &gt; 0) throwWeight(startX, atan2(-pullX, pullY), min(1f, pull / PULL) * MAX_SPEED)
+                        else { pullX = 0f; pullY = 0f }
+                    }
+                    drag = null
+                }
+                MotionEvent.ACTION_CANCEL -&gt; { drag = null; pullX = 0f; pullY = 0f }
+            }
+        }
+
+        override fun draw(ctx: Ctx) {
+            drawTable(ctx)
+            for (w in weights) if (!w.out) drawWeight(ctx, w.x, w.y, w.side)
+            if (phase == "aim") {
+                val f = min(1f, hypot(pullX, pullY) / PULL) * 0.2f
+                drawWeight(ctx, startX + f * pullX, START_Y + f * pullY, turn)
+            }
+            drawWaiting(ctx)
+            drawAim(ctx)
+        }
+
+        private fun drawTable(ctx: Ctx) {
+            ctx.fillStyle = "#4a2f17"
+            ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            ctx.fillStyle = "#26211c" // the gutters
+            ctx.fillRect(LEFT - GUTTER, 0, RIGHT - LEFT + 2 * GUTTER, HEIGHT)
+            ctx.fillStyle = "#0e0c0a"
+            ctx.fillRect(LEFT, 0, RIGHT - LEFT, END_Y)
+            val wood = ctx.createLinearGradient(LEFT, 0, RIGHT, 0)
+            wood.addColorStop(0, "#d9b27a")
+            wood.addColorStop(0.5, "#f3d9a8")
+            wood.addColorStop(1, "#d9b27a")
+            ctx.fillStyle = wood
+            ctx.fillRect(LEFT, END_Y, RIGHT - LEFT, HEIGHT - END_Y)
+            ctx.fillStyle = "rgba(160, 110, 50, 0.07)"
+            var y = END_Y
+            while (y &lt; HEIGHT) { ctx.fillRect(LEFT, y, RIGHT - LEFT, 3); y += 9 }
+            ctx.fillStyle = "rgba(208, 52, 58, 0.08)"
+            ctx.fillRect(LEFT, END_Y, RIGHT - LEFT, LINE_3 - END_Y)
+            ctx.strokeStyle = "#5a3a1e"
+            ctx.lineWidth = 2
+            for (ly in listOf(LINE_3, LINE_2, LINE_1)) {
+                ctx.beginPath()
+                ctx.moveTo(LEFT, ly)
+                ctx.lineTo(RIGHT, ly)
+                ctx.stroke()
+            }
+            ctx.fillStyle = "rgba(90, 58, 30, 0.35)"
+            ctx.font = "bold 34px Arial"
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            for ((n, ny) in listOf(3 to (END_Y + LINE_3) / 2, 2 to (LINE_3 + LINE_2) / 2, 1 to (LINE_2 + LINE_1) / 2)) ctx.fillText(n, (LEFT + RIGHT) / 2, ny)
+            ctx.setLineDash(listOf(6, 6))
+            ctx.beginPath()
+            ctx.moveTo(LEFT, FOUL_Y)
+            ctx.lineTo(RIGHT, FOUL_Y)
+            ctx.stroke()
+            ctx.setLineDash(emptyList())
+            ctx.textBaseline = "alphabetic"
+        }
+
+        private fun drawWeight(ctx: Ctx, x: Float, y: Float, side: Int) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"
+            ctx.beginPath()
+            ctx.arc(x + 2, y + 4, RADIUS, 0, PI * 2)
+            ctx.fill()
+            val steel = ctx.createRadialGradient(x - 5, y - 6, 2, x, y, RADIUS)
+            steel.addColorStop(0, "#ffffff")
+            steel.addColorStop(0.5, "#c7ccd3")
+            steel.addColorStop(1, "#7d838c")
+            ctx.fillStyle = steel
+            ctx.beginPath()
+            ctx.arc(x, y, RADIUS, 0, PI * 2)
+            ctx.fill()
+            val cap = ctx.createRadialGradient(x - 3, y - 4, 1, x, y, RADIUS - 4)
+            cap.addColorStop(0, if (side == RED) "#ff8a8f" else "#8ab4ff")
+            cap.addColorStop(1, if (side == RED) "#b3202a" else "#1d4fa8")
+            ctx.fillStyle = cap
+            ctx.beginPath()
+            ctx.arc(x, y, RADIUS - 4, 0, PI * 2)
+            ctx.fill()
+        }
+
+        // The weights each player has left, in the gutters.
+        private fun drawWaiting(ctx: Ctx) {
+            for (side in listOf(RED, BLUE)) {
+                val left = WEIGHTS - thrown[side] - if (phase == "aim" &amp;&amp; turn == side) 1 else 0
+                for (k in 0 until left) {
+                    ctx.fillStyle = if (side == RED) "#d0343a" else "#2563c9"
+                    ctx.beginPath()
+                    ctx.arc(if (side == RED) LEFT - GUTTER / 2 else RIGHT + GUTTER / 2, HEIGHT - 20 - k * 22, 8, 0, PI * 2)
+                    ctx.fill()
+                }
+            }
+        }
+
+        private fun drawAim(ctx: Ctx) {
+            val pull = hypot(pullX, pullY)
+            if (phase != "aim" || pull &lt; 5) return
+            val power = min(1f, pull / PULL)
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.85)"
+            ctx.lineWidth = 2
+            ctx.setLineDash(listOf(5, 7))
+            ctx.beginPath()
+            ctx.moveTo(startX, START_Y)
+            ctx.lineTo(startX - pullX / pull * 300, START_Y - pullY / pull * 300)
+            ctx.stroke()
+            ctx.setLineDash(emptyList())
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)" // the power bar
+            ctx.fillRect(RIGHT - 16, START_Y - 100, 8, 100)
+            ctx.fillStyle = if (power &gt; 0.85f) "#ff5a4a" else "#ffd23f"
+            ctx.fillRect(RIGHT - 16, START_Y - 100 * power, 8, 100 * power)
+        }
+    }
+
+    companion object {
+        const val RED = 0
+        const val BLUE = 1
+        const val STEP = 1f / 60
+        const val SUBSTEPS = 2
+        const val RADIUS = 14f
+        const val DECEL = 0.045f        // speed lost every update: the weights slide on sand
+        const val BOUNCE = 0.9f         // speed kept when two weights hit
+        const val MAX_SPEED = 9f        // pixels an update, at full power
+        const val PULL = 130f           // pixels to pull back for full power
+        const val WEIGHTS = 4           // for each player, every round
+        const val WIN = 15
+        const val COMPUTER_PAUSE = 900L // ms the computer shows its aim
+        const val WIDTH = 300f
+        const val HEIGHT = 700f
+        const val LEFT = 50f            // the table's edges: past them are the gutters
+        const val RIGHT = 250f
+        const val GUTTER = 20f
+        const val END_Y = 44f           // the far end: past it, a weight falls off
+        const val LINE_3 = 104f         // the lines of the scoring zones
+        const val LINE_2 = 174f
+        const val LINE_1 = 254f
+        const val FOUL_Y = 430f         // a weight must get past this line, or it is out
+        const val START_Y = 640f        // where a weight waits to be thrown
+        private val LEVELS = mapOf("easy" to Level(12, 0.12f, 0.03f), "medium" to Level(40, 0.05f, 0.012f), "hard" to Level(120, 0.015f, 0.004f))
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the player put a spin on the weight, so it curves a little.</li>
+    <li>Show where the weight would stop if nothing were in the way, while you aim.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/shuffle/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

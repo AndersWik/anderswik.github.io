@@ -1,0 +1,437 @@
+---
+layout: default
+title: "Plinko"
+permalink: /tutorials/android/plinko/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, plinko, physics, gravity, collision, bounce, vector, dot product, fixed time step, CanvasView, Ctx, removeAll, radial gradient]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Plinko</h1>
+<p>Plinko: drop a ball, and it bounces down through twelve rows of pegs into a slot at the bottom. The slots at the edges pay ten times the bet, the ones in the middle less than the bet. Several balls can fall at once, and every bounce is real physics, the same as in the web version.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/plinko/menu.webp" alt="The menu of Plinko" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/plinko/game.webp" alt="Plinko running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.plinko</code> and the app name <strong>Plinko</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.plinko</code>.</p>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-kotlin">private class Ball(var x: Double, var y: Double, var vx: Double, var vy: Double, val bet: Int)</code></pre>
+<pre><code class="language-kotlin">private val slots = listOf(10.0, 3.0, 1.5, 1.0, 0.8, 0.6, 0.3, 0.6, 0.8, 1.0, 1.5, 3.0, 10.0)</code></pre>
+<pre><code class="language-kotlin">private val pegs = (0 until ROWS).flatMap { row -&gt;
+    val count = row + 3
+    (0 until count).map { i -&gt; Pair(CENTER + (i - (count - 1) / 2.0) * SPACING, TOP + row * SPACING) }
+}</code></pre>
+  <p>Row 0 has 3 pegs, and each row one more, centered: the pegs make a triangle. <code>flatMap</code> joins the rows into one list of points.</p>
+<pre><code class="language-kotlin">// How far out from the middle the board reaches at a height: the pegs make a triangle.
+private fun halfWidth(y: Double) = (max(0.0, (y - TOP) / SPACING) + 2) / 2 * SPACING</code></pre>
+<pre><code class="language-kotlin">private fun slotX(index: Int) = CENTER + (index - (slots.size - 1) / 2.0) * SPACING</code></pre>
+<pre><code class="language-kotlin">private fun slotFor(x: Double) = ((x - CENTER) / SPACING + (slots.size - 1) / 2.0).roundToInt().coerceIn(0, slots.size - 1)</code></pre>
+
+  <h2>Step 3: Falling and bouncing</h2>
+<pre><code class="language-kotlin">// One step for a ball. Returns the slot it landed in, or -1 while it is falling.
+private fun moveBall(b: Ball): Int {
+    b.vy += GRAVITY
+    b.vx *= AIR
+    b.x += b.vx
+    b.y += b.vy
+    for ((px, py) in pegs) {
+        val dx = b.x - px
+        val dy = b.y - py
+        val distance = sqrt(dx * dx + dy * dy)
+        val touch = BALL_RADIUS + PEG_RADIUS
+        if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+            val nx = dx / distance
+            val ny = dy / distance
+            b.x = px + nx * touch
+            b.y = py + ny * touch
+            val towards = b.vx * nx + b.vy * ny
+            if (towards &lt; 0) {
+                b.vx -= (1 + BOUNCE) * towards * nx
+                b.vy -= (1 + BOUNCE) * towards * ny
+                b.vx += (Random.nextDouble() - 0.5) * 0.3
+                if (Random.nextInt(3) == 0) Sound.play(Tone(1800.0 + Random.nextDouble() * 600, 20, Wave.SINE, 0.03, attackMs = 1))
+            }
+        }
+    }
+    // The sides of the triangle are walls.
+    val limit = halfWidth(b.y) - BALL_RADIUS
+    if (b.x &lt; CENTER - limit) { b.x = CENTER - limit; b.vx = abs(b.vx) * BOUNCE }
+    else if (b.x &gt; CENTER + limit) { b.x = CENTER + limit; b.vx = -abs(b.vx) * BOUNCE }
+    return if (b.y &gt;= SLOT_TOP + 6) slotFor(b.x) else -1
+}</code></pre>
+  <p>Every step, gravity adds a little to the speed down, the air takes a little of the speed sideways, and the ball moves by its speed. Then each peg is checked: if the ball is closer to it than the two radii, it overlaps the peg.</p>
+  <ul>
+    <li><code>(nx, ny)</code> is the direction from the peg to the ball, a vector of length 1. The ball is put back on the peg's edge along it.</li>
+    <li><code>towards</code> is the <strong>dot product</strong> of the speed and that direction: how fast the ball moves out from the peg. Below 0, it moves into it.</li>
+    <li>Taking <code>(1 + BOUNCE) * towards</code> of the direction away turns that part of the speed round, and keeps only <code>BOUNCE</code> of it. The speed along the peg's edge stays: the ball rolls off it.</li>
+    <li>A tiny random nudge sideways makes every ball fall its own way.</li>
+  </ul>
+  <p>The sides of the triangle are walls, and a ball below the last row has landed in the slot under it.</p>
+
+  <h2>Step 4: Fixed steps</h2>
+<pre><code class="language-kotlin">private fun step() {
+    time += STEP
+    val landed = mutableListOf&lt;Pair&lt;Ball, Int&gt;&gt;()
+    balls.removeAll { b -&gt; val s = moveBall(b); if (s &gt;= 0) landed += b to s; s &gt;= 0 }
+    landed.forEach { (b, s) -&gt; land(b, s) }
+    flashes.removeAll { time - it.time &gt;= 400 }
+}</code></pre>
+<pre><code class="language-kotlin">/** The board, the web version's 400 x 440 canvas. */
+inner class BoardView(context: Context) : CanvasView(context, 400f, 440f) {
+    private var leftover = 0.0
+
+    init { contentDescription = "The Plinko board: tap to drop a ball" }
+
+    override fun update(dt: Float) {
+        leftover += dt * 1000
+        while (leftover &gt;= STEP) {
+            step()
+            leftover -= STEP
+        }
+    }
+
+    override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+        if (action == MotionEvent.ACTION_DOWN) drop()
+    }
+
+    override fun draw(ctx: Ctx) {
+        // The funnel at the top.
+        ctx.fillStyle = "#e8b455"
+        ctx.beginPath(); ctx.moveTo(CENTER - 16, 0); ctx.lineTo(CENTER + 16, 0); ctx.lineTo(CENTER + 6, 16); ctx.lineTo(CENTER - 6, 16); ctx.closePath(); ctx.fill()
+        // The pegs glow a little.
+        ctx.fillStyle = "#ffffff"
+        ctx.shadowColor = "rgba(255, 255, 255, 0.8)"
+        ctx.shadowBlur = 6
+        for ((px, py) in pegs) { ctx.beginPath(); ctx.arc(px, py, PEG_RADIUS, 0, PI * 2); ctx.fill() }
+        ctx.shadowBlur = 0
+        // The slots; a slot that was just hit jumps.
+        slots.forEachIndexed { index, pays -&gt;
+            var jump = 0.0
+            flashes.forEach { if (it.slot == index) jump = sin((time - it.time) / 400 * PI) * 6 }
+            val x = slotX(index) - SPACING / 2 + 1.5
+            ctx.fillStyle = slotColor(index)
+            ctx.beginPath(); ctx.roundRect(x, SLOT_TOP + jump, SPACING - 3, SLOT_HEIGHT, 5); ctx.fill()
+            ctx.fillStyle = "#3a1a00"
+            val label = jsNumber(pays)
+            ctx.font = "bold " + (if (label.length &gt; 2) 10 else 12) + "px Arial"
+            ctx.textAlign = "center"; ctx.textBaseline = "middle"
+            ctx.fillText(label + "x", slotX(index), SLOT_TOP + jump + SLOT_HEIGHT / 2)
+        }
+        // The balls.
+        balls.forEach { b -&gt;
+            val shine = ctx.createRadialGradient(b.x - 2, b.y - 3, 1, b.x, b.y, BALL_RADIUS)
+            shine.addColorStop(0, "#fff6c8"); shine.addColorStop(0.5, "#ffcc33"); shine.addColorStop(1, "#c98a00")
+            ctx.fillStyle = shine
+            ctx.beginPath(); ctx.arc(b.x, b.y, BALL_RADIUS, 0, PI * 2); ctx.fill()
+        }
+    }
+}</code></pre>
+  <p><code>update</code> is called once for every frame, and frames don't come exactly every 1/60 of a second: on some phones they come 120 times a second. The physics would change with the phone. So the time is saved up in <code>leftover</code>, and <code>step</code> runs once for each whole 1/60 second in it: a ball falls the same on every phone.</p>
+  <p><code>balls.removeAll { ... }</code> moves every ball, and takes away the ones that landed, in one go. They are paid after the loop, in <code>land</code>, because changing the list while going through it is not allowed.</p>
+<pre><code class="language-kotlin">private fun land(b: Ball, slot: Int) {
+    val win = (b.bet * slots[slot]).roundToInt()
+    coins += win
+    flashes.add(Flash(slot, time))
+    status = "${jsNumber(slots[slot])}x: you get $win coins." + if (coins == 0 &amp;&amp; balls.size &lt;= 1) " You are out of coins." else ""
+    Sound.play(Tone(if (slots[slot] &gt;= 1) 880.0 else 440.0, 120, Wave.TRIANGLE, 0.12, attackMs = 2))
+    save()
+    showNumbers()
+}</code></pre>
+
+  <h2>Step 5: Drawing</h2>
+  <p><code>draw</code> uses the <code>Ctx</code> from <a href="/tutorials/android/slot-machine/">Slot machine</a>, so it reads like the web version's canvas code: glowing pegs with <code>shadowBlur</code>, slots that jump when hit, and golden balls with a radial gradient for the shine.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap the board fast: many balls fall at once, and bounce off the pegs, not off each other.</li>
+    <li>Drop twenty balls: most land in the middle, and only now and then one at the edge.</li>
+    <li>Run out of coins while balls are falling: it waits for them to land.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/plinko/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.plinko
+
+// Plinko: balls bounce down through rows of pegs into the slots.
+//
+// Every ball falls with gravity. When it touches a peg it is pushed out of
+// the peg, and the part of its speed towards the peg is turned round and
+// made smaller (BOUNCE). A tiny random nudge keeps balls from repeating.
+// The physics runs in fixed steps of 1/60 second, as in the web version.
+
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Ball(var x: Double, var y: Double, var vx: Double, var vy: Double, val bet: Int)
+    private class Flash(val slot: Int, val time: Double)
+
+    private val slots = listOf(10.0, 3.0, 1.5, 1.0, 0.8, 0.6, 0.3, 0.6, 0.8, 1.0, 1.5, 3.0, 10.0)
+    private val pegs = (0 until ROWS).flatMap { row -&gt;
+        val count = row + 3
+        (0 until count).map { i -&gt; Pair(CENTER + (i - (count - 1) / 2.0) * SPACING, TOP + row * SPACING) }
+    }
+
+    private var coins = START_COINS
+    private var bet = 10
+    private var balls = mutableListOf&lt;Ball&gt;()
+    private var flashes = mutableListOf&lt;Flash&gt;()
+    private var time = 0.0
+    private var status = "Press Drop, or tap the board, to drop a ball."
+
+    private lateinit var board: BoardView
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var dropButton: Button
+
+    override val canContinue get() = coins != START_COINS
+
+    override fun onNewGame() {
+        coins = prefs.getInt("coins", START_COINS)
+        bet = prefs.getInt("bet", 10)
+        balls.clear(); flashes.clear()
+        status = "Press Drop, or tap the board, to drop a ball."
+    }
+
+    override fun onLeaveGame() {
+        // Balls still falling land at once.
+        balls.forEach { land(it, slotFor(it.x)) }
+        balls.clear()
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Plinko"))
+        val felt = felt().apply { setPadding(dp(14), dp(18), dp(14), dp(16)) }
+        board = BoardView(this)
+        felt.addView(board, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 10, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = roundButton("−", "Bet less") { changeBet(-BET_STEP) }
+        betText = text("", 24f, C.TEXT, bold = true)
+        betPlus = roundButton("+", "Bet more") { changeBet(BET_STEP) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(48), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        dropButton = mainButton("Drop") { drop() }
+        card.addView(dropButton)
+        card.addView(rules(listOf(
+            "Press Drop, or tap the board. Each ball costs your bet.",
+            "The ball bounces down through the pegs, and lands in a slot at the bottom. The number on the slot is how many times your bet you get back: 0.5 gives you half, 10 gives you ten times as much.",
+            "Most balls end up near the middle, where the numbers are small. The big numbers are at the edges, where few balls go.",
+            "You can drop many balls at once.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        showNumbers()
+        board.startLoop()
+        return page
+    }
+
+    private fun save() = prefs.edit().putInt("coins", coins).putInt("bet", bet).apply()
+
+    // How far out from the middle the board reaches at a height: the pegs make a triangle.
+    private fun halfWidth(y: Double) = (max(0.0, (y - TOP) / SPACING) + 2) / 2 * SPACING
+    private fun slotX(index: Int) = CENTER + (index - (slots.size - 1) / 2.0) * SPACING
+    private fun slotFor(x: Double) = ((x - CENTER) / SPACING + (slots.size - 1) / 2.0).roundToInt().coerceIn(0, slots.size - 1)
+
+    private fun drop() {
+        if (coins == 0 &amp;&amp; balls.isEmpty()) {
+            coins = START_COINS
+            bet = 10
+            save()
+            status = "You have $START_COINS new coins. Good luck!"
+            showNumbers()
+            return
+        }
+        if (coins &lt; bet) {
+            status = if (coins == 0) "Wait for your balls to land." else "Not enough coins: make your bet smaller."
+            showNumbers()
+            return
+        }
+        coins -= bet
+        balls.add(Ball(CENTER + (Random.nextDouble() - 0.5) * 4, 12.0, 0.0, 0.0, bet))
+        save()
+        showNumbers()
+    }
+
+    // One step for a ball. Returns the slot it landed in, or -1 while it is falling.
+    private fun moveBall(b: Ball): Int {
+        b.vy += GRAVITY
+        b.vx *= AIR
+        b.x += b.vx
+        b.y += b.vy
+        for ((px, py) in pegs) {
+            val dx = b.x - px
+            val dy = b.y - py
+            val distance = sqrt(dx * dx + dy * dy)
+            val touch = BALL_RADIUS + PEG_RADIUS
+            if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+                val nx = dx / distance
+                val ny = dy / distance
+                b.x = px + nx * touch
+                b.y = py + ny * touch
+                val towards = b.vx * nx + b.vy * ny
+                if (towards &lt; 0) {
+                    b.vx -= (1 + BOUNCE) * towards * nx
+                    b.vy -= (1 + BOUNCE) * towards * ny
+                    b.vx += (Random.nextDouble() - 0.5) * 0.3
+                    if (Random.nextInt(3) == 0) Sound.play(Tone(1800.0 + Random.nextDouble() * 600, 20, Wave.SINE, 0.03, attackMs = 1))
+                }
+            }
+        }
+        // The sides of the triangle are walls.
+        val limit = halfWidth(b.y) - BALL_RADIUS
+        if (b.x &lt; CENTER - limit) { b.x = CENTER - limit; b.vx = abs(b.vx) * BOUNCE }
+        else if (b.x &gt; CENTER + limit) { b.x = CENTER + limit; b.vx = -abs(b.vx) * BOUNCE }
+        return if (b.y &gt;= SLOT_TOP + 6) slotFor(b.x) else -1
+    }
+
+    private fun step() {
+        time += STEP
+        val landed = mutableListOf&lt;Pair&lt;Ball, Int&gt;&gt;()
+        balls.removeAll { b -&gt; val s = moveBall(b); if (s &gt;= 0) landed += b to s; s &gt;= 0 }
+        landed.forEach { (b, s) -&gt; land(b, s) }
+        flashes.removeAll { time - it.time &gt;= 400 }
+    }
+
+    private fun land(b: Ball, slot: Int) {
+        val win = (b.bet * slots[slot]).roundToInt()
+        coins += win
+        flashes.add(Flash(slot, time))
+        status = "${jsNumber(slots[slot])}x: you get $win coins." + if (coins == 0 &amp;&amp; balls.size &lt;= 1) " You are out of coins." else ""
+        Sound.play(Tone(if (slots[slot] &gt;= 1) 880.0 else 440.0, 120, Wave.TRIANGLE, 0.12, attackMs = 2))
+        save()
+        showNumbers()
+    }
+
+    private fun showNumbers() {
+        if (!::betText.isInitialized) return
+        betText.text = bet.toString()
+        coinsText.text = "Coins $coins"
+        betMinus.enabled(bet &gt; BET_STEP)
+        betPlus.enabled(bet &lt; MAX_BET)
+        dropButton.text = if (coins == 0 &amp;&amp; balls.isEmpty()) "Start over" else "Drop"
+        statusText.text = status
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(BET_STEP, MAX_BET)
+        save()
+        showNumbers()
+    }
+
+    // The slots go from yellow in the middle to red at the edges.
+    private fun slotColor(index: Int): String {
+        val fromMiddle = abs(index - (slots.size - 1) / 2.0) / ((slots.size - 1) / 2.0)
+        return "hsl(${50 - fromMiddle * 50}, 90%, 55%)"
+    }
+
+    /** The board, the web version's 400 x 440 canvas. */
+    inner class BoardView(context: Context) : CanvasView(context, 400f, 440f) {
+        private var leftover = 0.0
+
+        init { contentDescription = "The Plinko board: tap to drop a ball" }
+
+        override fun update(dt: Float) {
+            leftover += dt * 1000
+            while (leftover &gt;= STEP) {
+                step()
+                leftover -= STEP
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            if (action == MotionEvent.ACTION_DOWN) drop()
+        }
+
+        override fun draw(ctx: Ctx) {
+            // The funnel at the top.
+            ctx.fillStyle = "#e8b455"
+            ctx.beginPath(); ctx.moveTo(CENTER - 16, 0); ctx.lineTo(CENTER + 16, 0); ctx.lineTo(CENTER + 6, 16); ctx.lineTo(CENTER - 6, 16); ctx.closePath(); ctx.fill()
+            // The pegs glow a little.
+            ctx.fillStyle = "#ffffff"
+            ctx.shadowColor = "rgba(255, 255, 255, 0.8)"
+            ctx.shadowBlur = 6
+            for ((px, py) in pegs) { ctx.beginPath(); ctx.arc(px, py, PEG_RADIUS, 0, PI * 2); ctx.fill() }
+            ctx.shadowBlur = 0
+            // The slots; a slot that was just hit jumps.
+            slots.forEachIndexed { index, pays -&gt;
+                var jump = 0.0
+                flashes.forEach { if (it.slot == index) jump = sin((time - it.time) / 400 * PI) * 6 }
+                val x = slotX(index) - SPACING / 2 + 1.5
+                ctx.fillStyle = slotColor(index)
+                ctx.beginPath(); ctx.roundRect(x, SLOT_TOP + jump, SPACING - 3, SLOT_HEIGHT, 5); ctx.fill()
+                ctx.fillStyle = "#3a1a00"
+                val label = jsNumber(pays)
+                ctx.font = "bold " + (if (label.length &gt; 2) 10 else 12) + "px Arial"
+                ctx.textAlign = "center"; ctx.textBaseline = "middle"
+                ctx.fillText(label + "x", slotX(index), SLOT_TOP + jump + SLOT_HEIGHT / 2)
+            }
+            // The balls.
+            balls.forEach { b -&gt;
+                val shine = ctx.createRadialGradient(b.x - 2, b.y - 3, 1, b.x, b.y, BALL_RADIUS)
+                shine.addColorStop(0, "#fff6c8"); shine.addColorStop(0.5, "#ffcc33"); shine.addColorStop(1, "#c98a00")
+                ctx.fillStyle = shine
+                ctx.beginPath(); ctx.arc(b.x, b.y, BALL_RADIUS, 0, PI * 2); ctx.fill()
+            }
+        }
+    }
+
+    companion object {
+        const val START_COINS = 100
+        const val BET_STEP = 10
+        const val MAX_BET = 100
+        const val ROWS = 12          // rows of pegs
+        const val SPACING = 28.0     // pixels between two pegs, across and down
+        const val TOP = 52.0         // the first row of pegs
+        const val PEG_RADIUS = 4.0
+        const val BALL_RADIUS = 7.0
+        const val GRAVITY = 0.2      // added to the speed down, every step
+        const val BOUNCE = 0.35      // how much speed a bounce keeps
+        const val AIR = 0.985        // the speed sideways that is kept every step
+        const val STEP = 1000 / 60.0 // one update, in milliseconds
+        const val CENTER = 200.0
+        const val SLOT_TOP = TOP + (ROWS - 1) * SPACING + 18 // where the slots start
+        const val SLOT_HEIGHT = 34.0
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the balls bounce off each other too.</li>
+    <li>Add a choice of risk, with other slot values: higher at the edges, lower in the middle.</li>
+    <li>Change <code>BOUNCE</code> to 0.8 and see how the balls behave.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/plinko/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
