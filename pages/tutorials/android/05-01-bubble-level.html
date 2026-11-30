@@ -1,0 +1,416 @@
+---
+layout: default
+title: "Bubble level"
+permalink: /tutorials/android/bubble-level/
+chapter: "05"
+chapter_title: "Phone sensors"
+keywords: [kotlin, android, sensor, accelerometer, SensorManager, SensorEventListener, onSensorChanged, gravity, tilt, asin, atan2, smoothing, calibrate, Vibrator, VibrationEffect, custom view, RadialGradient]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Bubble level</h1>
+<p>Lay the phone on a shelf or a table and see if it is level: the bubble floats to the high side, the angles are shown in degrees, and the phone buzzes when it becomes level. Calibrate makes the current tilt count as level, for a phone with a camera bump on its back.</p>
+  <p>It is the first app that uses a sensor. On the web the browser turns the sensors into tilt angles; on Android we read the <strong>accelerometer</strong> ourselves and do the maths.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/bubble-level/app.webp" alt="Bubble Level" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.bubblelevel</code> and the app name <strong>Level</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.bubblelevel</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Listening to a sensor</h2>
+<pre><code class="language-kotlin">private fun listen() {
+    sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+        sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    sensors.unregisterListener(this)
+}</code></pre>
+<pre><code class="language-kotlin">override fun onResume() {
+    super.onResume()
+    if (started) listen()
+}</code></pre>
+  <p>The phone's sensors are reached through the <code>SensorManager</code>. <code>registerListener</code> asks for readings, about 50 a second with <code>SENSOR_DELAY_GAME</code>, and they go to <code>onSensorChanged</code>. The activity is the listener: its class says <code>: AppActivity(), SensorEventListener</code>, which means it is an activity <em>and</em> has the two functions a listener needs.</p>
+  <p>A sensor uses the battery, so it is turned off in <code>onPause</code>, when the app leaves the screen, and on again in <code>onResume</code>.</p>
+
+  <h2>Step 3: From gravity to tilt</h2>
+<pre><code class="language-kotlin">override fun onSensorChanged(event: SensorEvent) {
+    val (ax, ay, az) = event.values
+    val g = sqrt(ax * ax + ay * ay + az * az)
+    if (g &lt; 0.1f) return
+    gotReading = true
+    val gamma = Math.toDegrees(asin((-ax / g).toDouble().coerceIn(-1.0, 1.0)))
+    val beta = Math.toDegrees(atan2(ay.toDouble(), az.toDouble()))
+    // Smooth the readings so the bubble doesn't shake.
+    tiltX += (gamma - tiltX) * SMOOTHING
+    tiltY += (beta - tiltY) * SMOOTHING
+    draw()
+}</code></pre>
+  <p>An accelerometer at rest measures gravity: an arrow pointing up out of the phone, 9.8 m/s² long. Lying flat, it is all in <code>z</code>, out of the screen. Tilt the right edge down, and some of it moves to <code>x</code>. <code>asin</code> turns that part into the angle, like <code>gamma</code> on the web, and <code>atan2</code> of <code>y</code> and <code>z</code> gives the front-to-back angle, <code>beta</code>.</p>
+  <p>The readings shake a little all the time. <strong>Smoothing</strong> moves the shown value only a part of the way towards each new reading, so the bubble glides instead of trembling.</p>
+
+  <h2>Step 4: The bubble</h2>
+<pre><code class="language-kotlin">private fun draw() {
+    val x = tiltX - offsetX
+    val y = tiltY - offsetY
+    // Where the bubble goes: -1..1 across the vial, opposite to the tilt.
+    var bx = -x / MAX_ANGLE
+    var by = -y / MAX_ANGLE
+    val distance = hypot(bx, by)
+    if (distance &gt; 1) {
+        bx /= distance
+        by /= distance
+    }
+    val level = abs(x) &lt; LEVEL_ANGLE &amp;&amp; abs(y) &lt; LEVEL_ANGLE
+    vial.bubbleX = bx.toFloat()
+    vial.bubbleY = by.toFloat()
+    vial.level = level
+    vial.invalidate()
+    angleX.text = "%.1f°".format(x)
+    angleY.text = "%.1f°".format(y)
+    // A short buzz when it becomes level, not all the time while it is.
+    if (level &amp;&amp; !wasLevel) vibrate()
+    wasLevel = level
+}</code></pre>
+  <p>The bubble moves the opposite way of the tilt, and as far as the tilt, up to <code>MAX_ANGLE</code> at the edge of the vial. If it would go outside the circle, it is moved back to the edge in the same direction. The buzz only comes when the phone <em>becomes</em> level, not all the time while it is: <code>wasLevel</code> remembers how it was.</p>
+<pre><code class="language-kotlin">private fun vibrate() {
+    val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+    else @Suppress("DEPRECATION") v.vibrate(40)
+}</code></pre>
+  <p>Buzzing needs the <code>VIBRATE</code> permission in the manifest. Android 8 changed how to ask for a buzz, so the code checks the Android version, <code>Build.VERSION.SDK_INT</code>, and uses the old way on older phones.</p>
+<pre><code class="language-kotlin">/** The round vial with its rings, cross and bubble. */
+class VialView(context: Context) : View(context) {
+    var bubbleX = 0f
+    var bubbleY = 0f
+    var level = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val size = minOf(width, height).toFloat()
+        val cx = width / 2f
+        val cy = height / 2f
+        val border = size * 6 / 280
+        val r = size / 2 - border / 2
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(cx - size * 0.1f, cy - size * 0.15f, size * 0.7f,
+            intArrayOf(0xfff4f9d8.toInt(), 0xffc9df7a.toInt(), 0xff9fbf45.toInt()), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.shader = null
+
+        // The cross and the rings.
+        paint.color = 0x4d1b1d21
+        paint.strokeWidth = 1f * resources.displayMetrics.density
+        canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+        canvas.drawLine(cx, cy - r, cx, cy + r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f * resources.displayMetrics.density
+        paint.color = 0x661b1d21
+        canvas.drawCircle(cx, cy, size * 0.3f, paint)
+        paint.color = DARK
+        canvas.drawCircle(cx, cy, size * 0.11f, paint)
+
+        // The bubble, with room to move until it touches the edge.
+        val bubbleR = size * 0.09f
+        val room = r - border / 2 - bubbleR
+        val bx = cx + bubbleX * room
+        val by = cy + bubbleY * room
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(bx - bubbleR * 0.3f, by - bubbleR * 0.4f, bubbleR * 1.3f,
+            intArrayOf(0xffffffff.toInt(), 0x99ffffff.toInt(), 0x4dffffff), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(bx, by, bubbleR, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = (if (level) 3f else 2f) * resources.displayMetrics.density
+        paint.color = if (level) GREEN else 0x591b1d21
+        canvas.drawCircle(bx, by, bubbleR, paint)
+
+        // The rim turns green when level.
+        paint.strokeWidth = border
+        paint.color = if (level) GREEN else DARK
+        canvas.drawCircle(cx, cy, r, paint)
+    }
+}</code></pre>
+
+  <h2>Step 5: Calibrating</h2>
+<pre><code class="language-kotlin">// The current tilt is "level" from now on.
+private fun calibrate() {
+    offsetX = tiltX
+    offsetY = tiltY
+    saveOffset()
+    draw()
+}</code></pre>
+  <p>The tilt at this moment is saved as the <strong>offset</strong>, and taken away from every reading after it. It is saved in <code>prefs</code>, so it holds for the phone the next time too.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Lay the phone on a table and tap Start: the bubble should go near the middle.</li>
+    <li>Lift the right edge: the bubble moves right, to the high side.</li>
+    <li>Make it level: it should buzz once, and the vial turn green.</li>
+    <li>On a sloped surface, tap Calibrate: the bubble jumps to the middle. Reset takes it back.</li>
+    <li>In the emulator, Extended controls, Virtual sensors moves the phone.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/bubblelevel/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.bubblelevel
+
+// Bubble level: lay the phone on a surface and see if it is level.
+//
+// The accelerometer tells which way is down. From it we get two tilt
+// angles, as the web's deviceorientation event gives them:
+//
+//   gamma  tilt left/right, positive when the right edge is lower
+//   beta   tilt front/back, positive when the top edge is higher
+//
+// The bubble floats to the high side, so it moves the opposite way of
+// the tilt. Calibrate saves the current tilt as "level", for phones whose
+// back is not flat (a camera bump).
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+class MainActivity : AppActivity(), SensorEventListener {
+
+    private var tiltX = 0.0   // left/right, degrees (gamma)
+    private var tiltY = 0.0   // front/back, degrees (beta)
+    private var offsetX = 0.0
+    private var offsetY = 0.0
+    private var started = false
+    private var wasLevel = false
+    private var gotReading = false
+
+    private lateinit var sensors: SensorManager
+    private lateinit var vial: VialView
+    private lateinit var angleX: TextView
+    private lateinit var angleY: TextView
+    private lateinit var message: TextView
+    private lateinit var startButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        offsetX = prefs.getFloat("offsetX", 0f).toDouble()
+        offsetY = prefs.getFloat("offsetY", 0f).toDouble()
+
+        val (page, card) = page(plain = true)
+        card.addView(title("Bubble Level"))
+        message = text("Lay your phone on a surface and press Start.", 16f, C.TEXT)
+        card.addView(message)
+        vial = VialView(this)
+        card.addView(vial, LinearLayout.LayoutParams(dp(280), dp(280)).apply { topMargin = dp(16) })
+
+        val row = row(Gravity.TOP)
+        val (x, xText) = bigNumber("X", GOLD_TEXT, 40f)
+        val (y, yText) = bigNumber("Y", GOLD_TEXT, 40f)
+        row.addView(x, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(y, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(row, lp().apply { topMargin = dp(20) })
+        angleX = xText.apply { fontFeatureSettings = "tnum" }
+        angleY = yText.apply { fontFeatureSettings = "tnum" }
+
+        startButton = button("Start", Style.SUCCESS, 18f) { start() }
+        card.addView(startButton, LinearLayout.LayoutParams(MATCH, dp(70)).apply { topMargin = dp(12) })
+        val buttons = row(Gravity.CENTER)
+        buttons.addView(button("Calibrate", Style.SECONDARY, 18f) { calibrate() }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginEnd = dp(6) })
+        buttons.addView(button("Reset", Style.SECONDARY, 18f) { reset() }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginStart = dp(6) })
+        card.addView(buttons, lp().apply { topMargin = dp(12) })
+        setContentView(page)
+        draw()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (started) listen()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+    }
+
+    private fun listen() {
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+    }
+
+    private fun draw() {
+        val x = tiltX - offsetX
+        val y = tiltY - offsetY
+        // Where the bubble goes: -1..1 across the vial, opposite to the tilt.
+        var bx = -x / MAX_ANGLE
+        var by = -y / MAX_ANGLE
+        val distance = hypot(bx, by)
+        if (distance &gt; 1) {
+            bx /= distance
+            by /= distance
+        }
+        val level = abs(x) &lt; LEVEL_ANGLE &amp;&amp; abs(y) &lt; LEVEL_ANGLE
+        vial.bubbleX = bx.toFloat()
+        vial.bubbleY = by.toFloat()
+        vial.level = level
+        vial.invalidate()
+        angleX.text = "%.1f°".format(x)
+        angleY.text = "%.1f°".format(y)
+        // A short buzz when it becomes level, not all the time while it is.
+        if (level &amp;&amp; !wasLevel) vibrate()
+        wasLevel = level
+    }
+
+    private fun vibrate() {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+        else @Suppress("DEPRECATION") v.vibrate(40)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val (ax, ay, az) = event.values
+        val g = sqrt(ax * ax + ay * ay + az * az)
+        if (g &lt; 0.1f) return
+        gotReading = true
+        val gamma = Math.toDegrees(asin((-ax / g).toDouble().coerceIn(-1.0, 1.0)))
+        val beta = Math.toDegrees(atan2(ay.toDouble(), az.toDouble()))
+        // Smooth the readings so the bubble doesn't shake.
+        tiltX += (gamma - tiltX) * SMOOTHING
+        tiltY += (beta - tiltY) * SMOOTHING
+        draw()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun start() {
+        if (started) return
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) {
+            message.text = "This phone has no tilt sensor."
+            return
+        }
+        listen()
+        started = true
+        startButton.isEnabled = false
+        startButton.alpha = 0.65f
+        keepScreenOn(true)
+        message.text = "Lay your phone on a surface."
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!gotReading) message.text = "No tilt sensor found."
+        }, 2000)
+    }
+
+    // The current tilt is "level" from now on.
+    private fun calibrate() {
+        offsetX = tiltX
+        offsetY = tiltY
+        saveOffset()
+        draw()
+    }
+
+    private fun reset() {
+        offsetX = 0.0
+        offsetY = 0.0
+        saveOffset()
+        draw()
+    }
+
+    private fun saveOffset() = prefs.edit().putFloat("offsetX", offsetX.toFloat()).putFloat("offsetY", offsetY.toFloat()).apply()
+
+    /** The round vial with its rings, cross and bubble. */
+    class VialView(context: Context) : View(context) {
+        var bubbleX = 0f
+        var bubbleY = 0f
+        var level = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            val size = minOf(width, height).toFloat()
+            val cx = width / 2f
+            val cy = height / 2f
+            val border = size * 6 / 280
+            val r = size / 2 - border / 2
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(cx - size * 0.1f, cy - size * 0.15f, size * 0.7f,
+                intArrayOf(0xfff4f9d8.toInt(), 0xffc9df7a.toInt(), 0xff9fbf45.toInt()), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.shader = null
+
+            // The cross and the rings.
+            paint.color = 0x4d1b1d21
+            paint.strokeWidth = 1f * resources.displayMetrics.density
+            canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+            canvas.drawLine(cx, cy - r, cx, cy + r, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f * resources.displayMetrics.density
+            paint.color = 0x661b1d21
+            canvas.drawCircle(cx, cy, size * 0.3f, paint)
+            paint.color = DARK
+            canvas.drawCircle(cx, cy, size * 0.11f, paint)
+
+            // The bubble, with room to move until it touches the edge.
+            val bubbleR = size * 0.09f
+            val room = r - border / 2 - bubbleR
+            val bx = cx + bubbleX * room
+            val by = cy + bubbleY * room
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(bx - bubbleR * 0.3f, by - bubbleR * 0.4f, bubbleR * 1.3f,
+                intArrayOf(0xffffffff.toInt(), 0x99ffffff.toInt(), 0x4dffffff), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(bx, by, bubbleR, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = (if (level) 3f else 2f) * resources.displayMetrics.density
+            paint.color = if (level) GREEN else 0x591b1d21
+            canvas.drawCircle(bx, by, bubbleR, paint)
+
+            // The rim turns green when level.
+            paint.strokeWidth = border
+            paint.color = if (level) GREEN else DARK
+            canvas.drawCircle(cx, cy, r, paint)
+        }
+    }
+
+    companion object {
+        const val MAX_ANGLE = 10.0    // the bubble touches the edge at this many degrees
+        const val LEVEL_ANGLE = 0.5   // closer to flat than this counts as level
+        const val SMOOTHING = 0.2     // 1 = no smoothing, smaller = calmer but slower
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+        const val DARK = 0xff1b1d21.toInt()
+        const val GREEN = 0xff198754.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a mode for standing the phone on its edge, to check a wall or a picture frame.</li>
+    <li>Make the buzz stronger the closer to level it gets.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/bubble-level/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,639 @@
+---
+layout: default
+title: "QR Reader"
+permalink: /tutorials/android/qr-reader/
+chapter: "05"
+chapter_title: "Phone sensors"
+keywords: [kotlin, android, camera, CAMERA permission, Camera, TextureView, SurfaceTexture, preview, ZXing, library, QR code, LuminanceSource, Intent, ACTION_VIEW, ACTION_GET_CONTENT, Bitmap, Wi-Fi]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>QR Reader</h1>
+<p>Point the camera at a QR code, and the reader says what it means: a link, with the site it goes to and a button to open it, a Wi-Fi network with its name and password, or plain text. It can also read a code in a picture from the phone, and keeps the last ten codes.</p>
+  <p>The web version uses the browser's camera and a JavaScript library to read codes. On Android, the camera is the phone's own, and the codes are read by <strong>ZXing</strong> ("zebra crossing"), the library most Android QR readers use.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/qr-reader/app.webp" alt="QR Reader" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.qrreader</code> and the app name <strong>QR Reader</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.qrreader</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.CAMERA" /&gt;</code>: to see through the camera.</li>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.camera" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.camera.autofocus" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+<p>It uses a library, in <code>app/build.gradle.kts</code>:</p>
+<pre><code class="language-kotlin">dependencies {
+    implementation("com.google.zxing:core:3.5.3")
+}</code></pre>
+
+  <h2>Step 2: The camera</h2>
+<pre><code class="language-kotlin">private fun start() {
+    withPermission(Manifest.permission.CAMERA) { granted -&gt;
+        if (granted) openCamera()
+        else message.text = "The app may not use the camera. Allow it in the phone's settings."
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun backCamera(): Int? {
+    val info = Camera.CameraInfo()
+    for (i in 0 until Camera.getNumberOfCameras()) {
+        Camera.getCameraInfo(i, info)
+        if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) return i
+    }
+    return if (Camera.getNumberOfCameras() &gt; 0) 0 else null
+}</code></pre>
+<pre><code class="language-kotlin">private fun openCamera() {
+    val id = backCamera()
+    val texture = surface
+    if (id == null) {
+        message.text = "No camera found. You can still read a QR code from a picture."
+        return
+    }
+    if (texture == null) {
+        preview.post { openCamera() }
+        return
+    }
+    val cam = try { Camera.open(id) } catch (e: Exception) {
+        message.text = "Could not open the camera."
+        return
+    }
+    val info = Camera.CameraInfo().also { Camera.getCameraInfo(id, it) }
+    // Turn the picture to match the screen (the app is always upright).
+    val rotation = when (windowManager.defaultDisplay.rotation) {
+        Surface.ROTATION_90 -&gt; 90; Surface.ROTATION_180 -&gt; 180; Surface.ROTATION_270 -&gt; 270; else -&gt; 0
+    }
+    cam.setDisplayOrientation((info.orientation - rotation + 360) % 360)
+    val params = cam.parameters
+    // A preview size about 640 pixels wide is plenty to read a code, and fast.
+    params.supportedPreviewSizes.minByOrNull { kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 480) }?.let {
+        params.setPreviewSize(it.width, it.height)
+    }
+    if (Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE in params.supportedFocusModes) {
+        params.focusMode = Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE
+    }
+    cam.parameters = params
+    cam.setPreviewTexture(texture)
+    cam.setPreviewCallback { data, c -&gt; onFrame(data, c) }
+    cam.startPreview()
+    camera = cam
+    scanning = true
+    frame.found = false
+    frame.invalidate()
+    startButton.text = "Stop"
+    startButton.style(Style.WARNING)
+    message.text = "Point the camera at a QR code."
+}</code></pre>
+  <p>The camera needs the user's permission. Then the back camera is found and opened, and told to show its picture on a <code>TextureView</code>, a view that shows a moving picture, with <code>setPreviewTexture</code>. The texture is only ready a moment after the view is shown, which the activity hears about in <code>onSurfaceTextureAvailable</code>; until then, <code>openCamera</code> tries again a little later with <code>post</code>.</p>
+  <p>A camera's picture lies on its side compared to an upright phone, so <code>setDisplayOrientation</code> turns it. A small picture, about 640 pixels wide, is plenty to read a code, and fast. Continuous focus keeps the picture sharp as the phone moves.</p>
+  <p>This app uses the older <code>Camera</code> class, because it is short and works on every phone. Newer apps use <code>Camera2</code> or the CameraX library, which can do more and take far more code.</p>
+
+  <h2>Step 3: Looking for a code</h2>
+<pre><code class="language-kotlin">// A few times a second, look for a code in the camera picture.
+private fun onFrame(data: ByteArray, cam: Camera) {
+    val now = SystemClock.elapsedRealtime()
+    if (!scanning || busy || now - lastScan &lt; SCAN_EVERY) return
+    busy = true
+    lastScan = now
+    val size = cam.parameters.previewSize
+    val w = size.width
+    val h = size.height
+    Thread {
+        // The first w*h bytes of the frame are the brightness of each pixel.
+        val text = decode(PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false))
+        runOnUiThread {
+            busy = false
+            if (text != null &amp;&amp; scanning) {
+                frame.found = true
+                frame.invalidate()
+                vibrate()
+                show(text)
+                remember(text)
+                stop("Found a QR code.")
+            }
+        }
+    }.start()
+}</code></pre>
+<pre><code class="language-kotlin">private fun decode(source: LuminanceSource): String? {
+    for (s in listOf(source, source.invert())) {
+        try {
+            return reader.decodeWithState(BinaryBitmap(HybridBinarizer(s))).text
+        } catch (e: Exception) {
+            // No code in this picture.
+        } finally {
+            reader.reset()
+        }
+    }
+    return null
+}</code></pre>
+  <p><code>setPreviewCallback</code> gives us every frame of the camera, about thirty a second. A few times a second, one is given to ZXing, on a thread of its own so the picture doesn't freeze. Camera frames are in a format called YUV, and the first part of it is the brightness of every pixel, which is all ZXing needs. <code>busy</code> makes sure only one frame is read at a time.</p>
+  <p>ZXing throws an error when there is no code, so <code>decode</code> catches it and gives <code>null</code>. It also tries the picture with the colors turned around, for codes printed light on dark.</p>
+<pre><code class="language-kotlin">private fun stop(text: String) {
+    scanning = false
+    camera?.let {
+        it.setPreviewCallback(null)
+        it.stopPreview()
+        it.release() // the camera light goes off
+    }
+    camera = null
+    startButton.text = if (current == null) "Start" else "Scan again"
+    startButton.style(Style.SUCCESS)
+    message.text = text
+}</code></pre>
+  <p>When a code is found, the camera is let go with <code>release</code>, and its light turns off. A camera that isn't let go stays taken, for this app and every other, so <code>onPause</code> lets it go too.</p>
+
+  <h2>Step 4: What the code says</h2>
+<pre><code class="language-kotlin">private fun describe(text: String): Described {
+    if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+        val host = Uri.parse(text).host ?: return Described("Text", text, text)
+        return Described("Link", text, text, text, host)
+    }
+    // WIFI:T:WPA;S:MyNetwork;P:secret;;  (\ escapes ; , : and \)
+    if (Regex("^WIFI:", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+        val fields = mutableMapOf&lt;String, String&gt;()
+        Regex("([A-Z]):((?:\\\\.|[^;])*);").findAll(text.substring(5)).forEach {
+            fields[it.groupValues[1]] = it.groupValues[2].replace(Regex("\\\\(.)"), "$1")
+        }
+        fields["S"]?.let { name -&gt;
+            val password = fields["P"]
+            return Described("Wi-Fi network", "Network: $name" + (password?.let { "\nPassword: $it" } ?: ""), password ?: name)
+        }
+    }
+    return Described("Text", text, text)
+}</code></pre>
+  <p>A QR code is only text. A link starts with <code>http://</code> or <code>https://</code>, and showing where it goes before opening it protects against codes that lead somewhere else than they say. A Wi-Fi code looks like <code>WIFI:T:WPA;S:MyNetwork;P:secret;;</code>, and a regular expression takes the fields out of it.</p>
+<pre><code class="language-kotlin">private fun openLink(url: String) {
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: Exception) {
+        toast("No app can open the link")
+    }
+}</code></pre>
+  <p>An <code>Intent</code> with <code>ACTION_VIEW</code> and an address asks Android to open it in whatever app can: the browser, for a web address.</p>
+
+  <h2>Step 5: Reading a picture</h2>
+<pre><code class="language-kotlin">private fun pickPicture() {
+    if (scanning) stop("")
+    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+        type = "image/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+    }, PICK_PICTURE)
+}</code></pre>
+<pre><code class="language-kotlin">@Deprecated("Deprecated in Java")
+override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    val uri = data?.data ?: return
+    if (requestCode != PICK_PICTURE || resultCode != Activity.RESULT_OK) return
+    message.text = "Looking for a QR code…"
+    background({
+        val bitmap = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
+            ?: throw Exception("not a picture")
+        // Big pictures are made smaller first: it is faster, and codes are still found.
+        val scale = minOf(1f, PICTURE_SIZE.toFloat() / maxOf(bitmap.width, bitmap.height))
+        val small = if (scale &lt; 1) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true) else bitmap
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        decode(RGBLuminanceSource(small.width, small.height, pixels))
+    }) { result -&gt;
+        result.onFailure { message.text = "That file isn't a picture the app can open." }
+        result.onSuccess { text -&gt;
+            if (text == null) {
+                message.text = "No QR code found in the picture. Try a sharper one, or one closer to the code."
+            } else {
+                show(text)
+                remember(text)
+                startButton.text = "Start"
+                message.text = "Read a QR code from the picture."
+            }
+        }
+    }
+}</code></pre>
+  <p><code>ACTION_GET_CONTENT</code> lets the user pick a picture from the gallery or the files. The picture is opened as a <code>Bitmap</code>, made smaller if it is big, and its pixels are given to ZXing, this time as colors with <code>RGBLuminanceSource</code>.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap Start and allow the camera. Point it at a QR code with a link: it should show the site and an Open button.</li>
+    <li>Make a Wi-Fi QR code on another phone (Settings, Wi-Fi, Share) and read it: name and password.</li>
+    <li>Take a screenshot of a QR code and read it from the picture.</li>
+    <li>Press Home while it scans, and come back: the camera should start again with Start, and no other app should find it taken.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/qrreader/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.qrreader
+
+// QR Reader: read QR codes with the camera, or from a picture.
+//
+// The camera shows its picture in the viewfinder and also hands us every
+// frame. A few times a second we give the brightness part of a frame to
+// ZXing, which finds and reads the code. When it finds one we stop the
+// camera and show what the code says:
+//
+//   https://...   a link, with the site it goes to and an Open button
+//   WIFI:S:..;    a Wi-Fi network, with its name and password
+//   anything else plain text
+//
+// The last ten codes are kept in a list.
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.hardware.Camera
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import org.json.JSONArray
+
+@Suppress("DEPRECATION") // android.hardware.Camera: simple, and still works on every phone
+class MainActivity : AppActivity(), TextureView.SurfaceTextureListener {
+
+    private data class Described(val type: String, val text: String, val copy: String, val link: String? = null, val host: String? = null)
+
+    private var camera: Camera? = null
+    private var scanning = false
+    @Volatile private var busy = false // still looking at the last frame?
+    private var lastScan = 0L
+    private var current: Described? = null
+    private var history = mutableListOf&lt;String&gt;()
+    private var surface: SurfaceTexture? = null
+
+    private val reader = MultiFormatReader().apply {
+        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true))
+    }
+
+    private lateinit var message: TextView
+    private lateinit var preview: TextureView
+    private lateinit var frame: FrameView
+    private lateinit var startButton: Button
+    private lateinit var resultBox: LinearLayout
+    private lateinit var resultType: TextView
+    private lateinit var resultText: TextView
+    private lateinit var resultHost: TextView
+    private lateinit var openButton: Button
+    private lateinit var copyButton: Button
+    private lateinit var historyBox: LinearLayout
+    private lateinit var historyList: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        history = loadHistory()
+        val (page, card) = page(plain = true)
+        card.addView(title("QR Reader"))
+        message = text("Press Start and point the camera at a QR code.", 16f, C.TEXT)
+        card.addView(message)
+
+        val finder = FrameLayout(this).apply {
+            background = rounded(DARK, dpf(16))
+            clipToOutline = true
+            elevation = dpf(4)
+        }
+        preview = TextureView(this).apply { surfaceTextureListener = this@MainActivity }
+        finder.addView(preview, FrameLayout.LayoutParams(MATCH, MATCH))
+        frame = FrameView(this)
+        finder.addView(frame, FrameLayout.LayoutParams(MATCH, MATCH))
+        card.addView(finder, LinearLayout.LayoutParams(dp(320), dp(320)).apply { topMargin = dp(12) })
+
+        resultBox = card().apply {
+            background = rounded(Color.WHITE, dpf(12), dp(1), 0xffe2e4e8.toInt())
+            elevation = 0f
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            visibility = View.GONE
+        }
+        resultType = text("Text", 18f, GOLD_TEXT)
+        resultText = text("", 18f, C.TEXT).apply { setTextIsSelectable(true) }
+        resultHost = text("", 14f, C.MUTED)
+        listOf(resultType, resultText, resultHost).forEach { resultBox.addView(it) }
+        val actions = row(Gravity.CENTER)
+        openButton = button("Open link", Style.OUTLINE) { current?.link?.let { openLink(it) } }
+        copyButton = button("Copy", Style.OUTLINE) { current?.let { copyToClipboard("QR code", it.copy) } }
+        actions.addView(openButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+        actions.addView(copyButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        resultBox.addView(actions, lp().apply { topMargin = dp(8) })
+        card.addView(resultBox, lp().apply { topMargin = dp(16) })
+
+        startButton = button("Start", Style.SUCCESS, 18f) { if (scanning) stop("Press Start to read a QR code.") else start() }
+        card.addView(startButton, LinearLayout.LayoutParams(MATCH, dp(70)).apply { topMargin = dp(16) })
+        card.addView(button("Read from a picture", Style.OUTLINE) { pickPicture() }.margins(0, 12, 0, 0))
+
+        historyBox = column(Gravity.START)
+        historyBox.addView(text("Read before", 18f, GOLD_TEXT).margins(0, 16, 0, 8))
+        historyList = column(Gravity.START)
+        historyBox.addView(historyList, lp())
+        historyBox.addView(button("Clear the list", Style.OUTLINE, 14f) { clearHistory() }.apply { setTextColor(C.PRIMARY) },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        card.addView(historyBox, lp())
+        card.addView(text("Reading QR codes with ZXing.", 13f, C.MUTED).margins(0, 24, 0, 0))
+        setContentView(page)
+        drawHistory()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (scanning) stop("Press Start to read a QR code.")
+    }
+
+    // --- The camera ------------------------------------------------------------------
+
+    private fun start() {
+        withPermission(Manifest.permission.CAMERA) { granted -&gt;
+            if (granted) openCamera()
+            else message.text = "The app may not use the camera. Allow it in the phone's settings."
+        }
+    }
+
+    private fun backCamera(): Int? {
+        val info = Camera.CameraInfo()
+        for (i in 0 until Camera.getNumberOfCameras()) {
+            Camera.getCameraInfo(i, info)
+            if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) return i
+        }
+        return if (Camera.getNumberOfCameras() &gt; 0) 0 else null
+    }
+
+    private fun openCamera() {
+        val id = backCamera()
+        val texture = surface
+        if (id == null) {
+            message.text = "No camera found. You can still read a QR code from a picture."
+            return
+        }
+        if (texture == null) {
+            preview.post { openCamera() }
+            return
+        }
+        val cam = try { Camera.open(id) } catch (e: Exception) {
+            message.text = "Could not open the camera."
+            return
+        }
+        val info = Camera.CameraInfo().also { Camera.getCameraInfo(id, it) }
+        // Turn the picture to match the screen (the app is always upright).
+        val rotation = when (windowManager.defaultDisplay.rotation) {
+            Surface.ROTATION_90 -&gt; 90; Surface.ROTATION_180 -&gt; 180; Surface.ROTATION_270 -&gt; 270; else -&gt; 0
+        }
+        cam.setDisplayOrientation((info.orientation - rotation + 360) % 360)
+        val params = cam.parameters
+        // A preview size about 640 pixels wide is plenty to read a code, and fast.
+        params.supportedPreviewSizes.minByOrNull { kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 480) }?.let {
+            params.setPreviewSize(it.width, it.height)
+        }
+        if (Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE in params.supportedFocusModes) {
+            params.focusMode = Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE
+        }
+        cam.parameters = params
+        cam.setPreviewTexture(texture)
+        cam.setPreviewCallback { data, c -&gt; onFrame(data, c) }
+        cam.startPreview()
+        camera = cam
+        scanning = true
+        frame.found = false
+        frame.invalidate()
+        startButton.text = "Stop"
+        startButton.style(Style.WARNING)
+        message.text = "Point the camera at a QR code."
+    }
+
+    private fun stop(text: String) {
+        scanning = false
+        camera?.let {
+            it.setPreviewCallback(null)
+            it.stopPreview()
+            it.release() // the camera light goes off
+        }
+        camera = null
+        startButton.text = if (current == null) "Start" else "Scan again"
+        startButton.style(Style.SUCCESS)
+        message.text = text
+    }
+
+    // A few times a second, look for a code in the camera picture.
+    private fun onFrame(data: ByteArray, cam: Camera) {
+        val now = SystemClock.elapsedRealtime()
+        if (!scanning || busy || now - lastScan &lt; SCAN_EVERY) return
+        busy = true
+        lastScan = now
+        val size = cam.parameters.previewSize
+        val w = size.width
+        val h = size.height
+        Thread {
+            // The first w*h bytes of the frame are the brightness of each pixel.
+            val text = decode(PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false))
+            runOnUiThread {
+                busy = false
+                if (text != null &amp;&amp; scanning) {
+                    frame.found = true
+                    frame.invalidate()
+                    vibrate()
+                    show(text)
+                    remember(text)
+                    stop("Found a QR code.")
+                }
+            }
+        }.start()
+    }
+
+    private fun decode(source: LuminanceSource): String? {
+        for (s in listOf(source, source.invert())) {
+            try {
+                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(s))).text
+            } catch (e: Exception) {
+                // No code in this picture.
+            } finally {
+                reader.reset()
+            }
+        }
+        return null
+    }
+
+    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) { surface = st }
+    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { surface = null; return true }
+    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+
+    private fun vibrate() {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+        else v.vibrate(80)
+    }
+
+    // --- What the code says ------------------------------------------------------------
+
+    private fun describe(text: String): Described {
+        if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            val host = Uri.parse(text).host ?: return Described("Text", text, text)
+            return Described("Link", text, text, text, host)
+        }
+        // WIFI:T:WPA;S:MyNetwork;P:secret;;  (\ escapes ; , : and \)
+        if (Regex("^WIFI:", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            val fields = mutableMapOf&lt;String, String&gt;()
+            Regex("([A-Z]):((?:\\\\.|[^;])*);").findAll(text.substring(5)).forEach {
+                fields[it.groupValues[1]] = it.groupValues[2].replace(Regex("\\\\(.)"), "$1")
+            }
+            fields["S"]?.let { name -&gt;
+                val password = fields["P"]
+                return Described("Wi-Fi network", "Network: $name" + (password?.let { "\nPassword: $it" } ?: ""), password ?: name)
+            }
+        }
+        return Described("Text", text, text)
+    }
+
+    private fun show(text: String) {
+        val d = describe(text)
+        current = d
+        resultType.text = d.type
+        resultText.text = d.text
+        resultHost.visibility = if (d.host != null) View.VISIBLE else View.GONE
+        resultHost.text = d.host?.let { "Goes to $it" } ?: ""
+        openButton.visibility = if (d.link != null) View.VISIBLE else View.GONE
+        copyButton.text = if (d.type == "Wi-Fi network") "Copy password" else "Copy"
+        resultBox.visibility = View.VISIBLE
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("No app can open the link")
+        }
+    }
+
+    // --- A picture ------------------------------------------------------------------------
+
+    private fun pickPicture() {
+        if (scanning) stop("")
+        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }, PICK_PICTURE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != PICK_PICTURE || resultCode != Activity.RESULT_OK) return
+        message.text = "Looking for a QR code…"
+        background({
+            val bitmap = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
+                ?: throw Exception("not a picture")
+            // Big pictures are made smaller first: it is faster, and codes are still found.
+            val scale = minOf(1f, PICTURE_SIZE.toFloat() / maxOf(bitmap.width, bitmap.height))
+            val small = if (scale &lt; 1) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true) else bitmap
+            val pixels = IntArray(small.width * small.height)
+            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+            decode(RGBLuminanceSource(small.width, small.height, pixels))
+        }) { result -&gt;
+            result.onFailure { message.text = "That file isn't a picture the app can open." }
+            result.onSuccess { text -&gt;
+                if (text == null) {
+                    message.text = "No QR code found in the picture. Try a sharper one, or one closer to the code."
+                } else {
+                    show(text)
+                    remember(text)
+                    startButton.text = "Start"
+                    message.text = "Read a QR code from the picture."
+                }
+            }
+        }
+    }
+
+    // --- History ----------------------------------------------------------------------------
+
+    private fun loadHistory(): MutableList&lt;String&gt; = try {
+        val a = JSONArray(prefs.getString("history", "[]"))
+        MutableList(a.length()) { a.getString(it) }
+    } catch (e: Exception) {
+        mutableListOf()
+    }
+
+    private fun remember(text: String) {
+        history = (listOf(text) + history.filter { it != text }).take(HISTORY_LENGTH).toMutableList()
+        prefs.edit().putString("history", JSONArray(history).toString()).apply()
+        drawHistory()
+    }
+
+    private fun drawHistory() {
+        historyList.removeAllViews()
+        history.forEach { text -&gt;
+            historyList.addView(text(text, 15f, C.INK, gravity = Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                background = rounded(Color.WHITE, dpf(8), dp(1), 0xffe2e4e8.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { show(text) }
+            }, lp().apply { bottomMargin = dp(6) })
+        }
+        historyBox.visibility = if (history.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun clearHistory() {
+        history.clear()
+        prefs.edit().remove("history").apply()
+        drawHistory()
+    }
+
+    /** The white frame to aim with, which turns green when a code is found. */
+    class FrameView(context: Context) : View(context) {
+        var found = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val inset = width * 0.16f
+            val r = RectF(inset, inset, width - inset, height - inset)
+            paint.style = Paint.Style.FILL
+            paint.color = 0x4d000000
+            canvas.drawRect(0f, 0f, width.toFloat(), r.top, paint)
+            canvas.drawRect(0f, r.bottom, width.toFloat(), height.toFloat(), paint)
+            canvas.drawRect(0f, r.top, r.left, r.bottom, paint)
+            canvas.drawRect(r.right, r.top, width.toFloat(), r.bottom, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3 * resources.displayMetrics.density
+            paint.color = if (found) 0xff3ccf6e.toInt() else 0xd9ffffff.toInt()
+            canvas.drawRoundRect(r, 14 * resources.displayMetrics.density, 14 * resources.displayMetrics.density, paint)
+        }
+    }
+
+    companion object {
+        const val SCAN_EVERY = 150L   // ms between two looks for a code
+        const val PICTURE_SIZE = 1600 // make a picture at most this big before reading it
+        const val HISTORY_LENGTH = 10
+        const val PICK_PICTURE = 1
+        const val DARK = 0xff1b1d21.toInt()
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Read barcodes too: ZXing reads EAN-13, the codes on food, if you add <code>BarcodeFormat.EAN_13</code> to the formats.</li>
+    <li>Turn on the camera's light for dark places, with <code>FLASH_MODE_TORCH</code>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/qr-reader/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

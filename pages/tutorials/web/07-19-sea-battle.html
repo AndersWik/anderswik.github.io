@@ -1,0 +1,1201 @@
+---
+layout: default
+title: Sea Battle
+permalink: /tutorials/web/sea-battle/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [javascript, game, board game, sea battle, battleship, grid, neighbors, random placement, hunt and target, probability, computer player, CSS grid, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sea Battle</h1>
+  <p>Sea Battle is the old pencil and paper game of hidden ships. You and the computer each hide a fleet on a sea of 10 by 10 squares, and take turns to shoot at each other's sea. A hit is fire, a miss is a splash, and when every square of a ship is hit, it sinks. Sink the whole enemy fleet to win.</p>
+  <p>Ships may not touch, not even at the corners, as in the Nordic way of playing. The code is a list of 100 squares for each sea, and most of it is small functions: where would a ship go, does it fit, what are a square's neighbors. The best part is the hard computer: it counts every way the enemy ships could still lie, and shoots where most of them would be hit.</p>
+  <p><a href="/assets/tutorials/sea-battle.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>sea-battle.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The two seas are made by JavaScript:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Sea Battle&lt;/h1&gt;
+  &lt;div class="boards"&gt;
+    &lt;section class="side"&gt;
+      &lt;h2&gt;Your fleet&lt;/h2&gt;
+      &lt;div id="mine" class="grid"&gt;&lt;/div&gt;
+      &lt;ul id="my-ships" class="ships"&gt;&lt;/ul&gt;
+    &lt;/section&gt;
+    &lt;section class="side"&gt;
+      &lt;h2&gt;Enemy waters&lt;/h2&gt;
+      &lt;div id="enemy" class="grid"&gt;&lt;/div&gt;
+      &lt;ul id="enemy-ships" class="ships"&gt;&lt;/ul&gt;
+    &lt;/section&gt;
+  &lt;/div&gt;
+  &lt;div id="placing" class="placing"&gt;
+    &lt;button type="button" id="rotate"&gt;Rotate (R)&lt;/button&gt;
+    &lt;button type="button" id="random"&gt;Random&lt;/button&gt;
+    &lt;button type="button" id="start" class="main-button"&gt;Start&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;p id="score" class="score"&gt;&lt;/p&gt;
+  &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="level"&gt;Computer:&lt;/label&gt;
+    &lt;select id="level"&gt;
+      &lt;option value="easy"&gt;Easy&lt;/option&gt;
+      &lt;option value="hard" selected&gt;Hard&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;You and the computer each have a fleet of five ships, hidden on a sea of 10 by 10 squares: a carrier (5 squares), a battleship (4), a cruiser (3), a submarine (3) and a destroyer (2).&lt;/li&gt;
+      &lt;li&gt;First, place your ships on your sea: click where a ship should go, and press &lt;strong&gt;Rotate&lt;/strong&gt; (or R) to turn it. Or press &lt;strong&gt;Random&lt;/strong&gt;. Ships may not touch each other, not even at the corners.&lt;/li&gt;
+      &lt;li&gt;Then take turns to shoot: click a square in the enemy's waters. A white splash is a miss, fire is a hit. When every square of a ship is hit, it sinks, and the squares around it are marked: no other ship can be there.&lt;/li&gt;
+      &lt;li&gt;Sink the whole enemy fleet before the computer sinks yours.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>Each sea is a grid of 11 x 11: letters across the top, numbers down the side, and 100 squares of sea:</p>
+  <pre><code class="language-css">.grid {
+    display: grid;
+    grid-template-columns: repeat(11, 1fr);
+    gap: 1px;
+    padding: 4px;
+    font-size: clamp(9px, 2.6vw, 13px);
+    background-color: #0d3b66;
+    border-radius: 8px;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+}</code></pre>
+  <p>A ship is grey steel, with round ends. The class <code>h</code> or <code>v</code> says which way it lies, and <code>first</code> and <code>last</code> which end a square is:</p>
+  <pre><code class="language-css">.cell.ship.h.first { border-radius: 50% 2px 2px 50%; }
+
+.cell.ship.h.last { border-radius: 2px 50% 50% 2px; }</code></pre>
+  <p>Hits and misses are drawn with <code>::after</code>: a fire with a glow for a hit, a white splash for a miss.</p>
+
+  <h2>Step 2: A sea</h2>
+  <p>A sea has its ships, and a list of the 100 squares with the shot fired at each one:</p>
+  <pre><code class="language-javascript">function newSea() {
+    return { ships: [], shots: new Array(SIZE * SIZE).fill(null) };
+}</code></pre>
+  <p>Square <code>i</code> is in row <code>Math.floor(i / 10)</code> and column <code>i % 10</code>. A ship is a list of the squares it covers, worked out from its first square, its size and the way it lies:</p>
+  <pre><code class="language-javascript">function shipCells(start, size, across) {
+    const cells = [];
+    for (let k = 0; k &lt; size; k++) {
+        const r = row(start) + (across ? 0 : k);
+        const c = col(start) + (across ? k : 0);
+        if (r &gt;= SIZE || c &gt;= SIZE) {
+            return null;
+        }
+        cells.push(r * SIZE + c);
+    }
+    return cells;
+}</code></pre>
+
+  <h2>Step 3: Ships may not touch</h2>
+  <p>The squares around a square are the 8 one step away, in every direction, that are still on the sea:</p>
+  <pre><code class="language-javascript">function neighbors(i) {
+    const result = [];
+    for (let dr = -1; dr &lt;= 1; dr++) {
+        for (let dc = -1; dc &lt;= 1; dc++) {
+            const r = row(i) + dr;
+            const c = col(i) + dc;
+            if ((dr || dc) &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE) {
+                result.push(r * SIZE + c);
+            }
+        }
+    }
+    return result;
+}</code></pre>
+  <p>A ship fits if none of its squares has a ship on it or next to it:</p>
+  <pre><code class="language-javascript">function fits(sea, cells) {
+    return cells !== null &amp;&amp; cells.every(function (i) {
+        return !shipAt(sea, i) &amp;&amp; neighbors(i).every(function (n) {
+            return !shipAt(sea, n);
+        });
+    });
+}</code></pre>
+
+  <h2>Step 4: A random fleet</h2>
+  <p>The computer's fleet, and yours if you press Random, is placed at random: a random square and a random way, until the ship fits:</p>
+  <pre><code class="language-javascript">function randomFleet() {
+    for (;;) {
+        const sea = newSea();
+        const placed = FLEET.every(function (kind) {
+            for (let tries = 0; tries &lt; 200; tries++) {
+                const across = Math.random() &lt; 0.5;
+                const cells = shipCells(Math.floor(Math.random() * SIZE * SIZE), kind.size, across);
+                if (fits(sea, cells)) {
+                    addShip(sea, kind, cells, across);
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (placed) {
+            return sea;
+        }
+    }
+}</code></pre>
+  <p>The biggest ship goes first, because it is the hardest to fit. Sometimes the small ships find no room at all, so after 200 tries the whole fleet starts again. That is rare, and quick.</p>
+
+  <h2>Step 5: Placing your own ships</h2>
+  <p>While you place your ships, the ship follows the mouse over your sea: green where it fits, red where it doesn't. A click puts it there, and a click on a ship you have placed picks it up again:</p>
+  <pre><code class="language-javascript">function placeAt(i) {
+    // Click a ship you have placed to pick it up again.
+    const ship = shipAt(mySea, i);
+    if (ship) {
+        mySea.ships = mySea.ships.filter(function (s) { return s !== ship; });
+        toPlace.unshift(FLEET.find(function (kind) { return kind.name === ship.name; }));
+        horizontal = ship.across;
+        show();
+        return;
+    }
+    if (toPlace.length === 0) {
+        return;
+    }
+    const kind = toPlace[0];
+    const cells = shipCells(i, kind.size, horizontal);
+    if (fits(mySea, cells)) {
+        addShip(mySea, kind, cells, horizontal);
+        toPlace.shift();
+        show();
+    }
+}</code></pre>
+  <p><code>toPlace</code> is the list of ships still to place. A picked-up ship goes back to the front of it, with <code>unshift</code>.</p>
+
+  <h2>Step 6: Firing</h2>
+  <pre><code class="language-javascript">function fire(sea, i) {
+    const ship = shipAt(sea, i);
+    if (!ship) {
+        sea.shots[i] = "miss";
+        return { result: "miss" };
+    }
+    sea.shots[i] = "hit";
+    ship.hits++;
+    if (!isSunk(ship)) {
+        return { result: "hit", ship: ship };
+    }
+    // Sunk: no ship can be next to it, so mark the squares around it.
+    ship.cells.forEach(function (cell) {
+        neighbors(cell).forEach(function (n) {
+            if (sea.shots[n] === null) {
+                sea.shots[n] = "empty";
+            }
+        });
+    });
+    return { result: "sunk", ship: ship };
+}</code></pre>
+  <p>When a ship sinks, every square around it is marked empty: as ships may not touch, there can't be a ship there. That saves both players shots.</p>
+
+  <h2>Step 7: The easy computer</h2>
+  <p>The easy computer shoots at random, until it hits something. Then it shoots next to the hit, and once it has two hits in a line, only along the line, until the ship sinks:</p>
+  <pre><code class="language-javascript">function easyShot(sea) {
+    const hits = openHits(sea);
+    if (hits.length &gt; 0) {
+        let tries = [];
+        const sameRow = hits.every(function (h) { return row(h) === row(hits[0]); });
+        const sameCol = hits.every(function (h) { return col(h) === col(hits[0]); });
+        hits.forEach(function (h) {
+            [[0, 1], [0, -1], [1, 0], [-1, 0]].forEach(function ([dr, dc]) {
+                // Two hits or more in a line: only go on along the line.
+                if (hits.length &gt; 1 &amp;&amp; ((sameRow &amp;&amp; dr !== 0) || (sameCol &amp;&amp; dc !== 0))) {
+                    return;
+                }
+                const r = row(h) + dr;
+                const c = col(h) + dc;
+                if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE &amp;&amp; sea.shots[r * SIZE + c] === null) {
+                    tries.push(r * SIZE + c);
+                }
+            });
+        });
+        if (tries.length &gt; 0) {
+            return randomItem(tries);
+        }
+    }
+    return randomItem(unshot(sea));
+}</code></pre>
+  <p>This is called <strong>hunt and target</strong>. It needs about 51 shots to sink a fleet.</p>
+
+  <h2>Step 8: The hard computer</h2>
+  <p>The hard computer thinks about every ship that hasn't sunk. Each of them could lie in many places: every square, both ways, as long as it is only on squares that haven't been shot, or on hits. For every square, it counts how many of those places cover it. The square that most places cover is the most likely to hold a ship:</p>
+  <pre><code class="language-javascript">function hardShot(sea) {
+    const hits = openHits(sea);
+    const counts = new Array(SIZE * SIZE).fill(0);
+    sea.ships.filter(function (ship) { return !isSunk(ship); }).forEach(function (ship) {
+        for (let start = 0; start &lt; SIZE * SIZE; start++) {
+            [true, false].forEach(function (across) {
+                const cells = shipCells(start, ship.size, across);
+                if (cells === null) {
+                    return;
+                }
+                const possible = cells.every(function (i) {
+                    return sea.shots[i] === null || hits.includes(i);
+                });
+                if (!possible) {
+                    return;
+                }
+                const covered = cells.filter(function (i) { return hits.includes(i); }).length;
+                if (hits.length &gt; 0 &amp;&amp; covered === 0) {
+                    return;
+                }
+                const weight = Math.pow(20, covered);
+                cells.forEach(function (i) {
+                    if (sea.shots[i] === null) {
+                        counts[i] += weight;
+                    }
+                });
+            });
+        }
+    });
+    let best = [];
+    let bestCount = -1;
+    unshot(sea).forEach(function (i) {
+        if (counts[i] &gt; bestCount) {
+            bestCount = counts[i];
+            best = [i];
+        } else if (counts[i] === bestCount) {
+            best.push(i);
+        }
+    });
+    return randomItem(best);
+}</code></pre>
+  <p>At the start, that is the middle of the sea: a ship can lie over the middle in more ways than over a corner. After a hit, only the places that cover the hit count, and places that cover two hits count 20 times as much as one, so it finishes the ship quickly. This needs only about 38 shots to sink a fleet, about as good as a strong human player.</p>
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>Make 1,000 random fleets in the console, and check each: five ships of the right sizes, and no ship on or next to another. This game had no bad fleets.</li>
+    <li>Sink a small ship in the middle of an empty sea, in the console: the 10 squares around it should be marked empty.</li>
+    <li>Let each computer sink 300 random fleets, without the page, and count the shots: about 51 for the easy one and 38 for the hard one.</li>
+    <li>Place your ships by hand: try to put one next to another. It should turn red, and not be placed.</li>
+    <li>Play a game to the end, and check the score after a reload.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>sea-battle.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Sea Battle&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 820px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* Things that are hidden stay hidden, even if they have their own display. */
+    [hidden] {
+        display: none !important;
+    }
+
+    button {
+        padding: 12px 24px;
+        font-size: 17px;
+        background-color: #000000;
+        color: #ffffff;
+        border: 5px solid #3d3b3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    button:disabled {
+        cursor: default;
+        opacity: 0.4;
+    }
+
+    /* --- The two seas ----------------------------------------------------------- */
+
+    /* Side by side on a wide screen, one under the other on a phone. */
+    .boards {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 24px;
+        margin-top: 12px;
+    }
+
+    .side {
+        flex: 1 1 340px;
+        max-width: 380px;
+    }
+
+    .side h2 {
+        margin: 0 0 8px;
+        font-size: 18px;
+    }
+
+    /* A grid of 11 x 11: the letters along the top, the numbers down the side,
+       and the 100 squares of sea. */
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(11, 1fr);
+        gap: 1px;
+        padding: 4px;
+        font-size: clamp(9px, 2.6vw, 13px);
+        background-color: #0d3b66;
+        border-radius: 8px;
+        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+    }
+
+    .label {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        aspect-ratio: 1;
+        font-weight: bold;
+        color: rgba(255, 255, 255, 0.75);
+    }
+
+    /* A square of sea: deep blue, with a soft ripple across it. */
+    .cell {
+        position: relative;
+        aspect-ratio: 1;
+        padding: 0;
+        border: none;
+        border-radius: 2px;
+        background:
+            radial-gradient(ellipse at 50% 140%, transparent 62%, rgba(255, 255, 255, 0.06) 64% 68%, transparent 70%),
+            linear-gradient(160deg, #2a7fc0, #1a5f99);
+        cursor: default;
+    }
+
+    .cell:disabled {
+        opacity: 1;
+    }
+
+    /* The enemy's squares you can still shoot at. */
+    #enemy .cell.open {
+        cursor: crosshair;
+    }
+
+    #enemy .cell.open:hover {
+        background: linear-gradient(160deg, #5fa8e0, #3a82c0);
+    }
+
+    /* A ship: grey steel, with round ends. "h" and "v" say which way it lies. */
+    .cell.ship {
+        background: linear-gradient(160deg, #a7b0bb, #6b7480);
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+    }
+
+    .cell.ship.h.first { border-radius: 50% 2px 2px 50%; }
+    .cell.ship.h.last { border-radius: 2px 50% 50% 2px; }
+    .cell.ship.v.first { border-radius: 50% 50% 2px 2px; }
+    .cell.ship.v.last { border-radius: 2px 2px 50% 50%; }
+
+    /* A sunk ship is dark and burnt. */
+    .cell.ship.sunk {
+        background: linear-gradient(160deg, #5a4a44, #2e2420);
+    }
+
+    /* Where a ship would go while you place it: green if it fits, red if not. */
+    .cell.preview {
+        background: rgba(120, 230, 140, 0.85);
+    }
+
+    .cell.preview.bad {
+        background: rgba(240, 90, 90, 0.85);
+    }
+
+    /* A miss: a white splash. */
+    .cell.miss::after {
+        content: "";
+        position: absolute;
+        inset: 34%;
+        border-radius: 50%;
+        background-color: rgba(255, 255, 255, 0.85);
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.3);
+    }
+
+    /* A square next to a sunk ship: nothing can be there. */
+    .cell.empty::after {
+        content: "";
+        position: absolute;
+        inset: 42%;
+        border-radius: 50%;
+        background-color: rgba(255, 255, 255, 0.35);
+    }
+
+    /* A hit: fire. */
+    .cell.hit::after {
+        content: "";
+        position: absolute;
+        inset: 18%;
+        border-radius: 50%;
+        background: radial-gradient(circle, #fff3a0, #ff9a1f 45%, #d4231a 75%);
+        box-shadow: 0 0 6px 2px rgba(255, 120, 30, 0.8);
+    }
+
+    /* On a sunk ship the fire has gone out: small embers on a burnt hull. */
+    .cell.ship.sunk.hit::after {
+        inset: 32%;
+        background: radial-gradient(circle, #ff8a50, #8b1d12 80%);
+        box-shadow: none;
+    }
+
+    /* The latest shot on each sea: a ring that grows, like a splash. */
+    .cell.shot::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 2px solid #ffffff;
+        animation: splash 0.6s ease-out forwards;
+    }
+
+    @keyframes splash {
+        from {
+            transform: scale(0.3);
+            opacity: 1;
+        }
+        to {
+            transform: scale(1.3);
+            opacity: 0;
+        }
+    }
+
+    /* --- The ships left -------------------------------------------------------- */
+
+    .ships {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 4px 12px;
+        margin: 8px 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 13px;
+    }
+
+    .ships li.sunk {
+        color: #aaaaaa;
+        text-decoration: line-through;
+    }
+
+    /* The ship you are placing now. */
+    .ships li.now {
+        font-weight: bold;
+        color: #1a5f99;
+    }
+
+    /* --- Text and buttons ------------------------------------------------------- */
+
+    .placing {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 16px;
+    }
+
+    .main-button {
+        background-color: #e8b455;
+        border-color: #c99a3b;
+        color: #222222;
+        font-weight: bold;
+    }
+
+    #status {
+        min-height: 1.5em;
+        margin-top: 16px;
+        font-size: 18px;
+    }
+
+    .score {
+        min-height: 1.2em;
+        color: #777777;
+    }
+
+    select {
+        margin-top: 16px;
+        padding: 6px;
+        font-size: 16px;
+    }
+
+    /* The rules: click "How to play" to open them. */
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone, less room round the seas. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Sea Battle&lt;/h1&gt;
+    &lt;div class="boards"&gt;
+      &lt;section class="side"&gt;
+        &lt;h2&gt;Your fleet&lt;/h2&gt;
+        &lt;div id="mine" class="grid"&gt;&lt;/div&gt;
+        &lt;ul id="my-ships" class="ships"&gt;&lt;/ul&gt;
+      &lt;/section&gt;
+      &lt;section class="side"&gt;
+        &lt;h2&gt;Enemy waters&lt;/h2&gt;
+        &lt;div id="enemy" class="grid"&gt;&lt;/div&gt;
+        &lt;ul id="enemy-ships" class="ships"&gt;&lt;/ul&gt;
+      &lt;/section&gt;
+    &lt;/div&gt;
+    &lt;div id="placing" class="placing"&gt;
+      &lt;button type="button" id="rotate"&gt;Rotate (R)&lt;/button&gt;
+      &lt;button type="button" id="random"&gt;Random&lt;/button&gt;
+      &lt;button type="button" id="start" class="main-button"&gt;Start&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;p id="score" class="score"&gt;&lt;/p&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;p&gt;
+      &lt;label for="level"&gt;Computer:&lt;/label&gt;
+      &lt;select id="level"&gt;
+        &lt;option value="easy"&gt;Easy&lt;/option&gt;
+        &lt;option value="hard" selected&gt;Hard&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;You and the computer each have a fleet of five ships, hidden on a sea of 10 by 10 squares: a carrier (5 squares), a battleship (4), a cruiser (3), a submarine (3) and a destroyer (2).&lt;/li&gt;
+        &lt;li&gt;First, place your ships on your sea: click where a ship should go, and press &lt;strong&gt;Rotate&lt;/strong&gt; (or R) to turn it. Or press &lt;strong&gt;Random&lt;/strong&gt;. Ships may not touch each other, not even at the corners.&lt;/li&gt;
+        &lt;li&gt;Then take turns to shoot: click a square in the enemy's waters. A white splash is a miss, fire is a hit. When every square of a ship is hit, it sinks, and the squares around it are marked: no other ship can be there.&lt;/li&gt;
+        &lt;li&gt;Sink the whole enemy fleet before the computer sinks yours.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Sea Battle: the old pencil and paper game of hidden ships. You and the
+     * computer each hide a fleet on a sea of 10 x 10 squares, and take turns
+     * to shoot at each other's sea. Sink the whole enemy fleet to win.
+     *
+     * Ships may not touch, not even at the corners, so when a ship sinks, the
+     * squares around it are known to be empty.
+     *
+     *   Easy computer: shoots at random, but finishes a ship once it hits it.
+     *   Hard computer: counts every way the ships that are left could still
+     *   lie, and shoots where most of them would be hit.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SIZE = 10;
+    const LETTERS = "ABCDEFGHIJ";
+    const FLEET = [
+        { name: "Carrier", size: 5 },
+        { name: "Battleship", size: 4 },
+        { name: "Cruiser", size: 3 },
+        { name: "Submarine", size: 3 },
+        { name: "Destroyer", size: 2 }
+    ];
+    const COMPUTER_DELAY = 700;   // ms before the computer shoots
+    const SAVE_KEY = "sea-battle";
+
+    // --- Elements on the page ------------------------------------------------
+
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    const myGrid = byId("mine");
+    const enemyGrid = byId("enemy");
+    const myShipsList = byId("my-ships");
+    const enemyShipsList = byId("enemy-ships");
+    const placingBox = byId("placing");
+    const rotateButton = byId("rotate");
+    const randomButton = byId("random");
+    const startButton = byId("start");
+    const statusText = byId("status");
+    const scoreText = byId("score");
+    const restartButton = byId("restart");
+    const levelSelect = byId("level");
+
+    // --- State ---------------------------------------------------------------
+
+    let mySea = null;
+    let enemySea = null;
+    let phase = "placing";   // "placing", "playing", "over"
+    let turn = "you";
+    let toPlace = [];        // the ships you still have to place
+    let horizontal = true;   // the way the next ship will lie
+    let hover = null;        // the square the mouse is over, while placing
+    let lastShot = { mine: null, enemy: null };
+    let score = { you: 0, computer: 0 };
+    let computerTimer = null;
+    const myCells = [];      // the 100 buttons of each sea
+    const enemyCells = [];
+
+    // --- The sea -------------------------------------------------------------
+
+    // A sea: its ships, and the shots fired at it. A shot is null (none yet),
+    // "miss", "hit", or "empty": next to a sunk ship, so nothing can be there.
+    function newSea() {
+        return { ships: [], shots: new Array(SIZE * SIZE).fill(null) };
+    }
+
+    function row(i) {
+        return Math.floor(i / SIZE);
+    }
+
+    function col(i) {
+        return i % SIZE;
+    }
+
+    // The squares a ship would cover from "start", or null if it doesn't fit
+    // on the sea.
+    function shipCells(start, size, across) {
+        const cells = [];
+        for (let k = 0; k &lt; size; k++) {
+            const r = row(start) + (across ? 0 : k);
+            const c = col(start) + (across ? k : 0);
+            if (r &gt;= SIZE || c &gt;= SIZE) {
+                return null;
+            }
+            cells.push(r * SIZE + c);
+        }
+        return cells;
+    }
+
+    // The up to 8 squares around a square.
+    function neighbors(i) {
+        const result = [];
+        for (let dr = -1; dr &lt;= 1; dr++) {
+            for (let dc = -1; dc &lt;= 1; dc++) {
+                const r = row(i) + dr;
+                const c = col(i) + dc;
+                if ((dr || dc) &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE) {
+                    result.push(r * SIZE + c);
+                }
+            }
+        }
+        return result;
+    }
+
+    function shipAt(sea, i) {
+        return sea.ships.find(function (ship) {
+            return ship.cells.includes(i);
+        });
+    }
+
+    // Can a ship go on these squares? Not on another ship, and not next to one.
+    function fits(sea, cells) {
+        return cells !== null &amp;&amp; cells.every(function (i) {
+            return !shipAt(sea, i) &amp;&amp; neighbors(i).every(function (n) {
+                return !shipAt(sea, n);
+            });
+        });
+    }
+
+    function addShip(sea, kind, cells, across) {
+        sea.ships.push({ name: kind.name, size: kind.size, cells: cells, across: across, hits: 0 });
+    }
+
+    function isSunk(ship) {
+        return ship.hits === ship.size;
+    }
+
+    // A whole fleet in random places. Ships are placed biggest first, as the
+    // big ones are hardest to fit. If one doesn't fit after many tries, start
+    // again.
+    function randomFleet() {
+        for (;;) {
+            const sea = newSea();
+            const placed = FLEET.every(function (kind) {
+                for (let tries = 0; tries &lt; 200; tries++) {
+                    const across = Math.random() &lt; 0.5;
+                    const cells = shipCells(Math.floor(Math.random() * SIZE * SIZE), kind.size, across);
+                    if (fits(sea, cells)) {
+                        addShip(sea, kind, cells, across);
+                        return true;
+                    }
+                }
+                return false;
+            });
+            if (placed) {
+                return sea;
+            }
+        }
+    }
+
+    // Shoot at a square. Returns "miss", "hit" or "sunk", and the ship.
+    function fire(sea, i) {
+        const ship = shipAt(sea, i);
+        if (!ship) {
+            sea.shots[i] = "miss";
+            return { result: "miss" };
+        }
+        sea.shots[i] = "hit";
+        ship.hits++;
+        if (!isSunk(ship)) {
+            return { result: "hit", ship: ship };
+        }
+        // Sunk: no ship can be next to it, so mark the squares around it.
+        ship.cells.forEach(function (cell) {
+            neighbors(cell).forEach(function (n) {
+                if (sea.shots[n] === null) {
+                    sea.shots[n] = "empty";
+                }
+            });
+        });
+        return { result: "sunk", ship: ship };
+    }
+
+    function fleetSunk(sea) {
+        return sea.ships.every(isSunk);
+    }
+
+    // --- The computer --------------------------------------------------------
+
+    // Hits on ships that haven't sunk yet. When a ship sinks, everyone is
+    // told, so the computer may know which hits are sunk ships.
+    function openHits(sea) {
+        const hits = [];
+        sea.shots.forEach(function (shot, i) {
+            if (shot === "hit" &amp;&amp; !isSunk(shipAt(sea, i))) {
+                hits.push(i);
+            }
+        });
+        return hits;
+    }
+
+    function randomItem(list) {
+        return list[Math.floor(Math.random() * list.length)];
+    }
+
+    function unshot(sea) {
+        const free = [];
+        sea.shots.forEach(function (shot, i) {
+            if (shot === null) {
+                free.push(i);
+            }
+        });
+        return free;
+    }
+
+    // Easy: shoot at random, but after a hit, shoot next to it, along the line
+    // of the hits, until the ship sinks.
+    function easyShot(sea) {
+        const hits = openHits(sea);
+        if (hits.length &gt; 0) {
+            let tries = [];
+            const sameRow = hits.every(function (h) { return row(h) === row(hits[0]); });
+            const sameCol = hits.every(function (h) { return col(h) === col(hits[0]); });
+            hits.forEach(function (h) {
+                [[0, 1], [0, -1], [1, 0], [-1, 0]].forEach(function ([dr, dc]) {
+                    // Two hits or more in a line: only go on along the line.
+                    if (hits.length &gt; 1 &amp;&amp; ((sameRow &amp;&amp; dr !== 0) || (sameCol &amp;&amp; dc !== 0))) {
+                        return;
+                    }
+                    const r = row(h) + dr;
+                    const c = col(h) + dc;
+                    if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE &amp;&amp; sea.shots[r * SIZE + c] === null) {
+                        tries.push(r * SIZE + c);
+                    }
+                });
+            });
+            if (tries.length &gt; 0) {
+                return randomItem(tries);
+            }
+        }
+        return randomItem(unshot(sea));
+    }
+
+    // Hard: for every ship that is left, try it in every place it could still
+    // be: on squares not shot yet, or on hits of ships not sunk yet. Count, for
+    // every square, how many of those places cover it, and shoot where the
+    // count is highest. With hits on the sea, only places that cover a hit
+    // count, and more hits count much more: the ship must be there.
+    function hardShot(sea) {
+        const hits = openHits(sea);
+        const counts = new Array(SIZE * SIZE).fill(0);
+        sea.ships.filter(function (ship) { return !isSunk(ship); }).forEach(function (ship) {
+            for (let start = 0; start &lt; SIZE * SIZE; start++) {
+                [true, false].forEach(function (across) {
+                    const cells = shipCells(start, ship.size, across);
+                    if (cells === null) {
+                        return;
+                    }
+                    const possible = cells.every(function (i) {
+                        return sea.shots[i] === null || hits.includes(i);
+                    });
+                    if (!possible) {
+                        return;
+                    }
+                    const covered = cells.filter(function (i) { return hits.includes(i); }).length;
+                    if (hits.length &gt; 0 &amp;&amp; covered === 0) {
+                        return;
+                    }
+                    const weight = Math.pow(20, covered);
+                    cells.forEach(function (i) {
+                        if (sea.shots[i] === null) {
+                            counts[i] += weight;
+                        }
+                    });
+                });
+            }
+        });
+        let best = [];
+        let bestCount = -1;
+        unshot(sea).forEach(function (i) {
+            if (counts[i] &gt; bestCount) {
+                bestCount = counts[i];
+                best = [i];
+            } else if (counts[i] === bestCount) {
+                best.push(i);
+            }
+        });
+        return randomItem(best);
+    }
+
+    // --- Playing -------------------------------------------------------------
+
+    function squareName(i) {
+        return LETTERS[col(i)] + (row(i) + 1);
+    }
+
+    function shootEnemy(i) {
+        if (phase !== "playing" || turn !== "you" || enemySea.shots[i] !== null) {
+            return;
+        }
+        const shot = fire(enemySea, i);
+        lastShot.enemy = i;
+        if (shot.result === "miss") {
+            statusText.textContent = squareName(i) + ": a miss.";
+        } else if (shot.result === "hit") {
+            statusText.textContent = squareName(i) + ": a hit!";
+        } else {
+            statusText.textContent = squareName(i) + ": you sank the " + shot.ship.name.toLowerCase() + "!";
+        }
+        if (fleetSunk(enemySea)) {
+            gameOver("you");
+            return;
+        }
+        turn = "computer";
+        show();
+        computerTimer = setTimeout(computerShoots, COMPUTER_DELAY);
+    }
+
+    function computerShoots() {
+        const i = levelSelect.value === "hard" ? hardShot(mySea) : easyShot(mySea);
+        const shot = fire(mySea, i);
+        lastShot.mine = i;
+        let text = statusText.textContent + " The computer shoots at " + squareName(i);
+        if (shot.result === "miss") {
+            text += ": a miss.";
+        } else if (shot.result === "hit") {
+            text += " and hits your " + shot.ship.name.toLowerCase() + "!";
+        } else {
+            text += " and sinks your " + shot.ship.name.toLowerCase() + "!";
+        }
+        statusText.textContent = text;
+        if (fleetSunk(mySea)) {
+            gameOver("computer");
+            return;
+        }
+        turn = "you";
+        show();
+    }
+
+    function gameOver(winner) {
+        phase = "over";
+        score[winner]++;
+        save();
+        const shots = enemySea.shots.filter(function (s) { return s === "miss" || s === "hit"; }).length;
+        statusText.textContent = winner === "you" ?
+            "You sank the whole enemy fleet in " + shots + " shots. You win! 🎉" :
+            "The computer sank your whole fleet. Its ships are shown now.";
+        show();
+    }
+
+    // --- Placing your ships --------------------------------------------------
+
+    function placeAt(i) {
+        // Click a ship you have placed to pick it up again.
+        const ship = shipAt(mySea, i);
+        if (ship) {
+            mySea.ships = mySea.ships.filter(function (s) { return s !== ship; });
+            toPlace.unshift(FLEET.find(function (kind) { return kind.name === ship.name; }));
+            horizontal = ship.across;
+            show();
+            return;
+        }
+        if (toPlace.length === 0) {
+            return;
+        }
+        const kind = toPlace[0];
+        const cells = shipCells(i, kind.size, horizontal);
+        if (fits(mySea, cells)) {
+            addShip(mySea, kind, cells, horizontal);
+            toPlace.shift();
+            show();
+        }
+    }
+
+    function rotate() {
+        horizontal = !horizontal;
+        show();
+    }
+
+    function start() {
+        if (toPlace.length &gt; 0) {
+            return;
+        }
+        phase = "playing";
+        turn = "you";
+        statusText.textContent = "Fire! Click a square in the enemy's waters.";
+        show();
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // A sea: the letters across the top, the numbers down the side, and the
+    // 100 squares, as buttons.
+    function buildGrid(grid, cells, onClick, onHover) {
+        grid.appendChild(document.createElement("span"));
+        for (let c = 0; c &lt; SIZE; c++) {
+            const label = document.createElement("span");
+            label.className = "label";
+            label.textContent = LETTERS[c];
+            grid.appendChild(label);
+        }
+        for (let r = 0; r &lt; SIZE; r++) {
+            const label = document.createElement("span");
+            label.className = "label";
+            label.textContent = r + 1;
+            grid.appendChild(label);
+            for (let c = 0; c &lt; SIZE; c++) {
+                const i = r * SIZE + c;
+                const cell = document.createElement("button");
+                cell.type = "button";
+                cell.className = "cell";
+                cell.setAttribute("aria-label", squareName(i));
+                cell.addEventListener("click", function () { onClick(i); });
+                if (onHover) {
+                    cell.addEventListener("mouseenter", function () { onHover(i); });
+                }
+                cells.push(cell);
+                grid.appendChild(cell);
+            }
+        }
+    }
+
+    // Draw one sea. "showShips" says if its ships can be seen: always your
+    // own, and the enemy's only when they sink, or at the end.
+    function showSea(sea, cells, showShips, last) {
+        cells.forEach(function (cell, i) {
+            const ship = shipAt(sea, i);
+            const shot = sea.shots[i];
+            cell.className = "cell";
+            if (ship &amp;&amp; (showShips || isSunk(ship))) {
+                const place = ship.cells.indexOf(i);
+                // "first" and "last" give the ship its round ends.
+                cell.classList.add("ship", ship.across ? "h" : "v");
+                cell.classList.toggle("first", place === 0);
+                cell.classList.toggle("last", place === ship.size - 1);
+                cell.classList.toggle("sunk", isSunk(ship));
+            }
+            if (shot) {
+                cell.classList.add(shot);
+            }
+            let label = squareName(i);
+            if (shot === "hit") {
+                label += ", hit";
+            } else if (shot === "miss") {
+                label += ", miss";
+            } else if (shot === "empty") {
+                label += ", empty";
+            }
+            cell.setAttribute("aria-label", label);
+        });
+        // The latest shot on this sea gets a splash.
+        if (last !== null) {
+            cells[last].classList.add("shot");
+        }
+    }
+
+    function showPreview() {
+        if (phase !== "placing" || toPlace.length === 0 || hover === null) {
+            return;
+        }
+        const cells = shipCells(hover, toPlace[0].size, horizontal);
+        const good = fits(mySea, cells);
+        (cells || [hover]).forEach(function (i) {
+            myCells[i].classList.add("preview");
+            myCells[i].classList.toggle("bad", !good);
+        });
+    }
+
+    function showList(list, sea, placing) {
+        list.innerHTML = "";
+        FLEET.forEach(function (kind) {
+            const item = document.createElement("li");
+            const ship = sea.ships.find(function (s) { return s.name === kind.name; });
+            item.textContent = kind.name + " " + "■".repeat(kind.size);
+            item.classList.toggle("sunk", ship !== undefined &amp;&amp; isSunk(ship));
+            item.classList.toggle("now", placing &amp;&amp; toPlace[0] === kind);
+            list.appendChild(item);
+        });
+    }
+
+    function show() {
+        showSea(mySea, myCells, true, lastShot.mine);
+        showSea(enemySea, enemyCells, phase === "over", lastShot.enemy);
+        showPreview();
+        enemyCells.forEach(function (cell, i) {
+            const open = phase === "playing" &amp;&amp; turn === "you" &amp;&amp; enemySea.shots[i] === null;
+            cell.classList.toggle("open", open);
+            cell.disabled = !open;
+        });
+        myCells.forEach(function (cell) {
+            cell.disabled = phase !== "placing";
+        });
+        showList(myShipsList, mySea, phase === "placing");
+        showList(enemyShipsList, enemySea, false);
+        placingBox.hidden = phase !== "placing";
+        startButton.disabled = toPlace.length &gt; 0;
+        if (phase === "placing") {
+            statusText.textContent = toPlace.length &gt; 0 ?
+                "Place your " + toPlace[0].name.toLowerCase() + " (" + toPlace[0].size + " squares): click on your sea." :
+                "Your fleet is ready. Press Start!";
+        }
+        scoreText.textContent = score.you + score.computer &gt; 0 ?
+            "Games won: you " + score.you + ", the computer " + score.computer + "." : "";
+    }
+
+    // --- Saving --------------------------------------------------------------
+
+    function save() {
+        try {
+            localStorage.setItem(SAVE_KEY, JSON.stringify(score));
+        } catch (error) {
+            // Not saved, but the game still works.
+        }
+    }
+
+    function load() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+            if (saved) {
+                score = saved;
+            }
+        } catch (error) {
+            // Nothing saved yet.
+        }
+    }
+
+    // --- Buttons and keys ----------------------------------------------------
+
+    function newGame() {
+        clearTimeout(computerTimer);
+        mySea = newSea();
+        enemySea = randomFleet();
+        phase = "placing";
+        turn = "you";
+        toPlace = FLEET.slice();
+        horizontal = true;
+        hover = null;
+        lastShot = { mine: null, enemy: null };
+        show();
+    }
+
+    rotateButton.addEventListener("click", rotate);
+    randomButton.addEventListener("click", function () {
+        mySea = randomFleet();
+        toPlace = [];
+        show();
+    });
+    startButton.addEventListener("click", start);
+    restartButton.addEventListener("click", newGame);
+    myGrid.addEventListener("mouseleave", function () {
+        hover = null;
+        show();
+    });
+    document.addEventListener("keydown", function (event) {
+        if ((event.key === "r" || event.key === "R") &amp;&amp; phase === "placing") {
+            rotate();
+        }
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    load();
+    buildGrid(myGrid, myCells, placeAt, function (i) {
+        hover = i;
+        show();
+    });
+    buildGrid(enemyGrid, enemyCells, shootEnemy, null);
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Give a player another shot after every hit, as in some ways of playing.</li>
+    <li>Add a two-player game on one screen: hide your fleet, hand the phone over, and the other player hides theirs.</li>
+    <li>Make a salvo game: each turn, fire one shot for every ship you have left.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Sea Battle needs no keyboard, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

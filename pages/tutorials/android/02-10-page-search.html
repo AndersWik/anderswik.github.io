@@ -1,0 +1,948 @@
+---
+layout: default
+title: "Page Search"
+permalink: /tutorials/android/page-search/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: [kotlin, android, regex, Pattern, Matcher, sitemap, XML, XmlPullParser, HttpURLConnection, WebView, evaluateJavascript, thread, synchronized, wait, notifyAll, runOnUiThread, CSV, ACTION_CREATE_DOCUMENT]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Page Search</h1>
+<p>Search many web pages at once for a regular expression: which pages of my site still say "Copyright 2023"? The pages come from a list of addresses, or from a sitemap, pasted or loaded from its address. Each page is downloaded, or loaded in a hidden browser so that text made by JavaScript is there too, and every match is counted. The results can be filtered and saved as a CSV file.</p>
+  <p>It is a tool with long work in it: searching a hundred pages takes a while. So it is a good look at running work on a thread of its own, showing progress while it goes, and stopping it.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/page-search/app.webp" alt="Page Search" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.pagesearch</code> and the app name <strong>Page Search</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.pagesearch</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.INTERNET" /&gt;</code>: to go online.</li>
+</ul>
+
+  <h2>Step 2: Reading a sitemap</h2>
+<pre><code class="language-kotlin">// The &lt;loc&gt; addresses in a sitemap. In a sitemap index they are other sitemaps.
+private data class Sitemap(val urls: List&lt;String&gt;, val sitemaps: List&lt;String&gt;)</code></pre>
+<pre><code class="language-kotlin">private fun parseSitemap(xml: String): Sitemap {
+    val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+    parser.setInput(StringReader(xml))
+    val locs = mutableListOf&lt;String&gt;()
+    var root: String? = null
+    try {
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                if (root == null) root = parser.name
+                if (parser.name == "loc") locs += parser.nextText().trim()
+            }
+            event = parser.next()
+        }
+    } catch (e: Exception) {
+        throw Exception("This is not valid XML.")
+    }
+    if (root == null) throw Exception("This is not valid XML.")
+    val isIndex = root == "sitemapindex"
+    return Sitemap(if (isIndex) emptyList() else locs.filter { it.isNotEmpty() }, if (isIndex) locs else emptyList())
+}</code></pre>
+  <p>A sitemap is XML with a <code>&lt;loc&gt;</code> for every page. Android reads XML with a <strong>pull parser</strong>: you ask it for the next thing in the file, again and again, and it says what it is, a start tag, text, an end tag. Every <code>loc</code> tag's text is an address. If the first tag is <code>sitemapindex</code>, the addresses are other sitemaps, which are then read one level down.</p>
+
+  <h2>Step 3: Matching</h2>
+<pre><code class="language-kotlin">// JavaScript flags into Java's: i ignore case, m multiline, s dot matches newlines, u unicode.
+private fun buildRegex(): Pattern {
+    val flags = flagsInput.text.toString().replace(Regex("\\s"), "")
+    if (!Regex("^[imsuvdg]*$").matches(flags)) throw Exception("Flags can only be i, m, s and u.")
+    var f = 0
+    if ('i' in flags) f = f or Pattern.CASE_INSENSITIVE
+    if ('m' in flags) f = f or Pattern.MULTILINE
+    if ('s' in flags) f = f or Pattern.DOTALL
+    if ('u' in flags || 'v' in flags) f = f or Pattern.UNICODE_CASE or Pattern.UNICODE_CHARACTER_CLASS
+    return Pattern.compile(patternInput.text.toString(), f)
+}</code></pre>
+  <p>The regular expression is written the JavaScript way, with flags like <code>i</code> for ignore case, and turned into Java's <code>Pattern</code>, whose flags have other names. <code>or</code> puts flags together, bit by bit.</p>
+<pre><code class="language-kotlin">// Count every match, and how many times each different text matched.
+private fun findMatches(text: String, regex: Pattern): Found {
+    val counts = LinkedHashMap&lt;String, Int&gt;()
+    var total = 0
+    val m = regex.matcher(text)
+    var from = 0
+    while (from &lt;= text.length &amp;&amp; m.find(from)) {
+        total++
+        val key = m.group().take(200)
+        counts[key] = (counts[key] ?: 0) + 1
+        if (total &gt;= MAX_MATCHES) break
+        from = if (m.end() == m.start()) m.end() + 1 else m.end()
+    }
+    return Found(total, counts)
+}</code></pre>
+  <p>A <code>Matcher</code> finds one match at a time. Each different matched text is counted in a <code>LinkedHashMap</code>, which keeps the order they were found in. A pattern that can match nothing, like <code>a*</code>, would find the same empty match forever, so then we step one character ahead.</p>
+<pre><code class="language-kotlin">// The text a person sees: no scripts or styles, and the spaces squeezed.
+private fun textOf(html: String): String {
+    val body = html.replace(Regex("(?is)&lt;(script|style|noscript|template)\\b.*?&lt;/\\1\\s*&gt;"), " ")
+        .replace(Regex("(?is)&lt;head\\b.*?&lt;/head\\s*&gt;"), " ")
+    @Suppress("DEPRECATION")
+    return Html.fromHtml(body).toString().replace('￼', ' ').replace(Regex("\\s+"), " ").trim()
+}</code></pre>
+  <p>To search what a person sees, not the HTML, scripts and styles are cut out, and Android's <code>Html.fromHtml</code> turns the rest into plain text.</p>
+
+  <h2>Step 4: Loading a page</h2>
+<pre><code class="language-kotlin">private fun fetchText(url: String): Pair&lt;Int, String&gt; {
+    if (stopped) throw Stopped()
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.connectTimeout = 20000
+    c.readTimeout = 30000
+    c.useCaches = false
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) PageSearch")
+    try {
+        val code = c.responseCode
+        val stream = if (code &gt;= 400) c.errorStream else c.inputStream
+        return code to (stream?.bufferedReader()?.readText() ?: "")
+    } finally {
+        c.disconnect()
+    }
+}</code></pre>
+  <p>Downloading is like in <a href="/tutorials/android/my-ip/">My IP</a>. A server that answers with an error, like 404, sends its error page on <code>errorStream</code>.</p>
+<pre><code class="language-kotlin">// Load the page in the hidden WebView, wait, and read the text or HTML with JavaScript.
+@SuppressLint("SetJavaScriptEnabled")
+private fun loadWithFrame(url: String, delayMs: Long, html: Boolean): Pair&lt;Int?, String&gt; {
+    val lock = Object()
+    var result: String? = null
+    var error: String? = null
+    main.post {
+        loader.settings.javaScriptEnabled = true
+        loader.webViewClient = object : WebViewClient() {
+            var done = false
+            override fun onPageFinished(view: WebView, u: String) {
+                if (done) return
+                done = true
+                main.postDelayed({
+                    val js = if (html) "document.documentElement.outerHTML"
+                    else "(function(){var d=document.cloneNode(true);d.querySelectorAll('script,style,noscript,template').forEach(function(e){e.remove()});return d.body?d.body.textContent.replace(/\\s+/g,' ').trim():''})()"
+                    view.evaluateJavascript(js) { value -&gt;
+                        synchronized(lock) {
+                            result = runCatching { JSONTokener(value).nextValue() as? String }.getOrNull() ?: ""
+                            lock.notifyAll()
+                        }
+                    }
+                }, delayMs)
+            }
+        }
+        loader.loadUrl(url)
+    }
+    val until = System.currentTimeMillis() + FRAME_TIMEOUT + delayMs
+    synchronized(lock) {
+        while (result == null &amp;&amp; error == null) {
+            if (stopped) throw Stopped()
+            val left = until - System.currentTimeMillis()
+            if (left &lt;= 0) { error = "the page did not load in ${FRAME_TIMEOUT / 1000} seconds."; break }
+            lock.wait(minOf(left, 250))
+        }
+    }
+    main.post { loader.stopLoading() }
+    error?.let { throw Exception(it) }
+    return null to result!!
+}</code></pre>
+  <p>The other way loads the page in a <code>WebView</code>, a browser inside the app, that is never shown. When the page has loaded, and the chosen wait has passed for its JavaScript to run, <code>evaluateJavascript</code> runs a line of JavaScript in it that gives back the text.</p>
+  <p>The tricky part: a WebView may only be used on the main thread, but the search runs on its own. So the search thread posts the work to the main thread with <code>main.post</code>, and then <strong>waits</strong>: <code>lock.wait</code> sleeps until the main thread has the text and calls <code>lock.notifyAll()</code>. <code>synchronized(lock)</code> makes sure only one thread at a time looks at <code>result</code>. It wakes every 250 ms to see if the user pressed Stop, or if the page took too long.</p>
+
+  <h2>Step 5: Searching every page</h2>
+<pre><code class="language-kotlin">private fun search() {
+    formError.visibility = View.GONE
+    if (patternInput.text.isEmpty()) { showFormError("Write a regular expression to search for."); return }
+    val regex = try { buildRegex() } catch (e: Exception) {
+        showFormError("The regular expression is not valid: ${e.message}"); return
+    }
+    saveForm()
+    stopped = false
+    setRunning(true)
+    resultsList.removeAllViews()
+    results = mutableListOf()
+    resultsSection.visibility = View.VISIBLE
+    summary.text = if (sitemap) "Reading the sitemap…" else ""
+    progress.progress = 0
+
+    val isSitemap = sitemap
+    val listText = urlList.text.toString()
+    val sitemapText = sitemapInput.text.toString()
+    val sitemapAddress = sitemapUrl.text.toString().trim()
+    val limit = limits[limitSelect.selectedItemPosition]
+    val useFrame = loadWith.selectedItemPosition == 1
+    val delay = delays[delaySelect.selectedItemPosition] * 1000L
+    val html = searchIn.selectedItemPosition == 1
+
+    thread {
+        val notes = mutableListOf&lt;String&gt;()
+        var urls: List&lt;String&gt;
+        try {
+            urls = if (isSitemap) {
+                var xml = sitemapText
+                if (xml.isBlank() &amp;&amp; sitemapAddress.isNotEmpty()) {
+                    xml = fetchOk(sitemapAddress)
+                    runOnUiThread { sitemapInput.setText(xml); updateCount() }
+                }
+                if (xml.isBlank()) throw Exception("Load or paste a sitemap first.")
+                urlsFromSitemap(xml, notes)
+            } else parseUrlList(listText).first
+        } catch (e: Exception) {
+            runOnUiThread {
+                if (e !is Stopped) showFormError(if (isSitemap) "Could not read the sitemap: ${readError(e)}" else e.message ?: "")
+                resultsSection.visibility = View.GONE
+                setRunning(false)
+            }
+            return@thread
+        }
+        if (urls.isEmpty()) {
+            runOnUiThread {
+                showFormError(if (isSitemap) "There are no pages in the sitemap." else "Write at least one URL.")
+                resultsSection.visibility = View.GONE
+                setRunning(false)
+            }
+            return@thread
+        }
+        if (limit != "all") urls = urls.take(limit.toInt())
+
+        val rows = mutableListOf&lt;ResultRow&gt;()
+        val ready = Object()
+        runOnUiThread {
+            notes.forEach { n -&gt;
+                val li = column(Gravity.START).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); addView(detail(n)) }
+                li.tag = ResultRow(li, TextView(this), "failed")
+                resultsList.addView(li, lp())
+            }
+            urls.forEach { u -&gt; rows += makeResultRow(u).also { it.view.tag = it } }
+            updateSummary(0, urls.size, 0, 0, 0, false)
+            synchronized(ready) { ready.notifyAll() }
+        }
+        synchronized(ready) { while (rows.size &lt; urls.size) ready.wait(50) }
+
+        var done = 0; var pages = 0; var failed = 0; var matches = 0
+        for (i in urls.indices) {
+            if (stopped) break
+            val row = rows[i]
+            runOnUiThread { row.status.text = "searching…" }
+            try {
+                val (http, content) = if (useFrame) loadWithFrame(urls[i], delay, html) else loadWithFetch(urls[i])
+                val found = findMatches(content, regex)
+                if (found.total &gt; 0) pages++
+                matches += found.total
+                results += Row(urls[i], if (found.total &gt; 0) "match" else "no match", http, found.total, found.counts.keys.toList())
+                runOnUiThread { showResult(row, found, http); filterResults() }
+            } catch (e: Stopped) {
+                break
+            } catch (e: Exception) {
+                failed++
+                results += Row(urls[i], "failed", null, 0, emptyList(), readError(e))
+                runOnUiThread { showFailed(row, readError(e)); filterResults() }
+            }
+            done++
+            val d = done; val p = pages; val f = failed; val m = matches
+            runOnUiThread { updateSummary(d, urls.size, p, f, m, false) }
+        }
+        val d = done; val p = pages; val f = failed; val m = matches
+        runOnUiThread {
+            rows.drop(d).forEach { it.kind = "no-match"; it.status.setTextColor(C.MUTED); it.status.text = "not searched" }
+            updateSummary(d, urls.size, p, f, m, true)
+            if (stopped) summary.append(" · stopped")
+            setRunning(false)
+            filterResults()
+        }
+    }
+}</code></pre>
+  <p>Everything the search needs from the form is read first, on the main thread, and then <code>thread { ... }</code> starts a thread for the work. The thread goes through the pages one by one, and every time it has something to show, <code>runOnUiThread</code> sends it to the main thread, because only the main thread may change views. The numbers are copied into <code>val</code>s first, so the main thread shows the values of that moment.</p>
+  <p>Stop sets <code>stopped</code>, and the thread checks it before every page, and while it waits. A <code>Stopped</code> exception jumps out of the loading in the middle.</p>
+
+  <h2>Step 6: Saving the results</h2>
+<pre><code class="language-kotlin">private fun csvCell(value: Any?): String {
+    val text = value?.toString() ?: ""
+    return if (Regex("[\",\n\r]").containsMatchIn(text)) "\"" + text.replace("\"", "\"\"") + "\"" else text
+}</code></pre>
+<pre><code class="language-kotlin">@Deprecated("Deprecated in Java")
+override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+    val uri = data?.data ?: return
+    if (requestCode != SAVE_CSV || resultCode != Activity.RESULT_OK) return
+    val lines = mutableListOf(listOf("url", "result", "http status", "matches", "different matches", "error").joinToString(","))
+    results.forEach { r -&gt;
+        lines += listOf(r.url, r.result, r.http, r.total, r.matches.joinToString(" | "), r.error).joinToString(",") { csvCell(it) }
+    }
+    contentResolver.openOutputStream(uri)?.use { it.write((lines.joinToString("\r\n") + "\r\n").toByteArray()) }
+    toast("Saved")
+}</code></pre>
+  <p>A CSV file is a table as text, one row per line and the cells separated by commas. A cell with a comma, a quote or a new line in it is put in quotes, with every quote in it doubled. The file is saved where the user picks, with <code>ACTION_CREATE_DOCUMENT</code>, as in <a href="/tutorials/android/make-request/">Make Request</a>.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Search <code>https://example.com</code> for <code>example</code> with the flag <code>i</code>: it should find a few matches.</li>
+    <li>Load a sitemap from its address, like <code>https://www.anderswik.se/sitemap.xml</code>, set the limit to 10, and search for <code>JavaScript</code>.</li>
+    <li>Tap Stop in the middle: the pages that are left should say "not searched".</li>
+    <li>Write <code>(</code> as the expression: it should say it isn't valid, and search nothing.</li>
+    <li>Save the results as CSV and open the file in a spreadsheet.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/pagesearch/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.pagesearch
+
+// Page Search: search many web pages for a regular expression.
+//
+// The pages come from a list of URLs, or from a sitemap (pasted, or loaded
+// from its address). A sitemap index, a sitemap of sitemaps, is followed
+// one level down.
+//
+// Each page is loaded in one of two ways:
+//
+//   Download  fetch the HTML. Fast, but JavaScript on the page does not run.
+//   Frame     load the page in a hidden WebView and read it after a wait,
+//             so content made by JavaScript is there too.
+//
+// Then we search the page text (or the HTML source) and count every match.
+// The form is saved, so it is still filled in the next time.
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.Html
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Spinner
+import android.widget.TextView
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.regex.Pattern
+import kotlin.concurrent.thread
+
+class MainActivity : AppActivity() {
+
+    private data class Found(val total: Int, val counts: LinkedHashMap&lt;String, Int&gt;)
+    private data class Row(val url: String, val result: String, val http: Int?, val total: Int, val matches: List&lt;String&gt;, val error: String = "")
+    private class Stopped : Exception("Stopped")
+
+    private val delays = listOf(0, 1, 3, 5, 10, 20)
+    private val limits = listOf("all", "1", "5", "10", "20", "50", "100")
+
+    private lateinit var listTab: Button
+    private lateinit var sitemapTab: Button
+    private lateinit var listPanel: LinearLayout
+    private lateinit var sitemapPanel: LinearLayout
+    private lateinit var urlList: EditText
+    private lateinit var sitemapUrl: EditText
+    private lateinit var sitemapInput: EditText
+    private lateinit var loadSitemapButton: Button
+    private lateinit var urlCount: TextView
+    private lateinit var patternInput: EditText
+    private lateinit var flagsInput: EditText
+    private lateinit var searchIn: Spinner
+    private lateinit var loadWith: Spinner
+    private lateinit var delaySelect: Spinner
+    private lateinit var limitSelect: Spinner
+    private lateinit var formError: TextView
+    private lateinit var startButton: Button
+    private lateinit var resultsSection: LinearLayout
+    private lateinit var onlyMatches: CheckBox
+    private lateinit var progress: ProgressBar
+    private lateinit var summary: TextView
+    private lateinit var resultsList: LinearLayout
+    private lateinit var loader: WebView
+
+    private var sitemap = false
+    private var restoring = false
+    @Volatile private var stopped = false
+    private var running = false
+    private var results = mutableListOf&lt;Row&gt;()
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page()
+        card.addView(title("Page Search"))
+        card.addView(text("Search many web pages for a regular expression. List the pages yourself, or read them from a sitemap.", 15f, C.MUTED))
+
+        val source = row(Gravity.CENTER_VERTICAL)
+        source.addView(text("Pages from", 15f, C.TEXT), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+        listTab = button("URL list", Style.PRIMARY, 14f) { setSource(false) }
+        sitemapTab = button("Sitemap", Style.OUTLINE, 14f) { setSource(true) }
+        source.addView(listTab, LinearLayout.LayoutParams(0, WRAP, 1f))
+        source.addView(sitemapTab, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(4) })
+        card.addView(source, lp().apply { topMargin = dp(16) })
+
+        listPanel = column(Gravity.START)
+        listPanel.addView(label("Pages to search, one per line").margins(0, 8, 0, 0))
+        urlList = input("https://www.anderswik.se/tools/\nhttps://www.anderswik.se/games/", multiLine = true, mono = true).apply { minLines = 6 }
+        listPanel.addView(urlList)
+        card.addView(listPanel, lp())
+
+        sitemapPanel = column(Gravity.START).apply { visibility = View.GONE }
+        sitemapPanel.addView(label("Sitemap address").margins(0, 8, 0, 0))
+        val sitemapRow = row(Gravity.CENTER_VERTICAL)
+        sitemapUrl = input("https://example.com/sitemap.xml", mono = true)
+        sitemapRow.addView(sitemapUrl, LinearLayout.LayoutParams(0, WRAP, 1f))
+        loadSitemapButton = button("Load", Style.OUTLINE, 14f) { loadSitemap() }
+        sitemapRow.addView(loadSitemapButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        sitemapPanel.addView(sitemapRow, lp())
+        sitemapPanel.addView(label("or paste the sitemap XML").margins(0, 12, 0, 0))
+        sitemapInput = input("&lt;urlset&gt;\n  &lt;url&gt;&lt;loc&gt;https://example.com/&lt;/loc&gt;&lt;/url&gt;\n&lt;/urlset&gt;", multiLine = true, mono = true).apply { minLines = 6 }
+        sitemapPanel.addView(sitemapInput)
+        card.addView(sitemapPanel, lp())
+        urlCount = text("", 13f, C.MUTED, gravity = Gravity.START)
+        card.addView(urlCount)
+
+        card.addView(label("Regular expression").margins(0, 16, 0, 0))
+        val regexRow = row(Gravity.CENTER_VERTICAL)
+        regexRow.addView(text("/", 22f, C.MUTED), LinearLayout.LayoutParams(WRAP, WRAP))
+        patternInput = input("\\bTest\\b", mono = true).apply { textSize = 20f }
+        regexRow.addView(patternInput, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        regexRow.addView(text("/", 22f, C.MUTED), LinearLayout.LayoutParams(WRAP, WRAP))
+        flagsInput = input(value = "i", mono = true).apply { textSize = 20f; contentDescription = "Flags" }
+        regexRow.addView(flagsInput, LinearLayout.LayoutParams(dp(64), WRAP).apply { marginStart = dp(4) })
+        card.addView(regexRow, lp())
+        card.addView(text("Flags: i ignore case, m multiline, s dot matches newlines, u unicode.", 13f, C.MUTED, gravity = Gravity.START))
+
+        card.addView(label("Search in").margins(0, 12, 0, 0))
+        searchIn = select(listOf("Page text", "HTML source")) { saveForm() }
+        card.addView(searchIn)
+        card.addView(label("Load pages with").margins(0, 8, 0, 0))
+        loadWith = select(listOf("Download (fast)", "Frame (runs JavaScript)")) { delaySelect.isEnabled = it == 1; delaySelect.alpha = if (it == 1) 1f else 0.5f; saveForm() }
+        card.addView(loadWith)
+        card.addView(label("Wait after loading (frame only)").margins(0, 8, 0, 0))
+        delaySelect = select(listOf("No wait", "1 second", "3 seconds", "5 seconds", "10 seconds", "20 seconds")) { saveForm() }
+        card.addView(delaySelect)
+        card.addView(label("Pages to search").margins(0, 8, 0, 0))
+        limitSelect = select(listOf("All", "First 1", "First 5", "First 10", "First 20", "First 50", "First 100")) { saveForm() }
+        card.addView(limitSelect)
+
+        formError = text("", 14f, C.DANGER, gravity = Gravity.START).apply { visibility = View.GONE }
+        card.addView(formError, lp().apply { topMargin = dp(12) })
+        startButton = button("Search", Style.PRIMARY, 18f) { if (running) stopped = true else search() }
+        card.addView(startButton, lp().apply { topMargin = dp(16) })
+
+        resultsSection = column(Gravity.START).apply { visibility = View.GONE }
+        resultsSection.addView(text("Results", 18f, C.INK, bold = true, gravity = Gravity.START))
+        val tools = row(Gravity.CENTER_VERTICAL)
+        onlyMatches = CheckBox(this).apply {
+            text = "Only pages with matches"
+            textSize = 14f
+            setOnCheckedChangeListener { _, _ -&gt; filterResults() }
+        }
+        tools.addView(onlyMatches, LinearLayout.LayoutParams(0, WRAP, 1f))
+        tools.addView(button("Save CSV", Style.OUTLINE, 14f) { saveCsv() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        resultsSection.addView(tools, lp())
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        resultsSection.addView(progress, lp())
+        summary = text("", 14f, C.TEXT, gravity = Gravity.START)
+        resultsSection.addView(summary)
+        resultsList = column(Gravity.START)
+        resultsSection.addView(resultsList, lp())
+        card.addView(resultsSection, lp().apply { topMargin = dp(32) })
+
+        loader = WebView(this).apply { visibility = View.GONE }
+        card.addView(loader, LinearLayout.LayoutParams(MATCH, dp(1)))
+        setContentView(page)
+
+        loadForm()
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { updateCount(); saveForm() }
+        }
+        listOf(urlList, sitemapUrl, sitemapInput, patternInput, flagsInput).forEach { it.addTextChangedListener(watcher) }
+        updateCount()
+    }
+
+    override fun onDestroy() {
+        stopped = true
+        loader.destroy()
+        super.onDestroy()
+    }
+
+    // --- The form --------------------------------------------------------------------
+
+    private fun setSource(isSitemap: Boolean) {
+        sitemap = isSitemap
+        listPanel.visibility = if (isSitemap) View.GONE else View.VISIBLE
+        sitemapPanel.visibility = if (isSitemap) View.VISIBLE else View.GONE
+        listTab.style(if (isSitemap) Style.OUTLINE else Style.PRIMARY)
+        sitemapTab.style(if (isSitemap) Style.PRIMARY else Style.OUTLINE)
+        updateCount()
+        saveForm()
+    }
+
+    private fun saveForm() {
+        if (restoring) return
+        prefs.edit().putString("form", JSONObject()
+            .put("source", if (sitemap) "sitemap" else "list")
+            .put("url-list", urlList.text).put("sitemap", sitemapInput.text).put("sitemap-url", sitemapUrl.text)
+            .put("pattern", patternInput.text).put("flags", flagsInput.text)
+            .put("search-in", searchIn.selectedItemPosition).put("load-with", loadWith.selectedItemPosition)
+            .put("delay", delaySelect.selectedItemPosition).put("limit", limitSelect.selectedItemPosition).toString()).apply()
+    }
+
+    private fun loadForm() {
+        restoring = true
+        val data = prefs.getString("form", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (data != null) {
+            urlList.setText(data.optString("url-list"))
+            sitemapInput.setText(data.optString("sitemap"))
+            sitemapUrl.setText(data.optString("sitemap-url"))
+            patternInput.setText(data.optString("pattern"))
+            flagsInput.setText(data.optString("flags", "i"))
+            searchIn.setSelection(data.optInt("search-in"))
+            loadWith.setSelection(data.optInt("load-with"))
+            delaySelect.setSelection(data.optInt("delay"))
+            limitSelect.setSelection(data.optInt("limit"))
+            setSource(data.optString("source") == "sitemap")
+        }
+        delaySelect.isEnabled = loadWith.selectedItemPosition == 1
+        delaySelect.alpha = if (delaySelect.isEnabled) 1f else 0.5f
+        restoring = false
+    }
+
+    // --- Reading the page list ------------------------------------------------------------
+
+    // Split the text on spaces, newlines and commas, and keep the full http(s) URLs.
+    private fun parseUrlList(text: String): Pair&lt;List&lt;String&gt;, List&lt;String&gt;&gt; {
+        val urls = mutableListOf&lt;String&gt;()
+        val bad = mutableListOf&lt;String&gt;()
+        text.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.forEach { part -&gt;
+            try {
+                val url = URL(part)
+                if (url.protocol != "http" &amp;&amp; url.protocol != "https") throw Exception()
+                val href = url.toString()
+                if (href !in urls) urls += href
+            } catch (e: Exception) {
+                bad += part
+            }
+        }
+        return urls to bad
+    }
+
+    // The &lt;loc&gt; addresses in a sitemap. In a sitemap index they are other sitemaps.
+    private data class Sitemap(val urls: List&lt;String&gt;, val sitemaps: List&lt;String&gt;)
+
+    private fun parseSitemap(xml: String): Sitemap {
+        val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+        parser.setInput(StringReader(xml))
+        val locs = mutableListOf&lt;String&gt;()
+        var root: String? = null
+        try {
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    if (root == null) root = parser.name
+                    if (parser.name == "loc") locs += parser.nextText().trim()
+                }
+                event = parser.next()
+            }
+        } catch (e: Exception) {
+            throw Exception("This is not valid XML.")
+        }
+        if (root == null) throw Exception("This is not valid XML.")
+        val isIndex = root == "sitemapindex"
+        return Sitemap(if (isIndex) emptyList() else locs.filter { it.isNotEmpty() }, if (isIndex) locs else emptyList())
+    }
+
+    private fun fetchText(url: String): Pair&lt;Int, String&gt; {
+        if (stopped) throw Stopped()
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 20000
+        c.readTimeout = 30000
+        c.useCaches = false
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) PageSearch")
+        try {
+            val code = c.responseCode
+            val stream = if (code &gt;= 400) c.errorStream else c.inputStream
+            return code to (stream?.bufferedReader()?.readText() ?: "")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun fetchOk(url: String): String {
+        val (code, text) = fetchText(url)
+        if (code &gt;= 400) throw Exception("HTTP $code")
+        return text
+    }
+
+    private fun urlsFromSitemap(xml: String, notes: MutableList&lt;String&gt;): List&lt;String&gt; {
+        val parsed = parseSitemap(xml)
+        val urls = parsed.urls.toMutableList()
+        for (address in parsed.sitemaps.take(MAX_SITEMAPS)) {
+            try {
+                val inner = parseSitemap(fetchOk(address))
+                urls += inner.urls
+                if (inner.sitemaps.isNotEmpty()) notes += "$address is a sitemap index inside an index, it was skipped."
+            } catch (e: Stopped) {
+                throw e
+            } catch (e: Exception) {
+                notes += "Could not read $address: ${readError(e)}"
+            }
+        }
+        if (parsed.sitemaps.size &gt; MAX_SITEMAPS) notes += "Only the first $MAX_SITEMAPS sitemaps in the index were read."
+        return parseUrlList(urls.joinToString("\n")).first
+    }
+
+    private fun updateCount() {
+        if (!sitemap) {
+            val (urls, bad) = parseUrlList(urlList.text.toString())
+            urlCount.text = if (urls.isEmpty()) "" else "${urls.size}" + (if (urls.size == 1) " page" else " pages") +
+                if (bad.isNotEmpty()) ", not a URL: " + bad.take(3).joinToString(" ") + (if (bad.size &gt; 3) " …" else "") else ""
+            return
+        }
+        if (sitemapInput.text.toString().isBlank()) { urlCount.text = ""; return }
+        urlCount.text = try {
+            val p = parseSitemap(sitemapInput.text.toString())
+            if (p.sitemaps.isNotEmpty()) "A sitemap index with ${p.sitemaps.size} sitemaps. They are read when you search."
+            else "${p.urls.size}" + if (p.urls.size == 1) " page" else " pages"
+        } catch (e: Exception) {
+            e.message
+        }
+    }
+
+    private fun loadSitemap() {
+        formError.visibility = View.GONE
+        val address = sitemapUrl.text.toString().trim()
+        if (address.isEmpty()) { showFormError("Write the address of a sitemap, like https://example.com/sitemap.xml."); return }
+        loadSitemapButton.isEnabled = false
+        stopped = false
+        background({ fetchOk(address) }) { r -&gt;
+            loadSitemapButton.isEnabled = true
+            r.onSuccess { sitemapInput.setText(it); updateCount(); saveForm() }
+                .onFailure { showFormError("Could not load the sitemap: ${readError(it)}") }
+        }
+    }
+
+    private fun readError(e: Throwable) = when (e) {
+        is java.net.UnknownHostException, is java.net.ConnectException -&gt; "the server could not be reached."
+        is java.net.SocketTimeoutException -&gt; "the server did not answer in time."
+        else -&gt; e.message ?: e.javaClass.simpleName
+    }
+
+    private fun showFormError(message: String) {
+        formError.text = message
+        formError.visibility = View.VISIBLE
+    }
+
+    // --- Searching ---------------------------------------------------------------------
+
+    // JavaScript flags into Java's: i ignore case, m multiline, s dot matches newlines, u unicode.
+    private fun buildRegex(): Pattern {
+        val flags = flagsInput.text.toString().replace(Regex("\\s"), "")
+        if (!Regex("^[imsuvdg]*$").matches(flags)) throw Exception("Flags can only be i, m, s and u.")
+        var f = 0
+        if ('i' in flags) f = f or Pattern.CASE_INSENSITIVE
+        if ('m' in flags) f = f or Pattern.MULTILINE
+        if ('s' in flags) f = f or Pattern.DOTALL
+        if ('u' in flags || 'v' in flags) f = f or Pattern.UNICODE_CASE or Pattern.UNICODE_CHARACTER_CLASS
+        return Pattern.compile(patternInput.text.toString(), f)
+    }
+
+    // Count every match, and how many times each different text matched.
+    private fun findMatches(text: String, regex: Pattern): Found {
+        val counts = LinkedHashMap&lt;String, Int&gt;()
+        var total = 0
+        val m = regex.matcher(text)
+        var from = 0
+        while (from &lt;= text.length &amp;&amp; m.find(from)) {
+            total++
+            val key = m.group().take(200)
+            counts[key] = (counts[key] ?: 0) + 1
+            if (total &gt;= MAX_MATCHES) break
+            from = if (m.end() == m.start()) m.end() + 1 else m.end()
+        }
+        return Found(total, counts)
+    }
+
+    // The text a person sees: no scripts or styles, and the spaces squeezed.
+    private fun textOf(html: String): String {
+        val body = html.replace(Regex("(?is)&lt;(script|style|noscript|template)\\b.*?&lt;/\\1\\s*&gt;"), " ")
+            .replace(Regex("(?is)&lt;head\\b.*?&lt;/head\\s*&gt;"), " ")
+        @Suppress("DEPRECATION")
+        return Html.fromHtml(body).toString().replace('￼', ' ').replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun loadWithFetch(url: String): Pair&lt;Int?, String&gt; {
+        val (code, html) = fetchText(url)
+        return code to if (searchIn.selectedItemPosition == 1) html else textOf(html)
+    }
+
+    // Load the page in the hidden WebView, wait, and read the text or HTML with JavaScript.
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun loadWithFrame(url: String, delayMs: Long, html: Boolean): Pair&lt;Int?, String&gt; {
+        val lock = Object()
+        var result: String? = null
+        var error: String? = null
+        main.post {
+            loader.settings.javaScriptEnabled = true
+            loader.webViewClient = object : WebViewClient() {
+                var done = false
+                override fun onPageFinished(view: WebView, u: String) {
+                    if (done) return
+                    done = true
+                    main.postDelayed({
+                        val js = if (html) "document.documentElement.outerHTML"
+                        else "(function(){var d=document.cloneNode(true);d.querySelectorAll('script,style,noscript,template').forEach(function(e){e.remove()});return d.body?d.body.textContent.replace(/\\s+/g,' ').trim():''})()"
+                        view.evaluateJavascript(js) { value -&gt;
+                            synchronized(lock) {
+                                result = runCatching { JSONTokener(value).nextValue() as? String }.getOrNull() ?: ""
+                                lock.notifyAll()
+                            }
+                        }
+                    }, delayMs)
+                }
+            }
+            loader.loadUrl(url)
+        }
+        val until = System.currentTimeMillis() + FRAME_TIMEOUT + delayMs
+        synchronized(lock) {
+            while (result == null &amp;&amp; error == null) {
+                if (stopped) throw Stopped()
+                val left = until - System.currentTimeMillis()
+                if (left &lt;= 0) { error = "the page did not load in ${FRAME_TIMEOUT / 1000} seconds."; break }
+                lock.wait(minOf(left, 250))
+            }
+        }
+        main.post { loader.stopLoading() }
+        error?.let { throw Exception(it) }
+        return null to result!!
+    }
+
+    private class ResultRow(val view: LinearLayout, val status: TextView, var kind: String = "pending")
+
+    private fun makeResultRow(url: String): ResultRow {
+        val li = column(Gravity.START).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
+        val head = row(Gravity.TOP)
+        head.addView(link(url, url, 13f).apply { typeface = Typeface.MONOSPACE; gravity = Gravity.START },
+            LinearLayout.LayoutParams(0, WRAP, 1f))
+        val status = text("waiting", 13f, C.PRIMARY, bold = true)
+        head.addView(status, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(10) })
+        li.addView(head, lp())
+        resultsList.addView(li, lp())
+        resultsList.addView(View(this).apply { setBackgroundColor(0xffeeeeee.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        return ResultRow(li, status)
+    }
+
+    private fun detail(text: String) = text(text, 13f, C.MUTED, gravity = Gravity.START).margins(0, 4, 0, 0)
+
+    private fun showResult(row: ResultRow, found: Found, http: Int?) {
+        row.kind = if (found.total &gt; 0) "match" else "no-match"
+        row.status.setTextColor(if (found.total &gt; 0) C.SUCCESS else C.MUTED)
+        row.status.text = if (found.total == 0) "no match"
+        else "${found.total}" + (if (found.total &gt;= MAX_MATCHES) "+" else "") + if (found.total == 1) " match" else " matches"
+        if (http != null &amp;&amp; http &gt;= 400) row.view.addView(detail("The server answered HTTP $http."))
+        if (found.total &gt; 0) {
+            val chips = FlowLayout(this, dp(4))
+            found.counts.entries.take(MAX_SHOWN).forEach { (text, count) -&gt;
+                val chip = TextView(this).apply {
+                    typeface = Typeface.MONOSPACE
+                    textSize = 12f
+                    setTextColor(C.TEXT)
+                    background = rounded(0xfffff3cd.toInt(), dpf(4))
+                    setPadding(dp(8), dp(1), dp(8), dp(1))
+                    this.text = android.text.SpannableStringBuilder(if (text.isEmpty()) "(empty match)" else text).apply {
+                        if (count &gt; 1) append(" ×$count", android.text.style.ForegroundColorSpan(0xff997404.toInt()), 0)
+                    }
+                }
+                chips.addView(chip)
+            }
+            if (found.counts.size &gt; MAX_SHOWN) chips.addView(detail("… ${found.counts.size - MAX_SHOWN} more"))
+            row.view.addView(chips, lp().apply { topMargin = dp(6) })
+        }
+    }
+
+    private fun showFailed(row: ResultRow, message: String) {
+        row.kind = "failed"
+        row.status.setTextColor(C.DANGER)
+        row.status.text = "failed"
+        row.view.addView(detail(message.replaceFirstChar { it.uppercase() }))
+    }
+
+    private fun filterResults() {
+        for (i in 0 until resultsList.childCount) {
+            val v = resultsList.getChildAt(i)
+            val kind = (v.tag as? ResultRow)?.kind ?: continue
+            val show = !onlyMatches.isChecked || kind == "match"
+            v.visibility = if (show) View.VISIBLE else View.GONE
+            resultsList.getChildAt(i + 1)?.visibility = v.visibility
+        }
+    }
+
+    private fun updateSummary(done: Int, total: Int, pages: Int, failed: Int, matches: Int, finished: Boolean) {
+        progress.progress = if (total &gt; 0) Math.round(done * 100f / total) else 100
+        summary.text = (if (finished) "Searched " else "Searching… ") + "$done of $total" + (if (total == 1) " page" else " pages") +
+            " · $pages with matches" + (if (failed &gt; 0) " · $failed failed" else "") +
+            " · $matches" + (if (matches == 1) " match" else " matches") + " in all"
+    }
+
+    private fun setRunning(r: Boolean) {
+        running = r
+        startButton.text = if (r) "Stop" else "Search"
+        startButton.style(if (r) Style.DANGER else Style.PRIMARY)
+    }
+
+    private fun search() {
+        formError.visibility = View.GONE
+        if (patternInput.text.isEmpty()) { showFormError("Write a regular expression to search for."); return }
+        val regex = try { buildRegex() } catch (e: Exception) {
+            showFormError("The regular expression is not valid: ${e.message}"); return
+        }
+        saveForm()
+        stopped = false
+        setRunning(true)
+        resultsList.removeAllViews()
+        results = mutableListOf()
+        resultsSection.visibility = View.VISIBLE
+        summary.text = if (sitemap) "Reading the sitemap…" else ""
+        progress.progress = 0
+
+        val isSitemap = sitemap
+        val listText = urlList.text.toString()
+        val sitemapText = sitemapInput.text.toString()
+        val sitemapAddress = sitemapUrl.text.toString().trim()
+        val limit = limits[limitSelect.selectedItemPosition]
+        val useFrame = loadWith.selectedItemPosition == 1
+        val delay = delays[delaySelect.selectedItemPosition] * 1000L
+        val html = searchIn.selectedItemPosition == 1
+
+        thread {
+            val notes = mutableListOf&lt;String&gt;()
+            var urls: List&lt;String&gt;
+            try {
+                urls = if (isSitemap) {
+                    var xml = sitemapText
+                    if (xml.isBlank() &amp;&amp; sitemapAddress.isNotEmpty()) {
+                        xml = fetchOk(sitemapAddress)
+                        runOnUiThread { sitemapInput.setText(xml); updateCount() }
+                    }
+                    if (xml.isBlank()) throw Exception("Load or paste a sitemap first.")
+                    urlsFromSitemap(xml, notes)
+                } else parseUrlList(listText).first
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (e !is Stopped) showFormError(if (isSitemap) "Could not read the sitemap: ${readError(e)}" else e.message ?: "")
+                    resultsSection.visibility = View.GONE
+                    setRunning(false)
+                }
+                return@thread
+            }
+            if (urls.isEmpty()) {
+                runOnUiThread {
+                    showFormError(if (isSitemap) "There are no pages in the sitemap." else "Write at least one URL.")
+                    resultsSection.visibility = View.GONE
+                    setRunning(false)
+                }
+                return@thread
+            }
+            if (limit != "all") urls = urls.take(limit.toInt())
+
+            val rows = mutableListOf&lt;ResultRow&gt;()
+            val ready = Object()
+            runOnUiThread {
+                notes.forEach { n -&gt;
+                    val li = column(Gravity.START).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); addView(detail(n)) }
+                    li.tag = ResultRow(li, TextView(this), "failed")
+                    resultsList.addView(li, lp())
+                }
+                urls.forEach { u -&gt; rows += makeResultRow(u).also { it.view.tag = it } }
+                updateSummary(0, urls.size, 0, 0, 0, false)
+                synchronized(ready) { ready.notifyAll() }
+            }
+            synchronized(ready) { while (rows.size &lt; urls.size) ready.wait(50) }
+
+            var done = 0; var pages = 0; var failed = 0; var matches = 0
+            for (i in urls.indices) {
+                if (stopped) break
+                val row = rows[i]
+                runOnUiThread { row.status.text = "searching…" }
+                try {
+                    val (http, content) = if (useFrame) loadWithFrame(urls[i], delay, html) else loadWithFetch(urls[i])
+                    val found = findMatches(content, regex)
+                    if (found.total &gt; 0) pages++
+                    matches += found.total
+                    results += Row(urls[i], if (found.total &gt; 0) "match" else "no match", http, found.total, found.counts.keys.toList())
+                    runOnUiThread { showResult(row, found, http); filterResults() }
+                } catch (e: Stopped) {
+                    break
+                } catch (e: Exception) {
+                    failed++
+                    results += Row(urls[i], "failed", null, 0, emptyList(), readError(e))
+                    runOnUiThread { showFailed(row, readError(e)); filterResults() }
+                }
+                done++
+                val d = done; val p = pages; val f = failed; val m = matches
+                runOnUiThread { updateSummary(d, urls.size, p, f, m, false) }
+            }
+            val d = done; val p = pages; val f = failed; val m = matches
+            runOnUiThread {
+                rows.drop(d).forEach { it.kind = "no-match"; it.status.setTextColor(C.MUTED); it.status.text = "not searched" }
+                updateSummary(d, urls.size, p, f, m, true)
+                if (stopped) summary.append(" · stopped")
+                setRunning(false)
+                filterResults()
+            }
+        }
+    }
+
+    // --- CSV -----------------------------------------------------------------------------
+
+    private fun csvCell(value: Any?): String {
+        val text = value?.toString() ?: ""
+        return if (Regex("[\",\n\r]").containsMatchIn(text)) "\"" + text.replace("\"", "\"\"") + "\"" else text
+    }
+
+    private fun saveCsv() {
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "page-search-results.csv")
+        }, SAVE_CSV)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != SAVE_CSV || resultCode != Activity.RESULT_OK) return
+        val lines = mutableListOf(listOf("url", "result", "http status", "matches", "different matches", "error").joinToString(","))
+        results.forEach { r -&gt;
+            lines += listOf(r.url, r.result, r.http, r.total, r.matches.joinToString(" | "), r.error).joinToString(",") { csvCell(it) }
+        }
+        contentResolver.openOutputStream(uri)?.use { it.write((lines.joinToString("\r\n") + "\r\n").toByteArray()) }
+        toast("Saved")
+    }
+
+    companion object {
+        const val MAX_MATCHES = 10000     // stop counting on a page after this many
+        const val MAX_SHOWN = 50          // different matches shown per page
+        const val FRAME_TIMEOUT = 30000L  // ms to wait for a page in the frame
+        const val MAX_SITEMAPS = 50       // sitemaps to follow in a sitemap index
+        const val SAVE_CSV = 1
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Search several pages at the same time, with a few threads, and see how much faster it is.</li>
+    <li>Show the text around each match, not only the match.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/page-search/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

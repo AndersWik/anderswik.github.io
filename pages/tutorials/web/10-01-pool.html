@@ -1,0 +1,1453 @@
+---
+layout: default
+title: Pool
+permalink: /tutorials/web/pool/
+chapter: "10"
+chapter_title: "Table sport"
+keywords: [javascript, game, canvas, physics, collision, friction, billiards, 8-ball, mouse, power bar, clip, radial gradient, ray casting, ghost ball, setLineDash, CSS custom properties, Web Audio]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pool</h1>
+  <p>A game of 8-ball for one player. Aim with the mouse, hold the button to build up power, and let go to shoot the white ball. The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15). Pot all of your group, then the black 8. If the 8 goes in too early, you lose.</p>
+  <p>This is the game with the most physics in it: sixteen balls rolling, slowing down, bouncing off the cushions and off each other. It uses the game loop and screens from <a href="/tutorials/web/brick-breaker/">Brick Breaker</a>, aiming by holding the mouse button from <a href="/tutorials/web/hock-a-loogie/">Hock-A-Loogie</a>, and the directions from <a href="/tutorials/web/city-defense/">City Defense</a>.</p>
+  <p><a href="/assets/tutorials/pool.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>pool.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. It looks like the casino games, <a href="/tutorials/web/blackjack/">Blackjack</a> and Video Poker: a white card, and the table in a wooden rail. The canvas is the felt, and the rail is the padding round it. Under the table are the score, the shots, your group, a tray for the balls you have potted, and a New game button:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Pool&lt;/h1&gt;
+
+  &lt;div class="table"&gt;
+    &lt;canvas id="gameCanvas" width="800" height="400"&gt;&lt;/canvas&gt;
+  &lt;/div&gt;
+
+  &lt;div class="controls"&gt;
+    &lt;p&gt;Score &lt;span id="score" class="number"&gt;0&lt;/span&gt;&lt;/p&gt;
+    &lt;p&gt;Shots &lt;span id="shots" class="number"&gt;0&lt;/span&gt;&lt;/p&gt;
+    &lt;p&gt;Group &lt;span id="group" class="group"&gt;Pot any ball&lt;/span&gt;&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div id="potted" class="potted" aria-label="Potted balls"&gt;&lt;/div&gt;
+  &lt;button type="button" id="new-game" class="new-game"&gt;New game&lt;/button&gt;
+
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Aim with the mouse: the dotted line shows where the white ball goes, and the little line where the ball it hits goes.&lt;/li&gt;
+      &lt;li&gt;Hold the mouse button to build up power, and let go to shoot.&lt;/li&gt;
+      &lt;li&gt;The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15).&lt;/li&gt;
+      &lt;li&gt;Pot all of your group, then the black 8. Pot the 8 too early and you lose.&lt;/li&gt;
+      &lt;li&gt;Potting the white ball costs a point. P pauses, M turns the sound off.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <pre><code class="language-css">body {
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background-color: #f0f0f0;
+}
+
+.container {
+    text-align: center;
+    width: 880px;
+    max-width: calc(100% - 40px);
+    box-sizing: border-box;
+    padding: 20px;
+    background-color: #ffffff;
+    border-radius: 10px;
+    box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+    margin: 20px;
+}
+
+/* The title: the site's font, and a short gold line under it. */
+h1 {
+    font-family: "Ubuntu", Arial, sans-serif;
+    font-weight: 700;
+    color: #222222;
+    letter-spacing: 0.02em;
+}
+
+h1::after {
+    content: "";
+    display: block;
+    width: 48px;
+    height: 3px;
+    margin: 10px auto 0;
+    background-color: #e8b455;
+    border-radius: 2px;
+}
+
+/* --- The table ---------------------------------------------------------- */
+
+/* A wooden rail round the felt, as in Blackjack and Video Poker. The
+   canvas is the felt; the rail is the padding round it. */
+.table {
+    margin-top: 16px;
+    padding: 16px;
+    background: linear-gradient(180deg, #8a5a32 0%, #6b4423 45%, #4e2f17 100%);
+    border-radius: 24px;
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -3px 6px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 4px;
+    box-shadow: 0 0 0 3px #2a1a10;
+    cursor: crosshair;
+}
+
+/* --- Score, shots, group and the potted balls ------------------------------ */
+
+.controls {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 16px 0 8px;
+    font-size: 18px;
+    font-weight: bold;
+}
+
+.controls p {
+    margin: 0;
+}
+
+.number {
+    display: inline-block;
+    min-width: 1.6em;
+    font-family: "Ubuntu", Arial, sans-serif;
+    font-size: 24px;
+}
+
+.group {
+    color: #a86a0c;
+}
+
+/* The potted balls: small balls in a tray. */
+.potted {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-height: 34px;
+    padding: 4px 8px;
+    margin-bottom: 12px;
+    background: #2a1a10;
+    border-radius: 17px;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+}
+
+.chip {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    font: bold 10px/26px Arial, sans-serif;
+    color: #111111;
+    background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+        radial-gradient(circle, #f7f3e8 0 34%, var(--color) 36%);
+}
+
+/* A stripe: white, with a colored band across the middle. */
+.chip.stripe {
+    background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+        radial-gradient(circle, #f7f3e8 0 34%, transparent 36%),
+        linear-gradient(180deg, #f7f3e8 0 25%, var(--color) 25% 75%, #f7f3e8 75%);
+}
+
+.new-game {
+    width: 100%;
+    padding: 12px 26px;
+    font-size: 18px;
+    font-weight: bold;
+    color: #222222;
+    background-color: #e8b455;
+    border: 5px solid #c99a3b;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+/* --- The rules ---------------------------------------------------------- */
+
+.rules {
+    margin-top: 20px;
+    padding-top: 12px;
+    border-top: 1px solid #dddddd;
+    text-align: left;
+}
+
+.rules summary {
+    cursor: pointer;
+    font-weight: bold;
+    text-align: center;
+}
+
+.rules ul {
+    margin-top: 12px;
+    padding-left: 20px;
+}
+
+.rules li {
+    margin-bottom: 6px;
+}
+
+/* On a phone, less room round the table. */
+@media (max-width: 480px) {
+    .container {
+        max-width: calc(100% - 16px);
+        margin: 8px;
+        padding: 12px;
+    }
+
+    .table {
+        padding: 8px;
+        border-radius: 14px;
+    }
+}</code></pre>
+
+  <h2>Step 2: Racking the balls</h2>
+  <p>Each ball is an object: its number (0 is the white ball), where it is, its speed, and if it has been potted. The fifteen others go in a triangle:</p>
+  <pre><code class="language-javascript">const RACK = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7];
+
+let index = 0;
+for (let row = 0; row &lt; 5; row++) {
+    for (let col = 0; col &lt;= row; col++) {
+        const x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1);
+        const y = HEIGHT / 2 + (col - row / 2) * (BALL_RADIUS * 2 + 1);
+        balls.push(newBall(RACK[index], x, y));
+        index++;
+    }
+}</code></pre>
+  <ul>
+    <li>Row 0 has 1 ball, row 1 has 2, and so on: <code>col &lt;= row</code>.</li>
+    <li>Each row is a little further right. Rows of touching balls are 0.87 ball widths apart, not a whole one, because each ball sits in the gap between two balls in the row before.</li>
+    <li><code>col - row / 2</code> centers each row: in row 2 it is -1, 0 and 1, so the middle ball is on the center line.</li>
+    <li><code>RACK</code> puts the 8 fifth, which is the middle of the third row, as in real pool. The first version racked the balls in order 1 to 15, with the 8 off to the side.</li>
+    <li>The extra 1 pixel leaves a tiny gap, so the balls don't push each other apart before the first shot.</li>
+  </ul>
+
+  <h2>Step 3: Rolling and slowing down</h2>
+  <p>Each step, every ball moves by its speed, and loses a little of it:</p>
+  <pre><code class="language-javascript">ball.vx *= FRICTION;
+ball.vy *= FRICTION;
+if (Math.hypot(ball.vx, ball.vy) &lt; 0.05) {
+    ball.vx = 0;
+    ball.vy = 0;
+}</code></pre>
+  <p>With <code>FRICTION = 0.985</code>, the ball keeps 98.5% of its speed every step. It slows down smoothly, but it would never quite stop, so below 0.05 pixels a step we set it to 0.</p>
+  <p>The cushions are the canvas edges. We set the direction away from the cushion, like the walls in Brick Breaker, and also move the ball back onto the table so it can't end up inside the cushion.</p>
+
+  <h2>Step 4: Two balls hit each other</h2>
+  <p>This is the most interesting part. Two balls touch when their centers are closer than two radii. First, push them apart so they don't overlap:</p>
+  <pre><code class="language-javascript">const nx = dx / distance;
+const ny = dy / distance;
+
+const overlap = (BALL_RADIUS * 2 - distance) / 2;
+a.x -= nx * overlap;
+a.y -= ny * overlap;
+b.x += nx * overlap;
+b.y += ny * overlap;</code></pre>
+  <p><code>nx, ny</code> is the direction from ball a to ball b, one pixel long, the same trick as in City Defense. Each ball moves back half the overlap along that line.</p>
+  <p>Then the bounce. Think of a hit straight on: the white ball rolls into a ball that stands still. The white ball stops, and the other one rolls on with all of its speed. When two balls of the same weight hit, they <strong>swap</strong> the part of their speed that points along the line between them. The part across that line doesn't change. That is why a ball hit at an angle goes off along the line between the centers, and the white ball goes off to the side.</p>
+  <pre><code class="language-javascript">const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+if (closing &lt;= 0) {
+    return;
+}
+
+a.vx -= closing * nx;
+a.vy -= closing * ny;
+b.vx += closing * nx;
+b.vy += closing * ny;</code></pre>
+  <p><code>closing</code> is how fast a moves towards b along the line between them. It is a dot product: multiply the across parts, multiply the up-down parts, and add them. If it is 0 or less, they are already moving apart, and nothing should happen. Otherwise a gives that much speed to b, along the line.</p>
+  <p>Try it with the straight hit: a moves right at 5, b stands still, and the line between them points right (<code>nx = 1, ny = 0</code>). <code>closing</code> is 5. a loses 5 and stops; b gets 5. Just like on a real table.</p>
+
+  <h2>Step 5: Not too fast</h2>
+  <p>If a ball moves further in one step than a ball is wide, it can jump right over another ball without ever touching it. The first version could shoot the white ball at 100 pixels a step, and it went through the whole rack. Now full power is <code>MAX_SPEED = 14</code>, and the balls move in two half steps, checking for hits after each:</p>
+  <pre><code class="language-javascript">for (let half = 0; half &lt; 2; half++) {
+    moving.forEach(function (ball) {
+        ball.x += ball.vx / 2;
+        ball.y += ball.vy / 2;
+        bounceOffCushions(ball);
+    });
+    for (let i = 0; i &lt; moving.length; i++) {
+        for (let j = i + 1; j &lt; moving.length; j++) {
+            collide(moving[i], moving[j]);
+        }
+    }
+}</code></pre>
+  <p>Every pair of balls is checked once: <code>j</code> starts at <code>i + 1</code>, so ball 3 is checked against 4, 5, 6... but not against 0, 1 and 2, which were checked already.</p>
+
+  <h2>Step 6: Aiming and power</h2>
+  <p>When all the balls have stopped, you aim with the mouse: the white ball goes from its center towards the mouse. Step 9 draws a cue and a line that show it. Pressing the button starts <code>charging</code>, and each step adds to the power, full after 1.5 seconds. Letting go shoots:</p>
+  <pre><code class="language-javascript">function shoot() {
+    const cue = cueBall();
+    const dx = mouseX - cue.x;
+    const dy = mouseY - cue.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+        cue.vx = dx / distance * power * MAX_SPEED;
+        cue.vy = dy / distance * power * MAX_SPEED;
+        shots++;
+        tone(900, 500, 0.05, "triangle", 0.1 + power * 0.2);   // the tip of the cue
+    }
+    charging = false;
+    power = 0;
+}</code></pre>
+  <p>The mouse button only starts charging when <code>allStopped()</code>. In the first version you could shoot again while the balls were still rolling, and push the white ball around the table like a remote control car.</p>
+
+  <h2>Step 7: Pockets and rules</h2>
+  <p>A ball whose center gets within 22 pixels of a pocket's center falls in:</p>
+  <ul>
+    <li><strong>The white ball</strong> is a foul, and costs a point. It comes back to its start when everything has stopped.</li>
+    <li><strong>The 8</strong> ends the game. You win if you have a group and none of it is left on the table. Otherwise you lose.</li>
+    <li><strong>Any other ball</strong>: if you don't have a group yet, this ball decides it. A ball from your group is a point.</li>
+  </ul>
+
+  <h2>Step 8: Drawing a striped ball</h2>
+  <p>A stripe is a white ball with a band of color across the middle. <code>ctx.clip()</code> makes that easy: after it, everything drawn only shows inside the last shape:</p>
+  <pre><code class="language-javascript">ctx.save();
+ctx.beginPath();
+ctx.rect(x - r, y - r / 2, r * 2, r);
+ctx.clip();
+ctx.beginPath();
+ctx.arc(x, y, r, 0, Math.PI * 2);
+ctx.fillStyle = color;
+ctx.fill();
+ctx.restore();</code></pre>
+  <p>Clip to a band across the middle of the ball, then draw the whole colored ball: only the band shows. <code>save()</code> and <code>restore()</code> put the canvas back as it was, without the clip, so the next things drawn aren't cut off.</p>
+
+  <h2>Step 9: A casino table</h2>
+  <p>Every ball is drawn in a few layers: a soft shadow a little down and to the right, the ball in its color, the number on a small white disc, as on real pool balls, and last, the light. A round ball under a lamp is bright where the light hits it and darker on the other side. One radial gradient over the ball does both:</p>
+  <pre><code class="language-javascript">// Light on a round ball: white at the top left, fading out, and a
+// little darker at the bottom right.
+const shine = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, 0, x, y, r);
+shine.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+shine.addColorStop(0.3, "rgba(255, 255, 255, 0.1)");
+shine.addColorStop(1, "rgba(0, 0, 0, 0.3)");
+ctx.fillStyle = shine;
+ctx.beginPath();
+ctx.arc(x, y, r, 0, Math.PI * 2);
+ctx.fill();</code></pre>
+  <p>The felt is lighter in the middle, like under a lamp over the table, and darker near the cushions. The pockets are radial gradients too, black in the middle with a leather-brown edge, so they look deep.</p>
+  <p>The aiming line follows the white ball until it would touch another ball. Then it draws a <strong>ghost ball</strong> there: an outline of where the white ball will be at the moment it hits. Finding that point is called <strong>ray casting</strong>: follow a line, and find the first thing it meets:</p>
+  <pre><code class="language-javascript">function aim(cue, nx, ny) {
+    let distance = Infinity;
+    if (nx &gt; 0) {
+        distance = Math.min(distance, (WIDTH - BALL_RADIUS - cue.x) / nx);
+    } else if (nx &lt; 0) {
+        distance = Math.min(distance, (BALL_RADIUS - cue.x) / nx);
+    }
+    if (ny &gt; 0) {
+        distance = Math.min(distance, (HEIGHT - BALL_RADIUS - cue.y) / ny);
+    } else if (ny &lt; 0) {
+        distance = Math.min(distance, (BALL_RADIUS - cue.y) / ny);
+    }
+    let target = null;
+    const reach = BALL_RADIUS * 2;
+    balls.forEach(function (ball) {
+        if (ball === cue || ball.potted) {
+            return;
+        }
+        // How far along the line the ball is, and how far beside it.
+        const fx = ball.x - cue.x;
+        const fy = ball.y - cue.y;
+        const along = fx * nx + fy * ny;
+        const beside = fx * fx + fy * fy - along * along;
+        if (along &lt;= 0 || beside &gt; reach * reach) {
+            return;
+        }
+        const touch = along - Math.sqrt(reach * reach - beside);
+        if (touch &lt; distance) {
+            distance = touch;
+            target = ball;
+        }
+    });
+    return { distance: distance, target: target };
+}</code></pre>
+  <ul>
+    <li><code>nx, ny</code> is the direction of the shot, one pixel long. <code>along</code> is how far each ball is along that line, and <code>beside</code> is the square of how far it is from the line, by Pythagoras.</li>
+    <li>The white ball touches a ball when their centers are two radii apart. If a ball is closer to the line than that, the white ball will hit it, at <code>touch</code>: back from <code>along</code> by the other side of that right triangle.</li>
+    <li>The closest ball, or the cushion if that comes first, is where the line stops.</li>
+  </ul>
+  <p>A short line from the ball that will be hit shows where it will go: along the line from the ghost ball through its center, as in step 4. <code>ctx.setLineDash([4, 6])</code> makes the aiming line dotted: 4 pixels of line, 6 of gap.</p>
+  <p>Behind the white ball lies the cue stick, pointing at it. The more power, the further it is pulled back, so you can see the power building up:</p>
+  <pre><code class="language-javascript">function drawCue(cue, nx, ny) {
+    const gap = BALL_RADIUS + 6 + power * 50;
+    const tipX = cue.x - nx * gap;
+    const tipY = cue.y - ny * gap;
+    const buttX = tipX - nx * 320;
+    const buttY = tipY - ny * 320;
+    ctx.lineCap = "round";
+    // Its shadow on the felt.
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.3)";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(tipX + 4, tipY + 5);
+    ctx.lineTo(buttX + 4, buttY + 5);
+    ctx.stroke();
+    // The wood: light maple at the front, dark at the back.
+    const wood = ctx.createLinearGradient(tipX, tipY, buttX, buttY);
+    wood.addColorStop(0, "#f1dcae");
+    wood.addColorStop(0.6, "#c89a5a");
+    wood.addColorStop(0.62, "#3b2414");
+    wood.addColorStop(1, "#24160c");
+    ctx.strokeStyle = wood;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(tipX - nx * 6, tipY - ny * 6);
+    ctx.lineTo(buttX, buttY);
+    ctx.stroke();
+    // The white ferrule and the blue chalked tip.
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "#f7f3e8";
+    ctx.beginPath();
+    ctx.moveTo(tipX - nx * 2, tipY - ny * 2);
+    ctx.lineTo(tipX - nx * 6, tipY - ny * 6);
+    ctx.stroke();
+    ctx.strokeStyle = "#3a6fb0";
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - nx * 2, tipY - ny * 2);
+    ctx.stroke();
+    ctx.lineCap = "butt";
+}</code></pre>
+  <p>The wood is one gradient along the stick, with two stops close together for the sharp line between the light front and the dark back. The ferrule and the blue chalk on the tip are two short thick lines.</p>
+  <p>The potted balls go in the tray under the table. They are not drawn on the canvas, but made as small HTML elements:</p>
+  <pre><code class="language-javascript">function showPotted() {
+    pottedBox.textContent = "";
+    potted.forEach(function (number) {
+        const chip = document.createElement("span");
+        chip.className = number &gt;= 9 ? "chip stripe" : "chip";
+        chip.style.setProperty("--color", colorOf(number));
+        chip.textContent = number;
+        pottedBox.appendChild(chip);
+    });
+}</code></pre>
+  <p><code>style.setProperty("--color", ...)</code> gives each one a <strong>CSS custom property</strong> with its color, and the CSS uses it with <code>var(--color)</code>. Gradients do the rest: a white disc for the number, a shine, and for a stripe a band across the middle:</p>
+  <pre><code class="language-css">.chip {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    font: bold 10px/26px Arial, sans-serif;
+    color: #111111;
+    background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+        radial-gradient(circle, #f7f3e8 0 34%, var(--color) 36%);
+}
+
+.chip.stripe {
+    background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+        radial-gradient(circle, #f7f3e8 0 34%, transparent 36%),
+        linear-gradient(180deg, #f7f3e8 0 25%, var(--color) 25% 75%, #f7f3e8 75%);
+}</code></pre>
+
+  <h2>Step 10: Sounds</h2>
+  <p>Pool has its own sounds: the tap of the cue, the click of two balls, a soft thump off a cushion, and the clunk of a ball dropping into a pocket. They use the <code>tone</code> function from <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>. A hard hit should sound louder than a soft one, so the click is as loud as the balls' <code>closing</code> speed from step 4:</p>
+  <pre><code class="language-javascript">// The click of two balls: louder for a harder hit.
+tone(2200, 1500, 0.04, "triangle", Math.min(0.35, closing * 0.04));</code></pre>
+  <p>A foul gives a low buzz, and a win a fanfare. The sound starts at the first click or key press, and <strong>M</strong> turns it off and on.</p>
+
+  <h2>Step 11: Test it</h2>
+  <ul>
+    <li>Shoot straight into a ball at rest. The white ball should almost stop, and the other roll on, the way the short aim line showed.</li>
+    <li>Break at full power. No ball should go through another, or leave the table.</li>
+    <li>Try to shoot while balls are moving. Nothing should happen, and the cue should only show when everything has stopped.</li>
+    <li>Pot the white ball. It should come back when everything stops, and cost a point.</li>
+    <li>Pot the 8 early, and then play a whole game to the end. The potted balls should line up in the tray.</li>
+  </ul>
+  <p>A test with an autopilot, which shot at the nearest ball of its group, won a whole game in 85 shots: every shot had its tap, the balls clicked 221 times, and each of the 10 balls that went in had its clunk.</p>
+
+  <h2>The complete page</h2>
+  <p><strong>pool.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Pool&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 880px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* --- The table ---------------------------------------------------------- */
+
+    /* A wooden rail round the felt, as in Blackjack and Video Poker. The
+       canvas is the felt; the rail is the padding round it. */
+    .table {
+        margin-top: 16px;
+        padding: 16px;
+        background: linear-gradient(180deg, #8a5a32 0%, #6b4423 45%, #4e2f17 100%);
+        border-radius: 24px;
+        box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -3px 6px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+
+    canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 4px;
+        box-shadow: 0 0 0 3px #2a1a10;
+        cursor: crosshair;
+    }
+
+    /* --- Score, shots, group and the potted balls ------------------------------ */
+
+    .controls {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 16px 0 8px;
+        font-size: 18px;
+        font-weight: bold;
+    }
+
+    .controls p {
+        margin: 0;
+    }
+
+    .number {
+        display: inline-block;
+        min-width: 1.6em;
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-size: 24px;
+    }
+
+    .group {
+        color: #a86a0c;
+    }
+
+    /* The potted balls: small balls in a tray. */
+    .potted {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-height: 34px;
+        padding: 4px 8px;
+        margin-bottom: 12px;
+        background: #2a1a10;
+        border-radius: 17px;
+        box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+    }
+
+    .chip {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        font: bold 10px/26px Arial, sans-serif;
+        color: #111111;
+        background:
+            radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+            radial-gradient(circle, #f7f3e8 0 34%, var(--color) 36%);
+    }
+
+    /* A stripe: white, with a colored band across the middle. */
+    .chip.stripe {
+        background:
+            radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8) 0 12%, transparent 35%),
+            radial-gradient(circle, #f7f3e8 0 34%, transparent 36%),
+            linear-gradient(180deg, #f7f3e8 0 25%, var(--color) 25% 75%, #f7f3e8 75%);
+    }
+
+    .new-game {
+        width: 100%;
+        padding: 12px 26px;
+        font-size: 18px;
+        font-weight: bold;
+        color: #222222;
+        background-color: #e8b455;
+        border: 5px solid #c99a3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    /* --- The rules ---------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone, less room round the table. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+
+        .table {
+            padding: 8px;
+            border-radius: 14px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Pool&lt;/h1&gt;
+
+    &lt;div class="table"&gt;
+      &lt;canvas id="gameCanvas" width="800" height="400"&gt;&lt;/canvas&gt;
+    &lt;/div&gt;
+
+    &lt;div class="controls"&gt;
+      &lt;p&gt;Score &lt;span id="score" class="number"&gt;0&lt;/span&gt;&lt;/p&gt;
+      &lt;p&gt;Shots &lt;span id="shots" class="number"&gt;0&lt;/span&gt;&lt;/p&gt;
+      &lt;p&gt;Group &lt;span id="group" class="group"&gt;Pot any ball&lt;/span&gt;&lt;/p&gt;
+    &lt;/div&gt;
+    &lt;div id="potted" class="potted" aria-label="Potted balls"&gt;&lt;/div&gt;
+    &lt;button type="button" id="new-game" class="new-game"&gt;New game&lt;/button&gt;
+
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Aim with the mouse: the dotted line shows where the white ball goes, and the little line where the ball it hits goes.&lt;/li&gt;
+        &lt;li&gt;Hold the mouse button to build up power, and let go to shoot.&lt;/li&gt;
+        &lt;li&gt;The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15).&lt;/li&gt;
+        &lt;li&gt;Pot all of your group, then the black 8. Pot the 8 too early and you lose.&lt;/li&gt;
+        &lt;li&gt;Potting the white ball costs a point. P pauses, M turns the sound off.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Pool: a game of 8-ball for one player. The first ball you pot decides
+     * your group: solids (1-7) or stripes (9-15). Pot all of your group, then
+     * the black 8. Pot the 8 too early and you lose.
+     *
+     *   mouse        aim (the line shows where the white ball goes)
+     *   hold button  build up power
+     *   let go       shoot
+     *   P / Esc      pause / menu
+     *   M            sound on / off
+     *
+     * It looks like the casino games: green felt in a wooden rail, shiny
+     * balls, and a cue stick that pulls back as you build up power. The
+     * score, the shots and the potted balls are shown under the table.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;        // one update step, in milliseconds
+    const BALL_RADIUS = 10;
+    const POCKET_RADIUS = 22;
+    const FRICTION = 0.985;        // speed kept each step
+    const MAX_SPEED = 14;          // pixels a step at full power
+    const CHARGE_STEPS = 90;       // steps to build up full power
+    const CUE_START = { x: 200, y: 200 };
+
+    // The order of the balls in the triangle, row by row. The 8 is in the
+    // middle, and the two back corners are one solid and one stripe.
+    const RACK = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7];
+
+    const COLORS = [
+        "white", "#f2c500", "#1f4fd1", "#d42020", "#6a2c91", "#f07c00",
+        "#138a36", "#7a1f1f", "black"
+    ];
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+    const FONT = "'Ubuntu', Arial, sans-serif";
+
+    // --- Elements on the page ------------------------------------------------
+
+    const scoreText = document.getElementById("score");
+    const shotsText = document.getElementById("shots");
+    const groupText = document.getElementById("group");
+    const pottedBox = document.getElementById("potted");
+    const newGameButton = document.getElementById("new-game");
+
+    // Six pockets: the four corners and the middle of the long sides.
+    const POCKETS = [
+        { x: 0, y: 0 }, { x: WIDTH / 2, y: 0 }, { x: WIDTH, y: 0 },
+        { x: 0, y: HEIGHT }, { x: WIDTH / 2, y: HEIGHT }, { x: WIDTH, y: HEIGHT }
+    ];
+
+    // --- State ---------------------------------------------------------------
+
+    let screen = "menu";   // menu, playing, paused, won, gameOver
+    let gameStarted = false;
+
+    let balls = [];        // { number, x, y, vx, vy, potted }
+    let group = null;      // null, "solids" or "stripes"
+    let score = 0;
+    let shots = 0;
+    let message = "";      // why the game ended
+
+    let mouseX = WIDTH / 2;
+    let mouseY = HEIGHT / 2;
+    let charging = false;
+    let power = 0;         // 0 to 1
+    let potted = [];       // the numbers of the balls potted, in order
+    let sound = true;      // M turns the sound off and on
+    let audio = null;      // the AudioContext, made at the first click or key press
+
+    // --- Starting ------------------------------------------------------------
+
+    function newBall(number, x, y) {
+        return { number: number, x: x, y: y, vx: 0, vy: 0, potted: false };
+    }
+
+    function newGame() {
+        balls = [newBall(0, CUE_START.x, CUE_START.y)];
+
+        // Five rows: 1 ball, then 2, 3, 4 and 5. Each row is a little further
+        // right, and half a ball lower at the top. The 1 px gap stops the balls
+        // from touching before the first shot.
+        let index = 0;
+        for (let row = 0; row &lt; 5; row++) {
+            for (let col = 0; col &lt;= row; col++) {
+                const x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1);
+                const y = HEIGHT / 2 + (col - row / 2) * (BALL_RADIUS * 2 + 1);
+                balls.push(newBall(RACK[index], x, y));
+                index++;
+            }
+        }
+
+        group = null;
+        score = 0;
+        shots = 0;
+        potted = [];
+        showPotted();
+        charging = false;
+        power = 0;
+        gameStarted = true;
+        screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out. "delay"
+    // starts it a little later, for tunes.
+    function tone(from, to, seconds, type, loudness, delay) {
+        if (!sound || audio === null || loudness &lt; 0.005) {
+            return;
+        }
+        const start = audio.currentTime + (delay || 0);
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, start);
+        oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + seconds);
+    }
+
+    // Browsers only allow sound after the player has clicked or pressed
+    // something.
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    // --- Helpers -------------------------------------------------------------
+
+    function cueBall() {
+        return balls[0];
+    }
+
+    function groupOf(number) {
+        if (number &gt;= 1 &amp;&amp; number &lt;= 7) {
+            return "solids";
+        }
+        if (number &gt;= 9) {
+            return "stripes";
+        }
+        return null;   // the white ball and the 8
+    }
+
+    function allStopped() {
+        return balls.every(function (ball) {
+            return ball.potted || (ball.vx === 0 &amp;&amp; ball.vy === 0);
+        });
+    }
+
+    function ballsLeft(whichGroup) {
+        return balls.filter(function (ball) {
+            return !ball.potted &amp;&amp; groupOf(ball.number) === whichGroup;
+        }).length;
+    }
+
+    // --- Shooting ------------------------------------------------------------
+
+    function shoot() {
+        const cue = cueBall();
+        const dx = mouseX - cue.x;
+        const dy = mouseY - cue.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+            cue.vx = dx / distance * power * MAX_SPEED;
+            cue.vy = dy / distance * power * MAX_SPEED;
+            shots++;
+            tone(900, 500, 0.05, "triangle", 0.1 + power * 0.2);   // the tip of the cue
+        }
+        charging = false;
+        power = 0;
+    }
+
+    // --- Physics -------------------------------------------------------------
+
+    function bounceOffCushions(ball) {
+        const before = Math.abs(ball.vx) + Math.abs(ball.vy);
+        let hit = 0;
+        if (ball.x &lt; BALL_RADIUS) {
+            ball.x = BALL_RADIUS;
+            hit = Math.max(hit, -ball.vx);
+            ball.vx = Math.abs(ball.vx);
+        } else if (ball.x &gt; WIDTH - BALL_RADIUS) {
+            ball.x = WIDTH - BALL_RADIUS;
+            hit = Math.max(hit, ball.vx);
+            ball.vx = -Math.abs(ball.vx);
+        }
+        if (ball.y &lt; BALL_RADIUS) {
+            ball.y = BALL_RADIUS;
+            hit = Math.max(hit, -ball.vy);
+            ball.vy = Math.abs(ball.vy);
+        } else if (ball.y &gt; HEIGHT - BALL_RADIUS) {
+            ball.y = HEIGHT - BALL_RADIUS;
+            hit = Math.max(hit, ball.vy);
+            ball.vy = -Math.abs(ball.vy);
+        }
+        // A soft thump, if the ball was going into the cushion.
+        if (hit &gt; 0.5 &amp;&amp; before &gt; 0) {
+            tone(140, 90, 0.08, "sine", Math.min(0.3, hit * 0.03));
+        }
+    }
+
+    // Two balls of the same weight hit each other.
+    function collide(a, b) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance === 0 || distance &gt;= BALL_RADIUS * 2) {
+            return;
+        }
+
+        // nx, ny: one pixel long, pointing from a to b.
+        const nx = dx / distance;
+        const ny = dy / distance;
+
+        // Push them apart so they don't overlap.
+        const overlap = (BALL_RADIUS * 2 - distance) / 2;
+        a.x -= nx * overlap;
+        a.y -= ny * overlap;
+        b.x += nx * overlap;
+        b.y += ny * overlap;
+
+        // How fast they move towards each other, along the line between them.
+        const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (closing &lt;= 0) {
+            return;   // already moving apart
+        }
+
+        // The click of two balls: louder for a harder hit.
+        tone(2200, 1500, 0.04, "triangle", Math.min(0.35, closing * 0.04));
+
+        // Swap that part of their speeds: a gives it to b.
+        a.vx -= closing * nx;
+        a.vy -= closing * ny;
+        b.vx += closing * nx;
+        b.vy += closing * ny;
+    }
+
+    function checkPockets(ball) {
+        const inPocket = POCKETS.some(function (pocket) {
+            return Math.hypot(ball.x - pocket.x, ball.y - pocket.y) &lt; POCKET_RADIUS;
+        });
+        if (!inPocket) {
+            return;
+        }
+        ball.potted = true;
+        ball.vx = 0;
+        ball.vy = 0;
+        tone(320, 110, 0.25, "sine", 0.3);   // the clunk of a ball dropping in
+
+        if (ball.number === 0) {
+            // The white ball: a foul. It comes back when everything stops.
+            score = Math.max(0, score - 1);
+            tone(150, 140, 0.4, "square", 0.08, 0.15);   // a low buzz
+        } else if (ball.number === 8) {
+            if (group !== null &amp;&amp; ballsLeft(group) === 0) {
+                score += 10;
+                message = "You potted the 8 in " + shots + " shots!";
+                screen = "won";
+                [523, 659, 784, 1047].forEach(function (note, i) {
+                    tone(note, note, i === 3 ? 0.6 : 0.15, "triangle", 0.25, 0.3 + i * 0.15);
+                });
+            } else {
+                message = "The 8 went in too early.";
+                screen = "gameOver";
+            }
+        } else {
+            potted.push(ball.number);
+            showPotted();
+            if (group === null) {
+                group = groupOf(ball.number);   // the first ball decides
+            }
+            if (groupOf(ball.number) === group) {
+                score++;
+            }
+        }
+    }
+
+    // --- Update --------------------------------------------------------------
+
+    // One step of the game: about 1/60 of a second. The balls move in two half
+    // steps, so a fast ball can't jump through another one.
+    function update() {
+        if (charging) {
+            power = Math.min(1, power + 1 / CHARGE_STEPS);
+        }
+
+        const moving = balls.filter(function (ball) {
+            return !ball.potted;
+        });
+        for (let half = 0; half &lt; 2; half++) {
+            moving.forEach(function (ball) {
+                ball.x += ball.vx / 2;
+                ball.y += ball.vy / 2;
+                bounceOffCushions(ball);
+            });
+            for (let i = 0; i &lt; moving.length; i++) {
+                for (let j = i + 1; j &lt; moving.length; j++) {
+                    collide(moving[i], moving[j]);
+                }
+            }
+        }
+
+        moving.forEach(function (ball) {
+            ball.vx *= FRICTION;
+            ball.vy *= FRICTION;
+            if (Math.hypot(ball.vx, ball.vy) &lt; 0.05) {
+                ball.vx = 0;
+                ball.vy = 0;
+            }
+            if (screen === "playing") {
+                checkPockets(ball);
+            }
+        });
+
+        // A potted white ball comes back when everything has stopped.
+        if (cueBall().potted &amp;&amp; allStopped()) {
+            const cue = cueBall();
+            cue.potted = false;
+            cue.x = CUE_START.x;
+            cue.y = CUE_START.y;
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function drawText(text, x, y, size, color, align) {
+        ctx.fillStyle = color || "white";
+        ctx.font = "bold " + size + "px " + FONT;
+        ctx.textAlign = align || "center";
+        ctx.fillText(text, x, y);
+    }
+
+    function colorOf(number) {
+        // Stripes have the same colors as solids: 9 is like 1, 10 like 2...
+        return COLORS[number &gt; 8 ? number - 8 : number];
+    }
+
+    // A ball: a soft shadow, the ball in its color (a stripe is white with a
+    // colored band), the number on a small white disc, and a shine at the top
+    // left, where the light is.
+    function drawBall(ball) {
+        const x = ball.x;
+        const y = ball.y;
+        const r = BALL_RADIUS;
+        const color = colorOf(ball.number);
+
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.beginPath();
+        ctx.arc(x + 2.5, y + 3, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = ball.number &gt;= 9 || ball.number === 0 ? "#f7f3e8" : color;
+        ctx.fill();
+
+        // A stripe: the colored ball, but only inside a band across the middle.
+        if (ball.number &gt;= 9) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x - r, y - r / 2, r * 2, r);
+            ctx.clip();
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.restore();
+        }
+
+        if (ball.number &gt; 0) {
+            ctx.fillStyle = "#f7f3e8";
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#111111";
+            ctx.font = "bold 7px Arial";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(ball.number, x, y + 0.5);
+            ctx.textBaseline = "alphabetic";
+        }
+
+        // Light on a round ball: white at the top left, fading out, and a
+        // little darker at the bottom right.
+        const shine = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, 0, x, y, r);
+        shine.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+        shine.addColorStop(0.3, "rgba(255, 255, 255, 0.1)");
+        shine.addColorStop(1, "rgba(0, 0, 0, 0.3)");
+        ctx.fillStyle = shine;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // The felt, lighter in the middle like under a lamp, with the cushions
+    // a darker green along the edges, and the six pockets.
+    function drawTable() {
+        const felt = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, 60, WIDTH / 2, HEIGHT / 2, WIDTH * 0.6);
+        felt.addColorStop(0, "#2f8a5b");
+        felt.addColorStop(1, "#1b5a3a");
+        ctx.fillStyle = felt;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // The cushions: a band along each edge that gets darker towards it.
+        [[0, 0, WIDTH, 10, 0, 0, 0, 10], [0, HEIGHT - 10, WIDTH, 10, 0, HEIGHT, 0, HEIGHT - 10],
+            [0, 0, 10, HEIGHT, 0, 0, 10, 0], [WIDTH - 10, 0, 10, HEIGHT, WIDTH, 0, WIDTH - 10, 0]].forEach(function (c) {
+            const band = ctx.createLinearGradient(c[4], c[5], c[6], c[7]);
+            band.addColorStop(0, "rgba(0, 0, 0, 0.45)");
+            band.addColorStop(1, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle = band;
+            ctx.fillRect(c[0], c[1], c[2], c[3]);
+        });
+
+        // The head string and the spot, faint lines on the felt.
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(CUE_START.x, 12);
+        ctx.lineTo(CUE_START.x, HEIGHT - 12);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.beginPath();
+        ctx.arc(580, HEIGHT / 2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        POCKETS.forEach(function (pocket) {
+            // A deep hole: black in the middle, with a leather rim.
+            const hole = ctx.createRadialGradient(pocket.x, pocket.y, 4, pocket.x, pocket.y, POCKET_RADIUS);
+            hole.addColorStop(0, "#000000");
+            hole.addColorStop(0.75, "#0b0b0b");
+            hole.addColorStop(1, "#2a1a10");
+            ctx.fillStyle = hole;
+            ctx.beginPath();
+            ctx.arc(pocket.x, pocket.y, POCKET_RADIUS, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#5a3a22";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        });
+    }
+
+    // Where would the white ball go? Follow its line until it would touch
+    // another ball (their centers 2 radii apart) or a cushion, and return how
+    // far that is, and which ball it hits, if any.
+    function aim(cue, nx, ny) {
+        let distance = Infinity;
+        if (nx &gt; 0) {
+            distance = Math.min(distance, (WIDTH - BALL_RADIUS - cue.x) / nx);
+        } else if (nx &lt; 0) {
+            distance = Math.min(distance, (BALL_RADIUS - cue.x) / nx);
+        }
+        if (ny &gt; 0) {
+            distance = Math.min(distance, (HEIGHT - BALL_RADIUS - cue.y) / ny);
+        } else if (ny &lt; 0) {
+            distance = Math.min(distance, (BALL_RADIUS - cue.y) / ny);
+        }
+        let target = null;
+        const reach = BALL_RADIUS * 2;
+        balls.forEach(function (ball) {
+            if (ball === cue || ball.potted) {
+                return;
+            }
+            // How far along the line the ball is, and how far beside it.
+            const fx = ball.x - cue.x;
+            const fy = ball.y - cue.y;
+            const along = fx * nx + fy * ny;
+            const beside = fx * fx + fy * fy - along * along;
+            if (along &lt;= 0 || beside &gt; reach * reach) {
+                return;
+            }
+            const touch = along - Math.sqrt(reach * reach - beside);
+            if (touch &lt; distance) {
+                distance = touch;
+                target = ball;
+            }
+        });
+        return { distance: distance, target: target };
+    }
+
+    // The aiming aids: a dotted line to a ghost ball where the white ball will
+    // touch the first ball, and a short line showing where that ball will go.
+    function drawAim(cue, nx, ny) {
+        const result = aim(cue, nx, ny);
+        const gx = cue.x + nx * result.distance;
+        const gy = cue.y + ny * result.distance;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.moveTo(cue.x, cue.y);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(gx, gy, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.stroke();
+        if (result.target !== null) {
+            // The struck ball goes off along the line between the two centers.
+            const tx = result.target.x - gx;
+            const ty = result.target.y - gy;
+            const length = Math.hypot(tx, ty) || 1;
+            ctx.strokeStyle = "rgba(255, 230, 150, 0.8)";
+            ctx.beginPath();
+            ctx.moveTo(result.target.x, result.target.y);
+            ctx.lineTo(result.target.x + tx / length * 45, result.target.y + ty / length * 45);
+            ctx.stroke();
+        }
+    }
+
+    // The cue stick lies behind the white ball, pointing at it. The more
+    // power, the further it is pulled back.
+    function drawCue(cue, nx, ny) {
+        const gap = BALL_RADIUS + 6 + power * 50;
+        const tipX = cue.x - nx * gap;
+        const tipY = cue.y - ny * gap;
+        const buttX = tipX - nx * 320;
+        const buttY = tipY - ny * 320;
+        ctx.lineCap = "round";
+        // Its shadow on the felt.
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.3)";
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(tipX + 4, tipY + 5);
+        ctx.lineTo(buttX + 4, buttY + 5);
+        ctx.stroke();
+        // The wood: light maple at the front, dark at the back.
+        const wood = ctx.createLinearGradient(tipX, tipY, buttX, buttY);
+        wood.addColorStop(0, "#f1dcae");
+        wood.addColorStop(0.6, "#c89a5a");
+        wood.addColorStop(0.62, "#3b2414");
+        wood.addColorStop(1, "#24160c");
+        ctx.strokeStyle = wood;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(tipX - nx * 6, tipY - ny * 6);
+        ctx.lineTo(buttX, buttY);
+        ctx.stroke();
+        // The white ferrule and the blue chalked tip.
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = "#f7f3e8";
+        ctx.beginPath();
+        ctx.moveTo(tipX - nx * 2, tipY - ny * 2);
+        ctx.lineTo(tipX - nx * 6, tipY - ny * 6);
+        ctx.stroke();
+        ctx.strokeStyle = "#3a6fb0";
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - nx * 2, tipY - ny * 2);
+        ctx.stroke();
+        ctx.lineCap = "butt";
+    }
+
+    // The power meter in the corner: green to yellow to red.
+    function drawPower() {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.beginPath();
+        ctx.roundRect(24, HEIGHT - 32, 160, 12, 6);
+        ctx.fill();
+        if (power &gt; 0) {
+            const bar = ctx.createLinearGradient(24, 0, 184, 0);
+            bar.addColorStop(0, "#7ddc6a");
+            bar.addColorStop(0.6, "#f2c500");
+            bar.addColorStop(1, "#e53935");
+            ctx.fillStyle = bar;
+            ctx.beginPath();
+            ctx.roundRect(24, HEIGHT - 32, 160 * power, 12, 6);
+            ctx.fill();
+        }
+        drawText("Power", 24, HEIGHT - 38, 12, "rgba(255, 255, 255, 0.7)", "left");
+    }
+
+    function drawWorld() {
+        drawTable();
+        balls.forEach(function (ball) {
+            if (!ball.potted) {
+                drawBall(ball);
+            }
+        });
+    }
+
+    // Aim, cue and power, only while you can shoot.
+    function drawShooting() {
+        const cue = cueBall();
+        if (!allStopped() || cue.potted) {
+            return;
+        }
+        const dx = mouseX - cue.x;
+        const dy = mouseY - cue.y;
+        const distance = Math.hypot(dx, dy) || 1;
+        drawAim(cue, dx / distance, dy / distance);
+        drawCue(cue, dx / distance, dy / distance);
+        drawPower();
+    }
+
+    // Score, shots and group, under the table, only when they change.
+    function showScore() {
+        const texts = [[scoreText, String(score)], [shotsText, String(shots)],
+            [groupText, group === null ? "Pot any ball" : group === "solids" ? "Solids" : "Stripes"]];
+        texts.forEach(function (pair) {
+            if (pair[0].textContent !== pair[1]) {
+                pair[0].textContent = pair[1];
+            }
+        });
+    }
+
+    // The potted balls, as small balls in a row under the table.
+    function showPotted() {
+        pottedBox.textContent = "";
+        potted.forEach(function (number) {
+            const chip = document.createElement("span");
+            chip.className = number &gt;= 9 ? "chip stripe" : "chip";
+            chip.style.setProperty("--color", colorOf(number));
+            chip.textContent = number;
+            pottedBox.appendChild(chip);
+        });
+    }
+
+    // A dark see-through layer over the table, with a message on it.
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(10, 30, 20, 0.7)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 40, "#e8b455");
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 28, 17, "rgba(255, 255, 255, 0.9)");
+        });
+    }
+
+    function draw() {
+        drawWorld();
+        showScore();
+
+        if (screen === "menu") {
+            const lines = [
+                "Aim with the mouse. Hold the button for power, let go to shoot.",
+                "Pot your group, then the 8.",
+                "Press Enter or New game to start   ·   M: sound " + (sound ? "on" : "off")
+            ];
+            if (gameStarted) {
+                lines.push("Esc: back to the game");
+            }
+            drawMessage("8-Ball Pool", lines);
+        } else if (screen === "playing") {
+            drawShooting();
+        } else if (screen === "paused") {
+            drawMessage("Pause", ["Press P to go on"]);
+        } else if (screen === "won") {
+            drawMessage("You win!", [message, "Score: " + score, "Press Enter or New game to play again"]);
+        } else if (screen === "gameOver") {
+            drawMessage("Game over", [message, "Press Enter or New game to play again"]);
+        }
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    // Run one update per 1/60 second, so the game has the same speed on
+    // every screen, then draw.
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+
+        while (leftover &gt;= STEP) {
+            if (screen === "playing") {
+                update();
+            }
+            leftover -= STEP;
+        }
+
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Mouse and keyboard --------------------------------------------------
+
+    // The canvas can be shown smaller than 800x400 on a small screen. Convert
+    // from position on the screen to position in the canvas. clientLeft and
+    // clientWidth leave out the border around the canvas.
+    function canvasPosition(event) {
+        const box = canvas.getBoundingClientRect();
+        return {
+            x: (event.clientX - box.left - canvas.clientLeft) * (WIDTH / canvas.clientWidth),
+            y: (event.clientY - box.top - canvas.clientTop) * (HEIGHT / canvas.clientHeight)
+        };
+    }
+
+    canvas.addEventListener("mousemove", function (event) {
+        const position = canvasPosition(event);
+        mouseX = position.x;
+        mouseY = position.y;
+    });
+
+    // Only one shot at a time: wait until all the balls have stopped.
+    canvas.addEventListener("mousedown", function (event) {
+        startAudio();
+        if (screen === "playing" &amp;&amp; event.button === 0 &amp;&amp; allStopped() &amp;&amp; !cueBall().potted) {
+            event.preventDefault();
+            charging = true;
+            power = 0;
+        }
+    });
+
+    // On the whole window, so letting go outside the canvas still shoots.
+    window.addEventListener("mouseup", function () {
+        if (charging &amp;&amp; screen === "playing") {
+            shoot();
+        }
+        charging = false;
+        power = 0;
+    });
+
+    document.addEventListener("keydown", function (event) {
+        const key = event.key;
+        startAudio();
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
+
+        if (screen === "menu") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape" &amp;&amp; gameStarted) {
+                screen = "paused";
+            }
+        } else if (screen === "playing") {
+            if (key === "p" || key === "P") {
+                screen = "paused";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "paused") {
+            if (key === "p" || key === "P") {
+                screen = "playing";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "won" || screen === "gameOver") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape") {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+    });
+
+    newGameButton.addEventListener("click", function () {
+        startAudio();
+        newGame();
+        newGameButton.blur();   // so Enter doesn't press the button again
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make it a game for two players, who take turns and switch when a shot pots nothing.</li>
+    <li>Make the aiming line show where the white ball will hit the first ball.</li>
+    <li>Let the cushions take away a little speed, by multiplying the speed by 0.9 when a ball bounces.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

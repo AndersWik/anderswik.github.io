@@ -1,0 +1,1034 @@
+---
+layout: default
+title: "Texas Hold'em"
+permalink: /tutorials/android/texas-holdem/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, poker, texas holdem, hand ranking, groupingBy, eachCount, compareByDescending, Monte Carlo, simulation, Thread, side pots, blinds, computer players, Canvas]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Texas Hold'em</h1>
+<p>Texas Hold'em, no limit, against one, three or five computer players. Everyone gets two cards, five more come in the middle, and the best five of your seven win. The blinds go up as the game goes on, and the last player with chips wins.</p>
+  <p>It is the biggest game in this chapter. The pieces are: scoring a hand, the betting rounds, side pots for players who are all in, and computer players that work out how good their cards are by playing the hand out a few hundred times.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/texas-holdem/menu.webp" alt="The menu of Texas Hold'em" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/texas-holdem/game.webp" alt="Texas Hold'em running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.texasholdem</code> and the app name <strong>Hold'em</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.texasholdem</code>.</p>
+
+  <h2>Step 2: The players</h2>
+<pre><code class="language-kotlin">private class BotStyle(val name: String, val careful: Double, val bold: Double)</code></pre>
+<pre><code class="language-kotlin">private class Player(val name: String, val isHuman: Boolean, val style: BotStyle?) {
+    var chips = START_CHIPS
+    var out = false
+    var cards = listOf&lt;PlayingCard&gt;()
+    var bet = 0
+    var total = 0
+    var folded = false
+    var allIn = false
+    var acted = false
+    var raises = 0
+    var said = ""
+    var show = false
+    var best: List&lt;Int&gt;? = null
+    var won = 0
+}</code></pre>
+<pre><code class="language-kotlin">private val bots = listOf(
+    BotStyle("Astrid", 0.6, 0.35), BotStyle("Bo", 0.3, 0.7), BotStyle("Saga", 0.5, 0.5),
+    BotStyle("Erik", 0.75, 0.2), BotStyle("Liv", 0.35, 0.45),
+)</code></pre>
+  <p>The computer players have a style: <code>careful</code> players need better cards to bet, <code>bold</code> ones raise bigger and bluff more. The human is a <code>Player</code> with no style.</p>
+
+  <h2>Step 3: Scoring a hand</h2>
+<pre><code class="language-kotlin">private fun rank(c: PlayingCard) = if (c.rank == 1) 14 else c.rank</code></pre>
+<pre><code class="language-kotlin">private fun score5(cards: List&lt;PlayingCard&gt;): List&lt;Int&gt; {
+    val ranks = cards.map { rank(it) }.sortedDescending()
+    val flush = cards.all { it.suit == cards[0].suit }
+    // Groups of the same rank, the biggest (then highest) first.
+    val groups = ranks.groupingBy { it }.eachCount().map { (r, n) -&gt; n to r }
+        .sortedWith(compareByDescending&lt;Pair&lt;Int, Int&gt;&gt; { it.first }.thenByDescending { it.second })
+    val byGroup = groups.map { it.second }
+    var straight = 0
+    if (groups.size == 5) {
+        if (ranks[0] - ranks[4] == 4) straight = ranks[0]
+        else if (ranks == listOf(14, 5, 4, 3, 2)) straight = 5 // the ace counts low
+    }
+    return when {
+        straight &gt; 0 &amp;&amp; flush -&gt; listOf(8, straight)
+        groups[0].first == 4 -&gt; listOf(7) + byGroup
+        groups[0].first == 3 &amp;&amp; groups[1].first == 2 -&gt; listOf(6) + byGroup
+        flush -&gt; listOf(5) + ranks
+        straight &gt; 0 -&gt; listOf(4, straight)
+        groups[0].first == 3 -&gt; listOf(3) + byGroup
+        groups[0].first == 2 &amp;&amp; groups[1].first == 2 -&gt; listOf(2) + byGroup
+        groups[0].first == 2 -&gt; listOf(1) + byGroup
+        else -&gt; listOf(0) + ranks
+    }
+}</code></pre>
+  <p>A hand of five cards is scored as a list of numbers: first the kind of hand, from 0 for high card to 8 for straight flush, and then the ranks that decide between two hands of the same kind. Two pair of kings and fives with a nine is <code>[2, 13, 5, 9]</code>.</p>
+  <p><code>groupingBy { it }.eachCount()</code> counts how many cards there are of each rank. Sorted by count and then by rank, the groups give the kind of hand straight away: the biggest group is 4 for four of a kind, 3 and 2 for a full house, and so on.</p>
+<pre><code class="language-kotlin">private fun compare(a: List&lt;Int&gt;, b: List&lt;Int&gt;): Int {
+    for (i in 0 until max(a.size, b.size)) {
+        val diff = (a.getOrNull(i) ?: 0) - (b.getOrNull(i) ?: 0)
+        if (diff != 0) return diff
+    }
+    return 0
+}</code></pre>
+<pre><code class="language-kotlin">// The best five of seven cards: try leaving out every pair of two.
+private fun bestScore(cards: List&lt;PlayingCard&gt;): List&lt;Int&gt; {
+    var best: List&lt;Int&gt;? = null
+    for (i in cards.indices) for (j in i + 1 until cards.size) {
+        val score = score5(cards.filterIndexed { k, _ -&gt; k != i &amp;&amp; k != j })
+        if (best == null || compare(score, best) &gt; 0) best = score
+    }
+    return best!!
+}</code></pre>
+  <p>Two lists are compared from the first number, as words in a dictionary. The best five of seven cards is found by trying every way of leaving out two: there are only 21.</p>
+
+  <h2>Step 4: How good are my cards?</h2>
+<pre><code class="language-kotlin">// How often these cards win against the other players, by playing the rest out at random.
+private fun chanceToWin(cards: List&lt;PlayingCard&gt;, others: Int, middle0: List&lt;PlayingCard&gt;): Double {
+    val known = cards + middle0
+    val rest = Cards.deck().filter { c -&gt; known.none { it.rank == c.rank &amp;&amp; it.suit == c.suit } }.toMutableList()
+    var wins = 0.0
+    repeat(SIMULATIONS) {
+        rest.shuffle()
+        var next = 0
+        val middle = middle0.toMutableList()
+        while (middle.size &lt; 5) middle += rest[next++]
+        val mine = bestScore(cards + middle)
+        var beaten = false
+        var ties = 0
+        var o = 0
+        while (o &lt; others &amp;&amp; !beaten) {
+            val result = compare(bestScore(listOf(rest[next++], rest[next++]) + middle), mine)
+            if (result &gt; 0) beaten = true else if (result == 0) ties++
+            o++
+        }
+        if (!beaten) wins += 1.0 / (ties + 1)
+    }
+    return wins / SIMULATIONS
+}</code></pre>
+  <p>Working out exactly how often two cards win is hard. Instead, the computer player <strong>plays the rest of the hand at random</strong>, <code>SIMULATIONS</code> times: it shuffles the cards it can't see, deals the rest of the middle and the other players' cards, and counts how often it wins. A tie with two others counts a third. This is called a <strong>Monte Carlo</strong> method, after the casino.</p>
+<pre><code class="language-kotlin">private fun botChoice(p: Player, chance: Double): String {
+    val others = players.count { it !== p &amp;&amp; inHand(it) }
+    val toCall = currentBet - p.bet
+    val pot = potTotal()
+    val odds = toCall.toDouble() / (pot + toCall)
+    val strength = chance * (others + 1)
+    val style = p.style!!
+    val strong = strength &gt; 1.4 + style.careful * 0.6
+    val bluff = Random.nextDouble() &lt; style.bold * 0.1
+    if ((strong || bluff) &amp;&amp; p.raises &lt; 2) {
+        val raise = max(minRaise, roundToBlind(pot * (0.5 + style.bold * 0.6)))
+        val to = min(currentBet + raise, p.bet + p.chips)
+        if (to &gt; currentBet) return to.toString()
+    }
+    if (toCall == 0) return "check"
+    if (chance &gt;= odds + style.careful * 0.08 || toCall &lt;= bigBlind() / 2) return "call"
+    return "fold"
+}</code></pre>
+  <p><code>strength</code> is the chance compared with a fair share: with three players in the hand, a chance of 1/3 is a strength of 1. A strong hand raises. Otherwise the player calls if the chance is better than the <strong>pot odds</strong>, what it costs to call compared with what there is to win.</p>
+<pre><code class="language-kotlin">private fun prompt() {
+    val p = players[current]
+    if (!p.isHuman) {
+        show()
+        val thisGame = game
+        val others = players.count { it !== p &amp;&amp; inHand(it) }
+        val cards = p.cards
+        val middle = board.toList()
+        // The thinking is done on its own thread, so the screen doesn't stop.
+        Thread {
+            val chance = chanceToWin(cards, others, middle)
+            handler.postDelayed({ if (thisGame == game &amp;&amp; players[current] === p &amp;&amp; !handOver) act(p, botChoice(p, chance)) }, BOT_DELAY)
+        }.start()
+        return
+    }
+    raiseTo = min(currentBet + minRaise, p.bet + p.chips)
+    show()
+}</code></pre>
+  <p>Hundreds of hands of seven cards take a moment, so the thinking is done on a <code>Thread</code> of its own, and the answer is posted back to the main thread. By then the game may have moved on: the player may have left, or started a new game. <code>game</code> goes up with every new game, and the answer is only used if it is still the same game and the same player's turn.</p>
+
+  <h2>Step 5: The betting</h2>
+<pre><code class="language-kotlin">private fun putIn(p: Player, amount0: Int) {
+    val amount = min(amount0, p.chips)
+    p.chips -= amount
+    p.bet += amount
+    p.total += amount
+    if (p.chips == 0) p.allIn = true
+}</code></pre>
+<pre><code class="language-kotlin">private fun startHand() {
+    handler.removeCallbacksAndMessages(null)
+    players.forEach { if (it.chips == 0) it.out = true }
+    if (gameIsOver()) { show(); return }
+    handNumber++
+    deck = Cards.deck()
+    board = mutableListOf()
+    players.forEach { p -&gt;
+        p.cards = emptyList(); p.bet = 0; p.total = 0; p.folded = false; p.allIn = false; p.acted = false
+        p.raises = 0; p.said = ""; p.show = false; p.best = null; p.won = 0
+    }
+    dealer = nextSeat(dealer, ::alive)
+    val (small, big) = blinds[level()]
+    // With two players the dealer puts in the small blind.
+    val headsUp = players.count(::alive) == 2
+    val smallSeat = if (headsUp) dealer else nextSeat(dealer, ::alive)
+    val bigSeat = nextSeat(smallSeat, ::alive)
+    putIn(players[smallSeat], small)
+    putIn(players[bigSeat], big)
+    players[smallSeat].said = "Small blind"
+    players[bigSeat].said = "Big blind"
+    players.filter(::alive).forEach { it.cards = listOf(deck.removeAt(deck.size - 1), deck.removeAt(deck.size - 1)) }
+    table.dealt(players.filter(::alive).flatMap { it.cards })
+    street = "preflop"
+    currentBet = big
+    minRaise = big
+    handOver = false
+    current = bigSeat
+    nextTurn()
+}</code></pre>
+<pre><code class="language-kotlin">private fun nextTurn() {
+    val left = players.filter(::inHand)
+    if (left.size == 1) { winWithoutShowdown(left[0]); return }
+    // The round is done when everyone who can act has, and has bet as much as the others.
+    if (players.all { !canAct(it) || (it.acted &amp;&amp; it.bet == currentBet) }) { endRound(); return }
+    current = nextSeat(current) { canAct(it) &amp;&amp; !(it.acted &amp;&amp; it.bet == currentBet) }
+    prompt()
+}</code></pre>
+  <p>A round of betting is over when every player who can still act has acted, and has put in as much as the highest bet. A raise sets <code>acted</code> back to false for everyone else, so they must answer it:</p>
+<pre><code class="language-kotlin">// choice: "fold", "check", "call", or the amount to raise to.
+private fun act(p: Player, choice: String) {
+    if (handOver) return
+    val toCall = currentBet - p.bet
+    when {
+        choice == "fold" -&gt; { p.folded = true; p.said = "Fold" }
+        choice == "check" || (choice == "call" &amp;&amp; toCall == 0) -&gt; p.said = "Check"
+        choice == "call" -&gt; {
+            putIn(p, toCall)
+            p.said = if (p.allIn) "All in" else "Call ${p.bet}"
+        }
+        else -&gt; {
+            val to = choice.toInt()
+            val word = if (currentBet == 0) "Bet " else "Raise to "
+            val raise = to - currentBet
+            putIn(p, to - p.bet)
+            if (raise &gt;= minRaise) minRaise = raise
+            currentBet = max(currentBet, p.bet)
+            p.raises++
+            p.said = if (p.allIn) "All in" else word + p.bet
+            players.forEach { if (it !== p) it.acted = false } // everyone must answer the raise
+        }
+    }
+    p.acted = true
+    nextTurn()
+}</code></pre>
+<pre><code class="language-kotlin">private fun endRound() {
+    players.forEach { p -&gt;
+        p.bet = 0; p.acted = false; p.raises = 0
+        if (!p.allIn &amp;&amp; !p.folded) p.said = ""
+    }
+    currentBet = 0
+    minRaise = bigBlind()
+    if (street == "river") { showdown(); return }
+    val count = if (street == "preflop") 3 else 1
+    street = mapOf("preflop" to "flop", "flop" to "turn", "turn" to "river").getValue(street)
+    deck.removeAt(deck.size - 1) // a card is "burned", put aside, before each new card, as in a casino
+    val newCards = List(count) { deck.removeAt(deck.size - 1) }
+    board.addAll(newCards)
+    table.dealt(newCards)
+    // Nobody can bet any more: deal the next cards after a pause.
+    if (players.count(::canAct) &lt;= 1) {
+        show()
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) endRound() }, STREET_DELAY)
+        return
+    }
+    current = dealer
+    nextTurn()
+}</code></pre>
+  <p>After each round, the next cards go in the middle: three for the flop, then one for the turn and one for the river, each after a "burned" card. When nobody can bet any more, because they are all in, the rest of the cards are dealt with a pause between them.</p>
+
+  <h2>Step 6: Side pots</h2>
+<pre><code class="language-kotlin">// Side pots: a player who is all in can only win as much from each player as they put in.
+// The pot is split in layers, and each layer goes to the best hand among those in it.
+private fun sharePots(): List&lt;Pair&lt;Int, List&lt;Player&gt;&gt;&gt; {
+    val left = players.map { it.total }.toMutableList()
+    val pots = mutableListOf&lt;Pair&lt;Int, List&lt;Player&gt;&gt;&gt;()
+    while (true) {
+        val contenders = players.filterIndexed { i, p -&gt; inHand(p) &amp;&amp; left[i] &gt; 0 }
+        if (contenders.isEmpty()) break
+        val layer = contenders.minOf { left[players.indexOf(it)] }
+        var amount = 0
+        players.indices.forEach { i -&gt;
+            val take = min(left[i], layer)
+            amount += take
+            left[i] -= take
+        }
+        var best: List&lt;Int&gt;? = null
+        var winners = mutableListOf&lt;Player&gt;()
+        contenders.forEach { p -&gt;
+            val result = if (best == null) 1 else compare(p.best!!, best!!)
+            if (result &gt; 0) { best = p.best; winners = mutableListOf(p) } else if (result == 0) winners += p
+        }
+        val share = amount / winners.size
+        winners.forEach { it.chips += share; it.won += share }
+        winners[0].chips += amount - share * winners.size
+        winners[0].won += amount - share * winners.size
+        pots += amount to winners
+    }
+    return pots
+}</code></pre>
+  <p>A player who is all in for 100 can't win 500 from each of the others. The pot is split in <strong>layers</strong>: the first layer is what the smallest stack in the hand put in, taken from everyone, and goes to the best hand of all. The next layer goes to the best hand among the players who put in more, and so on. Chips that can't be shared evenly go to the first winner.</p>
+<pre><code class="language-kotlin">private fun showdown() {
+    players.filter(::inHand).forEach { it.show = true; it.best = bestScore(it.cards + board) }
+    val pots = sharePots()
+    val texts = pots.mapIndexed { i, (amount, winners) -&gt;
+        val names = winners.map { if (it.isHuman) "You" else it.name }
+        val what = (if (pots.size &gt; 1) (if (i == 0) "the main pot" else "a side pot") + " of " else "") + amount
+        names.joinToString(" and ") + (if (names.size &gt; 1) " split " else if (names[0] == "You") " win " else " wins ") +
+            what + " with " + handName(winners[0].best!!).lowercase()
+    }
+    endHand(texts.joinToString(". ") + ".")
+}</code></pre>
+
+  <h2>Step 7: The table</h2>
+  <p>The table is a view of its own that draws everything on a <code>Canvas</code>: the felt, the seats round it, the cards, the chips and what each player said. A new card slides in from the dealer: <code>dealt</code> remembers when each card came, and <code>onDraw</code> moves it on until it is in its place.</p>
+<pre><code class="language-kotlin">fun dealt(cards: List&lt;PlayingCard&gt;) {
+    val now = System.currentTimeMillis()
+    cards.forEachIndexed { i, c -&gt; dealtAt[c] = now + i * 80 }
+    invalidate()
+}</code></pre>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Fold every hand: the blinds slowly eat your chips, and go up every few hands.</li>
+    <li>Go all in with a small stack against two players with big ones: the end of the hand speaks of a main pot and a side pot.</li>
+    <li>Watch the players: Bo raises a lot, Erik hardly ever.</li>
+    <li>Leave a game while a computer player is thinking, and start a new one: nothing from the old game should happen.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/texasholdem/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.texasholdem
+
+// Texas Hold'em, no limit, against computer players.
+//
+// A hand: the blinds are put in, everyone gets two cards, and there is a
+// round of betting. Then three cards are put in the middle (the flop), one
+// more (the turn) and one more (the river), with a round of betting after
+// each. The best five of a player's two cards and the five in the middle win.
+//
+// A hand is scored as a list of numbers, compared from the first: the kind
+// of hand (0 high card ... 8 straight flush), then the ranks that decide
+// between two hands of the same kind.
+//
+// The computer players play the hand out SIMULATIONS times at random to see
+// how often their cards win, and bet by that and by their style.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class BotStyle(val name: String, val careful: Double, val bold: Double)
+
+    private class Player(val name: String, val isHuman: Boolean, val style: BotStyle?) {
+        var chips = START_CHIPS
+        var out = false
+        var cards = listOf&lt;PlayingCard&gt;()
+        var bet = 0
+        var total = 0
+        var folded = false
+        var allIn = false
+        var acted = false
+        var raises = 0
+        var said = ""
+        var show = false
+        var best: List&lt;Int&gt;? = null
+        var won = 0
+    }
+
+    private val handNames = listOf("High card", "Pair", "Two pair", "Three of a kind", "Straight", "Flush",
+        "Full house", "Four of a kind", "Straight flush")
+    private val blinds = listOf(5 to 10, 10 to 20, 15 to 30, 25 to 50, 50 to 100, 100 to 200)
+    private val bots = listOf(
+        BotStyle("Astrid", 0.6, 0.35), BotStyle("Bo", 0.3, 0.7), BotStyle("Saga", 0.5, 0.5),
+        BotStyle("Erik", 0.75, 0.2), BotStyle("Liv", 0.35, 0.45),
+    )
+    // Where each seat is round the table, in percent: the seat, then its bet.
+    private val seatPlaces = mapOf(
+        2 to listOf(listOf(50, 83, 50, 62), listOf(50, 15, 50, 33)),
+        4 to listOf(listOf(50, 83, 50, 62), listOf(17, 52, 17, 30), listOf(50, 15, 50, 33), listOf(83, 52, 83, 30)),
+        6 to listOf(listOf(50, 83, 50, 62), listOf(17, 68, 26, 52), listOf(17, 30, 27, 44), listOf(50, 13, 50, 31),
+            listOf(83, 30, 73, 44), listOf(83, 68, 74, 52)),
+    )
+
+    private var opponents = 3
+    private var players = listOf&lt;Player&gt;()
+    private var dealer = 0
+    private var handNumber = 0
+    private var deck = mutableListOf&lt;PlayingCard&gt;()
+    private var board = mutableListOf&lt;PlayingCard&gt;()
+    private var street = ""
+    private var current = 0
+    private var currentBet = 0
+    private var minRaise = 0
+    private var raiseTo = 0
+    private var handOver = true
+    private var status = ""
+    private var game = 0 // goes up with every new game, to stop old timers
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var table: TableView
+    private lateinit var statusText: TextView
+    private lateinit var actions: LinearLayout
+    private lateinit var foldButton: Button
+    private lateinit var callButton: Button
+    private lateinit var raiseButton: Button
+    private lateinit var raiseMinus: Button
+    private lateinit var raisePlus: Button
+    private lateinit var allInButton: Button
+    private lateinit var nextButton: Button
+
+    override val canContinue get() = players.isNotEmpty()
+
+    override fun menuOptions(menu: LinearLayout) {
+        opponents = prefs.getInt("opponents", 3)
+        menu.addView(choice("Players against you", listOf("1", "3", "5"), listOf(1, 3, 5).indexOf(opponents).coerceAtLeast(0)) {
+            opponents = listOf(1, 3, 5)[it]
+            prefs.edit().putInt("opponents", opponents).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        newGame(clear = false)
+        load()
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Texas Hold'em"))
+        table = TableView(this)
+        card.addView(table, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text("", 16f, C.TEXT).apply { minHeight = dp(44) }.margins(0, 10, 0, 6)
+        card.addView(statusText)
+
+        actions = column()
+        val row1 = row(Gravity.CENTER)
+        foldButton = button("Fold", Style.BLACK, 16f) { act(players[0], "fold") }
+        callButton = button("Check", Style.BLACK, 16f) { act(players[0], "call") }
+        row1.addView(foldButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(4) })
+        row1.addView(callButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(4) })
+        actions.addView(row1, lp())
+        val row2 = row(Gravity.CENTER_VERTICAL)
+        raiseMinus = roundButton("−", "Raise less") { changeRaise(-bigBlind()) }
+        raiseButton = button("Raise", Style.BLACK, 16f) { act(players[0], raiseTo.toString()) }
+        raisePlus = roundButton("+", "Raise more") { changeRaise(bigBlind()) }
+        row2.addView(raiseMinus, LinearLayout.LayoutParams(dp(44), dp(44)))
+        row2.addView(raiseButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        row2.addView(raisePlus, LinearLayout.LayoutParams(dp(44), dp(44)))
+        actions.addView(row2, lp())
+        allInButton = button("All in", Style.BLACK, 16f) {
+            val you = players[0]
+            val most = you.bet + you.chips
+            act(you, if (most &gt; currentBet) most.toString() else "call")
+        }
+        actions.addView(allInButton)
+        card.addView(actions, lp())
+        nextButton = mainButton("Deal") {
+            if (gameIsOver() &amp;&amp; handNumber &gt; 0) newGame(clear = true)
+            startHand()
+        }
+        card.addView(nextButton)
+        card.addView(button("New game", Style.BLACK, 15f) { newGame(clear = true); show() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(10) })
+        card.addView(rules(listOf(
+            "Everyone starts with 300 chips. You get two cards that only you see. Five cards are put in the middle of the table, for everyone to use: three (the flop), then one (the turn), then one more (the river).",
+            "Before the cards and after each new card, there is a round of betting. Fold to give up the hand, Check to bet nothing if nobody has bet, Call to bet as much as the others, or Raise to bet more. Choose how much with − and +.",
+            "The two players after the dealer button (D) must bet the blinds before the cards are dealt, so there is always something to play for. The blinds go up every 10 hands.",
+            "When the betting is done after the river, the players who are left show their cards. The best five cards out of your two and the five in the middle win the pot.",
+            "The hands, from best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card.",
+            "A player who has bet all their chips is all in, and can only win as much from each player as they put in themselves.",
+            "You win when you have all the chips. The game is saved between hands.",
+        )))
+        show()
+        // Back in the middle of a hand: a computer may be about to act.
+        if (!handOver &amp;&amp; !players[current].isHuman) prompt()
+        return page
+    }
+
+    // --- Hands ---------------------------------------------------------------------------
+
+    private fun rank(c: PlayingCard) = if (c.rank == 1) 14 else c.rank
+
+    private fun score5(cards: List&lt;PlayingCard&gt;): List&lt;Int&gt; {
+        val ranks = cards.map { rank(it) }.sortedDescending()
+        val flush = cards.all { it.suit == cards[0].suit }
+        // Groups of the same rank, the biggest (then highest) first.
+        val groups = ranks.groupingBy { it }.eachCount().map { (r, n) -&gt; n to r }
+            .sortedWith(compareByDescending&lt;Pair&lt;Int, Int&gt;&gt; { it.first }.thenByDescending { it.second })
+        val byGroup = groups.map { it.second }
+        var straight = 0
+        if (groups.size == 5) {
+            if (ranks[0] - ranks[4] == 4) straight = ranks[0]
+            else if (ranks == listOf(14, 5, 4, 3, 2)) straight = 5 // the ace counts low
+        }
+        return when {
+            straight &gt; 0 &amp;&amp; flush -&gt; listOf(8, straight)
+            groups[0].first == 4 -&gt; listOf(7) + byGroup
+            groups[0].first == 3 &amp;&amp; groups[1].first == 2 -&gt; listOf(6) + byGroup
+            flush -&gt; listOf(5) + ranks
+            straight &gt; 0 -&gt; listOf(4, straight)
+            groups[0].first == 3 -&gt; listOf(3) + byGroup
+            groups[0].first == 2 &amp;&amp; groups[1].first == 2 -&gt; listOf(2) + byGroup
+            groups[0].first == 2 -&gt; listOf(1) + byGroup
+            else -&gt; listOf(0) + ranks
+        }
+    }
+
+    private fun compare(a: List&lt;Int&gt;, b: List&lt;Int&gt;): Int {
+        for (i in 0 until max(a.size, b.size)) {
+            val diff = (a.getOrNull(i) ?: 0) - (b.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    // The best five of seven cards: try leaving out every pair of two.
+    private fun bestScore(cards: List&lt;PlayingCard&gt;): List&lt;Int&gt; {
+        var best: List&lt;Int&gt;? = null
+        for (i in cards.indices) for (j in i + 1 until cards.size) {
+            val score = score5(cards.filterIndexed { k, _ -&gt; k != i &amp;&amp; k != j })
+            if (best == null || compare(score, best) &gt; 0) best = score
+        }
+        return best!!
+    }
+
+    private fun handName(score: List&lt;Int&gt;) = if (score[0] == 8 &amp;&amp; score[1] == 14) "Royal flush" else handNames[score[0]]
+
+    // How often these cards win against the other players, by playing the rest out at random.
+    private fun chanceToWin(cards: List&lt;PlayingCard&gt;, others: Int, middle0: List&lt;PlayingCard&gt;): Double {
+        val known = cards + middle0
+        val rest = Cards.deck().filter { c -&gt; known.none { it.rank == c.rank &amp;&amp; it.suit == c.suit } }.toMutableList()
+        var wins = 0.0
+        repeat(SIMULATIONS) {
+            rest.shuffle()
+            var next = 0
+            val middle = middle0.toMutableList()
+            while (middle.size &lt; 5) middle += rest[next++]
+            val mine = bestScore(cards + middle)
+            var beaten = false
+            var ties = 0
+            var o = 0
+            while (o &lt; others &amp;&amp; !beaten) {
+                val result = compare(bestScore(listOf(rest[next++], rest[next++]) + middle), mine)
+                if (result &gt; 0) beaten = true else if (result == 0) ties++
+                o++
+            }
+            if (!beaten) wins += 1.0 / (ties + 1)
+        }
+        return wins / SIMULATIONS
+    }
+
+    private fun botChoice(p: Player, chance: Double): String {
+        val others = players.count { it !== p &amp;&amp; inHand(it) }
+        val toCall = currentBet - p.bet
+        val pot = potTotal()
+        val odds = toCall.toDouble() / (pot + toCall)
+        val strength = chance * (others + 1)
+        val style = p.style!!
+        val strong = strength &gt; 1.4 + style.careful * 0.6
+        val bluff = Random.nextDouble() &lt; style.bold * 0.1
+        if ((strong || bluff) &amp;&amp; p.raises &lt; 2) {
+            val raise = max(minRaise, roundToBlind(pot * (0.5 + style.bold * 0.6)))
+            val to = min(currentBet + raise, p.bet + p.chips)
+            if (to &gt; currentBet) return to.toString()
+        }
+        if (toCall == 0) return "check"
+        if (chance &gt;= odds + style.careful * 0.08 || toCall &lt;= bigBlind() / 2) return "call"
+        return "fold"
+    }
+
+    private fun roundToBlind(amount: Double) = max(bigBlind(), Math.round(amount / bigBlind()).toInt() * bigBlind())
+
+    // --- Betting -------------------------------------------------------------------------
+
+    private fun inHand(p: Player) = !p.out &amp;&amp; !p.folded
+    private fun canAct(p: Player) = inHand(p) &amp;&amp; !p.allIn
+    private fun alive(p: Player) = !p.out
+    private fun potTotal() = players.sumOf { it.total }
+    private fun level() = min(blinds.size - 1, max(0, handNumber - 1) / HANDS_PER_LEVEL)
+    private fun bigBlind() = blinds[level()].second
+
+    private fun nextSeat(from: Int, test: (Player) -&gt; Boolean): Int {
+        for (step in 1..players.size) {
+            val seat = (from + step) % players.size
+            if (test(players[seat])) return seat
+        }
+        return from
+    }
+
+    private fun putIn(p: Player, amount0: Int) {
+        val amount = min(amount0, p.chips)
+        p.chips -= amount
+        p.bet += amount
+        p.total += amount
+        if (p.chips == 0) p.allIn = true
+    }
+
+    private fun startHand() {
+        handler.removeCallbacksAndMessages(null)
+        players.forEach { if (it.chips == 0) it.out = true }
+        if (gameIsOver()) { show(); return }
+        handNumber++
+        deck = Cards.deck()
+        board = mutableListOf()
+        players.forEach { p -&gt;
+            p.cards = emptyList(); p.bet = 0; p.total = 0; p.folded = false; p.allIn = false; p.acted = false
+            p.raises = 0; p.said = ""; p.show = false; p.best = null; p.won = 0
+        }
+        dealer = nextSeat(dealer, ::alive)
+        val (small, big) = blinds[level()]
+        // With two players the dealer puts in the small blind.
+        val headsUp = players.count(::alive) == 2
+        val smallSeat = if (headsUp) dealer else nextSeat(dealer, ::alive)
+        val bigSeat = nextSeat(smallSeat, ::alive)
+        putIn(players[smallSeat], small)
+        putIn(players[bigSeat], big)
+        players[smallSeat].said = "Small blind"
+        players[bigSeat].said = "Big blind"
+        players.filter(::alive).forEach { it.cards = listOf(deck.removeAt(deck.size - 1), deck.removeAt(deck.size - 1)) }
+        table.dealt(players.filter(::alive).flatMap { it.cards })
+        street = "preflop"
+        currentBet = big
+        minRaise = big
+        handOver = false
+        current = bigSeat
+        nextTurn()
+    }
+
+    private fun nextTurn() {
+        val left = players.filter(::inHand)
+        if (left.size == 1) { winWithoutShowdown(left[0]); return }
+        // The round is done when everyone who can act has, and has bet as much as the others.
+        if (players.all { !canAct(it) || (it.acted &amp;&amp; it.bet == currentBet) }) { endRound(); return }
+        current = nextSeat(current) { canAct(it) &amp;&amp; !(it.acted &amp;&amp; it.bet == currentBet) }
+        prompt()
+    }
+
+    private fun endRound() {
+        players.forEach { p -&gt;
+            p.bet = 0; p.acted = false; p.raises = 0
+            if (!p.allIn &amp;&amp; !p.folded) p.said = ""
+        }
+        currentBet = 0
+        minRaise = bigBlind()
+        if (street == "river") { showdown(); return }
+        val count = if (street == "preflop") 3 else 1
+        street = mapOf("preflop" to "flop", "flop" to "turn", "turn" to "river").getValue(street)
+        deck.removeAt(deck.size - 1) // a card is "burned", put aside, before each new card, as in a casino
+        val newCards = List(count) { deck.removeAt(deck.size - 1) }
+        board.addAll(newCards)
+        table.dealt(newCards)
+        // Nobody can bet any more: deal the next cards after a pause.
+        if (players.count(::canAct) &lt;= 1) {
+            show()
+            val thisGame = game
+            handler.postDelayed({ if (thisGame == game) endRound() }, STREET_DELAY)
+            return
+        }
+        current = dealer
+        nextTurn()
+    }
+
+    private fun prompt() {
+        val p = players[current]
+        if (!p.isHuman) {
+            show()
+            val thisGame = game
+            val others = players.count { it !== p &amp;&amp; inHand(it) }
+            val cards = p.cards
+            val middle = board.toList()
+            // The thinking is done on its own thread, so the screen doesn't stop.
+            Thread {
+                val chance = chanceToWin(cards, others, middle)
+                handler.postDelayed({ if (thisGame == game &amp;&amp; players[current] === p &amp;&amp; !handOver) act(p, botChoice(p, chance)) }, BOT_DELAY)
+            }.start()
+            return
+        }
+        raiseTo = min(currentBet + minRaise, p.bet + p.chips)
+        show()
+    }
+
+    // choice: "fold", "check", "call", or the amount to raise to.
+    private fun act(p: Player, choice: String) {
+        if (handOver) return
+        val toCall = currentBet - p.bet
+        when {
+            choice == "fold" -&gt; { p.folded = true; p.said = "Fold" }
+            choice == "check" || (choice == "call" &amp;&amp; toCall == 0) -&gt; p.said = "Check"
+            choice == "call" -&gt; {
+                putIn(p, toCall)
+                p.said = if (p.allIn) "All in" else "Call ${p.bet}"
+            }
+            else -&gt; {
+                val to = choice.toInt()
+                val word = if (currentBet == 0) "Bet " else "Raise to "
+                val raise = to - currentBet
+                putIn(p, to - p.bet)
+                if (raise &gt;= minRaise) minRaise = raise
+                currentBet = max(currentBet, p.bet)
+                p.raises++
+                p.said = if (p.allIn) "All in" else word + p.bet
+                players.forEach { if (it !== p) it.acted = false } // everyone must answer the raise
+            }
+        }
+        p.acted = true
+        nextTurn()
+    }
+
+    private fun winWithoutShowdown(winner: Player) {
+        val pot = potTotal()
+        winner.chips += pot
+        winner.won = pot
+        endHand((if (winner.isHuman) "Everyone else folded. You win " else "Everyone else folded. ${winner.name} wins ") + "$pot.")
+    }
+
+    // Side pots: a player who is all in can only win as much from each player as they put in.
+    // The pot is split in layers, and each layer goes to the best hand among those in it.
+    private fun sharePots(): List&lt;Pair&lt;Int, List&lt;Player&gt;&gt;&gt; {
+        val left = players.map { it.total }.toMutableList()
+        val pots = mutableListOf&lt;Pair&lt;Int, List&lt;Player&gt;&gt;&gt;()
+        while (true) {
+            val contenders = players.filterIndexed { i, p -&gt; inHand(p) &amp;&amp; left[i] &gt; 0 }
+            if (contenders.isEmpty()) break
+            val layer = contenders.minOf { left[players.indexOf(it)] }
+            var amount = 0
+            players.indices.forEach { i -&gt;
+                val take = min(left[i], layer)
+                amount += take
+                left[i] -= take
+            }
+            var best: List&lt;Int&gt;? = null
+            var winners = mutableListOf&lt;Player&gt;()
+            contenders.forEach { p -&gt;
+                val result = if (best == null) 1 else compare(p.best!!, best!!)
+                if (result &gt; 0) { best = p.best; winners = mutableListOf(p) } else if (result == 0) winners += p
+            }
+            val share = amount / winners.size
+            winners.forEach { it.chips += share; it.won += share }
+            winners[0].chips += amount - share * winners.size
+            winners[0].won += amount - share * winners.size
+            pots += amount to winners
+        }
+        return pots
+    }
+
+    private fun showdown() {
+        players.filter(::inHand).forEach { it.show = true; it.best = bestScore(it.cards + board) }
+        val pots = sharePots()
+        val texts = pots.mapIndexed { i, (amount, winners) -&gt;
+            val names = winners.map { if (it.isHuman) "You" else it.name }
+            val what = (if (pots.size &gt; 1) (if (i == 0) "the main pot" else "a side pot") + " of " else "") + amount
+            names.joinToString(" and ") + (if (names.size &gt; 1) " split " else if (names[0] == "You") " win " else " wins ") +
+                what + " with " + handName(winners[0].best!!).lowercase()
+        }
+        endHand(texts.joinToString(". ") + ".")
+    }
+
+    private fun endHand(text: String) {
+        handOver = true
+        players.forEach { it.bet = 0 }
+        save()
+        show(text)
+    }
+
+    private fun gameIsOver() = players[0].out || players.count(::alive) == 1
+
+    private fun changeRaise(change: Int) {
+        val you = players[0]
+        raiseTo = max(currentBet + minRaise, min(you.bet + you.chips, raiseTo + change))
+        showButtons()
+    }
+
+    // --- Showing it ----------------------------------------------------------------------
+
+    private fun showButtons() {
+        val you = players[0]
+        val yourTurn = !handOver &amp;&amp; current == 0 &amp;&amp; canAct(you)
+        actions.visibility = if (yourTurn) View.VISIBLE else View.GONE
+        nextButton.visibility = if (handOver) View.VISIBLE else View.GONE
+        if (handOver) nextButton.text = if (gameIsOver() &amp;&amp; handNumber &gt; 0) "Start over" else "Deal"
+        if (!yourTurn) return
+        val toCall = currentBet - you.bet
+        val most = you.bet + you.chips   // the most you can raise to: all in
+        val least = currentBet + minRaise // the least you may raise to
+        foldButton.enabled(toCall != 0)   // no need to fold when you can check
+        callButton.text = if (toCall == 0) "Check" else if (toCall &gt;= you.chips) "Call all in" else "Call $toCall"
+        raiseButton.text = (if (currentBet == 0) "Bet " else "Raise to ") + raiseTo
+        raiseButton.enabled(most &gt;= least) // not enough for a full raise: only all in
+        raiseMinus.enabled(most &gt;= least &amp;&amp; raiseTo &gt; least)
+        raisePlus.enabled(most &gt;= least &amp;&amp; raiseTo &lt; most)
+        allInButton.text = "All in (${you.chips})"
+        allInButton.enabled(!(most &lt;= currentBet &amp;&amp; toCall &gt;= you.chips))
+    }
+
+    private fun show(text: String? = null) {
+        if (!::table.isInitialized) return
+        table.invalidate()
+        showButtons()
+        status = text ?: when {
+            handOver -&gt; if (gameIsOver() &amp;&amp; handNumber &gt; 0)
+                (if (players[0].out) "You are out of chips. Game over!" else "You have all the chips. You win the game! 🎉")
+            else "Press Deal to start a hand."
+            current == 0 &amp;&amp; canAct(players[0]) -&gt; {
+                val toCall = currentBet - players[0].bet
+                "Your turn" + if (toCall &gt; 0) ": $toCall to call." else "."
+            }
+            canAct(players[current]) -&gt; "${players[current].name} is thinking..."
+            else -&gt; status
+        }
+        statusText.text = status
+    }
+
+    // --- Saving --------------------------------------------------------------------------
+
+    private fun save() = prefs.edit().putString("game", JSONObject()
+        .put("chips", JSONArray(players.map { it.chips })).put("dealer", dealer).put("hand", handNumber).toString()).apply()
+
+    private fun load() {
+        try {
+            val saved = JSONObject(prefs.getString("game", null) ?: return)
+            val chips = saved.getJSONArray("chips")
+            if (chips.length() != players.size) return
+            players.forEachIndexed { i, p -&gt; p.chips = chips.getInt(i); p.out = p.chips == 0 }
+            dealer = saved.getInt("dealer")
+            handNumber = saved.getInt("hand")
+            if (gameIsOver()) newGame(clear = false)
+        } catch (e: Exception) { /* a new game */ }
+    }
+
+    private fun newGame(clear: Boolean) {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        players = listOf(Player("You", true, null)) + (0 until opponents).map { Player(bots[it].name, false, bots[it]) }
+        dealer = Random.nextInt(players.size)
+        handNumber = 0
+        board = mutableListOf()
+        handOver = true
+        if (clear) prefs.edit().remove("game").apply()
+    }
+
+    /** The oval table with the seats round it and the five cards in the middle. */
+    inner class TableView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dealtAt = HashMap&lt;PlayingCard, Long&gt;() // when each new card was dealt, to slide it in
+
+        init { contentDescription = "The poker table" }
+
+        fun dealt(cards: List&lt;PlayingCard&gt;) {
+            val now = System.currentTimeMillis()
+            cards.forEachIndexed { i, c -&gt; dealtAt[c] = now + i * 80 }
+            invalidate()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(w, (w * 1.22f).toInt()) // a tall oval, for a phone held upright
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val em = w / 34f
+            // The table: an oval of felt with a wooden rim.
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = 0xff6b4423.toInt()
+            canvas.drawOval(0f, 0f, w, h, paint)
+            paint.shader = RadialGradient(w / 2, h * 0.45f, w * 0.55f, 0xff2f8a5b.toInt(), 0xff1b5a3a.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawOval(8 * d, 8 * d, w - 8 * d, h - 8 * d, paint)
+            paint.shader = null
+            val now = System.currentTimeMillis()
+            var animating = false
+
+            fun card(c: PlayingCard?, faceUp: Boolean, x: Float, y: Float, cw: Float) {
+                val ch = cw * 6.6f / 4.6f
+                var dy = 0f
+                var a = 1f
+                dealtAt[c]?.let { t -&gt;
+                    val p = ((now - t) / 300f).coerceIn(0f, 1f)
+                    if (p &lt; 1) { animating = true; dy = -40 * d * (1 - p); a = p }
+                }
+                if (a &lt;= 0f) return
+                canvas.saveLayerAlpha(x - 4, y - 4 + dy, x + cw + 4, y + ch + 4 + dy, (a * 255).toInt())
+                Cards.draw(canvas, RectF(x, y + dy, x + cw, y + ch + dy), c, faceUp)
+                canvas.restore()
+            }
+
+            // The five cards in the middle, and the pot under them.
+            val cw = 4.0f * em
+            val ch = cw * 6.6f / 4.6f
+            val bx = w / 2 - (5 * cw + 4 * 0.4f * em) / 2
+            val by = h * 0.45f - ch / 2 - em
+            for (i in 0 until 5) {
+                val x = bx + i * (cw + 0.4f * em)
+                if (i &lt; board.size) card(board[i], true, x, by, cw)
+                else {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2 * d
+                    paint.color = 0x40ffffff
+                    paint.pathEffect = DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f)
+                    canvas.drawRoundRect(x, by, x + cw, by + ch, 6 * d, 6 * d, paint)
+                    paint.pathEffect = null
+                    paint.style = Paint.Style.FILL
+                }
+            }
+            paint.color = Color.WHITE
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 1.3f * em
+            canvas.drawText("Pot ${potTotal()}", w / 2, by + ch + 1.9f * em, paint)
+            if (handNumber &gt; 0) {
+                val (small, big) = blinds[level()]
+                paint.typeface = Fonts.regular
+                paint.textSize = 0.95f * em
+                canvas.drawText("hand $handNumber, blinds $small/$big", w / 2, by + ch + 3.2f * em, paint)
+            }
+
+            // The seats.
+            val places = seatPlaces[players.size] ?: return
+            players.forEachIndexed { i, p -&gt;
+                val (sx, sy, betX, betY) = places[i].map { it / 100f }
+                val x = sx * w
+                val y = sy * h
+                val faded = p.folded || p.out
+                if (faded) canvas.saveLayerAlpha(0f, 0f, w, h, 115)
+                // The two cards, over the name plate.
+                val small = if (p.isHuman) 3.6f * em else 2.8f * em
+                val sch = small * 6.6f / 4.6f
+                if (!p.folded &amp;&amp; !p.out) p.cards.forEachIndexed { k, c -&gt;
+                    card(c, p.isHuman || p.show, x - small - 0.1f * em + k * (small + 0.2f * em), y - sch - 0.4f * em, small)
+                }
+                // The plate: name, chips, what they said, and the hand at the showdown.
+                val lines = mutableListOf(if (p.isHuman) "You" else p.name, if (p.out) "out" else p.chips.toString())
+                val pw = 7.6f * em
+                var ph = 2.9f * em
+                if (p.said.isNotEmpty() &amp;&amp; !p.out) ph += 1.4f * em
+                if (p.show &amp;&amp; p.best != null) ph += 1.2f * em
+                val plate = RectF(x - pw / 2, y, x + pw / 2, y + ph)
+                val turn = !handOver &amp;&amp; i == current
+                val winner = handOver &amp;&amp; p.won &gt; 0
+                paint.color = if (winner) 0xbf785a0a.toInt() else 0x8c000000.toInt()
+                if (turn) paint.setShadowLayer(10 * d, 0f, 0f, 0xb3f6d77a.toInt())
+                canvas.drawRoundRect(plate, 0.6f * em, 0.6f * em, paint)
+                paint.clearShadowLayer()
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * d
+                paint.color = if (turn || winner) 0xfff6d77a.toInt() else 0x40ffffff
+                canvas.drawRoundRect(plate, 0.6f * em, 0.6f * em, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.WHITE
+                paint.typeface = Fonts.bold
+                paint.textSize = 1.05f * em
+                canvas.drawText(lines[0], x, y + 1.25f * em, paint)
+                paint.typeface = Fonts.regular
+                canvas.drawText(lines[1], x, y + 2.45f * em, paint)
+                var ly = y + 2.9f * em
+                if (p.said.isNotEmpty() &amp;&amp; !p.out) {
+                    paint.typeface = Fonts.bold
+                    paint.textSize = 0.9f * em
+                    val tw = paint.measureText(p.said) + em
+                    paint.color = Color.WHITE
+                    canvas.drawRoundRect(x - tw / 2, ly, x + tw / 2, ly + 1.2f * em, 0.6f * em, 0.6f * em, paint)
+                    paint.color = 0xff222222.toInt()
+                    canvas.drawText(p.said, x, ly + 0.92f * em, paint)
+                    ly += 1.4f * em
+                }
+                if (p.show &amp;&amp; p.best != null) {
+                    paint.color = 0xfff6d77a.toInt()
+                    paint.typeface = Fonts.regular
+                    paint.textSize = 0.9f * em
+                    canvas.drawText(handName(p.best!!), x, ly + 0.9f * em, paint)
+                }
+                if (i == dealer &amp;&amp; !p.out) {
+                    paint.color = Color.WHITE
+                    paint.setShadowLayer(2 * d, 0f, d, 0x80000000.toInt())
+                    canvas.drawCircle(plate.right, plate.top, 0.85f * em, paint)
+                    paint.clearShadowLayer()
+                    paint.color = 0xff222222.toInt()
+                    paint.typeface = Fonts.bold
+                    paint.textSize = 0.9f * em
+                    canvas.drawText("D", plate.right, plate.top + 0.32f * em, paint)
+                }
+                if (faded) canvas.restore()
+                // The bet in front of the seat, with a chip.
+                if (p.bet &gt; 0) {
+                    val bxp = betX * w
+                    val byp = betY * h
+                    paint.textSize = 1f * em
+                    paint.typeface = Fonts.bold
+                    val tw = paint.measureText(p.bet.toString())
+                    val cx = bxp - tw / 2 - 0.4f * em
+                    paint.color = 0xff2f6fd6.toInt()
+                    canvas.drawCircle(cx, byp - 0.35f * em, 0.55f * em, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.18f * em
+                    paint.color = Color.WHITE
+                    paint.pathEffect = DashPathEffect(floatArrayOf(0.25f * em, 0.2f * em), 0f)
+                    canvas.drawCircle(cx, byp - 0.35f * em, 0.45f * em, paint)
+                    paint.pathEffect = null
+                    paint.style = Paint.Style.FILL
+                    paint.textAlign = Paint.Align.LEFT
+                    canvas.drawText(p.bet.toString(), cx + 0.8f * em, byp, paint)
+                    paint.textAlign = Paint.Align.CENTER
+                }
+            }
+            if (animating) postInvalidateOnAnimation()
+        }
+    }
+
+    companion object {
+        const val START_CHIPS = 300
+        const val HANDS_PER_LEVEL = 10 // the blinds go up every 10 hands
+        const val SIMULATIONS = 300    // hands the computer plays out to judge its cards
+        const val BOT_DELAY = 900L     // ms before a computer player acts
+        const val STREET_DELAY = 900L  // ms between new cards when nobody can bet
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show your chance to win under your cards, with <code>chanceToWin</code>.</li>
+    <li>Give each computer player a different <code>SIMULATIONS</code>, so some of them think harder.</li>
+    <li>Add a tournament with two tables.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/texas-holdem/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

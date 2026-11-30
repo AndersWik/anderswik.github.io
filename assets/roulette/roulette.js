@@ -46,7 +46,15 @@ const spinButton = document.getElementById("spin");
 const restartButton = document.getElementById("restart");
 
 const CENTER = canvas.width / 2;
-const RADIUS = CENTER - 10;
+const RADIUS = CENTER - 6;
+
+// The rings of the wheel, as parts of RADIUS, from the outside in.
+const TRACK = 0.84;          // the ball runs here while the wheel spins
+const NUMBERS_OUT = 0.78;    // the numbers are between these two...
+const NUMBERS_IN = 0.62;
+const POCKET = 0.55;         // ...and the ball ends here, in a pocket
+const POCKETS_IN = 0.48;
+const COLORS = { red: "#b3202a", black: "#1d1d1d", green: "#1e7a3c" };
 
 // --- State ---------------------------------------------------------------
 
@@ -55,6 +63,8 @@ let bet = null;          // { label, pays, wins(result), button }
 let spinning = false;
 let wheelAngle = 0;      // how far the wheel is turned
 let ballAngle = -Math.PI / 2;
+let ballDistance = POCKET;   // how far the ball is from the center, as a part of RADIUS
+const numberButtons = {};    // the button for each number on the table, to light up the winner
 
 // --- Helpers -------------------------------------------------------------
 
@@ -90,6 +100,7 @@ function addBetButton(box, label, pays, wins, className) {
         chooseBet(newBet);
     });
     box.appendChild(button);
+    return button;
 }
 
 function buildTable() {
@@ -100,7 +111,7 @@ function buildTable() {
         numbers.push(String(i));
     }
     numbers.forEach(function (number) {
-        addBetButton(numbersBox, number, 35, function (result) {
+        numberButtons[number] = addBetButton(numbersBox, number, 35, function (result) {
             return result === number;
         }, colorOf(number));
     });
@@ -117,38 +128,85 @@ function buildTable() {
 function drawWheel() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+    // The wooden bowl, and the dark track the ball runs on.
+    const wood = ctx.createRadialGradient(CENTER, CENTER, RADIUS * 0.8, CENTER, CENTER, RADIUS);
+    wood.addColorStop(0, "#3a2412");
+    wood.addColorStop(0.5, "#8a5a2e");
+    wood.addColorStop(1, "#4a2a12");
+    circle(RADIUS, wood);
+    circle(RADIUS * 0.9, "#2b1a0e");
+    goldRing(RADIUS * 0.9);
+
+    // The slices: the number on the outside, its pocket on the inside.
     WHEEL.forEach(function (number, index) {
         const start = wheelAngle + index * SLICE;
-        ctx.beginPath();
-        ctx.moveTo(CENTER, CENTER);
-        ctx.arc(CENTER, CENTER, RADIUS, start, start + SLICE);
-        ctx.closePath();
-        ctx.fillStyle = colorOf(number);
+        ringSlice(start, start + SLICE, NUMBERS_OUT, POCKETS_IN);
+        ctx.fillStyle = COLORS[colorOf(number)];
         ctx.fill();
-        ctx.strokeStyle = "#d4af37";
-        ctx.stroke();
 
-        // The number, turned to point out from the center.
+        // The number, standing on the rim: turned so its foot points to
+        // the center.
         ctx.save();
         ctx.translate(CENTER, CENTER);
-        ctx.rotate(start + SLICE / 2);
+        ctx.rotate(start + SLICE / 2 + Math.PI / 2);
         ctx.fillStyle = "white";
-        ctx.font = "13px Arial";
-        ctx.textAlign = "right";
-        ctx.fillText(number, RADIUS - 8, 5);
+        ctx.font = "bold 14px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(number, 0, -RADIUS * (NUMBERS_OUT + NUMBERS_IN) / 2);
         ctx.restore();
     });
 
-    // The middle of the wheel.
+    // The pockets are deeper, so darker, with gold walls between them.
     ctx.beginPath();
-    ctx.arc(CENTER, CENTER, RADIUS * 0.6, 0, Math.PI * 2);
-    ctx.fillStyle = "#8b5a2b";
+    ctx.arc(CENTER, CENTER, RADIUS * NUMBERS_IN, 0, Math.PI * 2);
+    ctx.arc(CENTER, CENTER, RADIUS * POCKETS_IN, 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
     ctx.fill();
+    ctx.strokeStyle = "#d4af37";
+    ctx.lineWidth = 1.5;
+    WHEEL.forEach(function (number, index) {
+        const angle = wheelAngle + index * SLICE;
+        ctx.beginPath();
+        ctx.moveTo(CENTER + Math.cos(angle) * RADIUS * POCKETS_IN, CENTER + Math.sin(angle) * RADIUS * POCKETS_IN);
+        ctx.lineTo(CENTER + Math.cos(angle) * RADIUS * NUMBERS_OUT, CENTER + Math.sin(angle) * RADIUS * NUMBERS_OUT);
+        ctx.stroke();
+    });
+    goldRing(RADIUS * NUMBERS_OUT);
+    goldRing(RADIUS * NUMBERS_IN);
 
-    // The ball.
+    // The middle: a wooden cone, and a gold cross on top that turns with
+    // the wheel.
+    const cone = ctx.createRadialGradient(CENTER - 20, CENTER - 20, 5, CENTER, CENTER, RADIUS * POCKETS_IN);
+    cone.addColorStop(0, "#d9a066");
+    cone.addColorStop(1, "#5a3412");
+    circle(RADIUS * POCKETS_IN, cone);
+    goldRing(RADIUS * POCKETS_IN);
+    ctx.strokeStyle = "#d4af37";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    for (let arm = 0; arm < 4; arm++) {
+        const angle = wheelAngle + arm * Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(CENTER, CENTER);
+        ctx.lineTo(CENTER + Math.cos(angle) * RADIUS * 0.3, CENTER + Math.sin(angle) * RADIUS * 0.3);
+        ctx.stroke();
+    }
+    circle(14, "#f6d77a");
+
+    // The ball: a shadow, then a shiny white ball.
+    const x = CENTER + Math.cos(ballAngle) * RADIUS * ballDistance;
+    const y = CENTER + Math.sin(ballAngle) * RADIUS * ballDistance;
     ctx.beginPath();
-    ctx.arc(CENTER + Math.cos(ballAngle) * RADIUS * 0.75, CENTER + Math.sin(ballAngle) * RADIUS * 0.75, 7, 0, Math.PI * 2);
-    ctx.fillStyle = "white";
+    ctx.arc(x + 2, y + 3, 7, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.fill();
+    const shine = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, 7);
+    shine.addColorStop(0, "#ffffff");
+    shine.addColorStop(1, "#b8b8b8");
+    ctx.beginPath();
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = shine;
     ctx.fill();
 
     // The pointer at the top.
@@ -158,6 +216,32 @@ function drawWheel() {
     ctx.lineTo(CENTER, 18);
     ctx.fillStyle = "gold";
     ctx.fill();
+}
+
+// A filled circle round the center of the wheel.
+function circle(radius, fill) {
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, radius, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+}
+
+function goldRing(radius) {
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "#d4af37";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+}
+
+// A piece of a ring, from one angle to another, between two distances from
+// the center (as parts of RADIUS): out along the outer edge, back along the
+// inner one.
+function ringSlice(start, end, outer, inner) {
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, RADIUS * outer, start, end);
+    ctx.arc(CENTER, CENTER, RADIUS * inner, end, start, true);
+    ctx.closePath();
 }
 
 // Starts fast and slows down to a stop: 0 at the start, 1 at the end.
@@ -178,6 +262,9 @@ function spin() {
     spinning = true;
     spinButton.disabled = true;
     messageText.textContent = "No more bets!";
+    Object.values(numberButtons).forEach(function (button) {
+        button.classList.remove("winner");
+    });
 
     // Pick the result first, then turn the wheel so that number ends up
     // under the pointer at the top (angle -90 degrees), after five turns.
@@ -197,8 +284,11 @@ function spin() {
         }
         const t = Math.min(1, (now - startTime) / SPIN_TIME);
         wheelAngle = startAngle + (target - startAngle) * easeOut(t);
-        // The ball runs the other way, and ends at the top too.
+        // The ball runs the other way, and ends at the top too. In the
+        // last 30 percent of the spin, it drops from the track into the pocket.
         ballAngle = -Math.PI / 2 - Math.PI * 2 * 8 * (1 - easeOut(t));
+        const drop = Math.min(1, (1 - t) / 0.3);
+        ballDistance = POCKET + (TRACK - POCKET) * drop;
         drawWheel();
         if (t < 1) {
             requestAnimationFrame(animate);
@@ -211,6 +301,7 @@ function spin() {
 
 function finish(result) {
     spinning = false;
+    numberButtons[result].classList.add("winner");
     let text = result + " " + colorOf(result) + ". ";
     if (bet.wins(result)) {
         coins += BET * (bet.pays + 1);   // the bet back, plus the win

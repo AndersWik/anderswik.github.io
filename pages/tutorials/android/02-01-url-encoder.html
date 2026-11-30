@@ -1,0 +1,222 @@
+---
+layout: default
+title: "URL encoder"
+permalink: /tutorials/android/url-encoder/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: [kotlin, android, url encoding, percent encoding, encodeURIComponent, UTF-8, bytes, ByteArray, StringBuilder, format, CharsetDecoder, try, require, data URL, SVG]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>URL encoder</h1>
+<p>Some characters can't be in a URL: spaces, å, ä and ö, quotes, &lt; and &gt;. URL encoding writes each of them as <code>%</code> and a two-digit hexadecimal code, so "hello world" becomes "hello%20world". This tool encodes and decodes, and also makes the CSS for putting an SVG picture straight into a style sheet, a common use of URL encoding.</p>
+  <p>On the web, JavaScript has <code>encodeURIComponent</code> and <code>decodeURIComponent</code> built in. Android's own <code>URLEncoder</code> works a little differently (it writes a space as <code>+</code>), so the app does the encoding itself, the same way as JavaScript. It is a good look at how text is stored as bytes.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/url-encoder/app.webp" alt="Url encode / decode" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.urlencoder</code> and the app name <strong>Url Encode</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.urlencoder</code>.</p>
+
+  <h2>Step 2: The screen</h2>
+<pre><code class="language-kotlin">override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val (page, card) = page()
+    card.addView(title("Url encode / decode"))
+    card.addView(label("Text to url encode"))
+    plainText = input(multiLine = true, mono = true)
+    card.addView(plainText)
+    card.addView(label("Url encoded text").margins(0, 12, 0, 0))
+    encodedText = input(multiLine = true, mono = true)
+    card.addView(encodedText)
+    card.addView(label("CSS for SVG").margins(0, 12, 0, 0))
+    cssText = input(multiLine = true, mono = true, value = buildCss(""))
+    card.addView(cssText)
+    card.addView(button("Encode", Style.SECONDARY) { encode() }.margins(0, 16, 0, 4))
+    card.addView(button("Decode", Style.SECONDARY) { decode() })
+    setContentView(page)
+}</code></pre>
+  <p>Three text boxes from the toolkit, in a monospaced font with <code>mono = true</code>, so codes like <code>%C3%A5</code> line up, and two buttons.</p>
+
+  <h2>Step 3: Encoding</h2>
+<pre><code class="language-kotlin">private fun percentEncode(text: String, keep: String): String {
+    val out = StringBuilder()
+    for (byte in text.toByteArray(Charsets.UTF_8)) {
+        val c = byte.toInt() and 0xff
+        val ch = c.toChar()
+        if (c &lt; 128 &amp;&amp; (ch.isLetterOrDigit() || ch in keep)) out.append(ch)
+        else out.append('%').append("%02X".format(c))
+    }
+    return out.toString()
+}</code></pre>
+  <p>A character that isn't plain English, like å, is stored as more than one <strong>byte</strong> in UTF-8: å is the two bytes C3 A5. <code>toByteArray(Charsets.UTF_8)</code> gives those bytes, and each byte that isn't a letter, a digit or one of the characters to <code>keep</code> is written as <code>%</code> and its two hex digits: <code>"%02X".format(c)</code>.</p>
+  <p>A <code>Byte</code> in Kotlin goes from -128 to 127, so <code>and 0xff</code> turns it into the number 0 to 255 we want. A <code>StringBuilder</code> builds a long text piece by piece without making a new string each time.</p>
+<pre><code class="language-kotlin">/** Like encodeURIComponent(): everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is encoded. */
+private fun encodeComponent(text: String) = percentEncode(text, "-_.!~*'()")</code></pre>
+<pre><code class="language-kotlin">/**
+ * For the SVG, like encodeURI(): it leaves "/", ":", "=" and the other URL
+ * characters alone so the SVG stays readable. In a data URL "#" would cut
+ * the image short, so that one is encoded too.
+ */
+private fun encodeForSvg(text: String) = percentEncode(text, "-_.!~*'();/?:@&amp;=+$,")</code></pre>
+
+  <h2>Step 4: Decoding</h2>
+<pre><code class="language-kotlin">/** Like decodeURIComponent(): every %XX code is decoded, "+" is left as it is. */
+private fun decodeComponent(text: String): String {
+    val bytes = java.io.ByteArrayOutputStream()
+    var i = 0
+    while (i &lt; text.length) {
+        val ch = text[i]
+        if (ch == '%') {
+            require(i + 3 &lt;= text.length) { "short % code" }
+            val hex = text.substring(i + 1, i + 3)
+            bytes.write(hex.toInt(16))
+            i += 3
+        } else {
+            bytes.write(ch.toString().toByteArray(Charsets.UTF_8))
+            i++
+        }
+    }
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+    return decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+}</code></pre>
+  <p>Decoding goes the other way: every <code>%XX</code> becomes one byte, and every other character its own bytes. Only when all the bytes are collected are they turned back into text, because one character can be split over several codes. A decoder set to <code>REPORT</code> throws an error for bytes that aren't valid UTF-8, and <code>require</code> throws one when a <code>%</code> has no two digits after it.</p>
+<pre><code class="language-kotlin">private fun decode() {
+    // Decoding throws an error on broken codes like "%E0%A4%A", so catch that.
+    plainText.setText(try {
+        decodeComponent(encodedText.text.toString())
+    } catch (e: Exception) {
+        "That is not a valid URL encoded text."
+    })
+}</code></pre>
+  <p>The errors are caught where the button is pressed: <code>try</code> gives a value, so the box gets either the decoded text or a message.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Encode <code>hello world &amp; åäö</code>. You should get <code>hello%20world%20%26%20%C3%A5%C3%A4%C3%B6</code>, the same as on the web.</li>
+    <li>Decode it again.</li>
+    <li>Decode <code>%E0%A4%A</code>: it should say it isn't valid.</li>
+    <li>Paste a small SVG and encode it: the CSS box should get a <code>data:</code> URL with it.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/urlencoder/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.urlencoder
+
+// URL encode / decode.
+//
+// Some characters (spaces, åäö, quotes, &lt; &gt;...) are not allowed in a URL.
+// URL encoding replaces each of them with "%" and a code:
+//
+//   "hello world"  -&gt;  "hello%20world"
+//
+// encodeComponent() also encodes characters that have a meaning in a URL,
+// like "&amp;", "=", "?" and "/", so the text can safely be put inside one part
+// of a URL, as JavaScript's encodeURIComponent() does.
+//
+// The app also builds a CSS snippet that puts an SVG image straight into
+// the CSS as a "data URL", which is a common use for URL encoding.
+
+import android.os.Bundle
+import android.widget.EditText
+
+class MainActivity : AppActivity() {
+
+    private lateinit var plainText: EditText
+    private lateinit var encodedText: EditText
+    private lateinit var cssText: EditText
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page()
+        card.addView(title("Url encode / decode"))
+        card.addView(label("Text to url encode"))
+        plainText = input(multiLine = true, mono = true)
+        card.addView(plainText)
+        card.addView(label("Url encoded text").margins(0, 12, 0, 0))
+        encodedText = input(multiLine = true, mono = true)
+        card.addView(encodedText)
+        card.addView(label("CSS for SVG").margins(0, 12, 0, 0))
+        cssText = input(multiLine = true, mono = true, value = buildCss(""))
+        card.addView(cssText)
+        card.addView(button("Encode", Style.SECONDARY) { encode() }.margins(0, 16, 0, 4))
+        card.addView(button("Decode", Style.SECONDARY) { decode() })
+        setContentView(page)
+    }
+
+    private fun encode() {
+        encodedText.setText(encodeComponent(plainText.text.toString()))
+        cssText.setText(buildCss(encodeForSvg(plainText.text.toString())))
+    }
+
+    private fun decode() {
+        // Decoding throws an error on broken codes like "%E0%A4%A", so catch that.
+        plainText.setText(try {
+            decodeComponent(encodedText.text.toString())
+        } catch (e: Exception) {
+            "That is not a valid URL encoded text."
+        })
+    }
+
+    // --- Helpers ---------------------------------------------------------------
+
+    private fun buildCss(encodedSvg: String) = ".myImage:before {\n" +
+        "    background-image: url(\"data:image/svg+xml;charset=US-ASCII,$encodedSvg\");\n" +
+        "    background-size: 100% 100%;\n" +
+        "    background-repeat: no-repeat;\n" +
+        "}"
+
+    /** Like encodeURIComponent(): everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is encoded. */
+    private fun encodeComponent(text: String) = percentEncode(text, "-_.!~*'()")
+
+    /**
+     * For the SVG, like encodeURI(): it leaves "/", ":", "=" and the other URL
+     * characters alone so the SVG stays readable. In a data URL "#" would cut
+     * the image short, so that one is encoded too.
+     */
+    private fun encodeForSvg(text: String) = percentEncode(text, "-_.!~*'();/?:@&amp;=+$,")
+
+    private fun percentEncode(text: String, keep: String): String {
+        val out = StringBuilder()
+        for (byte in text.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xff
+            val ch = c.toChar()
+            if (c &lt; 128 &amp;&amp; (ch.isLetterOrDigit() || ch in keep)) out.append(ch)
+            else out.append('%').append("%02X".format(c))
+        }
+        return out.toString()
+    }
+
+    /** Like decodeURIComponent(): every %XX code is decoded, "+" is left as it is. */
+    private fun decodeComponent(text: String): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i &lt; text.length) {
+            val ch = text[i]
+            if (ch == '%') {
+                require(i + 3 &lt;= text.length) { "short % code" }
+                val hex = text.substring(i + 1, i + 3)
+                bytes.write(hex.toInt(16))
+                i += 3
+            } else {
+                bytes.write(ch.toString().toByteArray(Charsets.UTF_8))
+                i++
+            }
+        }
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        return decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a Copy button under each box, with <code>copyToClipboard</code> from the toolkit.</li>
+    <li>Encode while typing, with a <code>TextWatcher</code>, as in the word counter.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/url-encoder/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

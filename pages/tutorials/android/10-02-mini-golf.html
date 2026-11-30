@@ -1,0 +1,1004 @@
+---
+layout: default
+title: "Mini Golf"
+permalink: /tutorials/android/mini-golf/
+chapter: "10"
+chapter_title: "Table sport"
+keywords: [kotlin, android, mini golf, physics, line segment, collision, closest point, bounce, moving walls, windmill, friction, sub-steps, JSON, assets, lazy, rotate, canvas, drag to aim]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Mini Golf</h1>
+<p>Mini Golf: twenty holes with walls, sand, water, bumpers, moving gates and windmills. Drag back from the ball to aim, and let go to putt: the further you drag, the harder. Get round in as few strokes as you can.</p>
+  <p>The holes are the web version's, read from a JSON file. The physics is one idea used for everything: the ball bounces off <strong>line segments</strong>.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/mini-golf/menu.webp" alt="The menu of Mini Golf" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/mini-golf/game.webp" alt="Mini Golf running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.minigolf</code> and the app name <strong>Mini Golf</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.minigolf</code>.</p>
+<p>Its data goes in <code>app/src/main/assets/</code>: <code>mini-golf-levels.json</code>. The app reads it with <code>assets.open(...)</code>.</p>
+
+  <h2>Step 2: The holes from JSON</h2>
+<pre><code class="language-kotlin">private class Level(
+    val name: String, val par: Int, val start: FloatArray, val hole: FloatArray, val course: List&lt;FloatArray&gt;,
+    val blocks: List&lt;FloatArray&gt;, val walls: List&lt;FloatArray&gt;, val bumpers: List&lt;FloatArray&gt;, val sand: List&lt;FloatArray&gt;,
+    val water: List&lt;FloatArray&gt;, val movers: List&lt;Mover&gt;, val windmills: List&lt;Windmill&gt;,
+) {
+    val segments = mutableListOf&lt;Segment&gt;()
+}</code></pre>
+<pre><code class="language-kotlin">private val levels: List&lt;Level&gt; by lazy { loadLevels() }</code></pre>
+<pre><code class="language-kotlin">private fun loadLevels(): List&lt;Level&gt; {
+    val list = JSONArray(assets.open("mini-golf-levels.json").bufferedReader().readText())
+    fun JSONArray.floats() = FloatArray(length()) { getDouble(it).toFloat() }
+    fun JSONObject.rects(key: String): List&lt;FloatArray&gt; = optJSONArray(key)?.let { a -&gt; List(a.length()) { a.getJSONArray(it).floats() } } ?: emptyList()
+    return List(list.length()) { i -&gt;
+        val o = list.getJSONObject(i)
+        val movers = o.optJSONArray("movers")?.let { a -&gt;
+            List(a.length()) { k -&gt;
+                val m = a.getJSONObject(k)
+                Mover(m.getJSONArray("rect").floats(), m.getString("axis"), m.getDouble("range").toFloat(), m.getDouble("speed").toFloat(), m.optDouble("phase", 0.0).toFloat())
+            }
+        } ?: emptyList()
+        val windmills = o.optJSONArray("windmills")?.let { a -&gt;
+            List(a.length()) { k -&gt;
+                val w = a.getJSONObject(k)
+                Windmill(w.getDouble("x").toFloat(), w.getDouble("y").toFloat(), w.getDouble("radius").toFloat(), w.getInt("blades"), w.getDouble("speed").toFloat())
+            }
+        } ?: emptyList()
+        Level(o.getString("name"), o.getInt("par"), o.getJSONArray("start").floats(), o.getJSONArray("hole").floats(), o.rects("course"),
+            o.rects("blocks"), o.rects("walls"), o.rects("bumpers"), o.rects("sand"), o.rects("water"), movers, windmills).apply {
+            course.forEachIndexed { k, c -&gt; val n = course[(k + 1) % course.size]; segments.add(Segment(c[0], c[1], n[0], n[1], WALL_HALF)) }
+            walls.forEach { w -&gt; segments.add(Segment(w[0], w[1], w[2], w[3], WALL_HALF)) }
+            blocks.forEach { segments.addAll(rectSegments(it, 0f)) }
+        }
+    }
+}</code></pre>
+  <p>The levels come from <code>assets/mini-golf-levels.json</code>, made from the web version's <code>levels.js</code>. Files in <code>src/main/assets</code> go into the app as they are, and <code>assets.open</code> reads them. <code>by lazy</code> reads the file the first time <code>levels</code> is used, not when the activity is made.</p>
+  <p><code>JSONArray.floats()</code> is an extension function written inside <code>loadLevels</code>: it only exists there.</p>
+  <p>The outline of the course, the walls and the edges of the blocks all become <strong>segments</strong>: a line from one point to another, with a thickness.</p>
+<pre><code class="language-kotlin">private fun rectSegments(r: FloatArray, half: Float) = listOf(
+    Segment(r[0], r[1], r[2], r[1], half), Segment(r[2], r[1], r[2], r[3], half),
+    Segment(r[2], r[3], r[0], r[3], half), Segment(r[0], r[3], r[0], r[1], half),
+)</code></pre>
+
+  <h2>Step 3: Bouncing off a segment</h2>
+<pre><code class="language-kotlin">private class Segment(val ax: Float, val ay: Float, val bx: Float, val by: Float, val half: Float)</code></pre>
+<pre><code class="language-kotlin">private fun bounceOffSegment(b: Ball, seg: Segment, velocityAt: (Float, Float) -&gt; Pair&lt;Float, Float&gt;) {
+    val abx = seg.bx - seg.ax
+    val aby = seg.by - seg.ay
+    val lengthSquared = abx * abx + aby * aby
+    var t = if (lengthSquared == 0f) 0f else ((b.x - seg.ax) * abx + (b.y - seg.ay) * aby) / lengthSquared
+    t = max(0f, min(1f, t))
+    val cx = seg.ax + abx * t
+    val cy = seg.ay + aby * t
+    val dx = b.x - cx
+    val dy = b.y - cy
+    val distance = hypot(dx, dy)
+    val minimum = BALL_RADIUS + seg.half
+    if (distance &gt;= minimum || distance == 0f) return
+    val nx = dx / distance
+    val ny = dy / distance
+    b.x = cx + nx * minimum
+    b.y = cy + ny * minimum
+    val (wx, wy) = velocityAt(cx, cy)
+    val into = (b.vx - wx) * nx + (b.vy - wy) * ny
+    if (into &lt; 0) {
+        b.vx -= (1 + WALL_BOUNCE) * into * nx
+        b.vy -= (1 + WALL_BOUNCE) * into * ny
+        tone(500.0, 300.0, 50, Wave.SQUARE, min(0.12f, -into * 0.015f)) // a wooden clack
+    }
+}</code></pre>
+  <p>The point of the segment closest to the ball is found by projecting the ball onto the line: <code>t</code> is how far along it, from 0 to 1, clamped so it stays on the segment. If the ball is closer to that point than its radius plus half the wall, it touches. It is pushed out, and the part of its speed into the wall is turned round, keeping 75% of it.</p>
+  <p>A segment can move. <code>velocityAt</code> gives the wall's speed at the touching point, and the bounce is worked out from the ball's speed compared with the wall's. A moving gate pushes the ball, and a windmill blade hits it harder near its tip.</p>
+
+  <h2>Step 4: Moving things</h2>
+<pre><code class="language-kotlin">private class Mover(val rect: FloatArray, val axis: String, val range: Float, val speed: Float, val phase: Float)</code></pre>
+<pre><code class="language-kotlin">private fun moverRect(m: Mover, t: Float): FloatArray {
+    val o = moverOffset(m, t)
+    val r = m.rect
+    return if (m.axis == "x") floatArrayOf(r[0] + o, r[1], r[2] + o, r[3]) else floatArrayOf(r[0], r[1] + o, r[2], r[3] + o)
+}</code></pre>
+<pre><code class="language-kotlin">private fun moverVelocity(m: Mover, t: Float): Pair&lt;Float, Float&gt; {
+    val speed = cos(t * m.speed + m.phase) * m.range * m.speed
+    return if (m.axis == "x") speed to 0f else 0f to speed
+}</code></pre>
+  <p>A gate slides back and forth with <code>sin</code>, so its speed is the <code>cos</code> of the same angle, times the range and the speed.</p>
+<pre><code class="language-kotlin">private class Windmill(val x: Float, val y: Float, val radius: Float, val blades: Int, val speed: Float)</code></pre>
+<pre><code class="language-kotlin">private fun bladeSegments(w: Windmill, t: Float) = List(w.blades) { i -&gt;
+    val angle = t * w.speed + i * PI.toFloat() / w.blades
+    val dx = cos(angle) * w.radius
+    val dy = sin(angle) * w.radius
+    Segment(w.x - dx, w.y - dy, w.x + dx, w.y + dy, BLADE_HALF)
+}</code></pre>
+  <p>A windmill's blades are segments through its middle, turning with time. A point on a turning blade moves at right angles to the line from the middle: <code>-speed * (y - w.y), speed * (x - w.x)</code>.</p>
+
+  <h2>Step 5: Rolling</h2>
+<pre><code class="language-kotlin">// One update: "water", "sunk", "stopped", or null while rolling (or lying still).
+private fun rollStep(b: Ball, l: Level, t: Int): String? {
+    for (s in 0 until SUBSTEPS) {
+        val now = t + s.toFloat() / SUBSTEPS
+        b.x += b.vx / SUBSTEPS
+        b.y += b.vy / SUBSTEPS
+        for (seg in l.segments) bounceOffSegment(b, seg) { _, _ -&gt; 0f to 0f }
+        for (m in l.movers) {
+            val v = moverVelocity(m, now)
+            for (seg in rectSegments(moverRect(m, now), 0f)) bounceOffSegment(b, seg) { _, _ -&gt; v }
+        }
+        for (w in l.windmills) for (seg in bladeSegments(w, now)) bounceOffSegment(b, seg) { x, y -&gt; -w.speed * (y - w.y) to w.speed * (x - w.x) }
+        for (bumper in l.bumpers) bounceOffBumper(b, bumper)
+        if (l.water.any { inside(b, it) }) return "water"
+        if (distanceToHole(b, l) &lt; HOLE_RADIUS &amp;&amp; hypot(b.vx, b.vy) &lt; SINK_SPEED) return "sunk"
+    }
+    val speed = hypot(b.vx, b.vy)
+    if (speed == 0f) return null // lying still
+    val inSand = l.sand.any { inside(b, it) }
+    var newSpeed = if (inSand) speed * SAND_FRICTION - 0.08f else speed * FRICTION - 0.02f
+    newSpeed = min(newSpeed, MAX_SPEED) // bumpers can't make it faster than a full putt
+    if (newSpeed &lt; STOP_SPEED) {
+        b.vx = 0f
+        b.vy = 0f
+        return if (distanceToHole(b, l) &lt; HOLE_RADIUS + 3) "sunk" else "stopped"
+    }
+    b.vx *= newSpeed / speed
+    b.vy *= newSpeed / speed
+    return null
+}</code></pre>
+  <p>Each update, the ball moves in 4 small steps, and checks the walls after each. A fast ball moves 16 pixels in an update, more than a wall is thick; in quarter steps it can't jump through one. Then friction slows it, more in sand. A ball that is slow enough over the hole drops in; too fast, and it rolls over.</p>
+
+  <h2>Step 6: Putting</h2>
+<pre><code class="language-kotlin">private fun puttFromDrag(): Triple&lt;Float, Float, Float&gt; {
+    val pullX = dragStartX - dragX
+    val pullY = dragStartY - dragY
+    val pull = hypot(pullX, pullY)
+    return Triple(if (pull == 0f) 0f else pullX / pull, if (pull == 0f) 0f else pullY / pull, min(1f, pull / MAX_PULL))
+}</code></pre>
+<pre><code class="language-kotlin">private fun putt() {
+    val (dx, dy, power) = puttFromDrag()
+    dragging = false
+    if (power &lt; 0.03f) return // a tap, not a drag
+    lastSpot = Ball(ball.x, ball.y)
+    ball.vx = dx * power * MAX_SPEED
+    ball.vy = dy * power * MAX_SPEED
+    strokes++
+    tone(1100.0, 700.0, 40, Wave.TRIANGLE, 0.1f + power * 0.2f) // the putter's tick
+    showCard()
+}</code></pre>
+
+  <h2>Step 7: A course turned on its side</h2>
+  <p>The courses are 800 wide and 400 high, but a phone is held upright. So the canvas is 400 by 800, and the course is drawn on it turned a quarter:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx) {
+    ctx.save()
+    ctx.translate(COURSE_H, 0)
+    ctx.rotate(PI / 2) // the course's x runs down the canvas, its y from right to left
+    drawCourse(ctx)
+    drawBall(ctx)
+    if (screen == "playing") drawAim(ctx)
+    ctx.restore()</code></pre>
+<pre><code class="language-kotlin">// From the turned canvas to the course.
+private fun courseX(vx: Float, vy: Float) = vy</code></pre>
+<pre><code class="language-kotlin">private fun courseY(vx: Float, vy: Float) = COURSE_H - vx</code></pre>
+  <p>A touch on the canvas is turned back into course coordinates. Putts are drags, so the turn makes no difference to how it plays.</p>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    val cx = courseX(x, y)
+    val cy = courseY(x, y)
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            if (screen == "holeDone") { startHole(holeIndex + 1); return }
+            if (screen == "finished") { onNewGame(); return }
+            if (!ballStill()) return // wait until the ball has stopped
+            dragging = true
+            dragStartX = cx; dragStartY = cy
+            dragX = cx; dragY = cy
+        }
+        MotionEvent.ACTION_MOVE -&gt; if (dragging) { dragX = cx; dragY = cy }
+        MotionEvent.ACTION_UP -&gt; { if (dragging &amp;&amp; screen == "playing" &amp;&amp; ballStill()) putt(); dragging = false }
+        MotionEvent.ACTION_CANCEL -&gt; dragging = false
+    }
+}</code></pre>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Drag a little and let go: a soft putt. Drag far: a hard one.</li>
+    <li>Putt hard straight at the hole: the ball rolls over it.</li>
+    <li>Roll into water: the ball comes back to where it was, with a stroke added.</li>
+    <li>Time a putt through a windmill.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/minigolf/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.minigolf
+
+// Mini Golf: 20 holes with walls, sand, water, bumpers, moving gates and
+// windmills.
+//
+// The holes are in assets/mini-golf-levels.json (made from the web version's
+// levels.js). Each course is 800 x 400, as on the web, but a phone is held
+// upright, so the course is drawn turned a quarter clockwise on a canvas of
+// 400 x 800: the start is at the top and the hole further down. Putts are
+// drags, so the turn makes no difference to how it plays.
+//
+// The ball moves in 4 small steps each update, so it can't jump through a
+// wall. Walls, the edges of blocks and the blades of the windmills are line
+// segments with a thickness; the ball bounces off them, with the speed of a
+// moving gate or blade added.
+
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Segment(val ax: Float, val ay: Float, val bx: Float, val by: Float, val half: Float)
+    private class Mover(val rect: FloatArray, val axis: String, val range: Float, val speed: Float, val phase: Float)
+    private class Windmill(val x: Float, val y: Float, val radius: Float, val blades: Int, val speed: Float)
+    private class Level(
+        val name: String, val par: Int, val start: FloatArray, val hole: FloatArray, val course: List&lt;FloatArray&gt;,
+        val blocks: List&lt;FloatArray&gt;, val walls: List&lt;FloatArray&gt;, val bumpers: List&lt;FloatArray&gt;, val sand: List&lt;FloatArray&gt;,
+        val water: List&lt;FloatArray&gt;, val movers: List&lt;Mover&gt;, val windmills: List&lt;Windmill&gt;,
+    ) {
+        val segments = mutableListOf&lt;Segment&gt;()
+    }
+    private class Ball(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f)
+
+    private val levels: List&lt;Level&gt; by lazy { loadLevels() }
+
+    private var screen = "playing"   // "playing", "holeDone", "finished"
+    private var holeIndex = 0
+    private var ball = Ball(0f, 0f)
+    private var lastSpot = Ball(0f, 0f)
+    private var strokes = 0
+    private var scores = mutableListOf&lt;Int&gt;()
+    private var time = 0             // steps since the hole started, for movers and windmills
+    private var steps = 0            // steps since the game started, for the flag and the water
+    private var dragging = false
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragX = 0f
+    private var dragY = 0f
+    private var notice = ""
+    private var noticeSteps = 0
+    private var started = false
+    private var paused = false
+    private val tufts = List(140) { floatArrayOf(Random.nextFloat() * 800, Random.nextFloat() * 400) }
+
+    private lateinit var courseView: CourseView
+    private lateinit var holeText: TextView
+    private lateinit var parText: TextView
+    private lateinit var strokesText: TextView
+    private lateinit var totalText: TextView
+    private lateinit var card: LinearLayout
+
+    override val canContinue get() = started &amp;&amp; screen != "finished"
+
+    override fun onNewGame() {
+        scores.clear()
+        started = true
+        startHole(0)
+    }
+
+    override fun onLeaveGame() { paused = true }
+
+    override fun buildGame(): View {
+        paused = false
+        val (page, box) = page()
+        box.addView(title("Mini Golf"))
+        val info = row(Gravity.CENTER_VERTICAL)
+        fun stat(label: String): TextView {
+            val holder = column(Gravity.CENTER_HORIZONTAL)
+            holder.addView(text(label, 12f, C.MUTED))
+            val value = text("", 16f, C.INK, bold = true)
+            holder.addView(value)
+            info.addView(holder, LinearLayout.LayoutParams(0, WRAP, if (label == "Hole") 2.4f else 1f))
+            return value
+        }
+        holeText = stat("Hole")
+        parText = stat("Par")
+        strokesText = stat("Strokes")
+        totalText = stat("Total")
+        box.addView(info, lp().apply { bottomMargin = dp(8) })
+        courseView = CourseView(this)
+        box.addView(courseView, LinearLayout.LayoutParams(MATCH, resources.displayMetrics.heightPixels - dp(290)))
+        card = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(card, lp().apply { topMargin = dp(12) })
+        box.addView(button("New game", Style.BLACK, 16f) { onNewGame() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) })
+        box.addView(rules(listOf(
+            "Drag back from anywhere on the course and let go to putt, like a slingshot. The further you drag, the harder the putt.",
+            "Get the ball in the hole in as few strokes as you can. Par is what a good player needs.",
+            "Water costs a stroke, and the ball goes back to where you putted from. Sand slows the ball down, and red bumpers bounce it hard.",
+            "Mind the moving gates and the windmills. After 10 strokes the hole ends.",
+            "20 holes. Your best round is saved. Press Back to pause.",
+        )))
+        showCard()
+        courseView.startLoop()
+        return page
+    }
+
+    // --- The holes -------------------------------------------------------------------------
+
+    private fun loadLevels(): List&lt;Level&gt; {
+        val list = JSONArray(assets.open("mini-golf-levels.json").bufferedReader().readText())
+        fun JSONArray.floats() = FloatArray(length()) { getDouble(it).toFloat() }
+        fun JSONObject.rects(key: String): List&lt;FloatArray&gt; = optJSONArray(key)?.let { a -&gt; List(a.length()) { a.getJSONArray(it).floats() } } ?: emptyList()
+        return List(list.length()) { i -&gt;
+            val o = list.getJSONObject(i)
+            val movers = o.optJSONArray("movers")?.let { a -&gt;
+                List(a.length()) { k -&gt;
+                    val m = a.getJSONObject(k)
+                    Mover(m.getJSONArray("rect").floats(), m.getString("axis"), m.getDouble("range").toFloat(), m.getDouble("speed").toFloat(), m.optDouble("phase", 0.0).toFloat())
+                }
+            } ?: emptyList()
+            val windmills = o.optJSONArray("windmills")?.let { a -&gt;
+                List(a.length()) { k -&gt;
+                    val w = a.getJSONObject(k)
+                    Windmill(w.getDouble("x").toFloat(), w.getDouble("y").toFloat(), w.getDouble("radius").toFloat(), w.getInt("blades"), w.getDouble("speed").toFloat())
+                }
+            } ?: emptyList()
+            Level(o.getString("name"), o.getInt("par"), o.getJSONArray("start").floats(), o.getJSONArray("hole").floats(), o.rects("course"),
+                o.rects("blocks"), o.rects("walls"), o.rects("bumpers"), o.rects("sand"), o.rects("water"), movers, windmills).apply {
+                course.forEachIndexed { k, c -&gt; val n = course[(k + 1) % course.size]; segments.add(Segment(c[0], c[1], n[0], n[1], WALL_HALF)) }
+                walls.forEach { w -&gt; segments.add(Segment(w[0], w[1], w[2], w[3], WALL_HALF)) }
+                blocks.forEach { segments.addAll(rectSegments(it, 0f)) }
+            }
+        }
+    }
+
+    private fun rectSegments(r: FloatArray, half: Float) = listOf(
+        Segment(r[0], r[1], r[2], r[1], half), Segment(r[2], r[1], r[2], r[3], half),
+        Segment(r[2], r[3], r[0], r[3], half), Segment(r[0], r[3], r[0], r[1], half),
+    )
+
+    private fun level() = levels[holeIndex]
+
+    private fun moverOffset(m: Mover, t: Float) = sin(t * m.speed + m.phase) * m.range
+    private fun moverRect(m: Mover, t: Float): FloatArray {
+        val o = moverOffset(m, t)
+        val r = m.rect
+        return if (m.axis == "x") floatArrayOf(r[0] + o, r[1], r[2] + o, r[3]) else floatArrayOf(r[0], r[1] + o, r[2], r[3] + o)
+    }
+    private fun moverVelocity(m: Mover, t: Float): Pair&lt;Float, Float&gt; {
+        val speed = cos(t * m.speed + m.phase) * m.range * m.speed
+        return if (m.axis == "x") speed to 0f else 0f to speed
+    }
+
+    private fun bladeSegments(w: Windmill, t: Float) = List(w.blades) { i -&gt;
+        val angle = t * w.speed + i * PI.toFloat() / w.blades
+        val dx = cos(angle) * w.radius
+        val dy = sin(angle) * w.radius
+        Segment(w.x - dx, w.y - dy, w.x + dx, w.y + dy, BLADE_HALF)
+    }
+
+    // --- The ball --------------------------------------------------------------------------
+
+    private fun bounceOffSegment(b: Ball, seg: Segment, velocityAt: (Float, Float) -&gt; Pair&lt;Float, Float&gt;) {
+        val abx = seg.bx - seg.ax
+        val aby = seg.by - seg.ay
+        val lengthSquared = abx * abx + aby * aby
+        var t = if (lengthSquared == 0f) 0f else ((b.x - seg.ax) * abx + (b.y - seg.ay) * aby) / lengthSquared
+        t = max(0f, min(1f, t))
+        val cx = seg.ax + abx * t
+        val cy = seg.ay + aby * t
+        val dx = b.x - cx
+        val dy = b.y - cy
+        val distance = hypot(dx, dy)
+        val minimum = BALL_RADIUS + seg.half
+        if (distance &gt;= minimum || distance == 0f) return
+        val nx = dx / distance
+        val ny = dy / distance
+        b.x = cx + nx * minimum
+        b.y = cy + ny * minimum
+        val (wx, wy) = velocityAt(cx, cy)
+        val into = (b.vx - wx) * nx + (b.vy - wy) * ny
+        if (into &lt; 0) {
+            b.vx -= (1 + WALL_BOUNCE) * into * nx
+            b.vy -= (1 + WALL_BOUNCE) * into * ny
+            tone(500.0, 300.0, 50, Wave.SQUARE, min(0.12f, -into * 0.015f)) // a wooden clack
+        }
+    }
+
+    private fun bounceOffBumper(b: Ball, bumper: FloatArray) {
+        val (x, y, radius) = bumper
+        val dx = b.x - x
+        val dy = b.y - y
+        val distance = hypot(dx, dy)
+        val minimum = BALL_RADIUS + radius
+        if (distance &gt;= minimum || distance == 0f) return
+        val nx = dx / distance
+        val ny = dy / distance
+        b.x = x + nx * minimum
+        b.y = y + ny * minimum
+        val into = b.vx * nx + b.vy * ny
+        if (into &lt; 0) {
+            b.vx -= (1 + BUMPER_BOUNCE) * into * nx
+            b.vy -= (1 + BUMPER_BOUNCE) * into * ny
+            tone(220.0, 520.0, 120, Wave.SINE, min(0.3f, -into * 0.04f)) // boing
+        }
+    }
+
+    private fun tone(from: Double, to: Double, ms: Int, wave: Wave, loudness: Float, delayMs: Int = 0) {
+        if (loudness &gt;= 0.005f) Sound.play(Tone(from, ms, wave, loudness.toDouble(), toFreq = to, delayMs = delayMs))
+    }
+
+    private fun inside(b: Ball, r: FloatArray) = b.x &gt; r[0] &amp;&amp; b.x &lt; r[2] &amp;&amp; b.y &gt; r[1] &amp;&amp; b.y &lt; r[3]
+    private fun distanceToHole(b: Ball, l: Level) = hypot(b.x - l.hole[0], b.y - l.hole[1])
+
+    // One update: "water", "sunk", "stopped", or null while rolling (or lying still).
+    private fun rollStep(b: Ball, l: Level, t: Int): String? {
+        for (s in 0 until SUBSTEPS) {
+            val now = t + s.toFloat() / SUBSTEPS
+            b.x += b.vx / SUBSTEPS
+            b.y += b.vy / SUBSTEPS
+            for (seg in l.segments) bounceOffSegment(b, seg) { _, _ -&gt; 0f to 0f }
+            for (m in l.movers) {
+                val v = moverVelocity(m, now)
+                for (seg in rectSegments(moverRect(m, now), 0f)) bounceOffSegment(b, seg) { _, _ -&gt; v }
+            }
+            for (w in l.windmills) for (seg in bladeSegments(w, now)) bounceOffSegment(b, seg) { x, y -&gt; -w.speed * (y - w.y) to w.speed * (x - w.x) }
+            for (bumper in l.bumpers) bounceOffBumper(b, bumper)
+            if (l.water.any { inside(b, it) }) return "water"
+            if (distanceToHole(b, l) &lt; HOLE_RADIUS &amp;&amp; hypot(b.vx, b.vy) &lt; SINK_SPEED) return "sunk"
+        }
+        val speed = hypot(b.vx, b.vy)
+        if (speed == 0f) return null // lying still
+        val inSand = l.sand.any { inside(b, it) }
+        var newSpeed = if (inSand) speed * SAND_FRICTION - 0.08f else speed * FRICTION - 0.02f
+        newSpeed = min(newSpeed, MAX_SPEED) // bumpers can't make it faster than a full putt
+        if (newSpeed &lt; STOP_SPEED) {
+            b.vx = 0f
+            b.vy = 0f
+            return if (distanceToHole(b, l) &lt; HOLE_RADIUS + 3) "sunk" else "stopped"
+        }
+        b.vx *= newSpeed / speed
+        b.vy *= newSpeed / speed
+        return null
+    }
+
+    // --- Holes and strokes -----------------------------------------------------------------
+
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun startHole(index: Int) {
+        holeIndex = index
+        val l = level()
+        ball = Ball(l.start[0], l.start[1])
+        lastSpot = Ball(ball.x, ball.y)
+        strokes = 0
+        time = 0
+        dragging = false
+        notice = ""
+        screen = "playing"
+        showCard()
+    }
+
+    private fun ballStill() = ball.vx == 0f &amp;&amp; ball.vy == 0f
+
+    private fun puttFromDrag(): Triple&lt;Float, Float, Float&gt; {
+        val pullX = dragStartX - dragX
+        val pullY = dragStartY - dragY
+        val pull = hypot(pullX, pullY)
+        return Triple(if (pull == 0f) 0f else pullX / pull, if (pull == 0f) 0f else pullY / pull, min(1f, pull / MAX_PULL))
+    }
+
+    private fun putt() {
+        val (dx, dy, power) = puttFromDrag()
+        dragging = false
+        if (power &lt; 0.03f) return // a tap, not a drag
+        lastSpot = Ball(ball.x, ball.y)
+        ball.vx = dx * power * MAX_SPEED
+        ball.vy = dy * power * MAX_SPEED
+        strokes++
+        tone(1100.0, 700.0, 40, Wave.TRIANGLE, 0.1f + power * 0.2f) // the putter's tick
+        showCard()
+    }
+
+    private fun showNotice(text: String) {
+        notice = text
+        noticeSteps = 120 // two seconds
+    }
+
+    private fun finishHole() {
+        scores.add(min(strokes, MAX_STROKES))
+        dragging = false
+        if (holeIndex == levels.size - 1) {
+            val total = scores.sum()
+            if (best() == 0 || total &lt; best()) prefs.edit().putInt("best", total).apply()
+            screen = "finished"
+            listOf(523.0, 659.0, 784.0, 1047.0).forEachIndexed { i, note -&gt; tone(note, note, if (i == 3) 600 else 150, Wave.TRIANGLE, 0.25f, 400 + i * 150) }
+        } else {
+            screen = "holeDone"
+        }
+        showCard()
+    }
+
+    private fun totalToPar() = scores.sum() - (scores.indices).sumOf { levels[it].par }
+    private fun toParText(n: Int) = if (n == 0) "even" else if (n &gt; 0) "+$n" else "$n"
+
+    private fun scoreName(taken: Int, par: Int): String {
+        if (taken == 1) return "Hole in one!"
+        return when (taken - par) {
+            -3 -&gt; "Albatross!"; -2 -&gt; "Eagle!"; -1 -&gt; "Birdie!"; 0 -&gt; "Par"; 1 -&gt; "Bogey"; 2 -&gt; "Double bogey"
+            else -&gt; toParText(taken - par) + " over par"
+        }
+    }
+
+    private fun update() {
+        time++
+        if (noticeSteps &gt; 0) noticeSteps--
+        val wasStill = ballStill()
+        val result = rollStep(ball, level(), time)
+        if (wasStill &amp;&amp; !ballStill()) dragging = false // pushed by a gate or a blade
+        when {
+            result == "sunk" -&gt; {
+                listOf(1600.0, 1400.0, 1250.0).forEachIndexed { i, p -&gt; tone(p, p * 0.9, 50, Wave.TRIANGLE, 0.12f, i * 70) }
+                tone(300.0, 120.0, 200, Wave.SINE, 0.3f, 240)
+                finishHole()
+            }
+            result == "water" -&gt; {
+                tone(1200.0, 1200.0, 500, Wave.NOISE, 0.5f)
+                strokes++
+                ball = Ball(lastSpot.x, lastSpot.y)
+                showNotice("Splash! One stroke penalty.")
+                if (strokes &gt;= MAX_STROKES) finishHole() else showCard()
+            }
+            result == "stopped" &amp;&amp; strokes &gt;= MAX_STROKES -&gt; {
+                showNotice("That's $MAX_STROKES strokes. On to the next hole.")
+                finishHole()
+            }
+        }
+    }
+
+    // The scorecard: two rows of ten holes, with the par and your strokes.
+    private fun showCard() {
+        if (!::card.isInitialized) return
+        val l = level()
+        holeText.text = "${holeIndex + 1} · ${l.name}"
+        parText.text = "${l.par}"
+        strokesText.text = "$strokes"
+        totalText.text = toParText(totalToPar())
+        card.removeAllViews()
+        for (half in 0 until 2) {
+            for (r in 0 until 3) {
+                val row = LinearLayout(this)
+                row.addView(text(listOf("Hole", "Par", "You")[r], 12f, C.INK, bold = true, gravity = Gravity.START).apply {
+                    setPadding(dp(4), dp(2), dp(2), dp(2)); background = rounded(0xfff4f4f4.toInt(), 0f, 1, 0xffdddddd.toInt())
+                }, LinearLayout.LayoutParams(0, WRAP, 1.5f))
+                for (i in 0 until 10) {
+                    val hole = half * 10 + i
+                    val value = when (r) { 0 -&gt; "${hole + 1}"; 1 -&gt; "${levels[hole].par}"; else -&gt; scores.getOrNull(hole)?.toString() ?: "" }
+                    val now = hole == holeIndex &amp;&amp; scores.size &lt;= hole
+                    var color = C.TEXT
+                    if (r == 2 &amp;&amp; value.isNotEmpty()) color = when {
+                        value.toInt() &lt; levels[hole].par -&gt; 0xff2e7d32.toInt()
+                        value.toInt() &gt; levels[hole].par -&gt; 0xffc62828.toInt()
+                        else -&gt; C.TEXT
+                    }
+                    row.addView(text(value, 12f, color, bold = r == 2).apply {
+                        setPadding(0, dp(2), 0, dp(2))
+                        background = rounded(if (now) 0xfffff2c4.toInt() else Color.WHITE, 0f, 1, 0xffdddddd.toInt())
+                    }, LinearLayout.LayoutParams(0, WRAP, 1f))
+                }
+                card.addView(row, lp().apply { if (half == 1 &amp;&amp; r == 0) topMargin = dp(8) })
+            }
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    inner class CourseView(context: Context) : CanvasView(context, VIEW_W, VIEW_H) {
+        private var leftover = 0f
+
+        init {
+            contentDescription = "The course"
+            grabTouch = true
+        }
+
+        override fun update(dt: Float) {
+            if (paused) return
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) {
+                steps++
+                if (screen == "playing") this@MainActivity.update()
+                leftover -= STEP
+            }
+        }
+
+        // From the turned canvas to the course.
+        private fun courseX(vx: Float, vy: Float) = vy
+        private fun courseY(vx: Float, vy: Float) = COURSE_H - vx
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            val cx = courseX(x, y)
+            val cy = courseY(x, y)
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    if (screen == "holeDone") { startHole(holeIndex + 1); return }
+                    if (screen == "finished") { onNewGame(); return }
+                    if (!ballStill()) return // wait until the ball has stopped
+                    dragging = true
+                    dragStartX = cx; dragStartY = cy
+                    dragX = cx; dragY = cy
+                }
+                MotionEvent.ACTION_MOVE -&gt; if (dragging) { dragX = cx; dragY = cy }
+                MotionEvent.ACTION_UP -&gt; { if (dragging &amp;&amp; screen == "playing" &amp;&amp; ballStill()) putt(); dragging = false }
+                MotionEvent.ACTION_CANCEL -&gt; dragging = false
+            }
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.save()
+            ctx.translate(COURSE_H, 0)
+            ctx.rotate(PI / 2) // the course's x runs down the canvas, its y from right to left
+            drawCourse(ctx)
+            drawBall(ctx)
+            if (screen == "playing") drawAim(ctx)
+            ctx.restore()
+            if (screen == "playing") drawHud(ctx)
+            when (screen) {
+                "holeDone" -&gt; {
+                    val taken = scores.last()
+                    message(ctx, scoreName(taken, level().par), listOf(
+                        "Hole ${holeIndex + 1} in $taken" + (if (taken == 1) " stroke" else " strokes") + ", par ${level().par}",
+                        "Total ${toParText(totalToPar())}",
+                        "Tap for the next hole",
+                    ))
+                }
+                "finished" -&gt; {
+                    val total = scores.sum()
+                    message(ctx, "Round done!", listOf(
+                        "Total: $total strokes (${toParText(totalToPar())})",
+                        if (total == best()) "That's your best!" else "Your best: ${best()}",
+                        "Your scorecard is under the course.",
+                        "Tap to play again",
+                    ))
+                }
+            }
+            if (paused &amp;&amp; screen == "playing") message(ctx, "Pause", listOf("Tap to go on"))
+        }
+
+        private fun text(ctx: Ctx, text: String, x: Float, y: Float, size: Int, color: String) {
+            ctx.fillStyle = color
+            ctx.font = "bold ${size}px Ubuntu"
+            ctx.textAlign = "center"
+            ctx.fillText(text, x, y)
+        }
+
+        private fun message(ctx: Ctx, title: String, lines: List&lt;String&gt;) {
+            ctx.fillStyle = "rgba(10, 30, 20, 0.7)"
+            ctx.fillRect(0, 0, VIEW_W, VIEW_H)
+            text(ctx, title, VIEW_W / 2, VIEW_H / 2 - 50, 36, "#e8b455")
+            lines.forEachIndexed { i, line -&gt; text(ctx, line, VIEW_W / 2, VIEW_H / 2 + i * 28, 16, "rgba(255, 255, 255, 0.9)") }
+        }
+
+        private fun rectPath(ctx: Ctx, r: FloatArray) {
+            ctx.beginPath()
+            ctx.rect(r[0], r[1], r[2] - r[0], r[3] - r[1])
+        }
+
+        private fun outlinePath(ctx: Ctx, l: Level) {
+            ctx.beginPath()
+            l.course.forEachIndexed { i, c -&gt; if (i == 0) ctx.moveTo(c[0], c[1]) else ctx.lineTo(c[0], c[1]) }
+            ctx.closePath()
+        }
+
+        private fun castShadow(ctx: Ctx) {
+            ctx.shadowColor = "rgba(0, 0, 0, 0.35)"
+            ctx.shadowBlur = 6
+            ctx.shadowOffsetX = 3
+            ctx.shadowOffsetY = 4
+        }
+
+        private fun noShadow(ctx: Ctx) {
+            ctx.shadowColor = "rgba(0,0,0,0)"
+            ctx.shadowBlur = 0
+            ctx.shadowOffsetX = 0
+            ctx.shadowOffsetY = 0
+        }
+
+        private fun drawWood(ctx: Ctx, r: FloatArray) {
+            castShadow(ctx)
+            val wood = ctx.createLinearGradient(r[0], r[1], r[0], r[3])
+            wood.addColorStop(0, "#b07a4a")
+            wood.addColorStop(1, "#7a4e2a")
+            ctx.fillStyle = wood
+            rectPath(ctx, r)
+            ctx.fill()
+            noShadow(ctx)
+            ctx.strokeStyle = "#4e2f17"
+            ctx.lineWidth = 1.5
+            ctx.stroke()
+        }
+
+        private fun drawCourse(ctx: Ctx) {
+            val l = level()
+            ctx.fillStyle = "#2d6a34" // the rough round the course
+            ctx.fillRect(0, 0, COURSE_W, COURSE_H)
+            ctx.strokeStyle = "rgba(20, 60, 25, 0.6)"
+            ctx.lineWidth = 1.5
+            for ((tx, ty) in tufts) {
+                ctx.beginPath()
+                ctx.moveTo(tx - 3, ty + 3)
+                ctx.lineTo(tx, ty - 3)
+                ctx.lineTo(tx + 3, ty + 3)
+                ctx.stroke()
+            }
+            outlinePath(ctx, l)
+            ctx.save()
+            ctx.clip()
+            var x = 0f
+            while (x &lt; COURSE_W) { // mown stripes
+                ctx.fillStyle = if ((x / 40).toInt() % 2 == 0) "#6cc070" else "#61b866"
+                ctx.fillRect(x, 0, 40, COURSE_H)
+                x += 40
+            }
+            val light = ctx.createRadialGradient(COURSE_W / 2, COURSE_H / 2, 50, COURSE_W / 2, COURSE_H / 2, COURSE_W * 0.6f)
+            light.addColorStop(0, "rgba(255, 255, 255, 0.08)")
+            light.addColorStop(1, "rgba(0, 0, 0, 0.12)")
+            ctx.fillStyle = light
+            ctx.fillRect(0, 0, COURSE_W, COURSE_H)
+            for (r in l.sand) {
+                val sand = ctx.createLinearGradient(r[0], r[1], r[0], r[3])
+                sand.addColorStop(0, "#f1dfad")
+                sand.addColorStop(1, "#dcc187")
+                ctx.fillStyle = sand
+                rectPath(ctx, r)
+                ctx.fill()
+                ctx.fillStyle = "rgba(150, 110, 60, 0.3)"
+                val n = ((r[2] - r[0]) * (r[3] - r[1]) / 120).toInt()
+                for (i in 0 until n) ctx.fillRect(r[0] + (i * 37) % (r[2] - r[0]), r[1] + (i * 53) % (r[3] - r[1]), 2, 2)
+            }
+            for (r in l.water) {
+                val water = ctx.createLinearGradient(r[0], r[1], r[0], r[3])
+                water.addColorStop(0, "#4fb3e8")
+                water.addColorStop(1, "#2b7fbf")
+                ctx.fillStyle = water
+                rectPath(ctx, r)
+                ctx.fill()
+                ctx.save()
+                rectPath(ctx, r)
+                ctx.clip()
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.45)"
+                ctx.lineWidth = 2
+                val drift = (steps * 0.3f) % 40
+                var wy = r[1] + 15
+                while (wy &lt; r[3]) {
+                    var wx = r[0] - 40 + drift
+                    while (wx &lt; r[2]) { ctx.beginPath(); ctx.arc(wx + 6, wy, 6, PI * 1.1, PI * 1.9); ctx.stroke(); wx += 40 }
+                    wy += 25
+                }
+                ctx.restore()
+            }
+            outlinePath(ctx, l)
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.18)"
+            ctx.lineWidth = 18
+            ctx.stroke()
+            ctx.restore()
+            ctx.fillStyle = "rgba(20, 70, 30, 0.35)" // the tee
+            ctx.beginPath()
+            ctx.roundRect(l.start[0] - 18, l.start[1] - 18, 36, 36, 6)
+            ctx.fill()
+            ctx.lineJoin = "round"
+            ctx.lineCap = "round"
+            castShadow(ctx)
+            ctx.strokeStyle = "#8a5a32"
+            ctx.lineWidth = WALL_HALF * 2
+            outlinePath(ctx, l)
+            ctx.stroke()
+            for (w in l.walls) { ctx.beginPath(); ctx.moveTo(w[0], w[1]); ctx.lineTo(w[2], w[3]); ctx.stroke() }
+            noShadow(ctx)
+            ctx.strokeStyle = "rgba(255, 220, 170, 0.45)"
+            ctx.lineWidth = 2
+            outlinePath(ctx, l)
+            ctx.stroke()
+            for (w in l.walls) { ctx.beginPath(); ctx.moveTo(w[0], w[1]); ctx.lineTo(w[2], w[3]); ctx.stroke() }
+            for (b in l.blocks) drawWood(ctx, b)
+            for ((bx, by, r) in l.bumpers) {
+                castShadow(ctx)
+                val rubber = ctx.createRadialGradient(bx - r * 0.35f, by - r * 0.35f, 1, bx, by, r)
+                rubber.addColorStop(0, "#ff8a80")
+                rubber.addColorStop(0.5, "#e53935")
+                rubber.addColorStop(1, "#8e1c1a")
+                ctx.fillStyle = rubber
+                ctx.beginPath()
+                ctx.arc(bx, by, r, 0, PI * 2)
+                ctx.fill()
+                noShadow(ctx)
+                ctx.lineWidth = 3
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.85)"
+                ctx.beginPath()
+                ctx.arc(bx, by, r * 0.6f, 0, PI * 2)
+                ctx.stroke()
+            }
+            drawHole(ctx, l.hole)
+            for (m in l.movers) {
+                val r = moverRect(m, time.toFloat())
+                castShadow(ctx)
+                ctx.fillStyle = "#ffc107"
+                rectPath(ctx, r)
+                ctx.fill()
+                noShadow(ctx)
+                ctx.save()
+                rectPath(ctx, r)
+                ctx.clip()
+                ctx.strokeStyle = "#222222" // warning stripes
+                ctx.lineWidth = 5
+                var d = -40f
+                while (d &lt; 80) { ctx.beginPath(); ctx.moveTo(r[0] + d, r[1]); ctx.lineTo(r[0] + d + 40, r[1] + 40); ctx.stroke(); d += 12 }
+                ctx.restore()
+                ctx.strokeStyle = "#4e2f17"
+                ctx.lineWidth = 1.5
+                rectPath(ctx, r)
+                ctx.stroke()
+            }
+            for (w in l.windmills) {
+                castShadow(ctx)
+                for (seg in bladeSegments(w, time.toFloat())) {
+                    ctx.strokeStyle = "#5a3a22"
+                    ctx.lineWidth = BLADE_HALF * 2 + 2
+                    ctx.beginPath(); ctx.moveTo(seg.ax, seg.ay); ctx.lineTo(seg.bx, seg.by); ctx.stroke()
+                }
+                noShadow(ctx)
+                for (seg in bladeSegments(w, time.toFloat())) {
+                    ctx.strokeStyle = "#f7f3e8"
+                    ctx.lineWidth = BLADE_HALF * 2 - 1
+                    ctx.beginPath(); ctx.moveTo(seg.ax, seg.ay); ctx.lineTo(seg.bx, seg.by); ctx.stroke()
+                }
+                ctx.beginPath()
+                ctx.arc(w.x, w.y, 8, 0, PI * 2)
+                ctx.fillStyle = "#8a5a32"
+                ctx.fill()
+                ctx.strokeStyle = "#4e2f17"
+                ctx.lineWidth = 2
+                ctx.stroke()
+            }
+            ctx.lineCap = "butt"
+        }
+
+        private fun drawHole(ctx: Ctx, hole: FloatArray) {
+            val (x, y) = hole
+            ctx.beginPath()
+            ctx.arc(x, y, HOLE_RADIUS, 0, PI * 2)
+            ctx.fillStyle = "#e9f5e4"
+            ctx.fill()
+            val cup = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, HOLE_RADIUS - 1)
+            cup.addColorStop(0, "#000000")
+            cup.addColorStop(1, "#2a2a2a")
+            ctx.fillStyle = cup
+            ctx.beginPath()
+            ctx.arc(x, y, HOLE_RADIUS - 2, 0, PI * 2)
+            ctx.fill()
+            // The flag stands up on the screen, so it points the other way on the turned course.
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.rotate(-PI / 2)
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.25)"
+            ctx.lineWidth = 2
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(14, -30); ctx.stroke()
+            ctx.strokeStyle = "#eeeeee"
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -40); ctx.stroke()
+            val wave = sin(steps / 8f) * 3
+            ctx.fillStyle = "#e53935"
+            ctx.beginPath()
+            ctx.moveTo(0, -40)
+            ctx.quadraticCurveTo(11, -40 + wave, 22, -34 + wave)
+            ctx.quadraticCurveTo(11, -28 - wave, 0, -28)
+            ctx.closePath()
+            ctx.fill()
+            ctx.restore()
+        }
+
+        private fun drawBall(ctx: Ctx) {
+            val r = BALL_RADIUS
+            ctx.beginPath()
+            ctx.arc(ball.x + 2, ball.y + 3, r, 0, PI * 2)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"
+            ctx.fill()
+            val shine = ctx.createRadialGradient(ball.x - r * 0.4f, ball.y - r * 0.4f, 1, ball.x, ball.y, r)
+            shine.addColorStop(0, "#ffffff")
+            shine.addColorStop(1, "#d8d8d8")
+            ctx.fillStyle = shine
+            ctx.beginPath()
+            ctx.arc(ball.x, ball.y, r, 0, PI * 2)
+            ctx.fill()
+            ctx.fillStyle = "rgba(0, 0, 0, 0.08)" // dimples
+            for ((dx, dy) in listOf(-2 to 2, 2 to 1, 0 to -2, 3 to -3, -3 to -1)) { ctx.beginPath(); ctx.arc(ball.x + dx, ball.y + dy, 1, 0, PI * 2); ctx.fill() }
+        }
+
+        private fun drawAim(ctx: Ctx) {
+            if (!dragging) return
+            val (dx, dy, power) = puttFromDrag()
+            if (power == 0f) return
+            val color = "hsl(${(120 - 120 * power).roundToInt()}, 85%, 50%)"
+            val length = 30 + 170 * power
+            val endX = ball.x + dx * length
+            val endY = ball.y + dy * length
+            ctx.strokeStyle = color
+            ctx.lineWidth = 3
+            ctx.setLineDash(listOf(8, 6))
+            ctx.beginPath()
+            ctx.moveTo(ball.x, ball.y)
+            ctx.lineTo(endX, endY)
+            ctx.stroke()
+            ctx.setLineDash(emptyList())
+            val angle = atan2(dy, dx)
+            ctx.beginPath()
+            ctx.moveTo(endX - cos(angle - 0.5f) * 12, endY - sin(angle - 0.5f) * 12)
+            ctx.lineTo(endX, endY)
+            ctx.lineTo(endX - cos(angle + 0.5f) * 12, endY - sin(angle + 0.5f) * 12)
+            ctx.stroke()
+        }
+
+        // The power bar and notices, upright on the screen.
+        private fun drawHud(ctx: Ctx) {
+            if (dragging) {
+                val (_, _, power) = puttFromDrag()
+                val color = "hsl(${(120 - 120 * power).roundToInt()}, 85%, 50%)"
+                ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+                ctx.beginPath()
+                ctx.roundRect(VIEW_W / 2 - 82, VIEW_H - 26, 164, 14, 7)
+                ctx.fill()
+                ctx.fillStyle = color
+                ctx.beginPath()
+                ctx.roundRect(VIEW_W / 2 - 82, VIEW_H - 26, max(1f, 164 * power), 14, 7)
+                ctx.fill()
+            } else if (holeIndex == 0 &amp;&amp; strokes == 0) {
+                text(ctx, "Drag back from anywhere and let go to putt", VIEW_W / 2, VIEW_H - 14, 15, "rgba(255, 255, 255, 0.85)")
+            }
+            if (noticeSteps &gt; 0) {
+                ctx.font = "bold 20px Ubuntu"
+                val width = ctx.measureText(notice).width + 40
+                ctx.fillStyle = "rgba(10, 30, 20, 0.75)"
+                ctx.beginPath()
+                ctx.roundRect(VIEW_W / 2 - width / 2, VIEW_H / 2 - 26, width, 40, 20)
+                ctx.fill()
+                text(ctx, notice, VIEW_W / 2, VIEW_H / 2 + 2, 20, "#e8b455")
+            }
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val SUBSTEPS = 4           // the ball moves in 4 small steps, so it can't jump through a wall
+        const val BALL_RADIUS = 8f
+        const val HOLE_RADIUS = 12f
+        const val WALL_HALF = 4f         // half the thickness of a drawn wall
+        const val BLADE_HALF = 3f        // half the thickness of a windmill blade
+        const val MAX_SPEED = 16f        // pixels a step at full power
+        const val MAX_PULL = 150f        // drag this far for full power
+        const val FRICTION = 0.985f      // speed kept each step on grass
+        const val SAND_FRICTION = 0.92f  // ... and in sand
+        const val STOP_SPEED = 0.05f     // slower than this and the ball stops
+        const val SINK_SPEED = 6f        // faster than this and the ball rolls over the hole
+        const val WALL_BOUNCE = 0.75f    // speed kept when bouncing off a wall
+        const val BUMPER_BOUNCE = 1.15f  // bumpers give a little extra
+        const val MAX_STROKES = 10       // the hole ends after this many
+        const val COURSE_W = 800f        // the course...
+        const val COURSE_H = 400f
+        const val VIEW_W = 400f          // ...turned a quarter on the canvas
+        const val VIEW_H = 800f
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make a hole of your own in the JSON file: a loop of walls round a bumper.</li>
+    <li>Add ice, where the ball hardly slows down.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/mini-golf/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

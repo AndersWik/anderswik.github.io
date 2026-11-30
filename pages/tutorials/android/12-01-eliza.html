@@ -1,0 +1,610 @@
+---
+layout: default
+title: "ELIZA"
+permalink: /tutorials/android/eliza/
+chapter: "12"
+chapter_title: "Novelty games"
+keywords: [kotlin, android, eliza, chatbot, weizenbaum, doctor script, pattern matching, decomposition, reassembly, S-expression, parser, recursion, backtracking, keystack, ArrayDeque, assets]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>ELIZA</h1>
+<p>ELIZA, Joseph Weizenbaum's program from MIT, 1964 to 1966, one of the first programs you could talk to. It plays a psychotherapist with the DOCTOR script: tell it your problem, and it answers with questions made from your own words. This version follows the algorithm in Weizenbaum's 1966 paper, and reads the original script.</p>
+  <p>The program knows nothing about people or problems. It is all in the script: keywords, patterns, and answers. The engine only matches patterns and fills in templates.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/eliza/menu.webp" alt="The menu of Eliza" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/eliza/game.webp" alt="Eliza running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.eliza</code> and the app name <strong>Eliza</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.eliza</code>.</p>
+<p>Its data goes in <code>app/src/main/assets/</code>: <code>doctor.txt</code>. The app reads it with <code>assets.open(...)</code>.</p>
+
+  <h2>Step 2: The script</h2>
+  <p>The script, <code>assets/doctor.txt</code>, is written as lists in parentheses, the way programs were in Lisp:</p>
+  <pre><code class="language-plaintext">(IF 3 ((0 IF 0) (DO YOU THINK ITS LIKELY THAT 3) (DO YOU WISH THAT 3)
+    (WHAT DO YOU THINK ABOUT 3) (REALLY, 2 3)))</code></pre>
+  <p>IF is a keyword of rank 3. Its <strong>decomposition</strong> pattern <code>(0 IF 0)</code> means: any words, IF, any words. The <strong>reassembly</strong> rules after it are answers, where 3 means "the words matched by the third part". So "I wonder if you like me" can give "DO YOU THINK ITS LIKELY THAT I LIKE YOU": the words were swapped too, by entries like <code>(ME = YOU)</code>.</p>
+<pre><code class="language-kotlin">private fun readLists(text: String): List&lt;Any&gt; {
+    val tokens = text.replace("(", " ( ").replace(")", " ) ").split(Regex("\\s+")).filter { it.isNotEmpty() }
+    var pos = 0
+    fun read(): Any {
+        val token = tokens[pos++]
+        require(token != ")") { "ELIZA script: unexpected \")\"" }
+        if (token != "(") return token
+        val list = mutableListOf&lt;Any&gt;()
+        while (tokens[pos] != ")") list.add(read())
+        pos++
+        return list
+    }
+    val items = mutableListOf&lt;Any&gt;()
+    while (pos &lt; tokens.size) items.add(read())
+    return items
+}</code></pre>
+  <p>Reading the lists is a small <strong>recursive</strong> parser: a "(" starts a list, and <code>read</code> calls itself for each thing in it until the ")". Anything else is a word.</p>
+<pre><code class="language-kotlin">private fun parsePattern(list: List&lt;*&gt;): List&lt;Element&gt; = list.map { el -&gt;
+    if (el is List&lt;*&gt;) {
+        val words = el.joinToString(" ")
+        when {
+            words.startsWith("*") -&gt; Element(alternatives = words.substring(1).split(" ").filter { it.isNotEmpty() })
+            words.startsWith("/") -&gt; Element(tags = words.substring(1).split(" ").filter { it.isNotEmpty() })
+            else -&gt; error("ELIZA script: bad pattern element ($words)")
+        }
+    } else {
+        val s = el as String
+        when {
+            s == "0" -&gt; Element(any = true)
+            s.all { it.isDigit() } -&gt; Element(count = s.toInt())
+            else -&gt; Element(word = s)
+        }
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun parseEntry(e: List&lt;*&gt;): Entry {
+    val entry = Entry(e[0] as String)
+    var i = 1
+    if (e.getOrNull(i) == "=") { entry.substitute = e[i + 1] as String; i += 2 }
+    if ((e.getOrNull(i) as? String)?.all { it.isDigit() } == true) { entry.rank = (e[i] as String).toInt(); i++ }
+    if (e.getOrNull(i) == "DLIST") {
+        entry.tags = (e[i + 1] as List&lt;*&gt;).joinToString(" ").replace("/", " ").split(" ").filter { it.isNotEmpty() }
+        i += 2
+    }
+    while (i &lt; e.size) {
+        val rule = e[i] as List&lt;*&gt;
+        // A bare (=KEY) at rule level means "for anything else, use KEY's rules".
+        val link = linkTarget(rule)
+        val decomposition = if (link != null) listOf("0") else rule[0] as List&lt;*&gt;
+        val reassembly: List&lt;Any&gt; = if (link != null) listOf(rule as Any) else rule.drop(1).map { it as Any }
+        entry.rules.add(Rule(parsePattern(decomposition), reassembly))
+        i++
+    }
+    return entry
+}</code></pre>
+
+  <h2>Step 3: Matching a pattern</h2>
+<pre><code class="language-kotlin">// One list of words per pattern element, or null if no match.
+private fun match(pattern: List&lt;Element&gt;, words: List&lt;String&gt;): List&lt;List&lt;String&gt;&gt;? {
+    val parts = MutableList&lt;List&lt;String&gt;&gt;(pattern.size) { emptyList() }
+    fun step(p: Int, w: Int): Boolean {
+        if (p == pattern.size) return w == words.size
+        val el = pattern[p]
+        if (el.any) {
+            for (n in 0..(words.size - w)) {
+                parts[p] = words.subList(w, w + n)
+                if (step(p + 1, w + n)) return true
+            }
+            return false
+        }
+        if (el.count &gt; 0) {
+            if (w + el.count &gt; words.size) return false
+            parts[p] = words.subList(w, w + el.count)
+            return step(p + 1, w + el.count)
+        }
+        if (w &gt;= words.size) return false
+        val word = words[w]
+        val ok = when {
+            el.word != null -&gt; word == el.word
+            el.alternatives != null -&gt; word in el.alternatives
+            else -&gt; el.tags!!.any { it in tagsOf(word) }
+        }
+        if (!ok) return false
+        parts[p] = listOf(word)
+        return step(p + 1, w + 1)
+    }
+    return if (step(0, 0)) parts else null
+}</code></pre>
+  <p>A pattern element is a word, a count of words, "0" for any number of words, a choice of words, or a tag like <code>/BELIEF</code> for words such as FEEL and THINK. Matching tries the elements in order. For a "0" it tries taking no words, then one, then two, and so on, until the rest of the pattern matches too: <strong>backtracking</strong> again. Each element remembers the words it took, for the answer.</p>
+<pre><code class="language-kotlin">private fun reassemble(template: List&lt;*&gt;, parts: List&lt;List&lt;String&gt;&gt;): List&lt;String&gt; {
+    val out = mutableListOf&lt;String&gt;()
+    for (atom in template) {
+        val s = atom as String
+        if (s.all { it.isDigit() }) out.addAll(parts.getOrNull(s.toInt() - 1) ?: emptyList()) else out.add(s)
+    }
+    return out
+}</code></pre>
+
+  <h2>Step 4: Answering</h2>
+<pre><code class="language-kotlin">fun respond(input: String): String {
+    limit = limit % 4 + 1
+    val tokens = input.uppercase()
+        .replace(Regex("[‘’]"), "'")
+        .replace(",", " , ")
+        .replace(Regex("[.?!;:]"), " . ")
+        .replace(Regex("[^A-Z0-9',. ]"), " ")
+        .split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // Scan for keywords and make substitutions.
+    val keystack = ArrayDeque&lt;Entry&gt;()
+    var words = mutableListOf&lt;String&gt;()
+    for (token in tokens) {
+        if (token == "," || token == "." || token == "BUT") {
+            if (keystack.isNotEmpty()) break
+            words = mutableListOf()
+            continue
+        }
+        val entry = entries[token]
+        if (entry != null &amp;&amp; entry.rules.isNotEmpty()) {
+            if (keystack.isEmpty() || entry.rank &gt; keystack.first().rank) keystack.addFirst(entry) else keystack.addLast(entry)
+        }
+        words.add(entry?.substitute ?: token)
+    }
+    val mem = memoryRules
+    if (keystack.isNotEmpty() &amp;&amp; mem != null &amp;&amp; keystack.first().word == mem.keyword) remember(words)
+    var current: List&lt;String&gt; = words
+    var entry = keystack.removeFirstOrNull()
+    var guard = 0
+    while (entry != null &amp;&amp; guard &lt; 100) {
+        val result = transform(entry, current)
+        result.reply?.let { return it }
+        result.pre?.let { current = it }
+        entry = if (result.link != null) entries[result.link] else keystack.removeFirstOrNull()
+        guard++
+    }
+    return noKeyword(current)
+}</code></pre>
+  <ol>
+    <li>The input is made upper case, and split into words, with commas and full stops as words of their own.</li>
+    <li>Each word with an entry in the script may be swapped: I for YOU, MY for YOUR. A keyword with rules goes on the <strong>keystack</strong>, the highest rank first.</li>
+    <li>A comma, full stop or BUT ends the sentence if a keyword was found. If not, what came before it is thrown away.</li>
+    <li>The top keyword's rules are tried. A rule can also send ELIZA on to another keyword's rules, <code>(=WHAT)</code>, or to the next keyword on the stack, <code>(NEWKEY)</code>.</li>
+  </ol>
+<pre><code class="language-kotlin">// Apply one keyword's rules.
+private fun transform(entry: Entry, words: List&lt;String&gt;): Result {
+    for (rule in entry.rules) {
+        val parts = match(rule.pattern, words) ?: continue
+        val template = rule.reassembly[rule.next] as List&lt;*&gt;
+        rule.next = (rule.next + 1) % rule.reassembly.size
+        linkTarget(template)?.let { return Result(link = it) }
+        if (template.size == 1 &amp;&amp; template[0] == "NEWKEY") return Result()
+        if (template[0] == "PRE") return Result(pre = reassemble(template[1] as List&lt;*&gt;, parts), link = linkTarget(template[2]))
+        return Result(reply = format(reassemble(template, parts)))
+    }
+    return Result()
+}</code></pre>
+  <p>The answers of a rule are used in turn, <code>rule.next</code>, so ELIZA doesn't say the same thing twice in a row.</p>
+
+  <h2>Step 5: Memory</h2>
+<pre><code class="language-kotlin">private fun remember(words: List&lt;String&gt;) {
+    val rules = memoryRules!!.rules
+    val rule = rules[(hash(words.lastOrNull() ?: "") % rules.size).toInt()]
+    val parts = match(rule.pattern, words) ?: return
+    memory.add(format(reassemble(rule.reassembly, parts)))
+}</code></pre>
+<pre><code class="language-kotlin">private fun noKeyword(words: List&lt;String&gt;): String {
+    if (limit == 4 &amp;&amp; memory.isNotEmpty()) return memory.removeAt(0)
+    return transform(entries.getValue("NONE"), words).reply ?: "PLEASE GO ON"
+}</code></pre>
+  <p>When you say something with MY, ELIZA keeps a changed copy: "MY MOTHER HATES ME" can become "LETS DISCUSS FURTHER WHY YOUR MOTHER HATES YOU". Later, when you say something without any keyword, it may bring it back. Which rule makes the copy depends on a hash of the last word, as in the original.</p>
+
+  <h2>Step 6: The conversation</h2>
+<pre><code class="language-kotlin">private fun send() {
+    val text = input.text.toString().trim()
+    if (text.isEmpty()) return
+    input.setText("")
+    val upper = text.uppercase()
+    lines.add(upper to true)
+    addLine(upper, true)
+    handler.postDelayed({
+        val reply = eliza.respond(text)
+        lines.add(reply to false)
+        if (inGame) addLine(reply, false)
+    }, 300)
+}</code></pre>
+<pre><code class="language-kotlin">private fun addLine(text: String, you: Boolean) {
+    val line = TextView(this).apply {
+        this.text = if (you) "&gt; $text" else text
+        setTextColor(if (you) USER else TEXT)
+        typeface = Typeface.MONOSPACE
+        textSize = 15f
+    }
+    log.addView(line, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+}</code></pre>
+  <p>The conversation is a column of lines in a <code>ScrollView</code>. After a line is added, <code>fullScroll(View.FOCUS_DOWN)</code> scrolls to the bottom; it is posted, so it runs after the new line has been laid out.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Say "I remember my first dog": ELIZA asks about remembering.</li>
+    <li>Say "My mother hates me", then a few things without keywords: the mother comes back.</li>
+    <li>Say the same thing three times: the answers change.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/eliza/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.eliza
+
+// ELIZA: Joseph Weizenbaum's program (MIT, 1964-1966), running the DOCTOR
+// script. It follows the algorithm in his 1966 CACM paper:
+//
+//  1. The input is scanned left to right. Each word that has an entry in the
+//     script may be replaced by its substitute (I -&gt; YOU, MY -&gt; YOUR, ...),
+//     and if the entry has rules it goes on the "keystack", highest rank first.
+//  2. A comma, period or BUT ends the sentence if a keyword has been found;
+//     otherwise the text before it is thrown away and scanning continues.
+//  3. The top keyword's decomposition rules are tried in order. The first one
+//     that matches selects a reassembly rule; reassembly rules are used in
+//     rotation, so ELIZA does not repeat itself immediately.
+//  4. If the keyword is the MEMORY keyword (MY), a transformed copy of the
+//     input is also saved. When later input contains no keyword, ELIZA may
+//     bring it back ("EARLIER YOU SAID YOUR ...").
+//  5. With no keyword at all, the NONE rules are used.
+//
+// The engine knows nothing about psychotherapy: all of that is in the script,
+// assets/doctor.txt, in its original S-expression form.
+
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private val eliza: Eliza by lazy { Eliza(assets.open("doctor.txt").bufferedReader().readText()) }
+    private val lines = mutableListOf&lt;Pair&lt;String, Boolean&gt;&gt;() // the conversation: text, and whether you said it
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var log: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+
+    override val subtitle = "Joseph Weizenbaum, MIT, 1966"
+    override val playLabel = "Talk to Eliza"
+    override val canContinue get() = lines.size &gt; 1
+
+    override fun onNewGame() {
+        lines.clear()
+        eliza.reset()
+        lines.add(eliza.greeting() to false)
+    }
+
+    override fun buildGame(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(SCREEN)
+            setPadding(dp(14), dp(16), dp(14), dp(12))
+        }
+        root.addView(text("Eliza", 26f, TEXT, bold = true))
+        root.addView(text("Joseph Weizenbaum, MIT, 1966 — running the DOCTOR script", 13f, DIM).margins(0, 2, 0, 12))
+        scroll = ScrollView(this).apply { background = rounded(SCREEN, 0f, 1, BORDER) }
+        log = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(14)) }
+        scroll.addView(log)
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        val form = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        input = EditText(this).apply {
+            hint = "Type here and press Send"
+            setHintTextColor(DIM)
+            setTextColor(USER)
+            typeface = Typeface.MONOSPACE
+            textSize = 16f
+            background = rounded(SCREEN, 0f, 1, BORDER)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, action, event -&gt;
+                if (action == EditorInfo.IME_ACTION_SEND || (event?.keyCode == KeyEvent.KEYCODE_ENTER &amp;&amp; event.action == KeyEvent.ACTION_DOWN)) { send(); true } else false
+            }
+        }
+        form.addView(input, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(8) })
+        val sendButton = TextView(this).apply {
+            text = "Send"
+            setTextColor(TEXT)
+            typeface = Typeface.MONOSPACE
+            textSize = 16f
+            gravity = Gravity.CENTER
+            background = rounded(SCREEN, 0f, dp(1), TEXT)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isClickable = true
+            setOnClickListener { send() }
+        }
+        form.addView(sendButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        root.addView(form, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+        lines.forEach { (t, you) -&gt; addLine(t, you) }
+        return root
+    }
+
+    private fun addLine(text: String, you: Boolean) {
+        val line = TextView(this).apply {
+            this.text = if (you) "&gt; $text" else text
+            setTextColor(if (you) USER else TEXT)
+            typeface = Typeface.MONOSPACE
+            textSize = 15f
+        }
+        log.addView(line, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        input.setText("")
+        val upper = text.uppercase()
+        lines.add(upper to true)
+        addLine(upper, true)
+        handler.postDelayed({
+            val reply = eliza.respond(text)
+            lines.add(reply to false)
+            if (inGame) addLine(reply, false)
+        }, 300)
+    }
+
+    companion object {
+        val SCREEN = 0xff0a0d0a.toInt()
+        val TEXT = 0xff9fef9f.toInt()
+        val DIM = 0xff5f9f5f.toInt()
+        val USER = 0xffe8e8c8.toInt()
+        val BORDER = 0xff2a3a2a.toInt()
+    }
+}
+
+// ---- The ELIZA program ----------------------------------------------------------------
+
+class Eliza(scriptText: String) {
+
+    // A pattern element: any number of words (0), a count of words, a word,
+    // one of some words (* A B), or a word with a tag (/TAG).
+    private class Element(val any: Boolean = false, val count: Int = 0, val word: String? = null,
+                          val alternatives: List&lt;String&gt;? = null, val tags: List&lt;String&gt;? = null)
+    private class Rule(val pattern: List&lt;Element&gt;, val reassembly: List&lt;Any&gt;, var next: Int = 0)
+    private class Entry(val word: String, var substitute: String? = null, var rank: Int = 0,
+                        var tags: List&lt;String&gt; = emptyList(), val rules: MutableList&lt;Rule&gt; = mutableListOf())
+    private class MemoryRule(val pattern: List&lt;Element&gt;, val reassembly: List&lt;Any&gt;)
+    private class Memory(val keyword: String, val rules: List&lt;MemoryRule&gt;)
+    private class Result(val reply: String? = null, val link: String? = null, val pre: List&lt;String&gt;? = null)
+
+    private val text = scriptText
+    private var greeting = ""
+    private var entries = HashMap&lt;String, Entry&gt;()
+    private var memoryRules: Memory? = null
+    private val memory = mutableListOf&lt;String&gt;()
+    private var limit = 1
+
+    init { reset() }
+
+    // Start again: the rotation of the replies and the memory are part of the conversation.
+    fun reset() {
+        parseScript(text)
+        memory.clear()
+        limit = 1
+    }
+
+    fun greeting() = greeting
+
+    // ---- Script parser ----
+
+    private fun readLists(text: String): List&lt;Any&gt; {
+        val tokens = text.replace("(", " ( ").replace(")", " ) ").split(Regex("\\s+")).filter { it.isNotEmpty() }
+        var pos = 0
+        fun read(): Any {
+            val token = tokens[pos++]
+            require(token != ")") { "ELIZA script: unexpected \")\"" }
+            if (token != "(") return token
+            val list = mutableListOf&lt;Any&gt;()
+            while (tokens[pos] != ")") list.add(read())
+            pos++
+            return list
+        }
+        val items = mutableListOf&lt;Any&gt;()
+        while (pos &lt; tokens.size) items.add(read())
+        return items
+    }
+
+    // (=KEY) or (= KEY) -&gt; "KEY"
+    private fun linkTarget(list: Any?): String? {
+        if (list !is List&lt;*&gt;) return null
+        val first = list.firstOrNull() as? String ?: return null
+        if (!first.startsWith("=")) return null
+        return if (first == "=") list[1] as String else first.substring(1)
+    }
+
+    private fun parsePattern(list: List&lt;*&gt;): List&lt;Element&gt; = list.map { el -&gt;
+        if (el is List&lt;*&gt;) {
+            val words = el.joinToString(" ")
+            when {
+                words.startsWith("*") -&gt; Element(alternatives = words.substring(1).split(" ").filter { it.isNotEmpty() })
+                words.startsWith("/") -&gt; Element(tags = words.substring(1).split(" ").filter { it.isNotEmpty() })
+                else -&gt; error("ELIZA script: bad pattern element ($words)")
+            }
+        } else {
+            val s = el as String
+            when {
+                s == "0" -&gt; Element(any = true)
+                s.all { it.isDigit() } -&gt; Element(count = s.toInt())
+                else -&gt; Element(word = s)
+            }
+        }
+    }
+
+    private fun parseEntry(e: List&lt;*&gt;): Entry {
+        val entry = Entry(e[0] as String)
+        var i = 1
+        if (e.getOrNull(i) == "=") { entry.substitute = e[i + 1] as String; i += 2 }
+        if ((e.getOrNull(i) as? String)?.all { it.isDigit() } == true) { entry.rank = (e[i] as String).toInt(); i++ }
+        if (e.getOrNull(i) == "DLIST") {
+            entry.tags = (e[i + 1] as List&lt;*&gt;).joinToString(" ").replace("/", " ").split(" ").filter { it.isNotEmpty() }
+            i += 2
+        }
+        while (i &lt; e.size) {
+            val rule = e[i] as List&lt;*&gt;
+            // A bare (=KEY) at rule level means "for anything else, use KEY's rules".
+            val link = linkTarget(rule)
+            val decomposition = if (link != null) listOf("0") else rule[0] as List&lt;*&gt;
+            val reassembly: List&lt;Any&gt; = if (link != null) listOf(rule as Any) else rule.drop(1).map { it as Any }
+            entry.rules.add(Rule(parsePattern(decomposition), reassembly))
+            i++
+        }
+        return entry
+    }
+
+    // (MEMORY MY (0 YOUR 0 = LETS DISCUSS FURTHER WHY YOUR 3) ...)
+    private fun parseMemory(e: List&lt;*&gt;) = Memory(e[1] as String, e.drop(2).map { r -&gt;
+        val rule = r as List&lt;*&gt;
+        val eq = rule.indexOf("=")
+        MemoryRule(parsePattern(rule.subList(0, eq)), rule.subList(eq + 1, rule.size).map { it as Any })
+    })
+
+    private fun parseScript(text: String) {
+        val items = readLists(text.uppercase())
+        greeting = (items[0] as List&lt;*&gt;).joinToString(" ")
+        entries = HashMap()
+        for (i in 1 until items.size) {
+            val e = items[i] as? List&lt;*&gt; ?: continue // START
+            if (e.isEmpty()) continue                // the closing ()
+            if (e[0] == "MEMORY") memoryRules = parseMemory(e) else { val entry = parseEntry(e); entries[entry.word] = entry }
+        }
+        require(entries.containsKey("NONE")) { "ELIZA script: no NONE entry" }
+    }
+
+    // ---- Pattern matching ----
+
+    // One list of words per pattern element, or null if no match.
+    private fun match(pattern: List&lt;Element&gt;, words: List&lt;String&gt;): List&lt;List&lt;String&gt;&gt;? {
+        val parts = MutableList&lt;List&lt;String&gt;&gt;(pattern.size) { emptyList() }
+        fun step(p: Int, w: Int): Boolean {
+            if (p == pattern.size) return w == words.size
+            val el = pattern[p]
+            if (el.any) {
+                for (n in 0..(words.size - w)) {
+                    parts[p] = words.subList(w, w + n)
+                    if (step(p + 1, w + n)) return true
+                }
+                return false
+            }
+            if (el.count &gt; 0) {
+                if (w + el.count &gt; words.size) return false
+                parts[p] = words.subList(w, w + el.count)
+                return step(p + 1, w + el.count)
+            }
+            if (w &gt;= words.size) return false
+            val word = words[w]
+            val ok = when {
+                el.word != null -&gt; word == el.word
+                el.alternatives != null -&gt; word in el.alternatives
+                else -&gt; el.tags!!.any { it in tagsOf(word) }
+            }
+            if (!ok) return false
+            parts[p] = listOf(word)
+            return step(p + 1, w + 1)
+        }
+        return if (step(0, 0)) parts else null
+    }
+
+    private fun reassemble(template: List&lt;*&gt;, parts: List&lt;List&lt;String&gt;&gt;): List&lt;String&gt; {
+        val out = mutableListOf&lt;String&gt;()
+        for (atom in template) {
+            val s = atom as String
+            if (s.all { it.isDigit() }) out.addAll(parts.getOrNull(s.toInt() - 1) ?: emptyList()) else out.add(s)
+        }
+        return out
+    }
+
+    private fun hash(word: String): Long {
+        var h = 0L
+        for (c in word) h = (h * 31 + c.code) and 0xffffffffL
+        return h
+    }
+
+    private fun tagsOf(word: String) = entries[word]?.tags ?: emptyList()
+
+    // ---- The program ----
+
+    fun respond(input: String): String {
+        limit = limit % 4 + 1
+        val tokens = input.uppercase()
+            .replace(Regex("[‘’]"), "'")
+            .replace(",", " , ")
+            .replace(Regex("[.?!;:]"), " . ")
+            .replace(Regex("[^A-Z0-9',. ]"), " ")
+            .split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // Scan for keywords and make substitutions.
+        val keystack = ArrayDeque&lt;Entry&gt;()
+        var words = mutableListOf&lt;String&gt;()
+        for (token in tokens) {
+            if (token == "," || token == "." || token == "BUT") {
+                if (keystack.isNotEmpty()) break
+                words = mutableListOf()
+                continue
+            }
+            val entry = entries[token]
+            if (entry != null &amp;&amp; entry.rules.isNotEmpty()) {
+                if (keystack.isEmpty() || entry.rank &gt; keystack.first().rank) keystack.addFirst(entry) else keystack.addLast(entry)
+            }
+            words.add(entry?.substitute ?: token)
+        }
+        val mem = memoryRules
+        if (keystack.isNotEmpty() &amp;&amp; mem != null &amp;&amp; keystack.first().word == mem.keyword) remember(words)
+        var current: List&lt;String&gt; = words
+        var entry = keystack.removeFirstOrNull()
+        var guard = 0
+        while (entry != null &amp;&amp; guard &lt; 100) {
+            val result = transform(entry, current)
+            result.reply?.let { return it }
+            result.pre?.let { current = it }
+            entry = if (result.link != null) entries[result.link] else keystack.removeFirstOrNull()
+            guard++
+        }
+        return noKeyword(current)
+    }
+
+    // Apply one keyword's rules.
+    private fun transform(entry: Entry, words: List&lt;String&gt;): Result {
+        for (rule in entry.rules) {
+            val parts = match(rule.pattern, words) ?: continue
+            val template = rule.reassembly[rule.next] as List&lt;*&gt;
+            rule.next = (rule.next + 1) % rule.reassembly.size
+            linkTarget(template)?.let { return Result(link = it) }
+            if (template.size == 1 &amp;&amp; template[0] == "NEWKEY") return Result()
+            if (template[0] == "PRE") return Result(pre = reassemble(template[1] as List&lt;*&gt;, parts), link = linkTarget(template[2]))
+            return Result(reply = format(reassemble(template, parts)))
+        }
+        return Result()
+    }
+
+    private fun remember(words: List&lt;String&gt;) {
+        val rules = memoryRules!!.rules
+        val rule = rules[(hash(words.lastOrNull() ?: "") % rules.size).toInt()]
+        val parts = match(rule.pattern, words) ?: return
+        memory.add(format(reassemble(rule.reassembly, parts)))
+    }
+
+    private fun noKeyword(words: List&lt;String&gt;): String {
+        if (limit == 4 &amp;&amp; memory.isNotEmpty()) return memory.removeAt(0)
+        return transform(entries.getValue("NONE"), words).reply ?: "PLEASE GO ON"
+    }
+
+    private fun format(words: List&lt;String&gt;) = words.joinToString(" ").replace(" ,", ",").replace(" .", ".")
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Write a script of your own: a different character, with the same engine.</li>
+    <li>Add keywords to the DOCTOR script for things people say today.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/eliza/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

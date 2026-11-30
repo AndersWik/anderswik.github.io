@@ -6,27 +6,60 @@
   <title>Space fighter</title>
   <style>
     body {
-        font-family: sans-serif;
-        max-width: 800px;
-        margin: 40px auto;
-        padding: 0 16px;
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
     }
 
-    body {
-        background-color: black;
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
     }
 
     canvas {
         display: block;
-        max-width: 100%;
+        width: 100%;
         height: auto;
-        margin: 0 auto;
-        border: 2px solid #555555;
+        background: #000000;
+        border-radius: 6px;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
     }
   </style>
 </head>
 <body>
-  <canvas id="gameCanvas" width="800" height="600"></canvas>
+  <div class="screen">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+  </div>
+  <p class="keys">Arrow keys fly &nbsp;·&nbsp; Space shoot &nbsp;·&nbsp; P pause &nbsp;·&nbsp; Esc menu &nbsp;·&nbsp; M sound</p>
 
   <script>
     /*
@@ -37,6 +70,10 @@
      *   Arrow keys   fly
      *   Space        shoot (hold it down)
      *   P / Esc      pause / menu
+     *   M            sound on / off
+     *
+     * It looks like an old arcade game: thin glowing lines on black, as in
+     * Rock Blaster.
      */
 
     // --- Settings ------------------------------------------------------------
@@ -51,6 +88,7 @@
     const SPREAD = 0.15;           // angle between the bullets of a multi-shot
     const POWER_UP_TIME = 600;     // steps a power-up lasts (10 seconds)
     const POWER_UP_EVERY = 300;    // steps between new power-ups (5 seconds)
+    const GLOW = 8;                // how far the light spreads round the lines
 
     // The kinds of enemies, and the first level they come on.
     const ENEMIES = {
@@ -60,10 +98,10 @@
     };
 
     const POWER_UPS = {
-        health:    { level: 1, color: "#00ff00", text: "Health: +30" },
-        triple:    { level: 1, color: "red", text: "Triple shot for 10 seconds" },
-        quintuple: { level: 2, color: "#e81e63", text: "Five shots for 10 seconds" },
-        speed:     { level: 3, color: "yellow", text: "Faster ship for 10 seconds" }
+        health:    { level: 1, color: "#33ff66", letter: "+", text: "Health: +30" },
+        triple:    { level: 1, color: "#ff4444", letter: "3", text: "Triple shot for 10 seconds" },
+        quintuple: { level: 2, color: "#ff44cc", letter: "5", text: "Five shots for 10 seconds" },
+        speed:     { level: 3, color: "#ffee33", letter: "S", text: "Faster ship for 10 seconds" }
     };
 
     // --- Canvas --------------------------------------------------------------
@@ -98,8 +136,13 @@
     let shotTime = 0;        // steps left of a multi-shot power-up
     let speedTime = 0;       // steps left of the speed power-up
     let hurtTime = 0;        // steps left to show the red flash
+    let sparks = [];         // bits flying out of a destroyed enemy: { x, y, dx, dy, life, color }
+    let steps = 0;           // steps since the page opened, for things that pulse
 
     const keys = {};
+    let sound = true;        // M turns the sound off and on
+    let audio = null;        // the AudioContext, made at the first key press
+    let noise = null;        // half a second of noise, for the explosions
 
     const MENU_ITEMS = ["Start", "Controls", "Power-ups"];
 
@@ -141,6 +184,7 @@
         enemies = [];
         enemyBullets = [];
         powerUps = [];
+        sparks = [];
         enemiesLeft = 20 + level * 10;
         spawnTimer = 60;
         powerUpTimer = POWER_UP_EVERY;
@@ -149,6 +193,73 @@
         speedTime = 0;
         hurtTime = 0;
         screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out. "delay"
+    // starts it a little later, for tunes.
+    function tone(from, to, seconds, type, loudness, delay) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const start = audio.currentTime + (delay || 0);
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, start);
+        oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + seconds);
+    }
+
+    // An explosion: noise that fades out. A low "pitch" lets only the deep
+    // sound through: a boom.
+    function bang(pitch, seconds) {
+        if (!sound || audio === null) {
+            return;
+        }
+        if (noise === null) {
+            noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            for (let i = 0; i < samples.length; i++) {
+                samples[i] = Math.random() * 2 - 1;
+            }
+        }
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const volume = audio.createGain();
+        source.buffer = noise;
+        filter.type = "lowpass";
+        filter.frequency.value = pitch;
+        volume.gain.setValueAtTime(0.35, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        source.stop(audio.currentTime + seconds);
+    }
+
+    // --- Sparks --------------------------------------------------------------
+
+    function burst(x, y, count, color) {
+        for (let i = 0; i < count; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 1 + Math.random() * 2.5;
+            sparks.push({ x: x, y: y, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, life: 1, color: color });
+        }
+    }
+
+    // Sparks keep flying on every screen but the pause.
+    function moveSparks() {
+        sparks.forEach(function (spark) {
+            spark.x += spark.dx;
+            spark.y += spark.dy;
+            spark.life -= 0.025;
+        });
+        sparks = sparks.filter(function (spark) { return spark.life > 0; });
     }
 
     // --- Helpers -------------------------------------------------------------
@@ -170,7 +281,15 @@
 
     function hurt(damage) {
         ship.health -= damage;
-        hurtTime = 10;
+        hurtTime = 15;
+        tone(140, 50, 0.25, "square", 0.12);
+    }
+
+    // An enemy is destroyed: sparks in its color, and a bang. Big enemies
+    // boom deeper.
+    function explode(enemy) {
+        burst(enemy.x, enemy.y, Math.round(enemy.radius / 1.5), ENEMIES[enemy.kind].color);
+        bang(enemy.radius > 20 ? 500 : 1000, enemy.radius > 20 ? 0.5 : 0.3);
     }
 
     // --- Spawning ------------------------------------------------------------
@@ -188,6 +307,7 @@
     }
 
     function pickUp(type) {
+        tone(400, 1200, 0.25, "triangle", 0.2);
         if (type === "health") {
             ship.health = Math.min(100, ship.health + 30);
         } else if (type === "speed") {
@@ -202,6 +322,7 @@
 
     // One bullet straight up, and with a power-up more, spread out like a fan.
     function shoot() {
+        tone(900, 200, 0.12, "square", 0.04);
         let angles = [0];
         if (shotType === "triple") {
             angles = [-SPREAD, 0, SPREAD];
@@ -291,6 +412,7 @@
             if (enemy) {
                 enemies.splice(enemies.indexOf(enemy), 1);
                 score += ENEMIES[enemy.kind].points;
+                explode(enemy);
                 return false;
             }
             return bullet.y > 0 && bullet.x > 0 && bullet.x < WIDTH;
@@ -300,6 +422,7 @@
         enemies = enemies.filter(function (enemy) {
             if (touches(enemy, ship)) {
                 hurt(20);
+                explode(enemy);
                 return false;
             }
             return enemy.y - enemy.radius < HEIGHT;
@@ -328,34 +451,181 @@
             screen = "gameOver";
         } else if (enemiesLeft === 0 && enemies.length === 0) {
             screen = level === LAST_LEVEL ? "won" : "levelDone";
+            // Three notes going up: well done!
+            [523, 659, 784].forEach(function (note, i) {
+                tone(note, note, 0.15, "square", 0.05, i * 0.12);
+            });
         }
     }
 
     // --- Drawing -------------------------------------------------------------
 
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on colored or grey text the glow looks blurry.
     function drawText(text, x, y, size, color, align) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = color ? 0 : GLOW;
         ctx.fillStyle = color || "white";
-        ctx.font = size + "px Arial";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
         ctx.textAlign = align || "center";
-        ctx.fillText(text, x, y);
+        ctx.fillText(String(text).toUpperCase(), x, y);
+        ctx.shadowBlur = 0;
     }
 
+    // Thin lines that glow, like on an old vector screen: a shadow with no
+    // offset, only blur, in the same color.
+    function glow(color) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = GLOW;
+    }
+
+    // Every kind of enemy is an outline in its own color.
     function drawEnemy(enemy) {
         const color = ENEMIES[enemy.kind].color;
         const r = enemy.radius;
-        ctx.fillStyle = color;
+        const x = enemy.x;
+        const y = enemy.y;
+        glow(color);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
         ctx.beginPath();
         if (enemy.kind === "saucer") {
-            ctx.ellipse(enemy.x, enemy.y, r, r / 2, 0, 0, Math.PI * 2);
+            // A flying saucer: a flat ellipse with a dome on top.
+            ctx.ellipse(x, y, r, r / 2.5, 0, 0, Math.PI * 2);
+            ctx.moveTo(x + r * 0.45, y - r * 0.2);
+            ctx.arc(x, y - r * 0.2, r * 0.45, 0, Math.PI, true);
         } else if (enemy.kind === "rocket") {
-            // A triangle pointing down.
-            ctx.moveTo(enemy.x - r, enemy.y - r);
-            ctx.lineTo(enemy.x + r, enemy.y - r);
-            ctx.lineTo(enemy.x, enemy.y + r);
+            // A rocket pointing down, with two fins.
+            ctx.moveTo(x, y + r);
+            ctx.lineTo(x + r * 0.45, y - r * 0.4);
+            ctx.lineTo(x + r, y - r);
+            ctx.lineTo(x, y - r * 0.6);
+            ctx.lineTo(x - r, y - r);
+            ctx.lineTo(x - r * 0.45, y - r * 0.4);
+            ctx.closePath();
         } else {
-            ctx.rect(enemy.x - r, enemy.y - r / 2, r * 2, r);
+            // A cruiser: a long hull with wings.
+            ctx.moveTo(x - r, y - r * 0.15);
+            ctx.lineTo(x - r * 0.4, y - r * 0.5);
+            ctx.lineTo(x + r * 0.4, y - r * 0.5);
+            ctx.lineTo(x + r, y - r * 0.15);
+            ctx.lineTo(x + r * 0.4, y + r * 0.5);
+            ctx.lineTo(x - r * 0.4, y + r * 0.5);
+            ctx.closePath();
+            ctx.moveTo(x - r * 0.4, y);
+            ctx.lineTo(x + r * 0.4, y);
         }
-        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawShip() {
+        const color = speedTime > 0 ? "#ffee33" : "white";
+        glow(color);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(ship.x, ship.y - 20);
+        ctx.lineTo(ship.x - 15, ship.y + 10);
+        ctx.lineTo(ship.x + 15, ship.y + 10);
+        ctx.closePath();
+        ctx.stroke();
+        if (screen === "playing") {
+            // A flame under the ship, a different length every frame, so it
+            // flickers.
+            const flame = 8 + Math.random() * 8;
+            glow("orange");
+            ctx.strokeStyle = "orange";
+            ctx.beginPath();
+            ctx.moveTo(ship.x - 5, ship.y + 10);
+            ctx.lineTo(ship.x, ship.y + 10 + flame);
+            ctx.lineTo(ship.x + 5, ship.y + 10);
+            ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+    }
+
+    // A power-up: a ring in its color with its letter inside, that slowly
+    // pulses, brighter and dimmer.
+    function drawPowerUp(type, x, y, radius) {
+        const kind = POWER_UPS[type];
+        ctx.globalAlpha = 0.65 + 0.35 * Math.sin(steps / 9);
+        glow(kind.color);
+        ctx.strokeStyle = kind.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = kind.color;
+        ctx.font = "bold 14px 'Courier New', monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(kind.letter, x, y + 1);
+        ctx.textBaseline = "alphabetic";
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+    }
+
+    function drawBullets() {
+        // Yours: short streaks the way they fly.
+        glow("white");
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        bullets.forEach(function (bullet) {
+            ctx.beginPath();
+            ctx.moveTo(bullet.x, bullet.y);
+            ctx.lineTo(bullet.x - bullet.dx, bullet.y - bullet.dy);
+            ctx.stroke();
+        });
+        // The enemies': glowing red dots.
+        glow("#ff5533");
+        ctx.fillStyle = "#ff8866";
+        enemyBullets.forEach(function (bullet) {
+            ctx.beginPath();
+            ctx.arc(bullet.x, bullet.y, bullet.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        ctx.shadowBlur = 0;
+    }
+
+    function drawSparks() {
+        sparks.forEach(function (spark) {
+            ctx.globalAlpha = spark.life;
+            ctx.fillStyle = spark.color;
+            ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    // When the ship is hit, the edges of the screen glow red for a moment.
+    function drawHurt() {
+        const edge = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.45, WIDTH / 2, HEIGHT / 2, WIDTH * 0.65);
+        edge.addColorStop(0, "rgba(255, 0, 0, 0)");
+        edge.addColorStop(1, "rgba(255, 0, 0, 0.4)");
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+
+    function drawHud() {
+        drawText("Score " + score, 20, 32, 20, null, "left");
+        drawText("Level " + level, 20, 56, 16, "#999999", "left");
+
+        // Health: a thin white frame, filled from red to green.
+        ctx.fillStyle = "rgb(" + Math.round(255 - ship.health * 2.55) + ", " + Math.round(ship.health * 2.55) + ", 60)";
+        ctx.fillRect(WIDTH - 122, 18, ship.health * 1.04, 10);
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(WIDTH - 124.5, 15.5, 109, 15);
+
+        // Seconds left of a power-up, in its own color.
+        let y = 52;
+        if (shotTime > 0 && shotType !== "single") {
+            drawText(shotType + " " + Math.ceil(shotTime / 60), WIDTH - 16, y, 16, POWER_UPS[shotType].color, "right");
+            y += 22;
+        }
+        if (speedTime > 0) {
+            drawText("speed " + Math.ceil(speedTime / 60), WIDTH - 16, y, 16, POWER_UPS.speed.color, "right");
+        }
     }
 
     function drawWorld() {
@@ -372,73 +642,54 @@
             return;
         }
 
-        // The ship: a triangle pointing up.
-        ctx.strokeStyle = speedTime > 0 ? "yellow" : "white";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(ship.x, ship.y - 20);
-        ctx.lineTo(ship.x - 15, ship.y + 10);
-        ctx.lineTo(ship.x + 15, ship.y + 10);
-        ctx.closePath();
-        ctx.stroke();
-
         enemies.forEach(drawEnemy);
-
-        ctx.fillStyle = "white";
-        bullets.concat(enemyBullets).forEach(function (bullet) {
-            ctx.beginPath();
-            ctx.arc(bullet.x, bullet.y, bullet.radius, 0, Math.PI * 2);
-            ctx.fill();
-        });
-
         powerUps.forEach(function (powerUp) {
-            ctx.fillStyle = POWER_UPS[powerUp.type].color;
-            ctx.fillRect(powerUp.x - powerUp.radius, powerUp.y - powerUp.radius, powerUp.radius * 2, powerUp.radius * 2);
+            drawPowerUp(powerUp.type, powerUp.x, powerUp.y, powerUp.radius);
         });
+        drawBullets();
+        drawSparks();
+        drawShip();
 
         if (hurtTime > 0) {
-            ctx.fillStyle = "rgba(225, 0, 0, 0.4)";
+            drawHurt();
+        }
+        drawHud();
+    }
+
+    // A message over the game: the game is dimmed behind it.
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 40);
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
+        });
+    }
+
+    // The chosen item is white, with an arrow; the others are grey.
+    function drawMenu() {
+        if (gameStarted) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
             ctx.fillRect(0, 0, WIDTH, HEIGHT);
         }
-
-        // Score, level and a health bar that goes from green to red.
-        drawText("Score: " + score + "   Level: " + level, 20, 30, 20, "white", "left");
-        ctx.fillStyle = "#555555";
-        ctx.fillRect(WIDTH - 120, 15, 100, 15);
-        ctx.fillStyle = "rgb(" + (255 - ship.health * 2.55) + ", " + ship.health * 2.55 + ", 0)";
-        ctx.fillRect(WIDTH - 120, 15, ship.health, 15);
-    }
-
-    function drawMessage(title, lines) {
-        ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
-        ctx.fillRect(0, 0, WIDTH, HEIGHT);
-        drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 44, "yellow");
-        lines.forEach(function (line, index) {
-            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 20);
-        });
-    }
-
-    function drawMenu() {
-        drawText("Space fighter", WIDTH / 2, HEIGHT / 2 - 60, 60);
+        drawText("Space Fighter", WIDTH / 2, HEIGHT / 2 - 60, 60);
         MENU_ITEMS.forEach(function (item, index) {
-            const color = index === menuIndex ? "yellow" : "white";
-            drawText(item, WIDTH / 2, HEIGHT / 2 + 10 + index * 45, 24, color);
+            const chosen = index === menuIndex;
+            drawText((chosen ? "> " : "  ") + item + "  ", WIDTH / 2, HEIGHT / 2 + 15 + index * 45, 24, chosen ? null : "#777777");
         });
-        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 50, 16);
-        if (gameStarted) {
-            drawText("Esc: back to the game", WIDTH / 2, HEIGHT - 25, 16);
-        }
+        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 60, 16, "#999999");
+        drawText((gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), WIDTH / 2, HEIGHT - 35, 16, "#999999");
     }
 
     function drawPowerUpHelp() {
         drawText("Power-ups", WIDTH / 2, 150, 40);
         Object.keys(POWER_UPS).forEach(function (type, index) {
-            const y = 230 + index * 45;
-            ctx.fillStyle = POWER_UPS[type].color;
-            ctx.fillRect(WIDTH / 2 - 180, y - 18, 24, 24);
-            drawText(POWER_UPS[type].text, WIDTH / 2 - 140, y, 20, "white", "left");
+            const y = 240 + index * 45;
+            drawPowerUp(type, WIDTH / 2 - 230, y - 6, 13);
+            drawText(POWER_UPS[type].text, WIDTH / 2 - 200, y, 18, null, "left");
+            drawText("level " + POWER_UPS[type].level, WIDTH / 2 + 230, y, 16, "#999999", "right");
         });
-        drawText("Esc: back", WIDTH / 2, HEIGHT - 25, 16);
+        drawText("Esc: back", WIDTH / 2, HEIGHT - 35, 16, "#999999");
     }
 
     function draw() {
@@ -447,7 +698,7 @@
         if (screen === "menu") {
             drawMenu();
         } else if (screen === "controls") {
-            drawMessage("Controls", ["Fly: arrow keys", "Shoot: Space", "Pause: P      Menu: Esc", "", "Esc: back"]);
+            drawMessage("Controls", ["Fly: arrow keys", "Shoot: Space", "Pause: P      Menu: Esc", "Sound: M", "", "Esc: back"]);
         } else if (screen === "powerUps") {
             drawPowerUpHelp();
         } else if (screen === "paused") {
@@ -473,9 +724,13 @@
         lastTime = now;
 
         while (leftover >= STEP) {
+            steps++;
             moveStars();
             if (screen === "playing") {
                 update();
+            }
+            if (screen !== "paused") {
+                moveSparks();
             }
             leftover -= STEP;
         }
@@ -489,6 +744,14 @@
     document.addEventListener("keydown", function (event) {
         const key = event.key;
         keys[key] = true;
+
+        // Browsers only allow sound after the player has pressed something.
+        if (audio === null && window.AudioContext) {
+            audio = new AudioContext();
+        }
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
 
         if (screen === "menu") {
             if (key === "ArrowUp") {

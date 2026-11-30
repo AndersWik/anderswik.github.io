@@ -1,0 +1,334 @@
+---
+layout: default
+title: "Hi-Lo Counter"
+permalink: /tutorials/android/hi-lo-counter/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, card counting, Hi-Lo, Cards.kt, CardView, menuOptions, choice, Handler, postDelayed, SharedPreferences, flatten]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Hi-Lo Counter</h1>
+<p>Practice counting cards the way blackjack players do. Every card has a value: 2 to 6 count +1, 7 to 9 count 0, and 10, J, Q, K and A count −1. Cards are shown one at a time, and after the round you say what the count is. In the hard mode the count keeps running from round to round, as at a real table.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/hi-lo-counter/menu.webp" alt="The menu of Hi-Lo Counter" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/hi-lo-counter/game.webp" alt="Hi-Lo Counter running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.hilocounter</code> and the app name <strong>Hi-Lo</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.hilocounter</code>.</p>
+
+  <h2>Step 2: Settings in the menu</h2>
+<pre><code class="language-kotlin">override fun menuOptions(menu: LinearLayout) {
+    mode = prefs.getString("mode", "easy")!!
+    rounds = prefs.getInt("rounds", 5)
+    speed = prefs.getFloat("speed", 2f).toDouble()
+    menu.addView(choice("Mode", listOf("Easy: new count", "Hard: running"), if (mode == "hard") 1 else 0) {
+        mode = if (it == 1) "hard" else "easy"; prefs.edit().putString("mode", mode).apply()
+    })
+    menu.addView(choice("Rounds", roundChoices.map { it.toString() }, roundChoices.indexOf(rounds).coerceAtLeast(0)) {
+        rounds = roundChoices[it]; prefs.edit().putInt("rounds", rounds).apply()
+    })
+    menu.addView(choice("Seconds a card", speeds.map { jsNumber(it) + " s" }, speeds.indexOf(speed).coerceAtLeast(0)) {
+        speed = speeds[it]; prefs.edit().putFloat("speed", speed.toFloat()).apply()
+    })
+}</code></pre>
+  <p>A game can add its own settings to the menu by overriding <code>menuOptions</code>. The toolkit's <code>choice</code> makes a row of buttons where one is chosen, and calls the function with the one that was tapped. The settings are saved in <code>prefs</code>, so the menu shows them the next time.</p>
+
+  <h2>Step 3: The count</h2>
+<pre><code class="language-kotlin">private fun hiLo(c: PlayingCard) = when (c.rank) { in 2..6 -&gt; 1; in 7..9 -&gt; 0; else -&gt; -1 }</code></pre>
+<pre><code class="language-kotlin">private fun newDeck(decks: Int) = List(decks) { Cards.deck() }.flatten().shuffled().toMutableList()</code></pre>
+<pre><code class="language-kotlin">private fun nextRound() {
+    round++
+    if (mode == "easy") {
+        deck = newDeck(1)
+        count = 0
+    }
+    countBefore = count
+    val amount = MIN_CARDS + Random.nextInt(MAX_CARDS - MIN_CARDS + 1)
+    cards = List(amount) { deck.removeAt(0) }
+    cards.forEach { count += hiLo(it) }
+    guess = countBefore
+    shown = 0
+    phase = "deal"
+}</code></pre>
+  <p>A round takes 5 to 10 cards from the deck, and works out the count at once: the player has to find the same number. In easy mode each round has a new deck and starts at 0; in hard mode the deck and the count go on. <code>List(decks) { Cards.deck() }.flatten()</code> makes one long deck of several.</p>
+
+  <h2>Step 4: One card at a time</h2>
+<pre><code class="language-kotlin">// One card at a time, each shown for "speed" seconds.
+private fun showCard() {
+    if (phase != "deal") return
+    if (shown == cards.size) {
+        phase = "guess"
+        show()
+        return
+    }
+    show()
+    shown++
+    handler.postDelayed({ showCard() }, (speed * 1000).toLong())
+}</code></pre>
+  <p>Each card is shown, and <code>showCard</code> asks the handler to call it again after the chosen number of seconds, until all are shown. Then it asks for the count.</p>
+<pre><code class="language-kotlin">override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)</code></pre>
+  <p>Going back to the menu takes away every waiting call, so cards don't keep coming on a screen that isn't there.</p>
+<pre><code class="language-kotlin">private fun check() {
+    val right = guess == count
+    history.add(Round(guess, count, cards, right))
+    phase = "review"
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun next() {
+    if (round &lt; rounds) {
+        nextRound()
+        show()
+        handler.postDelayed({ showCard() }, 300)
+    } else {
+        phase = "end"
+        show()
+    }
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Play an easy round, and count: 5, K, 7, 2 is +1 −1 +0 +1 = +1.</li>
+    <li>Give a wrong count: the review shows the right one, and each card's value.</li>
+    <li>Choose 0.5 seconds a card in the menu: it is hard!</li>
+    <li>In hard mode, the count of round 2 starts where round 1 ended.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/hilocounter/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.hilocounter
+
+// Hi-Lo Counter: practice counting cards.
+//
+// Every card has a Hi-Lo value: 2-6 count +1, 7-9 count 0, and 10, J, Q,
+// K and A count -1. The count is the sum of the values of the cards seen.
+// A round shows 5 to 10 cards, one at a time, and then asks for the count.
+//
+// Easy: every round is a new deck and starts at 0.
+// Hard: the count keeps running from round to round, like at a real table.
+
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Round(val guess: Int, val count: Int, val cards: List&lt;PlayingCard&gt;, val right: Boolean)
+
+    private val speeds = listOf(0.5, 1.0, 2.0, 5.0)
+    private val roundChoices = listOf(5, 8, 10)
+
+    private var mode = "easy"
+    private var rounds = 5
+    private var speed = 2.0
+    private var deck = mutableListOf&lt;PlayingCard&gt;()
+    private var round = 0
+    private var cards = listOf&lt;PlayingCard&gt;()
+    private var countBefore = 0
+    private var count = 0
+    private var guess = 0
+    private var history = mutableListOf&lt;Round&gt;()
+    private var phase = "deal" // "deal", "guess", "review", "end"
+    private var shown = 0      // cards shown so far this round
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var content: LinearLayout
+
+    override val canContinue get() = round &gt; 0 &amp;&amp; phase != "end"
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        rounds = prefs.getInt("rounds", 5)
+        speed = prefs.getFloat("speed", 2f).toDouble()
+        menu.addView(choice("Mode", listOf("Easy: new count", "Hard: running"), if (mode == "hard") 1 else 0) {
+            mode = if (it == 1) "hard" else "easy"; prefs.edit().putString("mode", mode).apply()
+        })
+        menu.addView(choice("Rounds", roundChoices.map { it.toString() }, roundChoices.indexOf(rounds).coerceAtLeast(0)) {
+            rounds = roundChoices[it]; prefs.edit().putInt("rounds", rounds).apply()
+        })
+        menu.addView(choice("Seconds a card", speeds.map { jsNumber(it) + " s" }, speeds.indexOf(speed).coerceAtLeast(0)) {
+            speed = speeds[it]; prefs.edit().putFloat("speed", speed.toFloat()).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        deck = newDeck(if (mode == "hard") HARD_DECKS else 1)
+        history.clear()
+        round = 0
+        count = 0
+        nextRound()
+    }
+
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Hi-Lo Counter"))
+        content = column()
+        card.addView(content, lp())
+        card.addView(rules(listOf(
+            "Cards are shown one at a time. Keep a count in your head, with the Hi-Lo values below. When the cards stop, say what the count is.",
+            "Easy: every round starts at 0, with a new deck.",
+            "Hard: the count keeps running from round to round, like at a real table. Say the total so far.",
+            "Card counters use the count in blackjack: a high count means many tens and aces are left, which is good for the player.",
+            "2, 3, 4, 5, 6 count +1. 7, 8, 9 count 0. 10, J, Q, K, A count −1.",
+        )))
+        show()
+        // Back in the middle of a round: go on showing the cards.
+        if (phase == "deal") handler.postDelayed({ showCard() }, 300)
+        return page
+    }
+
+    private fun newDeck(decks: Int) = List(decks) { Cards.deck() }.flatten().shuffled().toMutableList()
+
+    private fun hiLo(c: PlayingCard) = when (c.rank) { in 2..6 -&gt; 1; in 7..9 -&gt; 0; else -&gt; -1 }
+
+    private fun signed(n: Int) = if (n &gt; 0) "+$n" else if (n &lt; 0) "−${abs(n)}" else "0"
+
+    private fun nextRound() {
+        round++
+        if (mode == "easy") {
+            deck = newDeck(1)
+            count = 0
+        }
+        countBefore = count
+        val amount = MIN_CARDS + Random.nextInt(MAX_CARDS - MIN_CARDS + 1)
+        cards = List(amount) { deck.removeAt(0) }
+        cards.forEach { count += hiLo(it) }
+        guess = countBefore
+        shown = 0
+        phase = "deal"
+    }
+
+    // One card at a time, each shown for "speed" seconds.
+    private fun showCard() {
+        if (phase != "deal") return
+        if (shown == cards.size) {
+            phase = "guess"
+            show()
+            return
+        }
+        show()
+        shown++
+        handler.postDelayed({ showCard() }, (speed * 1000).toLong())
+    }
+
+    private fun show() {
+        content.removeAllViews()
+        if (phase == "end") { showEnd(); return }
+        val felt = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }
+        felt.addView(text("ROUND $round OF $rounds", 14f, 0xd9ffffff.toInt()).apply { letterSpacing = 0.08f }.margins(0, 0, 0, 8))
+        when (phase) {
+            "deal" -&gt; {
+                val box = row(Gravity.CENTER).apply { minimumHeight = dp(170) }
+                if (shown &lt; cards.size) {
+                    val v = CardView(this)
+                    v.set(cards[shown], false)
+                    box.addView(v, LinearLayout.LayoutParams(dp(104), dp(150)))
+                    val anim = minOf(450L, (speed * 400).toLong())
+                    v.deal()
+                    v.animate().setDuration(anim * 4 / 10)
+                    v.turn(true, anim * 4 / 10)
+                }
+                felt.addView(box, lp())
+                felt.addView(text(if (mode == "hard" &amp;&amp; round &gt; 1) "Keep counting from where you were." else "Count the cards.", 16f, Color.WHITE).margins(0, 10, 0, 0))
+            }
+            "guess" -&gt; {
+                felt.addView(text("What is the count?", 20f, Color.WHITE, bold = true).margins(0, 10, 0, 10))
+                val stepper = row(Gravity.CENTER)
+                val value = text(signed(guess), 28f, C.INK, bold = true).apply {
+                    background = rounded(Color.WHITE, dpf(8), dp(3), 0xff6b4423.toInt())
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                }
+                stepper.addView(roundButton("−", "One less", size = 28f) { guess--; value.text = signed(guess) }, LinearLayout.LayoutParams(dp(56), dp(56)))
+                stepper.addView(value, LinearLayout.LayoutParams(dp(96), WRAP).apply { setMargins(dp(10), 0, dp(10), 0) })
+                stepper.addView(roundButton("+", "One more", size = 28f) { guess++; value.text = signed(guess) }, LinearLayout.LayoutParams(dp(56), dp(56)))
+                felt.addView(stepper, lp().apply { bottomMargin = dp(14) })
+                felt.addView(mainButton("Check") { check() }, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
+            "review" -&gt; {
+                val last = history.last()
+                felt.addView(text(if (last.right) "Right! The count is ${signed(count)}." else "Not quite: you said ${signed(last.guess)}, the count is ${signed(count)}.",
+                    20f, if (last.right) 0xff9be6a8.toInt() else 0xffffb3b3.toInt(), bold = true).margins(0, 6, 0, 10))
+                val list = FlowLayout(this, dp(8), center = true)
+                cards.forEach { c -&gt;
+                    val item = column(Gravity.CENTER_HORIZONTAL)
+                    item.addView(CardView(this, c, true), LinearLayout.LayoutParams(dp(50), dp(72)))
+                    item.addView(text(signed(hiLo(c)), 15f, 0xfff6d77a.toInt(), bold = true))
+                    list.addView(item)
+                }
+                felt.addView(list, lp())
+                felt.addView(text(if (mode == "hard") "The count was ${signed(countBefore)} before this round, and these cards add ${signed(count - countBefore)}."
+                    else "These cards add up to ${signed(count)}.", 15f, Color.WHITE).margins(0, 10, 0, 10))
+                felt.addView(button(if (round &lt; rounds) "Next round" else "See how you did", Style.BLACK) { next() }, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
+        }
+        content.addView(felt, lp())
+    }
+
+    private fun check() {
+        val right = guess == count
+        history.add(Round(guess, count, cards, right))
+        phase = "review"
+        show()
+    }
+
+    private fun next() {
+        if (round &lt; rounds) {
+            nextRound()
+            show()
+            handler.postDelayed({ showCard() }, 300)
+        } else {
+            phase = "end"
+            show()
+        }
+    }
+
+    private fun showEnd() {
+        val right = history.count { it.right }
+        val percent = Math.round(right * 100.0 / history.size)
+        content.addView(text("$right of ${history.size} right ($percent%)", 30f, C.INK, bold = true).margins(0, 20, 0, 8))
+        val totalMiss = history.sumOf { abs(it.guess - it.count) }
+        var streak = 0
+        var best = 0
+        history.forEach { streak = if (it.right) streak + 1 else 0; best = maxOf(best, streak) }
+        listOf(
+            "Average miss: ${"%.1f".format(totalMiss.toDouble() / history.size)}",
+            "Best streak: $best right in a row",
+            "Mode: " + (if (mode == "hard") "hard, running count" else "easy, new count every round") + ", ${jsNumber(speed)} s a card",
+        ).forEach { content.addView(text(it, 15f, 0xff555555.toInt())) }
+        val table = column()
+        table.addView(tableRow(listOf("Round", "Cards", "You said", "Count", ""), bold = true), lp())
+        history.forEachIndexed { i, h -&gt;
+            val r = tableRow(listOf("${i + 1}", "${h.cards.size}", signed(h.guess), signed(h.count), if (h.right) "✓" else "✗"))
+            (r.getChildAt(4) as TextView).apply { setTextColor(if (h.right) 0xff2e9e4f.toInt() else 0xffd93a3a.toInt()); typeface = Fonts.bold }
+            table.addView(r, lp())
+        }
+        content.addView(table, lp().apply { setMargins(0, dp(12), 0, dp(20)) })
+        content.addView(button("Play again", Style.BLACK) { showMenu() }, LinearLayout.LayoutParams(WRAP, WRAP))
+    }
+
+    companion object {
+        const val MIN_CARDS = 5
+        const val MAX_CARDS = 10
+        const val HARD_DECKS = 2 // 104 cards: enough for 10 rounds of 10 cards
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the <strong>true count</strong> too: the running count divided by the decks that are left.</li>
+    <li>Show two or three cards at a time, as when a blackjack table deals.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/hi-lo-counter/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

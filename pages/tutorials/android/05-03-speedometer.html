@@ -1,0 +1,421 @@
+---
+layout: default
+title: "Speedometer"
+permalink: /tutorials/android/speedometer/
+chapter: "05"
+chapter_title: "Phone sensors"
+keywords: [kotlin, android, GPS, location, LocationManager, LocationListener, onLocationChanged, runtime permission, ACCESS_FINE_LOCATION, haversine, speed, accuracy, Handler]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Speedometer</h1>
+<p>How fast are we going? The speedometer uses the GPS to show the speed, the top speed, the distance and the average speed of a trip, in km/h or mph. It works on a bike, in a car or on a train, and it shows how good the GPS signal is.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/speedometer/app.webp" alt="Speedometer" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.speedometer</code> and the app name <strong>Speedometer</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.speedometer</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" /&gt;</code>: for the GPS.</li>
+<li><code>&lt;uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /&gt;</code>: the rough location the GPS needs too.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.location.gps" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Asking for the location</h2>
+<pre><code class="language-kotlin">private fun start() {
+    withPermission(Manifest.permission.ACCESS_FINE_LOCATION) { granted -&gt;
+        if (!granted) {
+            message.text = "The app may not use your location. Allow it in the phone's settings."
+        } else {
+            startWatching()
+        }
+    }
+}</code></pre>
+<pre><code class="language-kotlin">@SuppressLint("MissingPermission")
+private fun startWatching() {
+    if (!locations.allProviders.contains(LocationManager.GPS_PROVIDER)) {
+        message.text = "This phone has no GPS."
+        return
+    }
+    locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
+    watching = true
+    last = null // don't count the distance from where we stopped last time
+    recent.clear()
+    lastFixTime = 0
+    keepScreenOn(true)
+    startButton.text = "Stop"
+    startButton.style(Style.WARNING)
+    showGps("Looking for GPS...", "poor")
+    message.text = "Waiting for the first position."
+}</code></pre>
+  <p>The location is private, so writing the permission in the manifest isn't enough: the user must allow it too, in a question Android shows. The toolkit's <code>withPermission</code> asks, and calls the function with the answer. Only then can <code>LocationManager</code> be asked for updates from the GPS, as often as it has them: <code>0L, 0f</code> means no smallest time or distance between them.</p>
+  <p><code>@SuppressLint("MissingPermission")</code> tells the build tools that we know: they can't see that <code>withPermission</code> already checked.</p>
+
+  <h2>Step 3: Each new position</h2>
+<pre><code class="language-kotlin">override fun onLocationChanged(location: Location) {
+    val time = location.time
+    lastFixTime = System.currentTimeMillis()
+    val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else 99.0
+    showGps("GPS ±${accuracy.roundToInt()} m", if (accuracy &lt;= GOOD_ACCURACY) "good" else "poor")
+    message.text = "Measuring."
+
+    // How far, and how long, since the last position.
+    var step = 0.0
+    var seconds = 0.0
+    last?.let {
+        step = distanceBetween(it.latitude, it.longitude, location.latitude, location.longitude)
+        seconds = (time - it.time) / 1000.0
+    }
+
+    // Keep the positions of the last few seconds, for the speed.
+    recent.add(Fix(location.latitude, location.longitude, time))
+    while (recent.size &gt; 1 &amp;&amp; time - recent[1].time &gt;= SPEED_WINDOW) recent.removeAt(0)
+
+    speed = if (location.hasSpeed()) location.speed.toDouble() else {
+        val oldest = recent[0]
+        val windowSeconds = (time - oldest.time) / 1000.0
+        if (windowSeconds &gt; 0) distanceBetween(oldest.latitude, oldest.longitude, location.latitude, location.longitude) / windowSeconds else 0.0
+    }
+    if (speed &lt; STILL_SPEED) speed = 0.0
+
+    if (speed &gt; 0 &amp;&amp; accuracy &lt;= POOR_ACCURACY) {
+        distance += step
+        movingTime += seconds
+        maxSpeed = maxOf(maxSpeed, speed)
+    }
+    last = Fix(location.latitude, location.longitude, time)
+    showNumbers()
+}</code></pre>
+  <p>The GPS gives a position about once a second, with an <strong>accuracy</strong>: how many meters off it may be. Most phones also give a speed, measured from the GPS signal itself, which is better than anything we can work out. If there is none, the speed is the distance over the last few seconds, divided by the time.</p>
+  <p>GPS positions are never exact. Standing still, the position wanders a few meters, which would look like walking, so below <code>STILL_SPEED</code> counts as standing still, and positions with poor accuracy don't count for the distance or the top speed.</p>
+
+  <h2>Step 4: Distance on a round earth</h2>
+<pre><code class="language-kotlin">// The distance in meters between two positions on the earth (haversine).
+private fun distanceBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = sin(dLat / 2).pow(2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+    return 2 * EARTH_RADIUS * asin(sqrt(a))
+}</code></pre>
+  <p>Two positions are a latitude and a longitude each, angles on the earth. The <strong>haversine formula</strong> gives the length of the arc between them on a sphere: the angle between the two points, times the earth's radius. For the few meters between two GPS positions, it could be done flat, but this is right at any distance.</p>
+
+  <h2>Step 5: Losing the signal</h2>
+<pre><code class="language-kotlin">private val signalCheck = object : Runnable {
+    override fun run() {
+        checkSignal()
+        handler.postDelayed(this, 1000)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// No position for a while: the GPS lost the satellites (a tunnel, indoors).
+private fun checkSignal() {
+    if (watching &amp;&amp; lastFixTime &gt; 0 &amp;&amp; System.currentTimeMillis() - lastFixTime &gt; SIGNAL_TIMEOUT) {
+        showGps("No GPS signal", "none")
+        speed = 0.0
+        showNumbers()
+    }
+}</code></pre>
+  <p>In a tunnel, no positions come at all, so <code>onLocationChanged</code> is never called to say so. A <code>Handler</code> checks every few seconds how long ago the last one was.</p>
+<pre><code class="language-kotlin">private fun showNumbers() {
+    val u = units.getValue(unit)
+    speedText.text = (speed * u.speed).roundToInt().toString()
+    unitText.text = u.speedName
+    maxText.text = (maxSpeed * u.speed).roundToInt().toString()
+    val shown = distance * u.distance
+    distanceText.text = (if (shown &lt; 100) "%.2f" else "%.1f").format(shown) + " " + u.distanceName
+    val average = if (movingTime &gt; 0) distance / movingTime else 0.0
+    averageText.text = (average * u.speed).roundToInt().toString()
+    unitButton.text = u.other
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap Start and allow the location: it says Looking for GPS, then shows the accuracy.</li>
+    <li>Stand still: the speed should stay 0.</li>
+    <li>Walk, cycle or ride: the speed, top speed and distance should follow.</li>
+    <li>In the emulator, Extended controls, Location can play a route.</li>
+    <li>Tap Show mph: everything changes to miles.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/speedometer/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.speedometer
+
+// Speedometer: how fast are we going, from the GPS.
+//
+// The GPS gives a position about once a second. Most phones also give a
+// speed with it; if not, we work it out from how far we moved over the
+// last few seconds. Positions are never exact: standing still, the
+// position wanders a few meters, which would look like walking. So:
+//
+//   - slower than STILL_SPEED counts as standing still
+//   - positions worse than POOR_ACCURACY don't count for distance or max
+//
+// Distance between two positions uses the haversine formula: the length
+// of the arc between them on a round earth.
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class MainActivity : AppActivity(), LocationListener {
+
+    private class Unit(val speed: Double, val speedName: String, val distance: Double, val distanceName: String, val other: String)
+
+    private val units = mapOf(
+        "kmh" to Unit(3.6, "km/h", 1 / 1000.0, "km", "Show mph"),
+        "mph" to Unit(2.23694, "mph", 1 / 1609.344, "mi", "Show km/h"),
+    )
+
+    private class Fix(val latitude: Double, val longitude: Double, val time: Long)
+
+    private var watching = false
+    private var last: Fix? = null
+    private var recent = mutableListOf&lt;Fix&gt;()
+    private var speed = 0.0       // m/s
+    private var maxSpeed = 0.0    // m/s
+    private var distance = 0.0    // m
+    private var movingTime = 0.0  // s
+    private var lastFixTime = 0L
+    private var unit = "kmh"
+
+    private lateinit var locations: LocationManager
+    private lateinit var speedText: TextView
+    private lateinit var unitText: TextView
+    private lateinit var gpsText: TextView
+    private lateinit var maxText: TextView
+    private lateinit var distanceText: TextView
+    private lateinit var averageText: TextView
+    private lateinit var message: TextView
+    private lateinit var startButton: Button
+    private lateinit var unitButton: Button
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val signalCheck = object : Runnable {
+        override fun run() {
+            checkSignal()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        locations = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        unit = if (prefs.getString("unit", "kmh") == "mph") "mph" else "kmh"
+
+        val (page, card) = page(plain = true)
+        card.addView(title("Speedometer"))
+        message = text("Press Start and allow the app to use your location.", 16f, C.TEXT)
+        card.addView(message)
+
+        val dial = box().apply { setPadding(dp(10), dp(20), dp(10), dp(14)) }
+        speedText = text("0", 120f, C.INK, bold = true).apply { includeFontPadding = false; fontFeatureSettings = "tnum" }
+        unitText = text("km/h", 28f, GOLD_TEXT)
+        gpsText = text("GPS off", 15f, C.MUTED).margins(0, 8, 0, 0)
+        listOf(speedText, unitText, gpsText).forEach { dial.addView(it) }
+        card.addView(dial, lp().apply { topMargin = dp(16) })
+
+        val row = row(Gravity.TOP)
+        fun reading(caption: String): TextView {
+            val (v, t) = bigNumber(caption, GOLD_TEXT, 24f)
+            (v as LinearLayout).getChildAt(0).let { (it as TextView).textSize = 22f }
+            row.addView(v, LinearLayout.LayoutParams(0, WRAP, 1f))
+            return t.apply { isSingleLine = true; fontFeatureSettings = "tnum" }
+        }
+        maxText = reading("Max")
+        distanceText = reading("Distance")
+        averageText = reading("Average")
+        card.addView(row, lp().apply { topMargin = dp(20) })
+
+        startButton = button("Start", Style.SUCCESS, 18f) { if (watching) stop() else start() }
+        card.addView(startButton, LinearLayout.LayoutParams(MATCH, dp(70)).apply { topMargin = dp(12) })
+        val buttons = row(Gravity.CENTER)
+        unitButton = button("Show mph", Style.SECONDARY, 18f) { toggleUnit() }
+        buttons.addView(unitButton, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginEnd = dp(6) })
+        buttons.addView(button("Reset", Style.SECONDARY, 18f) { reset() }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginStart = dp(6) })
+        card.addView(buttons, lp().apply { topMargin = dp(12) })
+        card.addView(text("Don't use the phone while you drive. Put it in a holder, or give it to a passenger.", 13f, C.MUTED).margins(0, 24, 0, 0))
+        setContentView(page)
+        showNumbers()
+        handler.post(signalCheck)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+        if (watching) locations.removeUpdates(this)
+    }
+
+    // --- Helpers -------------------------------------------------------------------
+
+    // The distance in meters between two positions on the earth (haversine).
+    private fun distanceBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+        return 2 * EARTH_RADIUS * asin(sqrt(a))
+    }
+
+    private fun showNumbers() {
+        val u = units.getValue(unit)
+        speedText.text = (speed * u.speed).roundToInt().toString()
+        unitText.text = u.speedName
+        maxText.text = (maxSpeed * u.speed).roundToInt().toString()
+        val shown = distance * u.distance
+        distanceText.text = (if (shown &lt; 100) "%.2f" else "%.1f").format(shown) + " " + u.distanceName
+        val average = if (movingTime &gt; 0) distance / movingTime else 0.0
+        averageText.text = (average * u.speed).roundToInt().toString()
+        unitButton.text = u.other
+    }
+
+    private fun showGps(text: String, quality: String) {
+        gpsText.text = text
+        gpsText.setTextColor(when (quality) {
+            "good" -&gt; 0xff198754.toInt()
+            "poor" -&gt; 0xffc98a00.toInt()
+            "none" -&gt; 0xffd63a2f.toInt()
+            else -&gt; C.MUTED
+        })
+    }
+
+    // --- GPS -----------------------------------------------------------------------------
+
+    override fun onLocationChanged(location: Location) {
+        val time = location.time
+        lastFixTime = System.currentTimeMillis()
+        val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else 99.0
+        showGps("GPS ±${accuracy.roundToInt()} m", if (accuracy &lt;= GOOD_ACCURACY) "good" else "poor")
+        message.text = "Measuring."
+
+        // How far, and how long, since the last position.
+        var step = 0.0
+        var seconds = 0.0
+        last?.let {
+            step = distanceBetween(it.latitude, it.longitude, location.latitude, location.longitude)
+            seconds = (time - it.time) / 1000.0
+        }
+
+        // Keep the positions of the last few seconds, for the speed.
+        recent.add(Fix(location.latitude, location.longitude, time))
+        while (recent.size &gt; 1 &amp;&amp; time - recent[1].time &gt;= SPEED_WINDOW) recent.removeAt(0)
+
+        speed = if (location.hasSpeed()) location.speed.toDouble() else {
+            val oldest = recent[0]
+            val windowSeconds = (time - oldest.time) / 1000.0
+            if (windowSeconds &gt; 0) distanceBetween(oldest.latitude, oldest.longitude, location.latitude, location.longitude) / windowSeconds else 0.0
+        }
+        if (speed &lt; STILL_SPEED) speed = 0.0
+
+        if (speed &gt; 0 &amp;&amp; accuracy &lt;= POOR_ACCURACY) {
+            distance += step
+            movingTime += seconds
+            maxSpeed = maxOf(maxSpeed, speed)
+        }
+        last = Fix(location.latitude, location.longitude, time)
+        showNumbers()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    override fun onProviderEnabled(provider: String) {}
+    override fun onProviderDisabled(provider: String) {
+        showGps("Location is off", "none")
+    }
+
+    // No position for a while: the GPS lost the satellites (a tunnel, indoors).
+    private fun checkSignal() {
+        if (watching &amp;&amp; lastFixTime &gt; 0 &amp;&amp; System.currentTimeMillis() - lastFixTime &gt; SIGNAL_TIMEOUT) {
+            showGps("No GPS signal", "none")
+            speed = 0.0
+            showNumbers()
+        }
+    }
+
+    private fun start() {
+        withPermission(Manifest.permission.ACCESS_FINE_LOCATION) { granted -&gt;
+            if (!granted) {
+                message.text = "The app may not use your location. Allow it in the phone's settings."
+            } else {
+                startWatching()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startWatching() {
+        if (!locations.allProviders.contains(LocationManager.GPS_PROVIDER)) {
+            message.text = "This phone has no GPS."
+            return
+        }
+        locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
+        watching = true
+        last = null // don't count the distance from where we stopped last time
+        recent.clear()
+        lastFixTime = 0
+        keepScreenOn(true)
+        startButton.text = "Stop"
+        startButton.style(Style.WARNING)
+        showGps("Looking for GPS...", "poor")
+        message.text = "Waiting for the first position."
+    }
+
+    private fun stop() {
+        locations.removeUpdates(this)
+        watching = false
+        keepScreenOn(false)
+        speed = 0.0
+        startButton.text = "Start"
+        startButton.style(Style.SUCCESS)
+        showGps("GPS off", "")
+        showNumbers()
+    }
+
+    private fun reset() {
+        maxSpeed = 0.0
+        distance = 0.0
+        movingTime = 0.0
+        showNumbers()
+    }
+
+    private fun toggleUnit() {
+        unit = if (unit == "kmh") "mph" else "kmh"
+        prefs.edit().putString("unit", unit).apply()
+        showNumbers()
+    }
+
+    companion object {
+        const val SPEED_WINDOW = 4000L     // milliseconds: work out the speed over this long
+        const val STILL_SPEED = 0.8        // m/s, about 3 km/h: slower than this counts as standing still
+        const val GOOD_ACCURACY = 20.0     // meters: a position better than this can be trusted
+        const val POOR_ACCURACY = 50.0     // meters: worse than this, don't count distance or max
+        const val SIGNAL_TIMEOUT = 5000L   // milliseconds without a position before we say "no signal"
+        const val EARTH_RADIUS = 6371000.0 // meters
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Draw the speed of the last minute as a small graph.</li>
+    <li>Save each trip, with its distance and time, in a list.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/speedometer/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
