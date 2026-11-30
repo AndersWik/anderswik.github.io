@@ -1,0 +1,538 @@
+---
+layout: default
+title: "Roulette"
+permalink: /tutorials/android/roulette/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, roulette, canvas, CanvasView, easing, ease out, animation, lambda, function type, class, FrameLayout, wheel, Random, sound]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Roulette</h1>
+<p>American roulette, with 38 pockets: 1 to 36, 0 and 00. Choose a bet on the table, a number or an outside bet like red or the first dozen, and spin. The wheel turns one way and the ball the other, and drops into the pocket.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/roulette/menu.webp" alt="The menu of Roulette" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/roulette/game.webp" alt="Roulette running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.roulette</code> and the app name <strong>Roulette</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.roulette</code>.</p>
+
+  <h2>Step 2: The wheel and the bets</h2>
+<pre><code class="language-kotlin">private val wheel = listOf(
+    "0", "28", "9", "26", "30", "11", "7", "20", "32", "17", "5", "22", "34",
+    "15", "3", "24", "36", "13", "1", "00", "27", "10", "25", "29", "12",
+    "8", "19", "31", "18", "6", "21", "33", "16", "4", "23", "35", "14", "2",
+)</code></pre>
+<pre><code class="language-kotlin">private fun colorOf(result: String) = if (n(result) == 0) "green" else if (n(result) in red) "red" else "black"</code></pre>
+  <p>The numbers are in the order they have on a real wheel. 0 and 00 are green, and the colors of the others are a list, because they don't follow a simple rule.</p>
+<pre><code class="language-kotlin">private class Bet(val label: String, val pays: Int, val wins: (String) -&gt; Boolean)</code></pre>
+<pre><code class="language-kotlin">private val outsideBets = listOf(
+    Bet("1st 12", 2) { n(it) in 1..12 }, Bet("2nd 12", 2) { n(it) in 13..24 }, Bet("3rd 12", 2) { n(it) &gt;= 25 },
+    Bet("1 to 18", 1) { n(it) in 1..18 }, Bet("19 to 36", 1) { n(it) &gt;= 19 },
+    Bet("Even", 1) { n(it) &gt; 0 &amp;&amp; n(it) % 2 == 0 }, Bet("Odd", 1) { n(it) % 2 == 1 },
+    Bet("Red", 1) { n(it) in red }, Bet("Black", 1) { n(it) &gt; 0 &amp;&amp; n(it) !in red },
+)</code></pre>
+  <p>A bet is a label, what it pays, and a function that says if it wins: <code>(String) -> Unit</code> would be a function that takes a <code>String</code>; <code>(String) -> Boolean</code> one that also gives back true or false. Each bet's function is a lambda, so the rules of all the bets fit in a few lines. A dozen pays 2 to 1, red 1 to 1, a single number 35 to 1.</p>
+<pre><code class="language-kotlin">/** One box on the table to bet on. The chip and the winner's glow are drawn on top. */
+private fun box(label: String, pays: Int, wins: (String) -&gt; Boolean, fill: Int): FrameLayout {
+    val b = Bet(label, pays, wins)
+    val f = FrameLayout(this).apply {
+        background = GradientDrawable().apply { setColor(fill); setStroke(dp(1), 0x99ffffff.toInt()) }
+        contentDescription = label
+        setOnClickListener { if (!spinning) { bet = b; message = "Your bet: $label. Press Spin!"; show() } }
+    }
+    f.addView(text(label, 15f, Color.WHITE, bold = true), FrameLayout.LayoutParams(MATCH, MATCH))
+    f.tag = b
+    boxes[label] = f
+    return f
+}</code></pre>
+  <p>The table is made of boxes, one for each bet; tapping one chooses it. Each box keeps its bet in its <code>tag</code>.</p>
+
+  <h2>Step 3: Spinning to a result</h2>
+<pre><code class="language-kotlin">private fun spin() {
+    if (spinning) return
+    val b = bet ?: run { message = "Choose a bet on the table first."; show(); return }
+    coins -= BET
+    spinning = true
+    winner = null
+    message = "No more bets!"
+    show()
+    val index = Random.nextInt(wheel.size)
+    val result = wheel[index]
+    // Turn the wheel so the pocket stops under the pointer at the top, after five turns.
+    val startAngle = wheelAngle
+    var target = -PI / 2 - (index + 0.5) * slice
+    while (target &lt; startAngle) target += PI * 2
+    target += PI * 2 * 5
+    wheelView.run = { elapsed -&gt;
+        val t = min(1.0, elapsed / SPIN_TIME)
+        wheelAngle = startAngle + (target - startAngle) * easeOut(t)
+        // The ball goes round the other way, and drops in near the end.
+        ballAngle = -PI / 2 - PI * 2 * 8 * (1 - easeOut(t))
+        val drop = min(1.0, (1 - t) / 0.3)
+        ballDistance = POCKET + (TRACK - POCKET) * drop
+        if (t &gt;= 1) finish(result, b)
+    }
+    wheelView.restart()
+    Sound.play(Tone(0.0, 3500, Wave.NOISE, 0.04, attackMs = 300, exponential = false))
+}</code></pre>
+  <p>The result is picked first, at random. Then the wheel is turned so that its pocket ends up under the pointer at the top, after five whole turns: the angle of a pocket is its index times the <code>slice</code>, a 38th of a circle. The ball goes round eight times the other way, and drops from the track into the pocket near the end.</p>
+<pre><code class="language-kotlin">private fun easeOut(t: Double) = 1 - (1 - t).pow(3)</code></pre>
+  <p>A real wheel slows down. <code>easeOut</code> turns time from 0 to 1 into a position that moves fast at first and slowly at the end: <code>1 − (1 − t)³</code>. This is an <strong>easing</strong> function, like <code>ease-out</code> in CSS animations.</p>
+  <p>The movement is a lambda, <code>run</code>, that the wheel view calls every frame with the time since the spin started:</p>
+<pre><code class="language-kotlin">/** The wheel, drawn like the web version's 400 x 400 canvas. */
+inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+    var run: ((Double) -&gt; Unit)? = null
+    private var elapsed = 0.0
+
+    init { contentDescription = "The roulette wheel" }
+
+    fun restart() { elapsed = 0.0; startLoop() }
+
+    override fun update(dt: Float) {
+        elapsed += dt
+        run?.invoke(elapsed)
+    }
+
+    private fun circle(ctx: Ctx, r: Double, fill: Any) {
+        ctx.beginPath(); ctx.arc(C0, C0, r, 0, PI * 2); ctx.fillStyle = fill; ctx.fill()
+    }
+
+    private fun goldRing(ctx: Ctx, r: Double) {
+        ctx.beginPath(); ctx.arc(C0, C0, r, 0, PI * 2); ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 2; ctx.stroke()
+    }
+
+    override fun draw(ctx: Ctx) {
+        val wood = ctx.createRadialGradient(C0, C0, R * 0.8, C0, C0, R)
+        wood.addColorStop(0, "#3a2412"); wood.addColorStop(0.5, "#8a5a2e"); wood.addColorStop(1, "#4a2a12")
+        circle(ctx, R, wood)
+        circle(ctx, R * 0.9, "#2b1a0e")
+        goldRing(ctx, R * 0.9)
+        // The pockets, with their numbers.
+        wheel.forEachIndexed { index, number -&gt;
+            val start = wheelAngle + index * slice
+            ctx.beginPath()
+            ctx.arc(C0, C0, R * NUMBERS_OUT, start, start + slice)
+            ctx.arc(C0, C0, R * POCKETS_IN, start + slice, start, true)
+            ctx.closePath()
+            ctx.fillStyle = color(number)
+            ctx.fill()
+            ctx.save()
+            ctx.translate(C0, C0)
+            ctx.rotate(start + slice / 2 + PI / 2)
+            ctx.fillStyle = "white"
+            ctx.font = "bold 14px Arial"
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            ctx.fillText(number, 0, -R * (NUMBERS_OUT + NUMBERS_IN) / 2)
+            ctx.restore()
+        }
+        // The pockets are darker than the numbers.
+        ctx.beginPath()
+        ctx.arc(C0, C0, R * NUMBERS_IN, 0, PI * 2)
+        ctx.arc(C0, C0, R * POCKETS_IN, PI * 2, 0, true)
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+        ctx.fill()
+        ctx.strokeStyle = "#d4af37"
+        ctx.lineWidth = 1.5
+        wheel.indices.forEach { index -&gt;
+            val a = wheelAngle + index * slice
+            ctx.beginPath()
+            ctx.moveTo(C0 + cos(a) * R * POCKETS_IN, C0 + sin(a) * R * POCKETS_IN)
+            ctx.lineTo(C0 + cos(a) * R * NUMBERS_OUT, C0 + sin(a) * R * NUMBERS_OUT)
+            ctx.stroke()
+        }
+        goldRing(ctx, R * NUMBERS_OUT)
+        goldRing(ctx, R * NUMBERS_IN)
+        // The cone in the middle, with its four arms.
+        val cone = ctx.createRadialGradient(C0 - 20, C0 - 20, 5, C0, C0, R * POCKETS_IN)
+        cone.addColorStop(0, "#d9a066"); cone.addColorStop(1, "#5a3412")
+        circle(ctx, R * POCKETS_IN, cone)
+        goldRing(ctx, R * POCKETS_IN)
+        ctx.strokeStyle = "#d4af37"
+        ctx.lineWidth = 6
+        ctx.lineCap = "round"
+        for (arm in 0 until 4) {
+            val a = wheelAngle + arm * PI / 2
+            ctx.beginPath(); ctx.moveTo(C0, C0); ctx.lineTo(C0 + cos(a) * R * 0.3, C0 + sin(a) * R * 0.3); ctx.stroke()
+        }
+        ctx.lineCap = "butt"
+        circle(ctx, 14.0, "#f6d77a")
+        // The ball, with its shadow.
+        val x = C0 + cos(ballAngle) * R * ballDistance
+        val y = C0 + sin(ballAngle) * R * ballDistance
+        ctx.beginPath(); ctx.arc(x + 2, y + 3, 7, 0, PI * 2); ctx.fillStyle = "rgba(0, 0, 0, 0.4)"; ctx.fill()
+        val shine = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, 7)
+        shine.addColorStop(0, "#ffffff"); shine.addColorStop(1, "#b8b8b8")
+        ctx.beginPath(); ctx.arc(x, y, 7, 0, PI * 2); ctx.fillStyle = shine; ctx.fill()
+        // The pointer at the top.
+        ctx.beginPath(); ctx.moveTo(C0 - 10, 0); ctx.lineTo(C0 + 10, 0); ctx.lineTo(C0, 18)
+        ctx.fillStyle = "gold"; ctx.fill()
+    }
+}</code></pre>
+  <p><code>run?.invoke(elapsed)</code> calls the function if there is one. When the spin is over, <code>finish</code> takes it away and stops the loop, so the wheel doesn't use the battery while it stands still.</p>
+<pre><code class="language-kotlin">private fun finish(result: String, b: Bet) {
+    wheelView.run = null
+    wheelView.stopLoop()
+    spinning = false
+    winner = result
+    var text = "$result ${colorOf(result)}. "
+    if (b.wins(result)) {
+        coins += BET * (b.pays + 1) // the bet back, plus the win
+        text += "You win ${BET * b.pays} coins!"
+        Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else {
+        text += "You lose."
+        Sound.play(Tone(1800.0, 60, Wave.SQUARE, 0.04, toFreq = 1200.0))
+    }
+    if (coins &lt; BET) text += " You have no coins left."
+    message = text
+    show()
+}</code></pre>
+
+  <h2>Step 4: Test it</h2>
+  <ul>
+    <li>Tap Spin without a bet: it asks for one.</li>
+    <li>Bet on red and spin: the wheel slows down and the pointer shows the pocket the message says.</li>
+    <li>Win: the coins go up by the bet times what it pays, plus the bet.</li>
+    <li>A 0 or 00 loses every outside bet.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/roulette/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.roulette
+
+// American roulette: 38 pockets, 1-36, 0 and 00.
+//
+// The result is picked at random first. Then the wheel is turned so that
+// pocket ends up under the pointer at the top, while the ball runs round
+// the other way and drops in.
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Bet(val label: String, val pays: Int, val wins: (String) -&gt; Boolean)
+
+    private val wheel = listOf(
+        "0", "28", "9", "26", "30", "11", "7", "20", "32", "17", "5", "22", "34",
+        "15", "3", "24", "36", "13", "1", "00", "27", "10", "25", "29", "12",
+        "8", "19", "31", "18", "6", "21", "33", "16", "4", "23", "35", "14", "2",
+    )
+    private val red = setOf(1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
+    private val slice = PI * 2 / wheel.size
+    private val outsideBets = listOf(
+        Bet("1st 12", 2) { n(it) in 1..12 }, Bet("2nd 12", 2) { n(it) in 13..24 }, Bet("3rd 12", 2) { n(it) &gt;= 25 },
+        Bet("1 to 18", 1) { n(it) in 1..18 }, Bet("19 to 36", 1) { n(it) &gt;= 19 },
+        Bet("Even", 1) { n(it) &gt; 0 &amp;&amp; n(it) % 2 == 0 }, Bet("Odd", 1) { n(it) % 2 == 1 },
+        Bet("Red", 1) { n(it) in red }, Bet("Black", 1) { n(it) &gt; 0 &amp;&amp; n(it) !in red },
+    )
+
+    private var coins = START_COINS
+    private var bet: Bet? = null
+    private var spinning = false
+    private var winner: String? = null
+    private var message = "Choose a bet, then press Spin."
+    private var wheelAngle = 0.0
+    private var ballAngle = -PI / 2
+    private var ballDistance = POCKET
+
+    private lateinit var wheelView: WheelView
+    private lateinit var boxes: MutableMap&lt;String, FrameLayout&gt;
+    private lateinit var messageText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var spinButton: Button
+    private lateinit var restartButton: Button
+
+    override val canContinue get() = coins != START_COINS || winner != null
+
+    override fun onNewGame() {
+        coins = START_COINS; bet = null; winner = null
+        message = "Choose a bet, then press Spin."
+    }
+
+    // "00" is 0 too, for the outside bets: it never wins them.
+    private fun n(result: String) = result.toInt()
+    private fun colorOf(result: String) = if (n(result) == 0) "green" else if (n(result) in red) "red" else "black"
+    private fun color(result: String) = when (colorOf(result)) { "red" -&gt; RED; "black" -&gt; BLACK; else -&gt; GREEN }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Roulette"))
+        val felt = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(16)) }
+        wheelView = WheelView(this)
+        felt.addView(wheelView, LinearLayout.LayoutParams(dp(300), dp(300)))
+
+        // The table: 0 and 00, then 1-36 three to a row, then the outside bets.
+        boxes = mutableMapOf()
+        val numbers = column().apply { background = rounded(0, 0f, dp(2), 0xd9ffffff.toInt()) }
+        val zeros = row(Gravity.CENTER)
+        listOf("0", "00").forEach { zeros.addView(box(it, 35, { r -&gt; r == it }, GREEN), LinearLayout.LayoutParams(0, dp(40), 1f)) }
+        numbers.addView(zeros, lp())
+        for (r in 0 until 12) {
+            val line = row(Gravity.CENTER)
+            for (c in 1..3) {
+                val number = (r * 3 + c).toString()
+                line.addView(box(number, 35, { it == number }, color(number)), LinearLayout.LayoutParams(0, dp(36), 1f))
+            }
+            numbers.addView(line, lp())
+        }
+        felt.addView(numbers, lp().apply { topMargin = dp(16) })
+        val outside = column().apply { background = rounded(0, 0f, dp(2), 0xd9ffffff.toInt()) }
+        outsideBets.chunked(3).forEach { group -&gt;
+            val line = row(Gravity.CENTER)
+            group.forEach { b -&gt; line.addView(box(b.label, b.pays, b.wins, Color.TRANSPARENT), LinearLayout.LayoutParams(0, dp(40), 1f)) }
+            outside.addView(line, lp())
+        }
+        felt.addView(outside, lp().apply { topMargin = dp(8) })
+        messageText = text(message, 18f, Color.WHITE, bold = true).apply { minHeight = dp(28) }.margins(0, 12, 0, 4)
+        felt.addView(messageText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet $BET", 18f, C.TEXT, bold = true, gravity = Gravity.START), LinearLayout.LayoutParams(0, WRAP, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        spinButton = mainButton("Spin") { spin() }
+        restartButton = mainButton("New game") { onNewGame(); show() }
+        card.addView(spinButton)
+        card.addView(restartButton)
+        card.addView(rules(listOf(
+            "Tap a number or a box on the table to place your chip there. Every bet is 10 coins.",
+            "Press Spin. The ball drops into a pocket, and the number lights up on the table.",
+            "A single number pays 35 times your bet. A dozen (1st 12, 2nd 12, 3rd 12) pays 2 times. Red, black, even, odd, 1 to 18 and 19 to 36 pay the same as your bet.",
+            "On 0 and 00, only a bet on that number wins.",
+            "If your coins run out, you can start over with 100.",
+        )))
+        show()
+        return page
+    }
+
+    /** One box on the table to bet on. The chip and the winner's glow are drawn on top. */
+    private fun box(label: String, pays: Int, wins: (String) -&gt; Boolean, fill: Int): FrameLayout {
+        val b = Bet(label, pays, wins)
+        val f = FrameLayout(this).apply {
+            background = GradientDrawable().apply { setColor(fill); setStroke(dp(1), 0x99ffffff.toInt()) }
+            contentDescription = label
+            setOnClickListener { if (!spinning) { bet = b; message = "Your bet: $label. Press Spin!"; show() } }
+        }
+        f.addView(text(label, 15f, Color.WHITE, bold = true), FrameLayout.LayoutParams(MATCH, MATCH))
+        f.tag = b
+        boxes[label] = f
+        return f
+    }
+
+    private fun show() {
+        if (!::messageText.isInitialized) return
+        boxes.forEach { (label, f) -&gt;
+            while (f.childCount &gt; 1) f.removeViewAt(1)
+            val fill = when (label) { "0", "00" -&gt; GREEN; else -&gt; label.toIntOrNull()?.let { color(label) } ?: Color.TRANSPARENT }
+            f.background = GradientDrawable().apply {
+                setColor(fill)
+                if (label == winner) setStroke(dp(3), 0xfff6d77a.toInt()) else setStroke(dp(1), 0x99ffffff.toInt())
+            }
+            if ((f.tag as Bet).label == bet?.label) {
+                val chip = TextView(this).apply {
+                    text = BET.toString()
+                    textSize = 10f
+                    typeface = Fonts.bold
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0xff2f6fd6.toInt())
+                        setStroke(dp(2), Color.WHITE, dpf(3), dpf(2))
+                    }
+                }
+                f.addView(chip, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(4) })
+            }
+        }
+        messageText.text = message
+        coinsText.text = "Coins $coins"
+        spinButton.visibility = if (coins &lt; BET &amp;&amp; !spinning) View.GONE else View.VISIBLE
+        restartButton.visibility = if (coins &lt; BET &amp;&amp; !spinning) View.VISIBLE else View.GONE
+        spinButton.enabled(!spinning)
+        wheelView.invalidate()
+    }
+
+    private fun easeOut(t: Double) = 1 - (1 - t).pow(3)
+
+    private fun spin() {
+        if (spinning) return
+        val b = bet ?: run { message = "Choose a bet on the table first."; show(); return }
+        coins -= BET
+        spinning = true
+        winner = null
+        message = "No more bets!"
+        show()
+        val index = Random.nextInt(wheel.size)
+        val result = wheel[index]
+        // Turn the wheel so the pocket stops under the pointer at the top, after five turns.
+        val startAngle = wheelAngle
+        var target = -PI / 2 - (index + 0.5) * slice
+        while (target &lt; startAngle) target += PI * 2
+        target += PI * 2 * 5
+        wheelView.run = { elapsed -&gt;
+            val t = min(1.0, elapsed / SPIN_TIME)
+            wheelAngle = startAngle + (target - startAngle) * easeOut(t)
+            // The ball goes round the other way, and drops in near the end.
+            ballAngle = -PI / 2 - PI * 2 * 8 * (1 - easeOut(t))
+            val drop = min(1.0, (1 - t) / 0.3)
+            ballDistance = POCKET + (TRACK - POCKET) * drop
+            if (t &gt;= 1) finish(result, b)
+        }
+        wheelView.restart()
+        Sound.play(Tone(0.0, 3500, Wave.NOISE, 0.04, attackMs = 300, exponential = false))
+    }
+
+    private fun finish(result: String, b: Bet) {
+        wheelView.run = null
+        wheelView.stopLoop()
+        spinning = false
+        winner = result
+        var text = "$result ${colorOf(result)}. "
+        if (b.wins(result)) {
+            coins += BET * (b.pays + 1) // the bet back, plus the win
+            text += "You win ${BET * b.pays} coins!"
+            Sound.melody(listOf(659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            text += "You lose."
+            Sound.play(Tone(1800.0, 60, Wave.SQUARE, 0.04, toFreq = 1200.0))
+        }
+        if (coins &lt; BET) text += " You have no coins left."
+        message = text
+        show()
+    }
+
+    /** The wheel, drawn like the web version's 400 x 400 canvas. */
+    inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+        var run: ((Double) -&gt; Unit)? = null
+        private var elapsed = 0.0
+
+        init { contentDescription = "The roulette wheel" }
+
+        fun restart() { elapsed = 0.0; startLoop() }
+
+        override fun update(dt: Float) {
+            elapsed += dt
+            run?.invoke(elapsed)
+        }
+
+        private fun circle(ctx: Ctx, r: Double, fill: Any) {
+            ctx.beginPath(); ctx.arc(C0, C0, r, 0, PI * 2); ctx.fillStyle = fill; ctx.fill()
+        }
+
+        private fun goldRing(ctx: Ctx, r: Double) {
+            ctx.beginPath(); ctx.arc(C0, C0, r, 0, PI * 2); ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 2; ctx.stroke()
+        }
+
+        override fun draw(ctx: Ctx) {
+            val wood = ctx.createRadialGradient(C0, C0, R * 0.8, C0, C0, R)
+            wood.addColorStop(0, "#3a2412"); wood.addColorStop(0.5, "#8a5a2e"); wood.addColorStop(1, "#4a2a12")
+            circle(ctx, R, wood)
+            circle(ctx, R * 0.9, "#2b1a0e")
+            goldRing(ctx, R * 0.9)
+            // The pockets, with their numbers.
+            wheel.forEachIndexed { index, number -&gt;
+                val start = wheelAngle + index * slice
+                ctx.beginPath()
+                ctx.arc(C0, C0, R * NUMBERS_OUT, start, start + slice)
+                ctx.arc(C0, C0, R * POCKETS_IN, start + slice, start, true)
+                ctx.closePath()
+                ctx.fillStyle = color(number)
+                ctx.fill()
+                ctx.save()
+                ctx.translate(C0, C0)
+                ctx.rotate(start + slice / 2 + PI / 2)
+                ctx.fillStyle = "white"
+                ctx.font = "bold 14px Arial"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText(number, 0, -R * (NUMBERS_OUT + NUMBERS_IN) / 2)
+                ctx.restore()
+            }
+            // The pockets are darker than the numbers.
+            ctx.beginPath()
+            ctx.arc(C0, C0, R * NUMBERS_IN, 0, PI * 2)
+            ctx.arc(C0, C0, R * POCKETS_IN, PI * 2, 0, true)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+            ctx.fill()
+            ctx.strokeStyle = "#d4af37"
+            ctx.lineWidth = 1.5
+            wheel.indices.forEach { index -&gt;
+                val a = wheelAngle + index * slice
+                ctx.beginPath()
+                ctx.moveTo(C0 + cos(a) * R * POCKETS_IN, C0 + sin(a) * R * POCKETS_IN)
+                ctx.lineTo(C0 + cos(a) * R * NUMBERS_OUT, C0 + sin(a) * R * NUMBERS_OUT)
+                ctx.stroke()
+            }
+            goldRing(ctx, R * NUMBERS_OUT)
+            goldRing(ctx, R * NUMBERS_IN)
+            // The cone in the middle, with its four arms.
+            val cone = ctx.createRadialGradient(C0 - 20, C0 - 20, 5, C0, C0, R * POCKETS_IN)
+            cone.addColorStop(0, "#d9a066"); cone.addColorStop(1, "#5a3412")
+            circle(ctx, R * POCKETS_IN, cone)
+            goldRing(ctx, R * POCKETS_IN)
+            ctx.strokeStyle = "#d4af37"
+            ctx.lineWidth = 6
+            ctx.lineCap = "round"
+            for (arm in 0 until 4) {
+                val a = wheelAngle + arm * PI / 2
+                ctx.beginPath(); ctx.moveTo(C0, C0); ctx.lineTo(C0 + cos(a) * R * 0.3, C0 + sin(a) * R * 0.3); ctx.stroke()
+            }
+            ctx.lineCap = "butt"
+            circle(ctx, 14.0, "#f6d77a")
+            // The ball, with its shadow.
+            val x = C0 + cos(ballAngle) * R * ballDistance
+            val y = C0 + sin(ballAngle) * R * ballDistance
+            ctx.beginPath(); ctx.arc(x + 2, y + 3, 7, 0, PI * 2); ctx.fillStyle = "rgba(0, 0, 0, 0.4)"; ctx.fill()
+            val shine = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, 7)
+            shine.addColorStop(0, "#ffffff"); shine.addColorStop(1, "#b8b8b8")
+            ctx.beginPath(); ctx.arc(x, y, 7, 0, PI * 2); ctx.fillStyle = shine; ctx.fill()
+            // The pointer at the top.
+            ctx.beginPath(); ctx.moveTo(C0 - 10, 0); ctx.lineTo(C0 + 10, 0); ctx.lineTo(C0, 18)
+            ctx.fillStyle = "gold"; ctx.fill()
+        }
+    }
+
+    companion object {
+        const val START_COINS = 100
+        const val BET = 10
+        const val SPIN_TIME = 4.0      // seconds
+        const val C0 = 200.0
+        const val R = 194.0
+        const val TRACK = 0.84         // the ball runs here while the wheel spins
+        const val NUMBERS_OUT = 0.78   // the numbers are between these two...
+        const val NUMBERS_IN = 0.62
+        const val POCKET = 0.55        // ...and the ball ends here, in a pocket
+        const val POCKETS_IN = 0.48
+        const val RED = 0xffb3202a.toInt()
+        const val BLACK = 0xff1d1d1d.toInt()
+        const val GREEN = 0xff1e7a3c.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the player put chips on several bets at once.</li>
+    <li>Make a European wheel, with only one 0, and see what that does to your luck.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/roulette/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

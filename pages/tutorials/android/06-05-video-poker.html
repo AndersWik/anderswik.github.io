@@ -1,0 +1,421 @@
+---
+layout: default
+title: "Video Poker"
+permalink: /tutorials/android/video-poker/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, poker, hand ranking, groupingBy, eachCount, sortedDescending, flush, straight, pay table, Cards.kt, CardView, SharedPreferences, BooleanArray]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Video Poker</h1>
+<p>Jacks or Better, the classic video poker machine. Deal five cards, tap the ones you want to keep, and draw new ones for the rest. The final hand is looked up in the pay table: a pair of jacks or better pays the bet back, a royal flush 250 times. The credits are saved on the phone.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/video-poker/menu.webp" alt="The menu of Video Poker" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/video-poker/game.webp" alt="Video Poker running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.videopoker</code> and the app name <strong>Poker</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.videopoker</code>.</p>
+
+  <h2>Step 2: The pay table</h2>
+<pre><code class="language-kotlin">private class Pay(val id: String, val name: String, val pay: Int)</code></pre>
+<pre><code class="language-kotlin">private val paytable = listOf(
+    Pay("royal", "Royal flush", 250), Pay("straightFlush", "Straight flush", 50), Pay("four", "Four of a kind", 25),
+    Pay("fullHouse", "Full house", 9), Pay("flush", "Flush", 6), Pay("straight", "Straight", 4),
+    Pay("three", "Three of a kind", 3), Pay("twoPair", "Two pair", 2), Pay("jacks", "Jacks or better", 1),
+)</code></pre>
+  <p>The hands are in order, best first, each with what it pays for one credit.</p>
+
+  <h2>Step 3: What hand is it?</h2>
+<pre><code class="language-kotlin">// Ace is high (14), except in the straight A-2-3-4-5.
+private fun rank(c: PlayingCard) = if (c.rank == 1) 14 else c.rank</code></pre>
+<pre><code class="language-kotlin">private fun evaluate(cards: List&lt;PlayingCard&gt;): Pay? {
+    val ranks = cards.map { rank(it) }.sorted()
+    val counts = ranks.groupingBy { it }.eachCount()
+    val groups = counts.values.sortedDescending()
+    val flush = cards.all { it.suit == cards[0].suit }
+    val lowAce = ranks == listOf(2, 3, 4, 5, 14)
+    val straight = groups.size == 5 &amp;&amp; (ranks[4] - ranks[0] == 4 || lowAce)
+    val id = when {
+        straight &amp;&amp; flush -&gt; if (ranks[0] == 10) "royal" else "straightFlush"
+        groups[0] == 4 -&gt; "four"
+        groups[0] == 3 &amp;&amp; groups[1] == 2 -&gt; "fullHouse"
+        flush -&gt; "flush"
+        straight -&gt; "straight"
+        groups[0] == 3 -&gt; "three"
+        groups[0] == 2 &amp;&amp; groups[1] == 2 -&gt; "twoPair"
+        groups[0] == 2 &amp;&amp; pairRank(counts) &gt;= 11 -&gt; "jacks"
+        else -&gt; null
+    }
+    return paytable.find { it.id == id }
+}</code></pre>
+  <p>Count how many cards there are of each rank: <code>groupingBy { it }.eachCount()</code> turns the ranks into a map like <code>{11=2, 4=1, 7=1, 9=1}</code>, a pair of jacks. The sizes of the groups, biggest first, tell most hands: 4 is four of a kind, 3 and 2 a full house, 2 and 2 two pair. Five different ranks that go from lowest to highest in four steps are a straight, and five cards of one suit a flush. The ace is high, 14, except in the lowest straight, A-2-3-4-5.</p>
+  <p>A <code>when</code> without a value tests one condition after the other and takes the first that is true, so the order goes from the best hand down, like the web version's <code>if</code>s.</p>
+<pre><code class="language-kotlin">private fun pairRank(counts: Map&lt;Int, Int&gt;) = counts.entries.firstOrNull { it.value == 2 }?.key ?: 0</code></pre>
+
+  <h2>Step 4: Deal, hold and draw</h2>
+<pre><code class="language-kotlin">private fun deal() {
+    if (credits == 0) {
+        credits = START_CREDITS
+        bet = 1
+        save()
+        status = "You have $START_CREDITS new credits. Good luck!"
+        showNumbers()
+        return
+    }
+    bet = minOf(bet, credits)
+    credits -= bet
+    deck = Cards.deck()
+    hand = MutableList(5) { deck.removeAt(0) }
+    held = BooleanArray(5)
+    lastWin = null
+    phase = "draw"
+    save()
+    val now = evaluate(hand)
+    status = (if (now != null) "You have ${now.name.lowercase()}. " else "") + "Tap the cards you want to keep, then Draw."
+    showHand(listOf(0, 1, 2, 3, 4))
+    showNumbers()
+}</code></pre>
+<pre><code class="language-kotlin">private fun toggleHold(i: Int) {
+    if (phase != "draw") return
+    held[i] = !held[i]
+    val box = handBox.getChildAt(i) as LinearLayout
+    box.getChildAt(0).visibility = if (held[i]) View.VISIBLE else View.INVISIBLE
+    (box.getChildAt(1) as CardView).apply { highlight = if (held[i]) 0xfff6d77a.toInt() else 0; invalidate() }
+    box.translationY = if (held[i]) -dpf(5) else 0f
+}</code></pre>
+<pre><code class="language-kotlin">private fun draw() {
+    val fresh = mutableListOf&lt;Int&gt;()
+    for (i in 0 until 5) if (!held[i]) { hand[i] = deck.removeAt(0); fresh += i }
+    phase = "deal"
+    val result = evaluate(hand)
+    if (result != null) {
+        val win = result.pay * bet
+        credits += win
+        lastWin = result.id
+        status = "${result.name}! You win $win" + if (win == 1) " credit." else " credits."
+    } else {
+        lastWin = null
+        status = noWinText() + if (credits == 0) " You are out of credits." else ""
+    }
+    save()
+    held = BooleanArray(5) { held[it] }
+    showHand(fresh)
+    showNumbers()
+}</code></pre>
+  <p><code>held</code> is a <code>BooleanArray</code>, five true-or-false values. Draw replaces the cards that aren't held, and only those slide in and turn over: <code>showHand</code> is given the list of new places.</p>
+<pre><code class="language-kotlin">private fun showHand(fresh: List&lt;Int&gt;) {
+    handBox.removeAllViews()
+    for (i in 0 until 5) {
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        val tag = text("HELD", 11f, 0xff222222.toInt(), bold = true).apply {
+            background = rounded(0xfff6d77a.toInt(), dpf(3))
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            visibility = if (held[i]) View.VISIBLE else View.INVISIBLE
+        }
+        box.addView(tag, LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(4) })
+        val v = CardView(this)
+        v.set(hand.getOrNull(i), hand.isNotEmpty())
+        if (held[i]) v.highlight = 0xfff6d77a.toInt()
+        box.addView(v, LinearLayout.LayoutParams(MATCH, dp(86)))
+        if (held[i]) box.translationY = -dpf(5)
+        box.setOnClickListener { toggleHold(i) }
+        box.contentDescription = v.contentDescription
+        handBox.addView(box, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        // New cards slide in and turn over, one after the other.
+        if (i in fresh) {
+            val delay = fresh.indexOf(i) * 100L
+            v.set(hand[i], false)
+            v.deal(delay)
+            v.turn(true, delay + 300)
+        }
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun save() = prefs.edit().putInt("credits", credits).putInt("bet", bet).apply()</code></pre>
+  <p>The credits and the bet are saved after every change, so closing the app doesn't lose them.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Deal, hold a pair of jacks or better, and draw: it should pay the bet back.</li>
+    <li>A pair of tens doesn't pay, and the message says why.</li>
+    <li>Raise the bet to 5 and win: the pay is five times the table.</li>
+    <li>Close the app and open it again: the credits are what they were.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/videopoker/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.videopoker
+
+// Video Poker, Jacks or Better.
+//
+// Deal five cards, hold the ones you want, draw new ones for the rest.
+// The final hand is checked against the pay table, from the best hand down:
+// the pay is the table's number times the bet.
+//
+// To find the hand we count how many cards there are of each rank. The
+// biggest groups tell most hands: 4 is four of a kind, 3 + 2 a full house,
+// 2 + 2 two pair. Flush and straight are checked on their own.
+
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private class Pay(val id: String, val name: String, val pay: Int)
+
+    private val paytable = listOf(
+        Pay("royal", "Royal flush", 250), Pay("straightFlush", "Straight flush", 50), Pay("four", "Four of a kind", 25),
+        Pay("fullHouse", "Full house", 9), Pay("flush", "Flush", 6), Pay("straight", "Straight", 4),
+        Pay("three", "Three of a kind", 3), Pay("twoPair", "Two pair", 2), Pay("jacks", "Jacks or better", 1),
+    )
+
+    private var credits = START_CREDITS
+    private var bet = 1
+    private var deck = mutableListOf&lt;PlayingCard&gt;()
+    private var hand = mutableListOf&lt;PlayingCard&gt;() // the five cards
+    private var held = BooleanArray(5)
+    private var phase = "deal" // "deal": waiting for Deal, "draw": choosing cards to hold
+    private var lastWin: String? = null
+    private var status = "Choose your bet and press Deal."
+
+    private lateinit var handBox: LinearLayout
+    private lateinit var statusText: TextView
+    private lateinit var betText: TextView
+    private lateinit var creditsText: TextView
+    private lateinit var betMinus: Button
+    private lateinit var betPlus: Button
+    private lateinit var dealButton: Button
+    private lateinit var paytableBox: LinearLayout
+
+    override val canContinue get() = hand.isNotEmpty()
+
+    override fun onNewGame() {
+        credits = prefs.getInt("credits", START_CREDITS)
+        bet = prefs.getInt("bet", 1)
+        hand.clear(); phase = "deal"; lastWin = null
+        status = "Choose your bet and press Deal."
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Video Poker"))
+        val felt = felt().apply { setPadding(dp(14), dp(16), dp(14), dp(16)) }
+        felt.addView(text("JACKS OR BETTER", 14f, 0xd9ffffff.toInt()).apply { letterSpacing = 0.08f }.margins(0, 0, 0, 4))
+        handBox = row(Gravity.CENTER)
+        felt.addView(handBox, lp())
+        statusText = text(status, 16f, Color.WHITE).apply { minHeight = dp(44) }.margins(0, 8, 0, 0)
+        felt.addView(statusText)
+        card.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("Bet", 18f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+        betMinus = round("−", "Bet one less") { changeBet(-1) }
+        betText = text("1", 24f, C.TEXT, bold = true)
+        betPlus = round("+", "Bet one more") { changeBet(1) }
+        controls.addView(betMinus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(8), 0, dp(4), 0) })
+        controls.addView(betText, LinearLayout.LayoutParams(dp(36), WRAP))
+        controls.addView(betPlus, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        creditsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(creditsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+
+        dealButton = button("Deal", Style.BLACK, 18f) { if (phase == "deal") deal() else draw() }.apply {
+            background = rounded(C.GOLD, dpf(5), dp(5), 0xffc99a3b.toInt())
+            setTextColor(0xff222222.toInt())
+            typeface = Fonts.bold
+        }
+        card.addView(dealButton)
+        paytableBox = column(Gravity.START)
+        card.addView(paytableBox, lp().apply { topMargin = dp(16) })
+        card.addView(rules(listOf(
+            "Choose how many credits to bet, 1 to 5, and press Deal. You get five cards.",
+            "Tap the cards you want to keep. They are marked HELD.",
+            "Press Draw. The cards you didn't keep are swapped for new ones.",
+            "Your final hand pays as the table says, times your bet. The lowest win is a pair of jacks or better: a pair of 2s to 10s pays nothing.",
+            "Your credits are saved. If they run out, you can start over with 100.",
+        )))
+        showHand(emptyList())
+        showNumbers()
+        return page
+    }
+
+    private fun round(label: String, description: String, onClick: () -&gt; Unit) = Button(this).apply {
+        text = label
+        textSize = 22f
+        setTextColor(0xff222222.toInt())
+        background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(Color.WHITE); setStroke(dp(3), 0xff6b4423.toInt())
+        }
+        stateListAnimator = null
+        setPadding(0, 0, 0, 0)
+        contentDescription = description
+        setOnClickListener { onClick() }
+    }
+
+    private fun save() = prefs.edit().putInt("credits", credits).putInt("bet", bet).apply()
+
+    // Ace is high (14), except in the straight A-2-3-4-5.
+    private fun rank(c: PlayingCard) = if (c.rank == 1) 14 else c.rank
+
+    private fun evaluate(cards: List&lt;PlayingCard&gt;): Pay? {
+        val ranks = cards.map { rank(it) }.sorted()
+        val counts = ranks.groupingBy { it }.eachCount()
+        val groups = counts.values.sortedDescending()
+        val flush = cards.all { it.suit == cards[0].suit }
+        val lowAce = ranks == listOf(2, 3, 4, 5, 14)
+        val straight = groups.size == 5 &amp;&amp; (ranks[4] - ranks[0] == 4 || lowAce)
+        val id = when {
+            straight &amp;&amp; flush -&gt; if (ranks[0] == 10) "royal" else "straightFlush"
+            groups[0] == 4 -&gt; "four"
+            groups[0] == 3 &amp;&amp; groups[1] == 2 -&gt; "fullHouse"
+            flush -&gt; "flush"
+            straight -&gt; "straight"
+            groups[0] == 3 -&gt; "three"
+            groups[0] == 2 &amp;&amp; groups[1] == 2 -&gt; "twoPair"
+            groups[0] == 2 &amp;&amp; pairRank(counts) &gt;= 11 -&gt; "jacks"
+            else -&gt; null
+        }
+        return paytable.find { it.id == id }
+    }
+
+    private fun pairRank(counts: Map&lt;Int, Int&gt;) = counts.entries.firstOrNull { it.value == 2 }?.key ?: 0
+
+    private fun showHand(fresh: List&lt;Int&gt;) {
+        handBox.removeAllViews()
+        for (i in 0 until 5) {
+            val box = column(Gravity.CENTER_HORIZONTAL)
+            val tag = text("HELD", 11f, 0xff222222.toInt(), bold = true).apply {
+                background = rounded(0xfff6d77a.toInt(), dpf(3))
+                setPadding(dp(4), dp(1), dp(4), dp(1))
+                visibility = if (held[i]) View.VISIBLE else View.INVISIBLE
+            }
+            box.addView(tag, LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(4) })
+            val v = CardView(this)
+            v.set(hand.getOrNull(i), hand.isNotEmpty())
+            if (held[i]) v.highlight = 0xfff6d77a.toInt()
+            box.addView(v, LinearLayout.LayoutParams(MATCH, dp(86)))
+            if (held[i]) box.translationY = -dpf(5)
+            box.setOnClickListener { toggleHold(i) }
+            box.contentDescription = v.contentDescription
+            handBox.addView(box, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+            // New cards slide in and turn over, one after the other.
+            if (i in fresh) {
+                val delay = fresh.indexOf(i) * 100L
+                v.set(hand[i], false)
+                v.deal(delay)
+                v.turn(true, delay + 300)
+            }
+        }
+    }
+
+    private fun showPaytable() {
+        paytableBox.removeAllViews()
+        paytable.forEach { row -&gt;
+            val r = row(Gravity.CENTER_VERTICAL).apply {
+                if (row.id == lastWin) setBackgroundColor(0xfff6d77a.toInt())
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            }
+            r.addView(text(row.name, 15f, C.TEXT, gravity = Gravity.START), LinearLayout.LayoutParams(0, WRAP, 1f))
+            r.addView(text((row.pay * bet).toString(), 15f, C.TEXT, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+            paytableBox.addView(r, lp())
+            paytableBox.addView(View(this).apply { setBackgroundColor(0xffe3e3e3.toInt()) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        }
+    }
+
+    private fun showNumbers() {
+        betText.text = bet.toString()
+        creditsText.text = "Credits $credits"
+        enable(betMinus, phase == "deal" &amp;&amp; bet &gt; 1)
+        enable(betPlus, phase == "deal" &amp;&amp; bet &lt; minOf(MAX_BET, maxOf(credits, 1)))
+        dealButton.text = if (phase == "draw") "Draw" else if (credits == 0) "Start over" else "Deal"
+        statusText.text = status
+        showPaytable()
+    }
+
+    private fun enable(b: Button, on: Boolean) { b.isEnabled = on; b.alpha = if (on) 1f else 0.4f }
+
+    private fun deal() {
+        if (credits == 0) {
+            credits = START_CREDITS
+            bet = 1
+            save()
+            status = "You have $START_CREDITS new credits. Good luck!"
+            showNumbers()
+            return
+        }
+        bet = minOf(bet, credits)
+        credits -= bet
+        deck = Cards.deck()
+        hand = MutableList(5) { deck.removeAt(0) }
+        held = BooleanArray(5)
+        lastWin = null
+        phase = "draw"
+        save()
+        val now = evaluate(hand)
+        status = (if (now != null) "You have ${now.name.lowercase()}. " else "") + "Tap the cards you want to keep, then Draw."
+        showHand(listOf(0, 1, 2, 3, 4))
+        showNumbers()
+    }
+
+    private fun draw() {
+        val fresh = mutableListOf&lt;Int&gt;()
+        for (i in 0 until 5) if (!held[i]) { hand[i] = deck.removeAt(0); fresh += i }
+        phase = "deal"
+        val result = evaluate(hand)
+        if (result != null) {
+            val win = result.pay * bet
+            credits += win
+            lastWin = result.id
+            status = "${result.name}! You win $win" + if (win == 1) " credit." else " credits."
+        } else {
+            lastWin = null
+            status = noWinText() + if (credits == 0) " You are out of credits." else ""
+        }
+        save()
+        held = BooleanArray(5) { held[it] }
+        showHand(fresh)
+        showNumbers()
+    }
+
+    private fun noWinText(): String {
+        val pair = pairRank(hand.map { rank(it) }.groupingBy { it }.eachCount())
+        return if (pair in 1..10) "A pair of ${Cards.rankLabel(pair)}s doesn't pay: it has to be jacks or better." else "No win this time."
+    }
+
+    private fun toggleHold(i: Int) {
+        if (phase != "draw") return
+        held[i] = !held[i]
+        val box = handBox.getChildAt(i) as LinearLayout
+        box.getChildAt(0).visibility = if (held[i]) View.VISIBLE else View.INVISIBLE
+        (box.getChildAt(1) as CardView).apply { highlight = if (held[i]) 0xfff6d77a.toInt() else 0; invalidate() }
+        box.translationY = if (held[i]) -dpf(5) else 0f
+    }
+
+    private fun changeBet(change: Int) {
+        bet = (bet + change).coerceIn(1, maxOf(1, minOf(MAX_BET, credits)))
+        save()
+        showNumbers()
+    }
+
+    companion object {
+        const val START_CREDITS = 100
+        const val MAX_BET = 5
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add Deuces Wild, where every 2 can be any card. The counting gets harder.</li>
+    <li>Show a hint: which cards the best strategy would hold.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/video-poker/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

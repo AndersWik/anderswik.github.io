@@ -1,0 +1,481 @@
+---
+layout: default
+title: "Hangman"
+permalink: /tutorials/android/hangman/
+chapter: "11"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, hangman, word game, state, derived values, keyboard, LayerDrawable, rotationY, animation, SpannableStringBuilder, ForegroundColorSpan, CanvasView, Ctx, statistics]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Hangman</h1>
+<p>Hangman: guess the word one letter at a time. A wrong guess draws a part of the man on the gallows; six wrong, and you lose. Choose a topic, or any. The game counts your wins and your streak.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/hangman/menu.webp" alt="The menu of Hangman" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/hangman/game.webp" alt="Hangman running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.hangman</code> and the app name <strong>Hangman</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.hangman</code>.</p>
+
+  <h2>Step 2: The state</h2>
+<pre><code class="language-kotlin">private val topics = linkedMapOf(
+    "Fruit" to listOf("APPLE", "BANANA", "CHERRY", "COCONUT", "GRAPES", "KIWI", "LEMON", "LIME", "MANGO", "MELON",
+        "ORANGE", "PEAR", "PINEAPPLE", "APRICOT", "BLUEBERRY", "PAPAYA", "PEACH", "PLUM", "RASPBERRY", "STRAWBERRY"),
+    "Animals" to listOf("ELEPHANT", "GIRAFFE", "PENGUIN", "KANGAROO", "DOLPHIN", "OCTOPUS", "TIGER", "ZEBRA", "SQUIRREL",
+        "HEDGEHOG", "CROCODILE", "BUTTERFLY", "CHEETAH", "GORILLA", "FLAMINGO", "HAMSTER", "LOBSTER", "MOOSE", "OWL", "TURTLE"),
+    "Countries" to listOf("SWEDEN", "NORWAY", "FINLAND", "DENMARK", "ICELAND", "GERMANY", "FRANCE", "SPAIN", "ITALY", "PORTUGAL",
+        "BRAZIL", "CANADA", "MEXICO", "JAPAN", "INDIA", "EGYPT", "KENYA", "AUSTRALIA", "ARGENTINA", "VIETNAM"),
+    "Sports" to listOf("FOOTBALL", "TENNIS", "HOCKEY", "BASKETBALL", "VOLLEYBALL", "SWIMMING", "CYCLING", "BADMINTON", "GOLF",
+        "SKIING", "BOXING", "ROWING", "CURLING", "BOWLING", "SURFING", "HANDBALL", "BASEBALL", "CRICKET", "RUGBY", "KARATE"),
+    "Space" to listOf("PLANET", "COMET", "GALAXY", "ASTEROID", "ROCKET", "SATELLITE", "JUPITER", "SATURN", "MARS", "NEPTUNE",
+        "ECLIPSE", "NEBULA", "ORBIT", "TELESCOPE", "ASTRONAUT", "METEOR", "MERCURY", "VENUS", "URANUS", "GRAVITY"),
+    "Food" to listOf("PANCAKE", "SPAGHETTI", "PIZZA", "SANDWICH", "BURGER", "OMELETTE", "SOUP", "PRETZEL", "CROISSANT", "WAFFLE",
+        "MEATBALLS", "LASAGNA", "TACOS", "SUSHI", "NOODLES", "POPCORN", "CHOCOLATE", "COOKIE", "MUFFIN", "PORRIDGE"),
+)</code></pre>
+<pre><code class="language-kotlin">private var word = ""
+private var topic = ""
+private var guessed = mutableListOf&lt;Char&gt;() // every letter guessed so far, right or wrong
+private var gameOver = false</code></pre>
+<pre><code class="language-kotlin">private fun wrongCount() = guessed.count { it !in word }</code></pre>
+<pre><code class="language-kotlin">private fun isSolved() = word.all { it in guessed }</code></pre>
+  <p>The whole state is the word and the letters guessed. Everything else is worked out from those: how many guesses were wrong, whether the word is solved, which letters to show, and how much of the man to draw. There is no counter of wrong guesses that could get out of step.</p>
+<pre><code class="language-kotlin">private fun newWord() {
+    played = prefs.getInt("played", 0); won = prefs.getInt("won", 0); streak = prefs.getInt("streak", 0)
+    topic = if (choice == "Any") topics.keys.random() else choice
+    val list = topics.getValue(topic)
+    var next = word
+    while (next == word) next = list.random()
+    word = next
+    guessed.clear()
+    gameOver = false
+    shownAt.fill(0)
+}</code></pre>
+
+  <h2>Step 3: Guessing</h2>
+<pre><code class="language-kotlin">private fun guess(letter: Char) {
+    if (gameOver || letter in guessed) return
+    guessed.add(letter)
+    val right = letter in word
+    if (!right) shownAt[wrongCount() - 1] = SystemClock.uptimeMillis()
+    Sound.play(if (right) Tone(880.0, 120, Wave.TRIANGLE, 0.12, toFreq = 1320.0) else Tone(180.0, 120, Wave.TRIANGLE, 0.15, toFreq = 120.0))
+    if (isSolved()) endGame(true) else if (wrongCount() &gt;= MAX_WRONG) endGame(false)
+    show(letter)
+    if (!right) scene.startLoop()
+}</code></pre>
+<pre><code class="language-kotlin">private fun endGame(win: Boolean) {
+    gameOver = true
+    played++
+    if (win) {
+        won++
+        streak++
+        Sound.melody(listOf(523.0, 659.0, 784.0), 110, Wave.TRIANGLE, 0.1)
+    } else {
+        streak = 0
+    }
+    prefs.edit().putInt("played", played).putInt("won", won).putInt("streak", streak).apply()
+}</code></pre>
+
+  <h2>Step 4: Showing it</h2>
+<pre><code class="language-kotlin">private fun show(justGuessed: Char?) {
+    wordBox.removeAllViews()
+    word.forEach { letter -&gt;
+        val open = letter in guessed
+        val tile = TextView(this).apply {
+            textSize = 22f
+            typeface = Fonts.bold
+            gravity = Gravity.CENTER
+            when {
+                open -&gt; {
+                    text = letter.toString()
+                    setTextColor(INK)
+                    background = rounded(Color.WHITE, dpf(6), dp(2), INK)
+                }
+                gameOver -&gt; {
+                    text = letter.toString()
+                    setTextColor(0xffc0392b.toInt())
+                    background = rounded(0xffeef1f6.toInt(), dpf(6), dp(2), 0xffe0484f.toInt())
+                }
+                else -&gt; background = rounded(0xffeef1f6.toInt(), dpf(6))
+            }
+        }
+        wordBox.addView(tile, android.view.ViewGroup.LayoutParams(dp(30), dp(38)))
+        // Only the new letters flip open.
+        if (open &amp;&amp; letter == justGuessed) {
+            tile.rotationY = 90f
+            tile.animate().rotationY(0f).setDuration(350).start()
+        }
+    }
+    val wrong = wrongCount()
+    messageText.text = when {
+        gameOver &amp;&amp; isSolved() -&gt; "You got it! 🎉"
+        gameOver -&gt; "Out of guesses. The word was $word."
+        else -&gt; ""
+    }
+    messageText.setTextColor(if (isSolved()) 0xff1f8a4c.toInt() else 0xffc0392b.toInt())
+    livesText.text = android.text.SpannableStringBuilder().apply {
+        for (k in 0 until MAX_WRONG) append("♥", android.text.style.ForegroundColorSpan(
+            if (k &gt;= MAX_WRONG - wrong) 0xffd6d6d6.toInt() else 0xffe0484f.toInt()), 0)
+    }
+    livesText.contentDescription = "${MAX_WRONG - wrong} lives left"
+    categoryText.text = topic
+    statsText.text = "Won $won of $played" + if (streak &gt; 1) " · $streak in a row" else ""
+    buttons.forEach { (letter, b) -&gt;
+        val tried = letter in guessed
+        val right = letter in word
+        b.isEnabled = !tried &amp;&amp; !gameOver
+        when {
+            tried &amp;&amp; right -&gt; { b.background = key(0xff22a06b.toInt(), 0xff157a50.toInt()); b.setTextColor(Color.WHITE); b.paintFlags = b.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv() }
+            tried -&gt; { b.background = rounded(0xfff2f2f2.toInt(), dpf(7)); b.setTextColor(0xffb8b8b8.toInt()); b.paintFlags = b.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG }
+            else -&gt; { b.background = key(0xffe6e9ef.toInt(), 0xffc3c9d4.toInt()); b.setTextColor(INK); b.paintFlags = b.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv() }
+        }
+    }
+}</code></pre>
+  <ul>
+    <li>Each letter of the word is a tile. Only a newly opened letter flips: it starts turned 90 degrees round its upright axis with <code>rotationY</code>, edge on, and turns back to face you.</li>
+    <li>The lives are six hearts in one text, colored one by one with <code>ForegroundColorSpan</code>.</li>
+    <li>The keyboard keys turn green when right, and grey and crossed out when wrong.</li>
+  </ul>
+<pre><code class="language-kotlin">// A key with a darker edge at the bottom.
+private fun key(face: Int, edge: Int) = android.graphics.drawable.LayerDrawable(arrayOf(rounded(edge, dpf(7)), rounded(face, dpf(7))))
+    .apply { setLayerInset(1, 0, 0, 0, dp(3)) }</code></pre>
+
+  <h2>Step 5: The gallows</h2>
+<pre><code class="language-kotlin">override fun update(dt: Float) {
+    time += dt
+    // Only keep drawing while a part is being drawn, or the man swings.
+    val drawing = shownAt.any { it &gt; 0 &amp;&amp; SystemClock.uptimeMillis() - it &lt; 600 }
+    if (!drawing &amp;&amp; wrongCount() &lt; MAX_WRONG) stopLoop()
+}</code></pre>
+  <p>The scene is a <code>CanvasView</code> on the web version's grid of 240 by 200: sky, grass, the gallows, and the parts of the man drawn so far. Each part grows in when it is added: <code>shownAt</code> keeps when each part came. The loop only runs while a part is being drawn, and at the end, when the man swings; otherwise <code>stopLoop</code> saves the battery.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Guess a letter that is in the word twice: both open.</li>
+    <li>Guess wrong: a part of the man is drawn, and a heart goes grey.</li>
+    <li>Win a few in a row: the streak counts.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/hangman/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.hangman
+
+// Hangman: guess the word one letter at a time.
+//
+// The state is the word and the letters guessed so far. Everything on the
+// screen is worked out from those two: which letters are open, how many
+// guesses were wrong, and so how much of the man is drawn.
+
+import android.content.Context
+import android.graphics.Color
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
+
+class MainActivity : GameActivity() {
+
+    private val topics = linkedMapOf(
+        "Fruit" to listOf("APPLE", "BANANA", "CHERRY", "COCONUT", "GRAPES", "KIWI", "LEMON", "LIME", "MANGO", "MELON",
+            "ORANGE", "PEAR", "PINEAPPLE", "APRICOT", "BLUEBERRY", "PAPAYA", "PEACH", "PLUM", "RASPBERRY", "STRAWBERRY"),
+        "Animals" to listOf("ELEPHANT", "GIRAFFE", "PENGUIN", "KANGAROO", "DOLPHIN", "OCTOPUS", "TIGER", "ZEBRA", "SQUIRREL",
+            "HEDGEHOG", "CROCODILE", "BUTTERFLY", "CHEETAH", "GORILLA", "FLAMINGO", "HAMSTER", "LOBSTER", "MOOSE", "OWL", "TURTLE"),
+        "Countries" to listOf("SWEDEN", "NORWAY", "FINLAND", "DENMARK", "ICELAND", "GERMANY", "FRANCE", "SPAIN", "ITALY", "PORTUGAL",
+            "BRAZIL", "CANADA", "MEXICO", "JAPAN", "INDIA", "EGYPT", "KENYA", "AUSTRALIA", "ARGENTINA", "VIETNAM"),
+        "Sports" to listOf("FOOTBALL", "TENNIS", "HOCKEY", "BASKETBALL", "VOLLEYBALL", "SWIMMING", "CYCLING", "BADMINTON", "GOLF",
+            "SKIING", "BOXING", "ROWING", "CURLING", "BOWLING", "SURFING", "HANDBALL", "BASEBALL", "CRICKET", "RUGBY", "KARATE"),
+        "Space" to listOf("PLANET", "COMET", "GALAXY", "ASTEROID", "ROCKET", "SATELLITE", "JUPITER", "SATURN", "MARS", "NEPTUNE",
+            "ECLIPSE", "NEBULA", "ORBIT", "TELESCOPE", "ASTRONAUT", "METEOR", "MERCURY", "VENUS", "URANUS", "GRAVITY"),
+        "Food" to listOf("PANCAKE", "SPAGHETTI", "PIZZA", "SANDWICH", "BURGER", "OMELETTE", "SOUP", "PRETZEL", "CROISSANT", "WAFFLE",
+            "MEATBALLS", "LASAGNA", "TACOS", "SUSHI", "NOODLES", "POPCORN", "CHOCOLATE", "COOKIE", "MUFFIN", "PORRIDGE"),
+    )
+    private val rows = listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
+
+    private var choice = "Any"
+    private var word = ""
+    private var topic = ""
+    private var guessed = mutableListOf&lt;Char&gt;() // every letter guessed so far, right or wrong
+    private var gameOver = false
+    private var played = 0
+    private var won = 0
+    private var streak = 0
+    private val shownAt = LongArray(MAX_WRONG) // when each part of the man was drawn, for its animation
+
+    private lateinit var scene: SceneView
+    private lateinit var wordBox: FlowLayout
+    private lateinit var messageText: TextView
+    private lateinit var categoryText: TextView
+    private lateinit var livesText: TextView
+    private lateinit var statsText: TextView
+    private val buttons = HashMap&lt;Char, Button&gt;()
+
+    override val canContinue get() = word.isNotEmpty() &amp;&amp; !gameOver
+
+    override fun menuOptions(menu: LinearLayout) {
+        choice = prefs.getString("topic", "Any")!!
+        val names = listOf("Any") + topics.keys
+        menu.addView(label("Words").margins(0, 12, 0, 4))
+        menu.addView(select(names.map { if (it == "Any") "Any topic" else it }, names.indexOf(choice).coerceAtLeast(0)) {
+            choice = names[it]
+            prefs.edit().putString("topic", choice).apply()
+        })
+    }
+
+    override fun onNewGame() = newWord()
+
+    private fun newWord() {
+        played = prefs.getInt("played", 0); won = prefs.getInt("won", 0); streak = prefs.getInt("streak", 0)
+        topic = if (choice == "Any") topics.keys.random() else choice
+        val list = topics.getValue(topic)
+        var next = word
+        while (next == word) next = list.random()
+        word = next
+        guessed.clear()
+        gameOver = false
+        shownAt.fill(0)
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Hangman"))
+        val top = row(Gravity.CENTER_VERTICAL)
+        categoryText = text("", 14f, 0xff7a5214.toInt(), bold = true).apply {
+            background = rounded(0xfffff2c4.toInt(), dpf(14))
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        top.addView(categoryText, LinearLayout.LayoutParams(WRAP, WRAP))
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        livesText = text("", 20f, 0xffe0484f.toInt()).apply { letterSpacing = 0.1f; contentDescription = "Lives left" }
+        top.addView(livesText, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(top, lp().apply { bottomMargin = dp(8) })
+
+        scene = SceneView(this)
+        card.addView(scene, LinearLayout.LayoutParams(MATCH, WRAP))
+        wordBox = FlowLayout(this, dp(6), center = true)
+        card.addView(wordBox, lp().apply { setMargins(0, dp(18), 0, dp(6)) })
+        messageText = text("", 18f, C.TEXT, bold = true).apply { minHeight = dp(26) }
+        card.addView(messageText, lp().apply { setMargins(0, dp(8), 0, dp(8)) })
+
+        val keyboard = column()
+        buttons.clear()
+        rows.forEach { r -&gt;
+            val line = row(Gravity.CENTER)
+            r.forEach { letter -&gt;
+                val b = Button(this).apply {
+                    text = letter.toString()
+                    textSize = 16f
+                    typeface = Fonts.bold
+                    stateListAnimator = null
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener { guess(letter) }
+                }
+                buttons[letter] = b
+                line.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+            }
+            // Shorter rows keep the same key size, centered.
+            val pad = (10 - r.length) / 2f
+            if (pad &gt; 0) {
+                line.addView(View(this), 0, LinearLayout.LayoutParams(0, 1, pad))
+                line.addView(View(this), LinearLayout.LayoutParams(0, 1, pad))
+            }
+            keyboard.addView(line, lp().apply { bottomMargin = dp(6) })
+        }
+        card.addView(keyboard, lp())
+        card.addView(button("New word", Style.DARK) { newWord(); show(null) }.apply { textSize = 15f },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) })
+        statsText = text("", 14f, 0xff666666.toInt()).margins(0, 12, 0, 0)
+        card.addView(statsText)
+        show(null)
+        scene.startLoop()
+        return page
+    }
+
+    private fun wrongCount() = guessed.count { it !in word }
+    private fun isSolved() = word.all { it in guessed }
+
+    private fun show(justGuessed: Char?) {
+        wordBox.removeAllViews()
+        word.forEach { letter -&gt;
+            val open = letter in guessed
+            val tile = TextView(this).apply {
+                textSize = 22f
+                typeface = Fonts.bold
+                gravity = Gravity.CENTER
+                when {
+                    open -&gt; {
+                        text = letter.toString()
+                        setTextColor(INK)
+                        background = rounded(Color.WHITE, dpf(6), dp(2), INK)
+                    }
+                    gameOver -&gt; {
+                        text = letter.toString()
+                        setTextColor(0xffc0392b.toInt())
+                        background = rounded(0xffeef1f6.toInt(), dpf(6), dp(2), 0xffe0484f.toInt())
+                    }
+                    else -&gt; background = rounded(0xffeef1f6.toInt(), dpf(6))
+                }
+            }
+            wordBox.addView(tile, android.view.ViewGroup.LayoutParams(dp(30), dp(38)))
+            // Only the new letters flip open.
+            if (open &amp;&amp; letter == justGuessed) {
+                tile.rotationY = 90f
+                tile.animate().rotationY(0f).setDuration(350).start()
+            }
+        }
+        val wrong = wrongCount()
+        messageText.text = when {
+            gameOver &amp;&amp; isSolved() -&gt; "You got it! 🎉"
+            gameOver -&gt; "Out of guesses. The word was $word."
+            else -&gt; ""
+        }
+        messageText.setTextColor(if (isSolved()) 0xff1f8a4c.toInt() else 0xffc0392b.toInt())
+        livesText.text = android.text.SpannableStringBuilder().apply {
+            for (k in 0 until MAX_WRONG) append("♥", android.text.style.ForegroundColorSpan(
+                if (k &gt;= MAX_WRONG - wrong) 0xffd6d6d6.toInt() else 0xffe0484f.toInt()), 0)
+        }
+        livesText.contentDescription = "${MAX_WRONG - wrong} lives left"
+        categoryText.text = topic
+        statsText.text = "Won $won of $played" + if (streak &gt; 1) " · $streak in a row" else ""
+        buttons.forEach { (letter, b) -&gt;
+            val tried = letter in guessed
+            val right = letter in word
+            b.isEnabled = !tried &amp;&amp; !gameOver
+            when {
+                tried &amp;&amp; right -&gt; { b.background = key(0xff22a06b.toInt(), 0xff157a50.toInt()); b.setTextColor(Color.WHITE); b.paintFlags = b.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv() }
+                tried -&gt; { b.background = rounded(0xfff2f2f2.toInt(), dpf(7)); b.setTextColor(0xffb8b8b8.toInt()); b.paintFlags = b.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG }
+                else -&gt; { b.background = key(0xffe6e9ef.toInt(), 0xffc3c9d4.toInt()); b.setTextColor(INK); b.paintFlags = b.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv() }
+            }
+        }
+    }
+
+    // A key with a darker edge at the bottom.
+    private fun key(face: Int, edge: Int) = android.graphics.drawable.LayerDrawable(arrayOf(rounded(edge, dpf(7)), rounded(face, dpf(7))))
+        .apply { setLayerInset(1, 0, 0, 0, dp(3)) }
+
+    private fun guess(letter: Char) {
+        if (gameOver || letter in guessed) return
+        guessed.add(letter)
+        val right = letter in word
+        if (!right) shownAt[wrongCount() - 1] = SystemClock.uptimeMillis()
+        Sound.play(if (right) Tone(880.0, 120, Wave.TRIANGLE, 0.12, toFreq = 1320.0) else Tone(180.0, 120, Wave.TRIANGLE, 0.15, toFreq = 120.0))
+        if (isSolved()) endGame(true) else if (wrongCount() &gt;= MAX_WRONG) endGame(false)
+        show(letter)
+        if (!right) scene.startLoop()
+    }
+
+    private fun endGame(win: Boolean) {
+        gameOver = true
+        played++
+        if (win) {
+            won++
+            streak++
+            Sound.melody(listOf(523.0, 659.0, 784.0), 110, Wave.TRIANGLE, 0.1)
+        } else {
+            streak = 0
+        }
+        prefs.edit().putInt("played", played).putInt("won", won).putInt("streak", streak).apply()
+    }
+
+    /** The gallows and the man, on the web version's 240 x 200 grid. */
+    inner class SceneView(context: Context) : CanvasView(context, 240f, 200f) {
+        private var time = 0.0
+
+        init { contentDescription = "The hanging man" }
+
+        override fun update(dt: Float) {
+            time += dt
+            // Only keep drawing while a part is being drawn, or the man swings.
+            val drawing = shownAt.any { it &gt; 0 &amp;&amp; SystemClock.uptimeMillis() - it &lt; 600 }
+            if (!drawing &amp;&amp; wrongCount() &lt; MAX_WRONG) stopLoop()
+        }
+
+        override fun draw(ctx: Ctx) {
+            // Sky and grass.
+            val sky = ctx.createLinearGradient(0, 0, 0, 200)
+            sky.addColorStop(0, "#dbeafe"); sky.addColorStop(1, "#f8fafc")
+            ctx.fillStyle = sky
+            ctx.beginPath(); ctx.roundRect(0, 0, 240, 200, 14); ctx.fill()
+            ctx.save()
+            ctx.beginPath(); ctx.roundRect(0, 0, 240, 200, 14); ctx.clip()
+            ctx.fillStyle = "#86c27a"
+            ctx.beginPath(); ctx.moveTo(0, 178); ctx.quadraticCurveTo(60, 160, 120, 172); ctx.quadraticCurveTo(180, 184, 240, 168)
+            ctx.lineTo(240, 200); ctx.lineTo(0, 200); ctx.closePath(); ctx.fill()
+            ctx.fillStyle = "#6aad5e"
+            ctx.beginPath(); ctx.moveTo(0, 186); ctx.quadraticCurveTo(70, 174, 140, 184); ctx.quadraticCurveTo(210, 194, 240, 180)
+            ctx.lineTo(240, 200); ctx.lineTo(0, 200); ctx.closePath(); ctx.fill()
+            ctx.restore()
+
+            // The gallows.
+            val wood = ctx.createLinearGradient(0, 0, 240, 0)
+            wood.addColorStop(0, "#8a5a2b"); wood.addColorStop(0.5, "#b07a42"); wood.addColorStop(1, "#7a4d22")
+            ctx.fillStyle = wood
+            ctx.beginPath(); ctx.roundRect(40, 170, 80, 10, 3); ctx.fill()
+            ctx.beginPath(); ctx.roundRect(58, 24, 10, 150, 2); ctx.fill()
+            ctx.beginPath(); ctx.roundRect(58, 20, 96, 10, 2); ctx.fill()
+            ctx.strokeStyle = "#7a4d22"; ctx.lineWidth = 7; ctx.lineCap = "round"
+            ctx.beginPath(); ctx.moveTo(68, 50); ctx.lineTo(90, 30); ctx.stroke()
+            ctx.strokeStyle = "#c9a46a"; ctx.lineWidth = 3; ctx.lineCap = "butt"
+            ctx.beginPath(); ctx.moveTo(148, 30); ctx.lineTo(148, 48); ctx.stroke()
+
+            // The man swings when lost.
+            val wrong = wrongCount()
+            val lost = wrong &gt;= MAX_WRONG
+            ctx.save()
+            if (lost) {
+                ctx.translate(148, 30)
+                ctx.rotate(4 * sin(time * 2 * PI / 2.4) * PI / 180)
+                ctx.translate(-148, -30)
+            }
+            ctx.strokeStyle = "#1f2a44"; ctx.lineWidth = 4; ctx.lineCap = "round"
+            val now = SystemClock.uptimeMillis()
+            for (k in 0 until min(wrong, MAX_WRONG)) {
+                // Each part draws itself in half a second, as if drawn with a pen.
+                val p = if (shownAt[k] == 0L) 1.0 else min(1.0, (now - shownAt[k]) / 500.0)
+                val e = 1 - (1 - p) * (1 - p)
+                ctx.beginPath()
+                when (k) {
+                    0 -&gt; ctx.arc(148, 64, 15, -PI / 2, -PI / 2 + 2 * PI * e)
+                    1 -&gt; { ctx.moveTo(148, 79); ctx.lineTo(148, 79 + 43 * e) }
+                    2 -&gt; { ctx.moveTo(148, 90); ctx.lineTo(148 - 20 * e, 90 + 20 * e) }
+                    3 -&gt; { ctx.moveTo(148, 90); ctx.lineTo(148 + 20 * e, 90 + 20 * e) }
+                    4 -&gt; { ctx.moveTo(148, 122); ctx.lineTo(148 - 16 * e, 122 + 30 * e) }
+                    5 -&gt; { ctx.moveTo(148, 122); ctx.lineTo(148 + 16 * e, 122 + 30 * e) }
+                }
+                ctx.stroke()
+            }
+            // A face: smiling while alive, crosses for eyes when lost.
+            ctx.fillStyle = "#1f2a44"; ctx.lineWidth = 1.8
+            if (wrong &gt; 0 &amp;&amp; !lost) {
+                ctx.beginPath(); ctx.arc(142, 61, 1.8, 0, 2 * PI); ctx.fill()
+                ctx.beginPath(); ctx.arc(154, 61, 1.8, 0, 2 * PI); ctx.fill()
+                ctx.beginPath(); ctx.moveTo(142, 70); ctx.quadraticCurveTo(148, 73, 154, 70); ctx.stroke()
+            } else if (lost) {
+                ctx.beginPath()
+                ctx.moveTo(139, 58); ctx.lineTo(144, 63); ctx.moveTo(144, 58); ctx.lineTo(139, 63)
+                ctx.moveTo(151, 58); ctx.lineTo(156, 63); ctx.moveTo(156, 58); ctx.lineTo(151, 63)
+                ctx.stroke()
+                ctx.beginPath(); ctx.moveTo(142, 72); ctx.quadraticCurveTo(148, 68, 154, 72); ctx.stroke()
+            }
+            ctx.restore()
+        }
+    }
+
+    companion object {
+        const val MAX_WRONG = 6
+        const val INK = 0xff1f2a44.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a topic of your own.</li>
+    <li>Add a hint button that opens one letter, but costs a life.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/hangman/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

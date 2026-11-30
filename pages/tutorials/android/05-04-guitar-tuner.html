@@ -1,0 +1,590 @@
+---
+layout: default
+title: "Guitar tuner"
+permalink: /tutorials/android/guitar-tuner/
+chapter: "05"
+chapter_title: "Phone sensors"
+keywords: [kotlin, android, microphone, AudioRecord, RECORD_AUDIO, runtime permission, pitch detection, autocorrelation, frequency, MIDI, cents, median, Thread, runOnUiThread, custom view, sound]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Guitar tuner</h1>
+<p>Play a string, and the tuner shows its note, how many <strong>cents</strong> it is off, and a needle that says tune up or tune down. The six strings of a guitar in standard tuning are shown under it, and tapping one plays the note it should have.</p>
+  <p>The web version gets the sound from the Web Audio API. On Android we read the microphone ourselves with <code>AudioRecord</code>, and find the pitch in the samples, the same way.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/guitar-tuner/app.webp" alt="Guitar Tuner" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.guitartuner</code> and the app name <strong>Tuner</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.guitartuner</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.RECORD_AUDIO" /&gt;</code>: to listen through the microphone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.microphone" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Notes and frequencies</h2>
+<pre><code class="language-kotlin">private fun midiFromFrequency(f: Double) = 69 + 12 * ln(f / A4) / ln(2.0)</code></pre>
+<pre><code class="language-kotlin">private fun frequencyFromMidi(midi: Int) = A4 * 2.0.pow((midi - 69) / 12.0)</code></pre>
+<pre><code class="language-kotlin">private fun noteName(midi: Int) = noteNames[midi % 12] + (floor(midi / 12.0).toInt() - 1)</code></pre>
+  <p>Notes are counted in MIDI numbers: 69 is the A above middle C, 440 Hz, and every half step up is one more. A half step up multiplies the frequency by the twelfth root of 2, so twelve of them, an octave, double it. That is why there are logarithms: <code>ln(f / 440) / ln(2)</code> says how many octaves above A4 a frequency is. A <strong>cent</strong> is a hundredth of a half step, so a string 20 cents flat is a fifth of a half step too low.</p>
+<pre><code class="language-kotlin">private val strings = listOf("E" to 40, "A" to 45, "D" to 50, "G" to 55, "B" to 59, "E" to 64) // low to high, MIDI</code></pre>
+
+  <h2>Step 3: Listening</h2>
+<pre><code class="language-kotlin">private fun start() {
+    withPermission(Manifest.permission.RECORD_AUDIO) { granted -&gt;
+        if (granted) startListening()
+        else message.text = "The app may not use the microphone. Allow it in the phone's settings."
+    }
+}</code></pre>
+<pre><code class="language-kotlin">@SuppressLint("MissingPermission")
+private fun startListening() {
+    val rate = 44100
+    val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    val rec = try {
+        // UNPROCESSED (or VOICE_RECOGNITION) skips the echo and noise filters that would change the sound.
+        AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, SIZE * 4))
+    } catch (e: Exception) {
+        null
+    }
+    if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+        message.text = "Could not open the microphone."
+        return
+    }
+    recorder = rec
+    rec.startRecording()
+    listening = true
+    recent.clear()
+    keepScreenOn(true)
+    startButton.text = "Stop"
+    startButton.style(Style.WARNING)
+    message.text = "Listening. Play one string."
+
+    // Read about 0.09 seconds of sound at a time (more than two waves of the low E),
+    // and find its pitch, on a thread of its own.
+    Thread {
+        val shorts = ShortArray(SIZE)
+        val samples = FloatArray(SIZE)
+        while (listening) {
+            var read = 0
+            while (read &lt; SIZE &amp;&amp; listening) {
+                val n = rec.read(shorts, read, SIZE - read)
+                if (n &lt;= 0) break
+                read += n
+            }
+            if (read &lt; SIZE) continue
+            for (i in 0 until SIZE) samples[i] = shorts[i] / 32768f
+            val frequency = detectPitch(samples, rate)
+            runOnUiThread {
+                if (!listening) return@runOnUiThread
+                if (frequency != null) {
+                    lastHeard = SystemClock.elapsedRealtime()
+                    showPitch(steady(frequency))
+                } else if (SystemClock.elapsedRealtime() - lastHeard &gt; HOLD) {
+                    recent.clear()
+                    showSilence()
+                }
+            }
+        }
+        rec.stop()
+        rec.release()
+    }.start()
+}</code></pre>
+  <p>The microphone needs the user's permission, asked for with <code>withPermission</code>, like the GPS in the <a href="/tutorials/android/speedometer/">speedometer</a>. <code>AudioRecord</code> gives the sound as samples, 44100 a second, as 16-bit numbers. <code>VOICE_RECOGNITION</code> asks for the sound without the filters phones use for calls, which would change it.</p>
+  <p>Reading the microphone waits for the sound to come, so it runs on a <code>Thread</code> of its own, in a loop, a bit under a tenth of a second of sound at a time. Each piece is turned into numbers from −1 to 1, its pitch is found, and the answer goes to the main thread to be shown.</p>
+
+  <h2>Step 4: Finding the pitch</h2>
+<pre><code class="language-kotlin">// The frequency of the sound in Hz, or null if it is too quiet or not a clear note.
+private fun detectPitch(buffer: FloatArray, sampleRate: Int): Double? {
+    var sum = 0.0
+    for (s in buffer) sum += s * s
+    if (sqrt(sum / buffer.size) &lt; QUIET) return null
+
+    // How well the sound matches itself "lag" samples later, -1..1.
+    val minLag = sampleRate / HIGHEST
+    val maxLag = minOf(sampleRate / LOWEST, buffer.size / 2)
+    val size = buffer.size - maxLag
+    val match = DoubleArray(maxLag + 2)
+    for (lag in minLag..maxLag) {
+        var together = 0.0
+        var energy = 0.0
+        for (i in 0 until size) {
+            together += buffer[i] * buffer[i + lag]
+            energy += buffer[i] * buffer[i] + buffer[i + lag] * buffer[i + lag]
+        }
+        match[lag] = if (energy &gt; 0) 2 * together / energy else 0.0
+    }
+
+    // The best lag in each hump above 0.
+    val peaks = mutableListOf&lt;Int&gt;()
+    var lag = minLag
+    while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) lag++ // start after the first dip below 0
+    while (lag &lt; maxLag) {
+        while (lag &lt; maxLag &amp;&amp; match[lag] &lt;= 0) lag++
+        var best = lag
+        while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) {
+            if (match[lag] &gt; match[best]) best = lag
+            lag++
+        }
+        if (match[best] &gt; 0) peaks += best
+    }
+    if (peaks.isEmpty()) return null
+    val highest = peaks.maxOf { match[it] }
+    if (highest &lt; CLARITY) return null // noise, or many strings at once
+
+    // The first peak almost as good as the best: later ones are two or three waves.
+    val period = peaks.first { match[it] &gt;= highest * 0.9 }
+    // Fit a curve through the peak and its neighbours, for a pitch between two samples.
+    val a = match[period - 1]
+    val b = match[period]
+    val c = match[period + 1]
+    val shift = ((a - c) / (2 * (a - 2 * b + c))).let { if (it.isNaN() || it.isInfinite()) 0.0 else it }
+    return sampleRate / (period + shift)
+}</code></pre>
+  <p>A note is a wave that repeats. To find how often, compare the sound with itself a little later, a <strong>lag</strong> later: when the lag is exactly one wave, the two match, and <code>match[lag]</code> is near 1. This is called <strong>autocorrelation</strong>. Only the lags of the notes a guitar can play are tried, from the <code>HIGHEST</code> to the <code>LOWEST</code> frequency.</p>
+  <p>Two waves later matches too, and three, so the first good peak is taken, not the best one. A real wave isn't a whole number of samples long, so a curve is fitted through the peak and the samples next to it, which gives a pitch between two samples. Sound that is too quiet, or doesn't match itself clearly enough, isn't a note, and gives <code>null</code>.</p>
+<pre><code class="language-kotlin">// The median of the last few pitches, and the mean of those close to it.
+private fun steady(frequency: Double): Double {
+    recent += frequency
+    if (recent.size &gt; 8) recent.removeAt(0)
+    val middle = recent.sorted()[recent.size / 2]
+    val close = recent.filter { abs(1200 * ln(it / middle) / ln(2.0)) &lt; 30 }
+    return close.sum() / close.size
+}</code></pre>
+  <p>A plucked string sounds a little different every moment, and the needle would shake. The last eight pitches are kept, and the one in the middle of them, the <strong>median</strong>, says what the note is; the pitches near it are averaged. A pitch that is way off, like a jump to the octave, is left out.</p>
+
+  <h2>Step 5: Showing it</h2>
+<pre><code class="language-kotlin">private fun showPitch(frequency: Double) {
+    val midi = midiFromFrequency(frequency)
+    val nearest = midi.roundToInt()
+    val cents = ((midi - nearest) * 100).roundToInt()
+    noteText.text = noteName(nearest)
+    frequencyText.text = "%.1f Hz (%s is %.1f Hz)".format(frequency, noteName(nearest), frequencyFromMidi(nearest))
+    val inTune = abs(cents) &lt;= IN_TUNE
+    gauge.angle = cents / 50f * 60f
+    gauge.good = inTune
+    gauge.invalidate()
+    centsText.text = when {
+        inTune -&gt; "In tune"
+        cents &lt; 0 -&gt; "$cents cents: tune up"
+        else -&gt; "+$cents cents: tune down"
+    }
+    noteText.setTextColor(if (inTune) GREEN else C.INK)
+    centsText.setTextColor(if (inTune) GREEN else GOLD)
+    var closest = 0
+    strings.forEachIndexed { i, s -&gt; if (abs(midi - s.second) &lt; abs(midi - strings[closest].second)) closest = i }
+    showStrings(closest, abs(midi - strings[closest].second) * 100 &lt;= IN_TUNE)
+}</code></pre>
+  <p>The needle's angle is the cents: 50 cents flat, half a step, is all the way to the left. Within <code>IN_TUNE</code> cents everything turns green.</p>
+<pre><code class="language-kotlin">/** The half-round gauge, drawn on the web version's SVG grid (-110..110 x -105..15). */
+class GaugeView(context: Context) : View(context) {
+    var angle = 0f
+    var good = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width / 220f, height / 120f)
+        canvas.translate(width / 2f, 105 * s + (height - 120 * s) / 2)
+        canvas.scale(s, s)
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = 10f
+        paint.color = C.LINE
+        val arc = RectF(-90f, -90f, 90f, 90f)
+        canvas.drawArc(arc, 180f, 180f, false, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+        paint.color = 0xff9be6a8.toInt()
+        canvas.drawArc(arc, -96f, 12f, false, paint)
+        // A tick every 10 cents, a longer one in the middle.
+        paint.strokeWidth = 2f
+        paint.color = C.MUTED
+        for (cents in -50..50 step 10) {
+            val a = Math.toRadians((cents / 50.0 * 60 - 90))
+            val inner = if (cents == 0) 70f else 78f
+            canvas.drawLine((cos(a) * inner).toFloat(), (sin(a) * inner).toFloat(), (cos(a) * 90).toFloat(), (sin(a) * 90).toFloat(), paint)
+        }
+        canvas.save()
+        canvas.rotate(angle)
+        paint.strokeWidth = 4f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = if (good) GREEN else RED
+        canvas.drawLine(0f, 0f, 0f, -82f, paint)
+        canvas.restore()
+        paint.style = Paint.Style.FILL
+        paint.color = C.INK
+        canvas.drawCircle(0f, 0f, 5f, paint)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// The note a string should have, for 2 seconds.
+private fun playNote(midi: Int) = Sound.play(Tone(frequencyFromMidi(midi), 2000, Wave.TRIANGLE, 0.4, attackMs = 5))</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Tap Start and allow the microphone. Play a string: its note should show.</li>
+    <li>Turn the tuning peg: the needle moves, and turns green when it is in tune.</li>
+    <li>Tap the A string under the gauge: it plays 110 Hz, and the tuner hears it as A2.</li>
+    <li>Whistle: it shows a note too, but probably not a string.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/guitartuner/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.guitartuner
+
+// Guitar tuner: listen to a string, find its note, and show how far off it is.
+//
+// A note is a sound wave that repeats. To find how often it repeats, we
+// compare the sound with itself a little later (autocorrelation): when the
+// delay is exactly one wave, the two match. The frequency is then
+// sampleRate / delay.
+//
+// Notes are counted in MIDI numbers: 69 is A4 (440 Hz), and every half
+// step up is one more. One half step is 100 cents, so a string 20 cents
+// flat is a fifth of a half step too low.
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Bundle
+import android.os.SystemClock
+import android.text.SpannableString
+import android.text.style.RelativeSizeSpan
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class MainActivity : AppActivity() {
+
+    private val noteNames = listOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+    private val strings = listOf("E" to 40, "A" to 45, "D" to 50, "G" to 55, "B" to 59, "E" to 64) // low to high, MIDI
+
+    @Volatile private var listening = false
+    private var recorder: AudioRecord? = null
+    private val recent = mutableListOf&lt;Double&gt;() // the last few pitches found, to calm the needle
+    private var lastHeard = 0L
+
+    private lateinit var message: TextView
+    private lateinit var gauge: GaugeView
+    private lateinit var noteText: TextView
+    private lateinit var centsText: TextView
+    private lateinit var frequencyText: TextView
+    private lateinit var stringButtons: List&lt;Button&gt;
+    private lateinit var startButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        card.addView(title("Guitar Tuner"))
+        message = text("Press Start and allow the app to use the microphone.", 16f, C.TEXT)
+        card.addView(message)
+
+        val dial = box().apply { setPadding(dp(10), dp(16), dp(10), dp(14)) }
+        gauge = GaugeView(this)
+        dial.addView(gauge, LinearLayout.LayoutParams(dp(320), dp(175)))
+        noteText = text("–", 72f, C.INK, bold = true).apply { includeFontPadding = false }
+        centsText = text(" ", 20f, GOLD)
+        frequencyText = text(" ", 14f, C.MUTED).apply { fontFeatureSettings = "tnum" }
+        listOf(noteText, centsText, frequencyText).forEach { dial.addView(it) }
+        card.addView(dial, lp().apply { topMargin = dp(12) })
+
+        card.addView(text("Strings: tap one to hear it", 18f, GOLD_TEXT).margins(0, 16, 0, 8))
+        val row = row(Gravity.CENTER)
+        stringButtons = strings.map { (name, midi) -&gt;
+            Button(this).apply {
+                text = SpannableString(name + (midi / 12 - 1)).apply {
+                    setSpan(RelativeSizeSpan(0.5f), name.length, length, 0)
+                    setSpan(ForegroundColorSpan(C.MUTED), name.length, length, 0)
+                }
+                textSize = 22f
+                typeface = Fonts.bold
+                setTextColor(C.INK)
+                isAllCaps = false
+                stateListAnimator = null
+                setPadding(0, 0, 0, 0)
+                contentDescription = "Play ${noteName(midi)}"
+                setOnClickListener { playNote(midi) }
+                row.addView(this, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }
+        }
+        card.addView(row, lp())
+        showStrings(-1, false)
+
+        startButton = button("Start", Style.SUCCESS, 18f) { if (listening) stop() else start() }
+        card.addView(startButton, LinearLayout.LayoutParams(MATCH, dp(70)).apply { topMargin = dp(16) })
+        card.addView(text("Play one string at a time, and let it ring. Standard tuning, with A at 440 Hz.", 13f, C.MUTED).margins(0, 24, 0, 0))
+        setContentView(page)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (listening) stop()
+    }
+
+    // --- Notes ---------------------------------------------------------------------
+
+    private fun midiFromFrequency(f: Double) = 69 + 12 * ln(f / A4) / ln(2.0)
+    private fun frequencyFromMidi(midi: Int) = A4 * 2.0.pow((midi - 69) / 12.0)
+    private fun noteName(midi: Int) = noteNames[midi % 12] + (floor(midi / 12.0).toInt() - 1)
+
+    // --- Finding the pitch ------------------------------------------------------------
+
+    // The frequency of the sound in Hz, or null if it is too quiet or not a clear note.
+    private fun detectPitch(buffer: FloatArray, sampleRate: Int): Double? {
+        var sum = 0.0
+        for (s in buffer) sum += s * s
+        if (sqrt(sum / buffer.size) &lt; QUIET) return null
+
+        // How well the sound matches itself "lag" samples later, -1..1.
+        val minLag = sampleRate / HIGHEST
+        val maxLag = minOf(sampleRate / LOWEST, buffer.size / 2)
+        val size = buffer.size - maxLag
+        val match = DoubleArray(maxLag + 2)
+        for (lag in minLag..maxLag) {
+            var together = 0.0
+            var energy = 0.0
+            for (i in 0 until size) {
+                together += buffer[i] * buffer[i + lag]
+                energy += buffer[i] * buffer[i] + buffer[i + lag] * buffer[i + lag]
+            }
+            match[lag] = if (energy &gt; 0) 2 * together / energy else 0.0
+        }
+
+        // The best lag in each hump above 0.
+        val peaks = mutableListOf&lt;Int&gt;()
+        var lag = minLag
+        while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) lag++ // start after the first dip below 0
+        while (lag &lt; maxLag) {
+            while (lag &lt; maxLag &amp;&amp; match[lag] &lt;= 0) lag++
+            var best = lag
+            while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) {
+                if (match[lag] &gt; match[best]) best = lag
+                lag++
+            }
+            if (match[best] &gt; 0) peaks += best
+        }
+        if (peaks.isEmpty()) return null
+        val highest = peaks.maxOf { match[it] }
+        if (highest &lt; CLARITY) return null // noise, or many strings at once
+
+        // The first peak almost as good as the best: later ones are two or three waves.
+        val period = peaks.first { match[it] &gt;= highest * 0.9 }
+        // Fit a curve through the peak and its neighbours, for a pitch between two samples.
+        val a = match[period - 1]
+        val b = match[period]
+        val c = match[period + 1]
+        val shift = ((a - c) / (2 * (a - 2 * b + c))).let { if (it.isNaN() || it.isInfinite()) 0.0 else it }
+        return sampleRate / (period + shift)
+    }
+
+    // The median of the last few pitches, and the mean of those close to it.
+    private fun steady(frequency: Double): Double {
+        recent += frequency
+        if (recent.size &gt; 8) recent.removeAt(0)
+        val middle = recent.sorted()[recent.size / 2]
+        val close = recent.filter { abs(1200 * ln(it / middle) / ln(2.0)) &lt; 30 }
+        return close.sum() / close.size
+    }
+
+    // --- Showing it ------------------------------------------------------------------
+
+    private fun showPitch(frequency: Double) {
+        val midi = midiFromFrequency(frequency)
+        val nearest = midi.roundToInt()
+        val cents = ((midi - nearest) * 100).roundToInt()
+        noteText.text = noteName(nearest)
+        frequencyText.text = "%.1f Hz (%s is %.1f Hz)".format(frequency, noteName(nearest), frequencyFromMidi(nearest))
+        val inTune = abs(cents) &lt;= IN_TUNE
+        gauge.angle = cents / 50f * 60f
+        gauge.good = inTune
+        gauge.invalidate()
+        centsText.text = when {
+            inTune -&gt; "In tune"
+            cents &lt; 0 -&gt; "$cents cents: tune up"
+            else -&gt; "+$cents cents: tune down"
+        }
+        noteText.setTextColor(if (inTune) GREEN else C.INK)
+        centsText.setTextColor(if (inTune) GREEN else GOLD)
+        var closest = 0
+        strings.forEachIndexed { i, s -&gt; if (abs(midi - s.second) &lt; abs(midi - strings[closest].second)) closest = i }
+        showStrings(closest, abs(midi - strings[closest].second) * 100 &lt;= IN_TUNE)
+    }
+
+    private fun showSilence() {
+        noteText.text = "–"
+        centsText.text = " "
+        frequencyText.text = " "
+        noteText.setTextColor(C.INK)
+        gauge.angle = 0f
+        gauge.good = false
+        gauge.invalidate()
+        showStrings(-1, false)
+    }
+
+    private fun showStrings(near: Int, good: Boolean) {
+        stringButtons.forEachIndexed { i, b -&gt;
+            b.background = when {
+                i == near &amp;&amp; good -&gt; rounded(0xffe9f7ec.toInt(), dpf(26), dp(3), GREEN)
+                i == near -&gt; rounded(0xffffffff.toInt(), dpf(26), dp(3), C.GOLD)
+                else -&gt; rounded(0xffffffff.toInt(), dpf(26), dp(3), C.LINE)
+            }
+        }
+    }
+
+    // --- The microphone ----------------------------------------------------------------
+
+    private fun start() {
+        withPermission(Manifest.permission.RECORD_AUDIO) { granted -&gt;
+            if (granted) startListening()
+            else message.text = "The app may not use the microphone. Allow it in the phone's settings."
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startListening() {
+        val rate = 44100
+        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = try {
+            // UNPROCESSED (or VOICE_RECOGNITION) skips the echo and noise filters that would change the sound.
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(min, SIZE * 4))
+        } catch (e: Exception) {
+            null
+        }
+        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+            message.text = "Could not open the microphone."
+            return
+        }
+        recorder = rec
+        rec.startRecording()
+        listening = true
+        recent.clear()
+        keepScreenOn(true)
+        startButton.text = "Stop"
+        startButton.style(Style.WARNING)
+        message.text = "Listening. Play one string."
+
+        // Read about 0.09 seconds of sound at a time (more than two waves of the low E),
+        // and find its pitch, on a thread of its own.
+        Thread {
+            val shorts = ShortArray(SIZE)
+            val samples = FloatArray(SIZE)
+            while (listening) {
+                var read = 0
+                while (read &lt; SIZE &amp;&amp; listening) {
+                    val n = rec.read(shorts, read, SIZE - read)
+                    if (n &lt;= 0) break
+                    read += n
+                }
+                if (read &lt; SIZE) continue
+                for (i in 0 until SIZE) samples[i] = shorts[i] / 32768f
+                val frequency = detectPitch(samples, rate)
+                runOnUiThread {
+                    if (!listening) return@runOnUiThread
+                    if (frequency != null) {
+                        lastHeard = SystemClock.elapsedRealtime()
+                        showPitch(steady(frequency))
+                    } else if (SystemClock.elapsedRealtime() - lastHeard &gt; HOLD) {
+                        recent.clear()
+                        showSilence()
+                    }
+                }
+            }
+            rec.stop()
+            rec.release()
+        }.start()
+    }
+
+    private fun stop() {
+        listening = false
+        recorder = null
+        keepScreenOn(false)
+        startButton.text = "Start"
+        startButton.style(Style.SUCCESS)
+        message.text = "Press Start to tune."
+        showSilence()
+    }
+
+    // The note a string should have, for 2 seconds.
+    private fun playNote(midi: Int) = Sound.play(Tone(frequencyFromMidi(midi), 2000, Wave.TRIANGLE, 0.4, attackMs = 5))
+
+    /** The half-round gauge, drawn on the web version's SVG grid (-110..110 x -105..15). */
+    class GaugeView(context: Context) : View(context) {
+        var angle = 0f
+        var good = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            val s = minOf(width / 220f, height / 120f)
+            canvas.translate(width / 2f, 105 * s + (height - 120 * s) / 2)
+            canvas.scale(s, s)
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 10f
+            paint.color = C.LINE
+            val arc = RectF(-90f, -90f, 90f, 90f)
+            canvas.drawArc(arc, 180f, 180f, false, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.color = 0xff9be6a8.toInt()
+            canvas.drawArc(arc, -96f, 12f, false, paint)
+            // A tick every 10 cents, a longer one in the middle.
+            paint.strokeWidth = 2f
+            paint.color = C.MUTED
+            for (cents in -50..50 step 10) {
+                val a = Math.toRadians((cents / 50.0 * 60 - 90))
+                val inner = if (cents == 0) 70f else 78f
+                canvas.drawLine((cos(a) * inner).toFloat(), (sin(a) * inner).toFloat(), (cos(a) * 90).toFloat(), (sin(a) * 90).toFloat(), paint)
+            }
+            canvas.save()
+            canvas.rotate(angle)
+            paint.strokeWidth = 4f
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = if (good) GREEN else RED
+            canvas.drawLine(0f, 0f, 0f, -82f, paint)
+            canvas.restore()
+            paint.style = Paint.Style.FILL
+            paint.color = C.INK
+            canvas.drawCircle(0f, 0f, 5f, paint)
+        }
+    }
+
+    companion object {
+        const val A4 = 440.0          // the A above middle C, in Hz
+        const val LOWEST = 60         // Hz: below the low E (82 Hz), with room to spare
+        const val HIGHEST = 1200      // Hz: above the high E at the 12th fret
+        const val QUIET = 0.01        // softer than this is no sound
+        const val CLARITY = 0.9       // how clearly the wave must repeat
+        const val IN_TUNE = 5         // cents
+        const val HOLD = 1500L        // ms the last note stays on the screen after the sound stops
+        const val SIZE = 4096         // samples per reading
+        const val GOLD = 0xffc98a00.toInt()
+        const val GOLD_TEXT = 0xfffdbc40.toInt()
+        const val GREEN = 0xff198754.toInt()
+        const val RED = 0xffd63a2f.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add other tunings, like Drop D, where the low E is tuned down to D.</li>
+    <li>Let A4 be something else than 440 Hz, as some orchestras want.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/guitar-tuner/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

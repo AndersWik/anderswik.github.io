@@ -1,0 +1,1000 @@
+---
+layout: default
+title: "Make Request"
+permalink: /tutorials/android/make-request/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: [kotlin, android, http, OkHttp, library, dependency, Request.Builder, Headers, RequestBody, Call, cancel, JSON, JSONTokener, history, Intent, ACTION_CREATE_DOCUMENT, ACTION_OPEN_DOCUMENT, onActivityResult, contentResolver, data class, copy]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Make Request</h1>
+<p>A small Postman: build an HTTP request with a method, an address, headers and a body, send it, and see the status, the time it took, the headers and the body of the response, with JSON laid out nicely. Every request goes in a history, and you can keep requests in a library with names, and export the library to a file or import one.</p>
+  <p>It is the biggest tool, and the first that uses a <strong>library</strong> from outside Android: OkHttp, which most Android apps use for HTTP. Java's <code>HttpURLConnection</code>, used in <a href="/tutorials/android/my-ip/">My IP</a>, can't send a <code>PATCH</code>, for one thing.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/make-request/app.webp" alt="Make Request" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.makerequest</code> and the app name <strong>Make Request</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.makerequest</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.INTERNET" /&gt;</code>: to go online.</li>
+</ul>
+<p>It uses a library, in <code>app/build.gradle.kts</code>:</p>
+<pre><code class="language-kotlin">dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}</code></pre>
+  <p>Gradle downloads OkHttp from Maven Central the first time you build. It becomes part of the app's APK.</p>
+
+  <h2>Step 2: A request is data</h2>
+<pre><code class="language-kotlin">data class Header(val name: String, val value: String)</code></pre>
+<pre><code class="language-kotlin">data class Req(
+    val method: String, val url: String, val headers: List&lt;Header&gt;, val bodyType: String, val body: String,
+    val name: String = "", val status: String = "", val ms: Long? = null, val at: Long? = null,
+)</code></pre>
+  <p>As in the web version, a request is plain data, so it can be sent, saved in the history, or kept in the library with a name. The same class holds a history entry too, with the status, the time it took and when it was sent.</p>
+  <p>Data classes have <code>copy</code>, which makes a new one with some values changed: <code>r.copy(name = "")</code>. The request itself never changes, which makes it safe to keep in a list.</p>
+<pre><code class="language-kotlin">private fun currentRequest() = Req(
+    methods[methodSelect.selectedItemPosition], urlInput.text.toString().trim(), readHeaders(),
+    bodyTypes[bodyTypeSelect.selectedItemPosition], bodyInput.text.toString(),
+)</code></pre>
+<pre><code class="language-kotlin">private fun applyRequest(r: Req) {
+    loading = true
+    methodSelect.setSelection(methods.indexOf(r.method))
+    urlInput.setText(r.url)
+    headersBox.removeAllViews()
+    r.headers.forEach { addHeaderRow(it.name, it.value) }
+    bodyTypeSelect.setSelection(bodyTypes.indexOf(r.bodyType))
+    bodyInput.setText(r.body)
+    formError.visibility = View.GONE
+    closeSaveRow()
+    updateBodySection()
+    updateHeaderList()
+    loading = false
+    saveDraft()
+}</code></pre>
+  <p><code>currentRequest</code> reads the form into a <code>Req</code>, and <code>applyRequest</code> fills the form from one, when you tap an entry in the history or the library.</p>
+
+  <h2>Step 3: Headers</h2>
+<pre><code class="language-kotlin">private fun addHeaderRow(name: String, value: String): EditText {
+    val box = column(Gravity.START)
+    val line = row(Gravity.CENTER_VERTICAL)
+    val nameInput = input("Name", name, mono = true).apply { tag = "name" }
+    val valueInput = input("Value", value, mono = true).apply { tag = "value" }
+    line.addView(nameInput, LinearLayout.LayoutParams(0, WRAP, 1f))
+    line.addView(valueInput, LinearLayout.LayoutParams(0, WRAP, 1.4f).apply { marginStart = dp(4) })
+    line.addView(button("×", Style.OUTLINE, 18f) {
+        headersBox.removeView(box)
+        updateHeaderList()
+        saveDraft()
+    }.apply { setTextColor(C.DANGER); contentDescription = "Remove header" }, LinearLayout.LayoutParams(dp(48), WRAP).apply { marginStart = dp(4) })
+    box.addView(line, lp())
+    val note = text("Android sets this header itself, it will not be sent.", 13f, C.DANGER, gravity = Gravity.START)
+    note.visibility = if (isForbidden(name)) View.VISIBLE else View.GONE
+    box.addView(note)
+    nameInput.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) {
+            note.visibility = if (isForbidden(s.toString())) View.VISIBLE else View.GONE
+            saveDraft()
+        }
+    })
+    headersBox.addView(box, lp())
+    updateHeaderList()
+    return nameInput
+}</code></pre>
+<pre><code class="language-kotlin">private fun readHeaders(): List&lt;Header&gt; = (0 until headersBox.childCount).mapNotNull { i -&gt;
+    val box = headersBox.getChildAt(i)
+    val name = (box.findViewWithTag&lt;EditText&gt;("name")).text.toString().trim()
+    val value = (box.findViewWithTag&lt;EditText&gt;("value")).text.toString()
+    if (name.isEmpty()) null else Header(name, value)
+}</code></pre>
+  <p>Each header is a row of two boxes and a × button. To read them back, every box was given a <code>tag</code>, a value of our own on the view, and <code>findViewWithTag</code> finds it in its row. <code>mapNotNull</code> leaves out the rows with no name.</p>
+  <p>A few headers, like <code>Content-Length</code> and <code>Host</code>, are set by OkHttp itself from the request. The app says so under them, instead of sending them and getting something odd.</p>
+
+  <h2>Step 4: Sending</h2>
+<pre><code class="language-kotlin">private val client = OkHttpClient.Builder()
+    .connectTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()</code></pre>
+<pre><code class="language-kotlin">private fun send() {
+    formError.visibility = View.GONE
+    requestError.visibility = View.GONE
+    val r = currentRequest()
+    val url = parseUrl(r.url)
+    if (url == null) {
+        formError.text = "Write a full address that starts with http:// or https://."
+        formError.visibility = View.VISIBLE
+        return
+    }
+    val builder = Request.Builder().url(url).cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
+    try {
+        val headers = Headers.Builder()
+        r.headers.filter { !isForbidden(it.name) }.forEach { headers.add(it.name, it.value) } // throws on invalid names
+        val hasBody = r.method !in noBody &amp;&amp; r.body.isNotEmpty()
+        if (hasBody &amp;&amp; r.bodyType == "json") JSONTokener(r.body).nextValue().also {
+            if (it !is JSONObject &amp;&amp; it !is JSONArray &amp;&amp; r.body.trim().let { b -&gt; b.startsWith("{") || b.startsWith("[") }) throw org.json.JSONException("unexpected end")
+        }
+        val type = headers["Content-Type"] ?: contentTypes.getValue(r.bodyType)
+        val body = if (hasBody) r.body.toRequestBody(type.toMediaType())
+        else if (r.method in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody(null) else null
+        builder.headers(headers.build()).method(r.method, body)
+    } catch (e: org.json.JSONException) {
+        formError.text = "The body is not valid JSON: ${e.message}"
+        formError.visibility = View.VISIBLE
+        return
+    } catch (e: Exception) {
+        formError.text = "A header is not valid: ${e.message}"
+        formError.visibility = View.VISIBLE
+        return
+    }
+    saveDraft()
+    setSending(true)
+    val started = SystemClock.elapsedRealtime()
+    val c = client.newCall(builder.build())
+    call = c
+    background({
+        c.execute().use { resp -&gt;
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            Triple(resp, bytes, SystemClock.elapsedRealtime() - started)
+        }
+    }) { result -&gt;
+        call = null
+        setSending(false)
+        result.onSuccess { (resp, bytes, ms) -&gt;
+            val contentType = resp.header("Content-Type") ?: ""
+            statusBadge.text = "${resp.code} ${resp.message}".trim()
+            statusBadge.background = rounded(statusColor(resp.code.toString()), dpf(4))
+            timing.text = "$ms ms · ${formatBytes(bytes.size)}"
+            val redirected = resp.request.url != url
+            finalUrl.visibility = if (redirected) View.VISIBLE else View.GONE
+            finalUrl.text = if (redirected) "Redirected to ${resp.request.url}" else ""
+            responseBody.text = if (r.method == "HEAD") "(HEAD responses have no body)" else bodyText(bytes, contentType)
+            responseHeaders.removeAllViews()
+            resp.headers.forEachIndexed { i, (n, v) -&gt;
+                responseHeaders.addView(tableRow(listOf(n.lowercase(), v), stripe = i % 2 == 0, weights = listOf(1f, 1.6f)), lp())
+            }
+            headersTab.text = "Headers (${resp.headers.size})"
+            showTab(true)
+            responseSection.visibility = View.VISIBLE
+            addToHistory(r, resp.code.toString(), ms)
+        }.onFailure { e -&gt;
+            responseSection.visibility = View.GONE
+            if (c.isCanceled()) {
+                showError("The request was cancelled.")
+                addToHistory(r, "cancelled", null)
+            } else {
+                showError("The request failed before a response could be read.\n\n${e.javaClass.simpleName}: ${e.message}\n\n" +
+                    "It can be a typo in the address, a server that is down, or no network.")
+                addToHistory(r, "error", null)
+            }
+        }
+    }
+}</code></pre>
+  <p>First the request is built, and checked: a full address, headers OkHttp accepts, and a body that is valid JSON if it says it is JSON. Errors here are shown under the form, and nothing is sent.</p>
+  <p><code>client.newCall(...)</code> makes a <code>Call</code>, and <code>execute()</code> sends it and waits for the answer, so it runs in <code>background</code>. The call is kept in <code>call</code>, so that the Send button, which says Cancel while it waits, can stop it:</p>
+<pre><code class="language-kotlin">sendButton = button("Send") { if (call != null) call?.cancel() else send() }</code></pre>
+  <p>The result is a <code>Triple</code> of the response, its bytes and the time. <code>onSuccess</code> and <code>onFailure</code> handle the two ways a <code>Result</code> can end. A cancelled call fails too, and <code>c.isCanceled()</code> tells the two apart. <code>use { }</code> closes the response when the block is done, even if it fails.</p>
+
+  <h2>Step 5: Showing the body</h2>
+<pre><code class="language-kotlin">private fun bodyText(bytes: ByteArray, contentType: String): String {
+    if (bytes.isEmpty()) return ""
+    if (!isText(contentType)) return "(${contentType.ifEmpty { "binary" }}, ${formatBytes(bytes.size)}, not shown)"
+    val text = String(bytes, Charsets.UTF_8)
+    if (Regex("json", RegexOption.IGNORE_CASE).containsMatchIn(contentType) || Regex("^\\s*[\\[{]").containsMatchIn(text)) {
+        try {
+            return when (val v = JSONTokener(text).nextValue()) {
+                is JSONObject -&gt; v.toString(2)
+                is JSONArray -&gt; v.toString(2)
+                else -&gt; text
+            }.replace("\\/", "/")
+        } catch (e: Exception) { /* not JSON after all */ }
+    }
+    return text
+}</code></pre>
+  <p>A picture or a zip file can't be shown as text, so only text types are shown. JSON is read with <code>JSONTokener</code>, which handles both objects and arrays, and written again with <code>toString(2)</code>: two spaces of indent, one value per line.</p>
+
+  <h2>Step 6: History and library</h2>
+<pre><code class="language-kotlin">private fun addToHistory(r: Req, status: String, ms: Long?) {
+    history.add(0, r.copy(name = "", status = status, ms = ms, at = System.currentTimeMillis()))
+    history = history.take(HISTORY_MAX).toMutableList()
+    writeList("history", history, true)
+    renderHistory()
+}</code></pre>
+<pre><code class="language-kotlin">private fun putInLibrary(name: String, r: Req): Boolean {
+    val entry = r.copy(name = name, status = "", ms = null, at = null)
+    val index = library.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+    if (index == -1) library.add(entry) else library[index] = entry
+    return index != -1
+}</code></pre>
+<pre><code class="language-kotlin">private fun toJson(r: Req, extra: Boolean = false) = JSONObject().apply {
+    if (r.name.isNotEmpty()) put("name", r.name)
+    put("method", r.method); put("url", r.url)
+    put("headers", JSONArray().apply { r.headers.forEach { put(JSONObject().put("name", it.name).put("value", it.value)) } })
+    put("bodyType", r.bodyType); put("body", r.body)
+    if (extra) { put("status", r.status); put("ms", r.ms ?: JSONObject.NULL); put("at", r.at) }
+}</code></pre>
+  <p>Both lists are saved in <code>prefs</code> as JSON, as in the <a href="/tutorials/android/checklist/">checklist</a>. Names in the library are unique, so saving with a name that is there already replaces it.</p>
+
+  <h2>Step 7: Export and import</h2>
+<pre><code class="language-kotlin">private fun startExport() {
+    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/json"
+        putExtra(Intent.EXTRA_TITLE, "make-request-library.json")
+    }, EXPORT)
+}</code></pre>
+<pre><code class="language-kotlin">private fun startImport() {
+    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+    }, IMPORT)
+}</code></pre>
+  <p>An app can't just write anywhere on the phone. It asks Android for a file with an <strong>Intent</strong>: <code>ACTION_CREATE_DOCUMENT</code> opens the phone's own "save as" screen, and <code>ACTION_OPEN_DOCUMENT</code> its file picker. The user picks a place, which may be in the phone, on an SD card or in a cloud drive, and the answer comes back to <code>onActivityResult</code>, with the number we gave to tell the two apart:</p>
+<pre><code class="language-kotlin">@Deprecated("Deprecated in Java")
+override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+    val uri = data?.data ?: return
+    if (resultCode != Activity.RESULT_OK) return
+    if (requestCode == EXPORT) {
+        val json = JSONObject().put("type", EXPORT_TYPE).put("version", 1)
+            .put("exported", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(Date()))
+            .put("requests", JSONArray().apply { library.forEach { put(toJson(it)) } })
+        contentResolver.openOutputStream(uri)?.use { it.write((json.toString(2) + "\n").toByteArray()) }
+        showMessage("Exported ${library.size}" + if (library.size == 1) " request." else " requests.")
+    } else if (requestCode == IMPORT) {
+        val name = uri.lastPathSegment ?: "the file"
+        val data0 = try {
+            JSONTokener(contentResolver.openInputStream(uri)!!.bufferedReader().readText()).nextValue()
+        } catch (e: Exception) {
+            showMessage("“$name” is not a JSON file.", true); return
+        }
+        val list = (data0 as? JSONArray) ?: (data0 as? JSONObject)?.optJSONArray("requests")
+        if (list == null) { showMessage("“$name” has no list of requests.", true); return }
+        var added = 0; var updated = 0; var skipped = 0
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i)
+            val r = item?.let { clean(it) }
+            if (r == null) { skipped++; continue }
+            val n = item.optString("name").trim().take(100).ifEmpty { defaultName(r) }
+            if (putInLibrary(n, r)) updated++ else added++
+        }
+        saveLibrary()
+        showList(false)
+        val parts = mutableListOf("$added added")
+        if (updated &gt; 0) parts += "$updated updated"
+        if (skipped &gt; 0) parts += "$skipped skipped (not valid)"
+        showMessage("Imported: " + parts.joinToString(", ") + ".", skipped &gt; 0 &amp;&amp; added + updated == 0)
+    }
+}</code></pre>
+  <p>The file is a <code>Uri</code>, an address, not a path, and <code>contentResolver</code> opens it for writing or reading. An import goes through <code>clean</code>, which checks each request and skips the ones it can't use, as the web version does.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>GET <code>https://httpbin.org/get</code>: status 200, and the JSON body laid out.</li>
+    <li>POST <code>https://httpbin.org/post</code> with a JSON body: the answer should show the body you sent.</li>
+    <li>Write <code>{"a":</code> as the body: it should say the body isn't valid JSON, and send nothing.</li>
+    <li>GET <code>https://httpbin.org/delay/10</code> and tap Cancel: it should say the request was cancelled.</li>
+    <li>Save a request in the library, export it, delete it, and import the file again.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/makerequest/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.makerequest
+
+// Make Request: send an HTTP request and show the response, like a small Postman.
+//
+// A request is a plain object:
+//
+//   { method: "POST", url: "https://...", headers: [{ name, value }],
+//     bodyType: "json", body: "{...}" }
+//
+// Three things are saved on the phone:
+//
+//   last     the form as it was, so it is there the next time
+//   history  every request sent, newest first, at most 50,
+//            with the status and time it got
+//   library  requests saved with a name. A name is unique:
+//            saving with a name that exists replaces it
+//
+// The library can be exported to and imported from a JSON file:
+//
+//   { "type": "make-request-library", "version": 1,
+//     "requests": [{ "name": "...", "method": "...", ... }] }
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+import okhttp3.Call
+import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.text.DateFormat
+import java.util.Date
+import java.util.concurrent.TimeUnit
+
+class MainActivity : AppActivity() {
+
+    data class Header(val name: String, val value: String)
+
+    data class Req(
+        val method: String, val url: String, val headers: List&lt;Header&gt;, val bodyType: String, val body: String,
+        val name: String = "", val status: String = "", val ms: Long? = null, val at: Long? = null,
+    )
+
+    private val methods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+    private val noBody = listOf("GET", "HEAD") // methods that can't have a body
+    private val bodyTypes = listOf("json", "text", "form")
+    private val contentTypes = mapOf(
+        "json" to "application/json", "text" to "text/plain; charset=utf-8",
+        "form" to "application/x-www-form-urlencoded",
+    )
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    private var call: Call? = null // the request in flight
+
+    private var history = mutableListOf&lt;Req&gt;()
+    private var library = mutableListOf&lt;Req&gt;()
+
+    private lateinit var methodSelect: Spinner
+    private lateinit var urlInput: EditText
+    private lateinit var sendButton: Button
+    private lateinit var formError: TextView
+    private lateinit var headersBox: LinearLayout
+    private lateinit var noHeaders: TextView
+    private lateinit var bodySection: LinearLayout
+    private lateinit var bodyTypeSelect: Spinner
+    private lateinit var bodyInput: EditText
+    private lateinit var saveRow: LinearLayout
+    private lateinit var saveName: EditText
+    private lateinit var responseSection: LinearLayout
+    private lateinit var statusBadge: TextView
+    private lateinit var timing: TextView
+    private lateinit var finalUrl: TextView
+    private lateinit var responseBody: TextView
+    private lateinit var responseHeaders: LinearLayout
+    private lateinit var bodyTab: Button
+    private lateinit var headersTab: Button
+    private lateinit var requestError: TextView
+    private lateinit var historyTab: Button
+    private lateinit var libraryTab: Button
+    private lateinit var historyPanel: LinearLayout
+    private lateinit var libraryPanel: LinearLayout
+    private lateinit var historyList: LinearLayout
+    private lateinit var libraryList: LinearLayout
+    private lateinit var historyEmpty: TextView
+    private lateinit var libraryEmpty: TextView
+    private lateinit var clearHistoryButton: Button
+    private lateinit var exportButton: Button
+    private lateinit var savedMessage: TextView
+    private var confirmClear = false
+    private var loading = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        history = readList("history").mapNotNull { o -&gt;
+            clean(o)?.copy(status = o.optString("status"), ms = if (o.has("ms") &amp;&amp; !o.isNull("ms")) o.getLong("ms") else null,
+                at = if (o.has("at")) o.getLong("at") else null)
+        }.toMutableList()
+        library = readList("library").mapNotNull { o -&gt;
+            clean(o)?.let { r -&gt; r.copy(name = o.optString("name").trim().ifEmpty { defaultName(r) }) }
+        }.toMutableList()
+
+        val (page, card) = page()
+        card.addView(title("Make Request"))
+        card.addView(text("Send an HTTP request and look at the response, like a small Postman.", 15f, C.MUTED))
+
+        // --- The form ---
+        val line = row(Gravity.CENTER_VERTICAL)
+        methodSelect = select(methods) { updateBodySection(); saveDraft() }
+        line.addView(methodSelect, LinearLayout.LayoutParams(dp(120), WRAP))
+        urlInput = input("https://api.github.com/users/octocat").apply {
+            inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI or android.text.InputType.TYPE_CLASS_TEXT
+        }
+        line.addView(urlInput, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(6) })
+        card.addView(line, lp().apply { topMargin = dp(12) })
+        val buttons = row(Gravity.CENTER_VERTICAL)
+        sendButton = button("Send") { if (call != null) call?.cancel() else send() }
+        buttons.addView(sendButton, LinearLayout.LayoutParams(0, WRAP, 1f))
+        buttons.addView(button("☆", Style.OUTLINE, 20f) { if (saveRow.visibility == View.VISIBLE) closeSaveRow() else openSaveRow() }
+            .apply { contentDescription = "Save to library" }, LinearLayout.LayoutParams(dp(56), WRAP).apply { marginStart = dp(6) })
+        card.addView(buttons, lp())
+        formError = text("", 14f, C.DANGER, gravity = Gravity.START).apply { visibility = View.GONE }
+        card.addView(formError)
+
+        saveRow = row(Gravity.CENTER_VERTICAL).apply { visibility = View.GONE }
+        saveName = input("Name in the library")
+        saveRow.addView(saveName, LinearLayout.LayoutParams(0, WRAP, 1f))
+        saveRow.addView(button("Save", Style.PRIMARY, 14f) { confirmSave() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        saveRow.addView(button("Cancel", Style.OUTLINE, 14f) { closeSaveRow() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        card.addView(saveRow, lp())
+
+        val headHead = row(Gravity.CENTER_VERTICAL)
+        headHead.addView(text("Headers", 18f, C.INK, bold = true, gravity = Gravity.START), LinearLayout.LayoutParams(0, WRAP, 1f))
+        headHead.addView(button("+ Add header", Style.OUTLINE, 14f) { addHeaderRow("", "").requestFocus() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(headHead, lp().apply { topMargin = dp(16) })
+        headersBox = column(Gravity.START)
+        card.addView(headersBox, lp())
+        noHeaders = text("No headers.", 14f, C.MUTED, gravity = Gravity.START)
+        card.addView(noHeaders)
+
+        bodySection = column(Gravity.START)
+        val bodyHead = row(Gravity.CENTER_VERTICAL)
+        bodyHead.addView(text("Body", 18f, C.INK, bold = true, gravity = Gravity.START), LinearLayout.LayoutParams(0, WRAP, 1f))
+        bodyTypeSelect = select(listOf("JSON", "Text", "Form (a=1&amp;b=2)")) { saveDraft() }
+        bodyHead.addView(bodyTypeSelect, LinearLayout.LayoutParams(dp(170), WRAP))
+        bodySection.addView(bodyHead, lp())
+        bodyInput = input("{ \"name\": \"value\" }", multiLine = true, mono = true).apply { minLines = 6 }
+        bodySection.addView(bodyInput)
+        card.addView(bodySection, lp().apply { topMargin = dp(16) })
+
+        // --- The response ---
+        responseSection = column(Gravity.START).apply { visibility = View.GONE }
+        val respHead = row(Gravity.CENTER_VERTICAL)
+        respHead.addView(text("Response", 18f, C.INK, bold = true, gravity = Gravity.START), LinearLayout.LayoutParams(WRAP, WRAP))
+        statusBadge = text("", 13f, Color.WHITE, bold = true).apply { setPadding(dp(8), dp(3), dp(8), dp(3)) }
+        respHead.addView(statusBadge, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        timing = text("", 13f, C.MUTED)
+        respHead.addView(timing, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        responseSection.addView(respHead, lp())
+        finalUrl = text("", 13f, C.MUTED, gravity = Gravity.START).apply { visibility = View.GONE }
+        responseSection.addView(finalUrl)
+        val tabs = row(Gravity.START)
+        bodyTab = button("Body", Style.DARK, 14f) { showTab(true) }
+        headersTab = button("Headers", Style.OUTLINE, 14f) { showTab(false) }
+        tabs.addView(bodyTab, LinearLayout.LayoutParams(WRAP, WRAP))
+        tabs.addView(headersTab, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        responseSection.addView(tabs, lp().apply { topMargin = dp(8) })
+        responseBody = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 13f
+            setTextColor(C.TEXT)
+            setTextIsSelectable(true)
+            background = rounded(0xfff8f9fa.toInt(), dpf(6), dp(1), C.LINE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        responseSection.addView(HorizontalScrollView(this).apply { addView(responseBody) }, lp().apply { topMargin = dp(6) })
+        responseHeaders = column(Gravity.START).apply { visibility = View.GONE }
+        responseSection.addView(responseHeaders, lp())
+        card.addView(responseSection, lp().apply { topMargin = dp(24) })
+        requestError = text("", 14f, 0xff842029.toInt(), gravity = Gravity.START).apply {
+            background = rounded(0xfff8d7da.toInt(), dpf(6))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            visibility = View.GONE
+        }
+        card.addView(requestError, lp().apply { topMargin = dp(16) })
+
+        // --- History and library ---
+        val listTabs = row(Gravity.CENTER)
+        historyTab = button("History", Style.DARK, 14f) { showList(true) }
+        libraryTab = button("Library", Style.OUTLINE, 14f) { showList(false) }
+        listTabs.addView(historyTab, LinearLayout.LayoutParams(0, WRAP, 1f))
+        listTabs.addView(libraryTab, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(4) })
+        card.addView(listTabs, lp().apply { topMargin = dp(28) })
+
+        historyPanel = column(Gravity.START)
+        historyList = column(Gravity.START)
+        historyPanel.addView(historyList, lp())
+        historyEmpty = text("Requests you send show up here.", 14f, C.MUTED, gravity = Gravity.START)
+        historyPanel.addView(historyEmpty)
+        clearHistoryButton = button("Clear history", Style.OUTLINE, 14f) { clearHistory() }.apply { setTextColor(C.DANGER) }
+        historyPanel.addView(clearHistoryButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(historyPanel, lp())
+
+        libraryPanel = column(Gravity.START).apply { visibility = View.GONE }
+        libraryList = column(Gravity.START)
+        libraryPanel.addView(libraryList, lp())
+        libraryEmpty = text("No saved requests yet. Press ☆ next to Send, or ☆ on a request in the history.", 14f, C.MUTED, gravity = Gravity.START)
+        libraryPanel.addView(libraryEmpty)
+        val io = row(Gravity.START)
+        io.addView(button("Import", Style.OUTLINE, 14f) { startImport() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        exportButton = button("Export", Style.OUTLINE, 14f) { startExport() }
+        io.addView(exportButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        libraryPanel.addView(io, lp())
+        card.addView(libraryPanel, lp())
+        savedMessage = text("", 14f, C.SUCCESS, gravity = Gravity.START)
+        card.addView(savedMessage)
+        setContentView(page)
+
+        val draftWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = saveDraft()
+        }
+        urlInput.addTextChangedListener(draftWatcher)
+        bodyInput.addTextChangedListener(draftWatcher)
+
+        prefs.getString("last", null)?.let { s -&gt; runCatching { clean(JSONObject(s)) }.getOrNull()?.let { applyRequest(it) } }
+        updateBodySection()
+        updateHeaderList()
+        renderHistory()
+        renderLibrary()
+    }
+
+    // --- Saving ------------------------------------------------------------------------
+
+    private fun readList(key: String): List&lt;JSONObject&gt; = try {
+        val a = JSONArray(prefs.getString(key, "[]"))
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun toJson(r: Req, extra: Boolean = false) = JSONObject().apply {
+        if (r.name.isNotEmpty()) put("name", r.name)
+        put("method", r.method); put("url", r.url)
+        put("headers", JSONArray().apply { r.headers.forEach { put(JSONObject().put("name", it.name).put("value", it.value)) } })
+        put("bodyType", r.bodyType); put("body", r.body)
+        if (extra) { put("status", r.status); put("ms", r.ms ?: JSONObject.NULL); put("at", r.at) }
+    }
+
+    private fun writeList(key: String, list: List&lt;Req&gt;, extra: Boolean) =
+        prefs.edit().putString(key, JSONArray().apply { list.forEach { put(toJson(it, extra)) } }.toString()).apply()
+
+    // A request read from storage or an imported file, cleaned up, or null if it can't be used.
+    private fun clean(o: JSONObject): Req? {
+        val method = o.optString("method", "GET").uppercase().ifEmpty { "GET" }
+        if (method !in methods) return null
+        if (!o.has("url") || o.get("url") !is String) return null
+        val headers = o.optJSONArray("headers")?.let { a -&gt;
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.opt("name") is String }
+                .map { Header(it.getString("name"), if (it.isNull("value")) "" else it.opt("value").toString()) }
+        } ?: emptyList()
+        val bodyType = o.optString("bodyType").let { if (it in bodyTypes) it else "json" }
+        val body = o.opt("body") as? String ?: ""
+        return Req(method, o.getString("url"), headers, bodyType, body)
+    }
+
+    private fun defaultName(r: Req): String {
+        val where = try {
+            val u = java.net.URL(r.url)
+            u.host + (if (u.path == "/" || u.path.isEmpty()) "" else u.path)
+        } catch (e: Exception) {
+            r.url
+        }
+        return "${r.method} $where".take(100)
+    }
+
+    private fun saveDraft() {
+        if (!loading) prefs.edit().putString("last", toJson(currentRequest()).toString()).apply()
+    }
+
+    // --- Headers -----------------------------------------------------------------------
+
+    private fun addHeaderRow(name: String, value: String): EditText {
+        val box = column(Gravity.START)
+        val line = row(Gravity.CENTER_VERTICAL)
+        val nameInput = input("Name", name, mono = true).apply { tag = "name" }
+        val valueInput = input("Value", value, mono = true).apply { tag = "value" }
+        line.addView(nameInput, LinearLayout.LayoutParams(0, WRAP, 1f))
+        line.addView(valueInput, LinearLayout.LayoutParams(0, WRAP, 1.4f).apply { marginStart = dp(4) })
+        line.addView(button("×", Style.OUTLINE, 18f) {
+            headersBox.removeView(box)
+            updateHeaderList()
+            saveDraft()
+        }.apply { setTextColor(C.DANGER); contentDescription = "Remove header" }, LinearLayout.LayoutParams(dp(48), WRAP).apply { marginStart = dp(4) })
+        box.addView(line, lp())
+        val note = text("Android sets this header itself, it will not be sent.", 13f, C.DANGER, gravity = Gravity.START)
+        note.visibility = if (isForbidden(name)) View.VISIBLE else View.GONE
+        box.addView(note)
+        nameInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                note.visibility = if (isForbidden(s.toString())) View.VISIBLE else View.GONE
+                saveDraft()
+            }
+        })
+        headersBox.addView(box, lp())
+        updateHeaderList()
+        return nameInput
+    }
+
+    // Headers the HTTP library sets itself.
+    private fun isForbidden(name: String) = name.trim().lowercase() in listOf("content-length", "host", "connection", "transfer-encoding")
+
+    private fun readHeaders(): List&lt;Header&gt; = (0 until headersBox.childCount).mapNotNull { i -&gt;
+        val box = headersBox.getChildAt(i)
+        val name = (box.findViewWithTag&lt;EditText&gt;("name")).text.toString().trim()
+        val value = (box.findViewWithTag&lt;EditText&gt;("value")).text.toString()
+        if (name.isEmpty()) null else Header(name, value)
+    }
+
+    private fun updateHeaderList() {
+        noHeaders.visibility = if (headersBox.childCount &gt; 0) View.GONE else View.VISIBLE
+    }
+
+    private fun updateBodySection() {
+        bodySection.visibility = if (methods[methodSelect.selectedItemPosition] in noBody) View.GONE else View.VISIBLE
+    }
+
+    private fun currentRequest() = Req(
+        methods[methodSelect.selectedItemPosition], urlInput.text.toString().trim(), readHeaders(),
+        bodyTypes[bodyTypeSelect.selectedItemPosition], bodyInput.text.toString(),
+    )
+
+    private fun applyRequest(r: Req) {
+        loading = true
+        methodSelect.setSelection(methods.indexOf(r.method))
+        urlInput.setText(r.url)
+        headersBox.removeAllViews()
+        r.headers.forEach { addHeaderRow(it.name, it.value) }
+        bodyTypeSelect.setSelection(bodyTypes.indexOf(r.bodyType))
+        bodyInput.setText(r.body)
+        formError.visibility = View.GONE
+        closeSaveRow()
+        updateBodySection()
+        updateHeaderList()
+        loading = false
+        saveDraft()
+    }
+
+    // --- History and library -----------------------------------------------------------
+
+    private fun addToHistory(r: Req, status: String, ms: Long?) {
+        history.add(0, r.copy(name = "", status = status, ms = ms, at = System.currentTimeMillis()))
+        history = history.take(HISTORY_MAX).toMutableList()
+        writeList("history", history, true)
+        renderHistory()
+    }
+
+    private fun statusColor(status: String): Int {
+        val n = status.toIntOrNull() ?: return C.DANGER
+        return when {
+            n &gt;= 400 -&gt; C.DANGER
+            n &gt;= 300 -&gt; 0xffb58105.toInt()
+            else -&gt; C.SUCCESS
+        }
+    }
+
+    private fun formatWhen(at: Long): String {
+        val date = Date(at)
+        val today = DateFormat.getDateInstance().format(date) == DateFormat.getDateInstance().format(Date())
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(date)
+        return if (today) time else DateFormat.getDateInstance(DateFormat.MEDIUM).format(date) + " " + time
+    }
+
+    private fun makeRow(r: Req, title: String?, meta: CharSequence?, metaColor: Int, action: String, actionLabel: String,
+                        onLoad: () -&gt; Unit, onAction: () -&gt; Unit): View {
+        val li = row(Gravity.CENTER_VERTICAL).apply { setPadding(0, dp(6), 0, dp(6)) }
+        val info = column(Gravity.START).apply { setOnClickListener { onLoad() } }
+        title?.let { info.addView(text(it, 15f, C.INK, bold = true, gravity = Gravity.START)) }
+        val urlLine = text("", 14f, C.TEXT, gravity = Gravity.START).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        urlLine.text = android.text.SpannableStringBuilder().apply {
+            append(r.method, android.text.style.ForegroundColorSpan(methodColor(r.method)), 0)
+            setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, r.method.length, 0)
+            append("  " + r.url)
+        }
+        info.addView(urlLine)
+        meta?.let { info.addView(text(it, 13f, metaColor, gravity = Gravity.START)) }
+        li.addView(info, LinearLayout.LayoutParams(0, WRAP, 1f))
+        li.addView(button(action, Style.OUTLINE, 16f) { onAction() }.apply { contentDescription = actionLabel },
+            LinearLayout.LayoutParams(dp(48), WRAP))
+        return li
+    }
+
+    private fun methodColor(m: String) = when (m) {
+        "GET" -&gt; C.SUCCESS
+        "POST" -&gt; 0xffb58105.toInt()
+        "PUT", "PATCH" -&gt; C.PRIMARY
+        "DELETE" -&gt; C.DANGER
+        else -&gt; C.MUTED
+    }
+
+    private fun renderHistory() {
+        historyList.removeAllViews()
+        history.forEach { e -&gt;
+            val meta = e.status + (e.ms?.let { " · $it ms" } ?: "") + (e.at?.let { " · " + formatWhen(it) } ?: "")
+            historyList.addView(makeRow(e, null, meta, statusColor(e.status), "☆", "Save to library",
+                { applyRequest(e) }, { applyRequest(e); openSaveRow() }), lp())
+        }
+        historyEmpty.visibility = if (history.isEmpty()) View.VISIBLE else View.GONE
+        clearHistoryButton.visibility = if (history.isEmpty()) View.GONE else View.VISIBLE
+        historyTab.text = if (history.isEmpty()) "History" else "History (${history.size})"
+    }
+
+    private fun saveLibrary() {
+        writeList("library", library, false)
+        renderLibrary()
+    }
+
+    private fun putInLibrary(name: String, r: Req): Boolean {
+        val entry = r.copy(name = name, status = "", ms = null, at = null)
+        val index = library.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+        if (index == -1) library.add(entry) else library[index] = entry
+        return index != -1
+    }
+
+    private fun renderLibrary() {
+        library.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        libraryList.removeAllViews()
+        library.toList().forEach { e -&gt;
+            libraryList.addView(makeRow(e, e.name, null, 0, "×", "Delete ${e.name}", { applyRequest(e) }, {
+                library.remove(e)
+                saveLibrary()
+                showMessage("Deleted “${e.name}”.")
+            }), lp())
+        }
+        libraryEmpty.visibility = if (library.isEmpty()) View.VISIBLE else View.GONE
+        exportButton.isEnabled = library.isNotEmpty()
+        libraryTab.text = if (library.isEmpty()) "Library" else "Library (${library.size})"
+    }
+
+    private fun openSaveRow() {
+        val r = currentRequest()
+        val existing = library.find { it.method == r.method &amp;&amp; it.url == r.url }
+        saveName.setText(existing?.name ?: defaultName(r))
+        saveRow.visibility = View.VISIBLE
+        saveName.requestFocus()
+        saveName.selectAll()
+    }
+
+    private fun closeSaveRow() {
+        saveRow.visibility = View.GONE
+    }
+
+    private fun confirmSave() {
+        val name = saveName.text.toString().trim()
+        if (name.isEmpty()) { saveName.requestFocus(); return }
+        if (urlInput.text.toString().trim().isEmpty()) {
+            formError.text = "Write a URL before saving."
+            formError.visibility = View.VISIBLE
+            return
+        }
+        val replaced = putInLibrary(name, currentRequest())
+        saveLibrary()
+        closeSaveRow()
+        showList(false)
+        showMessage((if (replaced) "Updated “" else "Saved “") + name + "”.")
+    }
+
+    private fun showList(isHistory: Boolean) {
+        historyPanel.visibility = if (isHistory) View.VISIBLE else View.GONE
+        libraryPanel.visibility = if (isHistory) View.GONE else View.VISIBLE
+        historyTab.style(if (isHistory) Style.DARK else Style.OUTLINE)
+        libraryTab.style(if (isHistory) Style.OUTLINE else Style.DARK)
+    }
+
+    private fun showMessage(text: String, isError: Boolean = false) {
+        savedMessage.text = text
+        savedMessage.setTextColor(if (isError) C.DANGER else C.SUCCESS)
+        savedMessage.removeCallbacks(clearMessage)
+        savedMessage.postDelayed(clearMessage, 6000)
+    }
+
+    private val clearMessage = Runnable { savedMessage.text = "" }
+
+    private fun clearHistory() {
+        if (!confirmClear) {
+            confirmClear = true
+            clearHistoryButton.text = "Tap again to clear"
+            clearHistoryButton.postDelayed({ confirmClear = false; clearHistoryButton.text = "Clear history" }, 3000)
+            return
+        }
+        confirmClear = false
+        clearHistoryButton.text = "Clear history"
+        history.clear()
+        writeList("history", history, true)
+        renderHistory()
+        showMessage("History cleared.")
+    }
+
+    // --- Import and export, with the system file picker ----------------------------------
+
+    private fun startExport() {
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "make-request-library.json")
+        }, EXPORT)
+    }
+
+    private fun startImport() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }, IMPORT)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != Activity.RESULT_OK) return
+        if (requestCode == EXPORT) {
+            val json = JSONObject().put("type", EXPORT_TYPE).put("version", 1)
+                .put("exported", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(Date()))
+                .put("requests", JSONArray().apply { library.forEach { put(toJson(it)) } })
+            contentResolver.openOutputStream(uri)?.use { it.write((json.toString(2) + "\n").toByteArray()) }
+            showMessage("Exported ${library.size}" + if (library.size == 1) " request." else " requests.")
+        } else if (requestCode == IMPORT) {
+            val name = uri.lastPathSegment ?: "the file"
+            val data0 = try {
+                JSONTokener(contentResolver.openInputStream(uri)!!.bufferedReader().readText()).nextValue()
+            } catch (e: Exception) {
+                showMessage("“$name” is not a JSON file.", true); return
+            }
+            val list = (data0 as? JSONArray) ?: (data0 as? JSONObject)?.optJSONArray("requests")
+            if (list == null) { showMessage("“$name” has no list of requests.", true); return }
+            var added = 0; var updated = 0; var skipped = 0
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i)
+                val r = item?.let { clean(it) }
+                if (r == null) { skipped++; continue }
+                val n = item.optString("name").trim().take(100).ifEmpty { defaultName(r) }
+                if (putInLibrary(n, r)) updated++ else added++
+            }
+            saveLibrary()
+            showList(false)
+            val parts = mutableListOf("$added added")
+            if (updated &gt; 0) parts += "$updated updated"
+            if (skipped &gt; 0) parts += "$skipped skipped (not valid)"
+            showMessage("Imported: " + parts.joinToString(", ") + ".", skipped &gt; 0 &amp;&amp; added + updated == 0)
+        }
+    }
+
+    // --- Sending -------------------------------------------------------------------------
+
+    private fun formatBytes(n: Int) = when {
+        n &lt; 1024 -&gt; "$n B"
+        n &lt; 1024 * 1024 -&gt; "%.1f KB".format(n / 1024.0)
+        else -&gt; "%.1f MB".format(n / 1024.0 / 1024.0)
+    }
+
+    private fun isText(contentType: String) = contentType.isEmpty() ||
+        Regex("^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv", RegexOption.IGNORE_CASE).containsMatchIn(contentType)
+
+    private fun bodyText(bytes: ByteArray, contentType: String): String {
+        if (bytes.isEmpty()) return ""
+        if (!isText(contentType)) return "(${contentType.ifEmpty { "binary" }}, ${formatBytes(bytes.size)}, not shown)"
+        val text = String(bytes, Charsets.UTF_8)
+        if (Regex("json", RegexOption.IGNORE_CASE).containsMatchIn(contentType) || Regex("^\\s*[\\[{]").containsMatchIn(text)) {
+            try {
+                return when (val v = JSONTokener(text).nextValue()) {
+                    is JSONObject -&gt; v.toString(2)
+                    is JSONArray -&gt; v.toString(2)
+                    else -&gt; text
+                }.replace("\\/", "/")
+            } catch (e: Exception) { /* not JSON after all */ }
+        }
+        return text
+    }
+
+    private fun showTab(body: Boolean) {
+        (responseBody.parent as View).visibility = if (body) View.VISIBLE else View.GONE
+        responseHeaders.visibility = if (body) View.GONE else View.VISIBLE
+        bodyTab.style(if (body) Style.DARK else Style.OUTLINE)
+        headersTab.style(if (body) Style.OUTLINE else Style.DARK)
+    }
+
+    private fun send() {
+        formError.visibility = View.GONE
+        requestError.visibility = View.GONE
+        val r = currentRequest()
+        val url = parseUrl(r.url)
+        if (url == null) {
+            formError.text = "Write a full address that starts with http:// or https://."
+            formError.visibility = View.VISIBLE
+            return
+        }
+        val builder = Request.Builder().url(url).cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
+        try {
+            val headers = Headers.Builder()
+            r.headers.filter { !isForbidden(it.name) }.forEach { headers.add(it.name, it.value) } // throws on invalid names
+            val hasBody = r.method !in noBody &amp;&amp; r.body.isNotEmpty()
+            if (hasBody &amp;&amp; r.bodyType == "json") JSONTokener(r.body).nextValue().also {
+                if (it !is JSONObject &amp;&amp; it !is JSONArray &amp;&amp; r.body.trim().let { b -&gt; b.startsWith("{") || b.startsWith("[") }) throw org.json.JSONException("unexpected end")
+            }
+            val type = headers["Content-Type"] ?: contentTypes.getValue(r.bodyType)
+            val body = if (hasBody) r.body.toRequestBody(type.toMediaType())
+            else if (r.method in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody(null) else null
+            builder.headers(headers.build()).method(r.method, body)
+        } catch (e: org.json.JSONException) {
+            formError.text = "The body is not valid JSON: ${e.message}"
+            formError.visibility = View.VISIBLE
+            return
+        } catch (e: Exception) {
+            formError.text = "A header is not valid: ${e.message}"
+            formError.visibility = View.VISIBLE
+            return
+        }
+        saveDraft()
+        setSending(true)
+        val started = SystemClock.elapsedRealtime()
+        val c = client.newCall(builder.build())
+        call = c
+        background({
+            c.execute().use { resp -&gt;
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                Triple(resp, bytes, SystemClock.elapsedRealtime() - started)
+            }
+        }) { result -&gt;
+            call = null
+            setSending(false)
+            result.onSuccess { (resp, bytes, ms) -&gt;
+                val contentType = resp.header("Content-Type") ?: ""
+                statusBadge.text = "${resp.code} ${resp.message}".trim()
+                statusBadge.background = rounded(statusColor(resp.code.toString()), dpf(4))
+                timing.text = "$ms ms · ${formatBytes(bytes.size)}"
+                val redirected = resp.request.url != url
+                finalUrl.visibility = if (redirected) View.VISIBLE else View.GONE
+                finalUrl.text = if (redirected) "Redirected to ${resp.request.url}" else ""
+                responseBody.text = if (r.method == "HEAD") "(HEAD responses have no body)" else bodyText(bytes, contentType)
+                responseHeaders.removeAllViews()
+                resp.headers.forEachIndexed { i, (n, v) -&gt;
+                    responseHeaders.addView(tableRow(listOf(n.lowercase(), v), stripe = i % 2 == 0, weights = listOf(1f, 1.6f)), lp())
+                }
+                headersTab.text = "Headers (${resp.headers.size})"
+                showTab(true)
+                responseSection.visibility = View.VISIBLE
+                addToHistory(r, resp.code.toString(), ms)
+            }.onFailure { e -&gt;
+                responseSection.visibility = View.GONE
+                if (c.isCanceled()) {
+                    showError("The request was cancelled.")
+                    addToHistory(r, "cancelled", null)
+                } else {
+                    showError("The request failed before a response could be read.\n\n${e.javaClass.simpleName}: ${e.message}\n\n" +
+                        "It can be a typo in the address, a server that is down, or no network.")
+                    addToHistory(r, "error", null)
+                }
+            }
+        }
+    }
+
+    // A full http:// or https:// address, or null.
+    private fun parseUrl(text: String) = try {
+        val u = java.net.URI(text)
+        if (u.scheme != "http" &amp;&amp; u.scheme != "https" || u.host.isNullOrEmpty()) null else text.toHttpUrlOrNull()
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun showError(message: String) {
+        requestError.text = message
+        requestError.visibility = View.VISIBLE
+    }
+
+    private fun setSending(sending: Boolean) {
+        sendButton.text = if (sending) "Cancel" else "Send"
+        sendButton.style(if (sending) Style.DANGER else Style.PRIMARY)
+    }
+
+    companion object {
+        const val HISTORY_MAX = 50
+        const val EXPORT_TYPE = "make-request-library"
+        const val EXPORT = 1
+        const val IMPORT = 2
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a "Copy as curl" button that writes the request as a <code>curl</code> command.</li>
+    <li>Let the address contain <code>&#123;&#123;name&#125;&#125;</code> variables, filled in from a list you keep in the app.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/make-request/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

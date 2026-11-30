@@ -1,0 +1,504 @@
+---
+layout: default
+title: "Scratch card"
+permalink: /tutorials/android/scratch-card/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, scratch card, Bitmap, Canvas, PorterDuff, Xfermode, CLEAR, onTouchEvent, MotionEvent, requestDisallowInterceptTouchEvent, getPixel, probability]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Scratch card</h1>
+<p>A scratch card: buy one for a few coins, scratch off the silver with your finger, and find three of the same symbol. The new thing here is the silver: a picture that is erased where your finger goes, the way a real card is.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/scratch-card/menu.webp" alt="The menu of Scratch Card" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/scratch-card/game.webp" alt="Scratch Card running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.scratchcard</code> and the app name <strong>Scratch</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.scratchcard</code>.</p>
+
+  <h2>Step 2: Deciding the winner</h2>
+<pre><code class="language-kotlin">private class Prize(val symbol: String, val pays: Int, val chance: Double)</code></pre>
+<pre><code class="language-kotlin">private val prizes = listOf(
+    Prize("🍒", 10, 0.2), Prize("🍋", 20, 0.06), Prize("🔔", 50, 0.016),
+    Prize("💎", 100, 0.004), Prize("7️⃣", 500, 0.0004),
+)</code></pre>
+<pre><code class="language-kotlin">private fun pickWinner(): Prize? {
+    var roll = Random.nextDouble()
+    for (p in prizes) {
+        if (roll &lt; p.chance) return p
+        roll -= p.chance
+    }
+    return null
+}</code></pre>
+  <p>Whether a card wins is decided when it is bought, not while it is scratched. One random number from 0 to 1 picks the prize: below 0.2 it is the cherries, then the next 0.06 the lemons, and so on. Taking each chance off <code>roll</code> moves on to the next part of the line. If <code>roll</code> is past all of them, about 72 times in 100, there is no winner.</p>
+<pre><code class="language-kotlin">private fun makeCard(): List&lt;Prize&gt; {
+    winner = pickWinner()
+    val c = mutableListOf&lt;Prize&gt;()
+    val others = mutableListOf&lt;Prize&gt;()
+    prizes.forEach { p -&gt; if (p === winner) c.addAll(listOf(p, p, p)) else others.addAll(listOf(p, p)) } // at most two of every other symbol
+    others.shuffle()
+    while (c.size &lt; 9) c.add(others.removeAt(others.size - 1))
+    return c.shuffled()
+}</code></pre>
+  <p>A winning card has its symbol three times. Every other symbol goes in a pile twice, and the card is filled from the shuffled pile, so no other symbol can come three times: there is never more than one winner, and a card without a winner has none.</p>
+
+  <h2>Step 3: The silver</h2>
+<pre><code class="language-kotlin">/** The silver to scratch off: a picture that is erased where the finger goes. */
+inner class FoilView(context: Context) : View(context) {
+    private var bitmap: Bitmap? = null
+    private var foilCanvas: Canvas? = null
+    private val eraser = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private var lastX = -1f
+    private var lastY = -1f
+    private var moves = 0
+
+    init { contentDescription = "Silver to scratch off" }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w &gt; 0 &amp;&amp; h &gt; 0) reset()
+    }
+
+    fun reset() {
+        if (width == 0) return
+        val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val size = width.toFloat()
+        p.shader = LinearGradient(0f, 0f, size, size, intArrayOf(0xffe9e9ee.toInt(), 0xffa9abb3.toInt(), 0xffd7d8de.toInt()), null, Shader.TileMode.CLAMP)
+        c.drawRoundRect(0f, 0f, size, height.toFloat(), dpf(8), dpf(8), p)
+        p.shader = null
+        p.color = 0x59ffffff
+        p.strokeWidth = 1f
+        var i = -size
+        while (i &lt; size) { c.drawLine(i, 0f, i + size, size, p); i += size / 50 }
+        p.color = 0xff6b6d78.toInt()
+        p.typeface = Fonts.bold
+        p.textAlign = Paint.Align.CENTER
+        p.textSize = size * 22 / 300
+        c.drawText(if (state == "empty") "BUY A CARD" else "SCRATCH HERE", size / 2, size / 2 + p.textSize * 0.35f, p)
+        p.textSize = size * 40 / 300
+        c.drawText("★", size / 2, size / 2 - size * 44 / 300 + p.textSize * 0.35f, p)
+        c.drawText("★", size / 2, size / 2 + size * 46 / 300 + p.textSize * 0.35f, p)
+        bitmap = b
+        foilCanvas = c
+        eraser.strokeWidth = size * BRUSH / 300
+        moves = 0
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (state != "scratching") return false
+        parent.requestDisallowInterceptTouchEvent(true)
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -&gt; { lastX = event.x; lastY = event.y; scratch(event.x, event.y) }
+            MotionEvent.ACTION_MOVE -&gt; scratch(event.x, event.y)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -&gt; { lastX = -1f; performClick() }
+        }
+        return true
+    }
+
+    override fun performClick() = super.performClick()
+
+    private fun scratch(x: Float, y: Float) {
+        val c = foilCanvas ?: return
+        c.drawLine(lastX, lastY, x, y, eraser)
+        c.drawPoint(x, y, eraser)
+        lastX = x; lastY = y
+        moves++
+        if (moves % 6 == 0) Sound.play(Tone(3000.0, 40, Wave.NOISE, 0.05, attackMs = 2))
+        invalidate()
+        // When most of the silver is gone, take the rest away too.
+        if (moves % 10 == 0 &amp;&amp; scratchedPart() &gt;= DONE_AT) reveal()
+    }
+
+    private fun scratchedPart(): Double {
+        val b = bitmap ?: return 0.0
+        var clear = 0
+        var total = 0
+        var y = 0
+        while (y &lt; b.height) {
+            var x = 0
+            while (x &lt; b.width) {
+                total++
+                if (Color.alpha(b.getPixel(x, y)) &lt; 50) clear++
+                x += 8
+            }
+            y += 8
+        }
+        return clear.toDouble() / total
+    }
+}</code></pre>
+  <p>The silver is a <code>Bitmap</code>, a picture in memory, with a <code>Canvas</code> of its own to draw in. <code>reset</code> paints it: a silver gradient, thin lines, and "SCRATCH HERE". The view's <code>onDraw</code> just draws the bitmap.</p>
+  <p>Scratching draws on the bitmap too, but with the <code>eraser</code>: a paint with the <code>PorterDuff.Mode.CLEAR</code> <strong>transfer mode</strong>, which doesn't add color but clears the pixels it touches to see-through. The cells under the view show through the holes. <code>Paint.Cap.ROUND</code> gives the line round ends, like a fingertip.</p>
+  <p>The card is in a scrolling page, and a <code>ScrollView</code> takes a finger that moves up or down for itself. <code>requestDisallowInterceptTouchEvent(true)</code> asks it not to while you scratch.</p>
+  <p><code>scratchedPart</code> looks at every eighth pixel across and down, and counts the ones that are almost see-through. When most of the silver is gone, <code>reveal</code> fades the rest away: nobody likes scratching the last corners.</p>
+
+  <h2>Step 4: Buying and revealing</h2>
+<pre><code class="language-kotlin">private fun buy() {
+    if (coins &lt; PRICE) {
+        coins = START_COINS
+        prefs.edit().putInt("coins", coins).apply()
+        status = "You have $START_COINS new coins. Good luck!"
+        showNumbers()
+        return
+    }
+    coins -= PRICE
+    card = makeCard()
+    state = "scratching"
+    showCells()
+    foil.animate().cancel()
+    foil.alpha = 1f
+    foil.reset()
+    status = "Scratch off the silver!"
+    prefs.edit().putInt("coins", coins).apply()
+    showNumbers()
+}</code></pre>
+<pre><code class="language-kotlin">private fun reveal() {
+    if (state != "scratching") return
+    state = "done"
+    foil.animate().alpha(0f).setDuration(600).start()
+    val w = winner
+    if (w != null) {
+        coins += w.pays
+        status = "Three ${w.symbol}! You win ${w.pays} coins!"
+        Sound.melody(listOf(659.0, 784.0, 1046.0, 1318.0), 110, Wave.TRIANGLE, 0.12)
+    } else {
+        status = "No three of the same. Better luck next time!" + if (coins &lt; PRICE) " You are out of coins." else ""
+    }
+    showCells()
+    prefs.edit().putInt("coins", coins).apply()
+    showNumbers()
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Try to scratch before buying a card: nothing happens.</li>
+    <li>Buy a card and scratch slowly: the cells show through where your finger went, and you hear it.</li>
+    <li>Scratch most of it: the rest fades away, and the result is shown.</li>
+    <li>Scratch up and down: the page doesn't scroll.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/scratchcard/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.scratchcard
+
+// Scratch Card: scratch off the silver and find three of the same.
+//
+// The winner is decided when the card is bought: each prize has a chance,
+// and the rarer it is the more it pays. A winning card has that symbol
+// three times; every other symbol at most twice, so there is never more
+// than one winner.
+//
+// The silver is a picture of its own. Scratching erases a thick line in it
+// where the finger goes; when most of it is gone, the rest goes too.
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Prize(val symbol: String, val pays: Int, val chance: Double)
+
+    private val prizes = listOf(
+        Prize("🍒", 10, 0.2), Prize("🍋", 20, 0.06), Prize("🔔", 50, 0.016),
+        Prize("💎", 100, 0.004), Prize("7️⃣", 500, 0.0004),
+    )
+
+    private var coins = START_COINS
+    private var card = listOf&lt;Prize&gt;()
+    private var winner: Prize? = null
+    private var state = "empty" // "empty": no card yet, "scratching", "done"
+    private var status = "Buy a card, then scratch off the silver."
+
+    private lateinit var cells: GridLayout
+    private lateinit var foil: FoilView
+    private lateinit var statusText: TextView
+    private lateinit var coinsText: TextView
+    private lateinit var buyButton: Button
+    private lateinit var revealButton: Button
+
+    override val canContinue get() = state != "empty"
+
+    override fun onNewGame() {
+        coins = prefs.getInt("coins", START_COINS)
+        state = "empty"
+        card = emptyList()
+        status = "Buy a card, then scratch off the silver."
+    }
+
+    override fun buildGame(): View {
+        val (page, root) = page()
+        root.addView(title("Scratch Card"))
+        val felt = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(16)) }
+        val ticket = column(Gravity.CENTER_HORIZONTAL).apply {
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xffffe27a.toInt(), 0xffff9ec7.toInt(), 0xffa98bff.toInt())).apply { cornerRadius = dpf(14) },
+                rounded(0, dpf(14)).apply { setStroke(dp(3), Color.WHITE, dpf(8), dpf(5)) },
+            ))
+            elevation = dpf(6)
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+        }
+        ticket.addView(text("Lucky Three", 26f, Color.WHITE, bold = true).apply {
+            letterSpacing = 0.04f
+            setShadowLayer(1f, 0f, dpf(2), 0xffb3202a.toInt())
+        })
+        ticket.addView(text("Find 3 of the same, and win that prize!", 13f, INK, bold = true).margins(0, 0, 0, 8))
+        val area = FrameLayout(this)
+        cells = GridLayout(this).apply { columnCount = 3 }
+        area.addView(cells, FrameLayout.LayoutParams(MATCH, MATCH))
+        foil = FoilView(this)
+        area.addView(foil, FrameLayout.LayoutParams(MATCH, MATCH))
+        ticket.addView(area, LinearLayout.LayoutParams(dp(290), dp(290)))
+        val list = FlowLayout(this, dp(12), center = true)
+        prizes.forEach { list.addView(text("${it.symbol} ${it.pays}", 13f, INK, bold = true).apply { layoutParams = LinearLayout.LayoutParams(WRAP, WRAP) }) }
+        ticket.addView(list, lp().apply { topMargin = dp(10) })
+        felt.addView(ticket, LinearLayout.LayoutParams(WRAP, WRAP))
+        statusText = text(status, 17f, Color.WHITE, bold = true).apply { minHeight = dp(48) }.margins(0, 12, 0, 0)
+        felt.addView(statusText)
+        root.addView(felt, lp())
+
+        val controls = row(Gravity.CENTER_VERTICAL)
+        controls.addView(text("A card costs $PRICE", 18f, C.TEXT, bold = true, gravity = Gravity.START), LinearLayout.LayoutParams(0, WRAP, 1f))
+        coinsText = text("", 18f, C.TEXT, bold = true)
+        controls.addView(coinsText, LinearLayout.LayoutParams(WRAP, WRAP))
+        root.addView(controls, lp().apply { setMargins(0, dp(16), 0, dp(12)) })
+        val buttons = row(Gravity.CENTER)
+        buyButton = mainButton("Buy a card") { buy() }
+        revealButton = button("Scratch all", Style.BLACK, 18f) { reveal() }
+        buttons.addView(buyButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(5) })
+        buttons.addView(revealButton, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(5) })
+        root.addView(buttons, lp())
+        root.addView(rules(listOf(
+            "Press Buy a card. It costs 5 coins.",
+            "Scratch off the silver with your finger. Under it are nine symbols.",
+            "If three of them are the same, you win the prize for that symbol. There is never more than one winning symbol on a card.",
+            "In a hurry? Scratch all takes all the silver off at once.",
+            "Your coins are saved. If they run out, you can start over with 100.",
+        )))
+        showCells()
+        if (state == "done") foil.alpha = 0f
+        showNumbers()
+        return page
+    }
+
+    private fun pickWinner(): Prize? {
+        var roll = Random.nextDouble()
+        for (p in prizes) {
+            if (roll &lt; p.chance) return p
+            roll -= p.chance
+        }
+        return null
+    }
+
+    private fun makeCard(): List&lt;Prize&gt; {
+        winner = pickWinner()
+        val c = mutableListOf&lt;Prize&gt;()
+        val others = mutableListOf&lt;Prize&gt;()
+        prizes.forEach { p -&gt; if (p === winner) c.addAll(listOf(p, p, p)) else others.addAll(listOf(p, p)) } // at most two of every other symbol
+        others.shuffle()
+        while (c.size &lt; 9) c.add(others.removeAt(others.size - 1))
+        return c.shuffled()
+    }
+
+    private fun showCells() {
+        cells.removeAllViews()
+        card.forEach { p -&gt;
+            val win = state == "done" &amp;&amp; p === winner
+            val cell = column(Gravity.CENTER).apply { background = rounded(if (win) 0xfff6d77a.toInt() else 0xfffffaf0.toInt(), dpf(8)) }
+            cell.addView(text(p.symbol, 34f, INK).apply { includeFontPadding = false })
+            cell.addView(text(p.pays.toString(), 12f, INK, bold = true).margins(0, 4, 0, 0))
+            cells.addView(cell, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                width = 0; height = 0; setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+        }
+        if (card.isEmpty()) repeat(9) {
+            cells.addView(View(this).apply { background = rounded(0xfffffaf0.toInt(), dpf(8)) },
+                GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                    width = 0; height = 0; setMargins(dp(2), dp(2), dp(2), dp(2))
+                })
+        }
+    }
+
+    private fun showNumbers() {
+        coinsText.text = "Coins $coins"
+        buyButton.enabled(state != "scratching")
+        buyButton.text = if (coins &lt; PRICE) "Start over" else "Buy a card"
+        revealButton.enabled(state == "scratching")
+        statusText.text = status
+    }
+
+    private fun buy() {
+        if (coins &lt; PRICE) {
+            coins = START_COINS
+            prefs.edit().putInt("coins", coins).apply()
+            status = "You have $START_COINS new coins. Good luck!"
+            showNumbers()
+            return
+        }
+        coins -= PRICE
+        card = makeCard()
+        state = "scratching"
+        showCells()
+        foil.animate().cancel()
+        foil.alpha = 1f
+        foil.reset()
+        status = "Scratch off the silver!"
+        prefs.edit().putInt("coins", coins).apply()
+        showNumbers()
+    }
+
+    private fun reveal() {
+        if (state != "scratching") return
+        state = "done"
+        foil.animate().alpha(0f).setDuration(600).start()
+        val w = winner
+        if (w != null) {
+            coins += w.pays
+            status = "Three ${w.symbol}! You win ${w.pays} coins!"
+            Sound.melody(listOf(659.0, 784.0, 1046.0, 1318.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            status = "No three of the same. Better luck next time!" + if (coins &lt; PRICE) " You are out of coins." else ""
+        }
+        showCells()
+        prefs.edit().putInt("coins", coins).apply()
+        showNumbers()
+    }
+
+    /** The silver to scratch off: a picture that is erased where the finger goes. */
+    inner class FoilView(context: Context) : View(context) {
+        private var bitmap: Bitmap? = null
+        private var foilCanvas: Canvas? = null
+        private val eraser = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private var lastX = -1f
+        private var lastY = -1f
+        private var moves = 0
+
+        init { contentDescription = "Silver to scratch off" }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            if (w &gt; 0 &amp;&amp; h &gt; 0) reset()
+        }
+
+        fun reset() {
+            if (width == 0) return
+            val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val size = width.toFloat()
+            p.shader = LinearGradient(0f, 0f, size, size, intArrayOf(0xffe9e9ee.toInt(), 0xffa9abb3.toInt(), 0xffd7d8de.toInt()), null, Shader.TileMode.CLAMP)
+            c.drawRoundRect(0f, 0f, size, height.toFloat(), dpf(8), dpf(8), p)
+            p.shader = null
+            p.color = 0x59ffffff
+            p.strokeWidth = 1f
+            var i = -size
+            while (i &lt; size) { c.drawLine(i, 0f, i + size, size, p); i += size / 50 }
+            p.color = 0xff6b6d78.toInt()
+            p.typeface = Fonts.bold
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = size * 22 / 300
+            c.drawText(if (state == "empty") "BUY A CARD" else "SCRATCH HERE", size / 2, size / 2 + p.textSize * 0.35f, p)
+            p.textSize = size * 40 / 300
+            c.drawText("★", size / 2, size / 2 - size * 44 / 300 + p.textSize * 0.35f, p)
+            c.drawText("★", size / 2, size / 2 + size * 46 / 300 + p.textSize * 0.35f, p)
+            bitmap = b
+            foilCanvas = c
+            eraser.strokeWidth = size * BRUSH / 300
+            moves = 0
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (state != "scratching") return false
+            parent.requestDisallowInterceptTouchEvent(true)
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -&gt; { lastX = event.x; lastY = event.y; scratch(event.x, event.y) }
+                MotionEvent.ACTION_MOVE -&gt; scratch(event.x, event.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -&gt; { lastX = -1f; performClick() }
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+
+        private fun scratch(x: Float, y: Float) {
+            val c = foilCanvas ?: return
+            c.drawLine(lastX, lastY, x, y, eraser)
+            c.drawPoint(x, y, eraser)
+            lastX = x; lastY = y
+            moves++
+            if (moves % 6 == 0) Sound.play(Tone(3000.0, 40, Wave.NOISE, 0.05, attackMs = 2))
+            invalidate()
+            // When most of the silver is gone, take the rest away too.
+            if (moves % 10 == 0 &amp;&amp; scratchedPart() &gt;= DONE_AT) reveal()
+        }
+
+        private fun scratchedPart(): Double {
+            val b = bitmap ?: return 0.0
+            var clear = 0
+            var total = 0
+            var y = 0
+            while (y &lt; b.height) {
+                var x = 0
+                while (x &lt; b.width) {
+                    total++
+                    if (Color.alpha(b.getPixel(x, y)) &lt; 50) clear++
+                    x += 8
+                }
+                y += 8
+            }
+            return clear.toDouble() / total
+        }
+    }
+
+    companion object {
+        const val START_COINS = 100
+        const val PRICE = 5
+        const val BRUSH = 34f   // how wide a scratch is, on the 300 wide card
+        const val DONE_AT = 0.6 // when 60 percent of the silver is gone, show the rest
+        const val INK = 0xff3a1a52.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Put a coin picture under the finger while scratching.</li>
+    <li>Make a card with two areas: scratch one to see the prize, and the other to see if you won it.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/scratch-card/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

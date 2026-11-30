@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "code-playground-d6eb6ba08c";
+const CACHE = "code-playground-e5a2415727";
 
 const FILES = [
     "/assets/code-playground/app.html",

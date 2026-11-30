@@ -1,0 +1,625 @@
+---
+layout: default
+title: "Snakes and Ladders"
+permalink: /tutorials/android/snakes-and-ladders/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, snakes and ladders, animation, legs, path, Bezier curve, linkedMapOf, CanvasView, Ctx, lambda, function type, boustrophedon]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Snakes and Ladders</h1>
+<p>Snakes and Ladders: roll the die and race up the board from 1 to 100. A ladder takes you up, a snake takes you down, and you must land on 100 exactly: roll too much, and you bounce back. The game itself is simple. The fun is in the moving: the pieces hop from square to square, climb the ladders, and slide down the snakes' curved bodies.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/snakes-and-ladders/menu.webp" alt="The menu of Snakes and Ladders" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/snakes-and-ladders/game.webp" alt="Snakes and Ladders running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.snakesandladders</code> and the app name <strong>Snakes</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.snakesandladders</code>.</p>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-kotlin">val LADDERS = linkedMapOf(1 to 38, 4 to 14, 9 to 31, 21 to 42, 28 to 84, 36 to 44, 51 to 67, 71 to 91, 80 to 100)</code></pre>
+<pre><code class="language-kotlin">val SNAKES = linkedMapOf(16 to 6, 47 to 26, 49 to 11, 56 to 53, 62 to 19, 64 to 60, 87 to 24, 93 to 73, 95 to 75, 98 to 78)</code></pre>
+<pre><code class="language-kotlin">private fun squareCenter(n: Int): Point {
+    val row = (n - 1) / 10        // 0 is the bottom row
+    var col = (n - 1) % 10
+    if (row % 2 == 1) col = 9 - col // every other row goes left
+    return Point(col * SQUARE + SQUARE / 2, (9 - row) * SQUARE + SQUARE / 2)
+}</code></pre>
+  <p>Square 1 is at the bottom left, and the rows go back and forth: every other row runs from right to left, so 10 and 11 are on top of each other. The board is drawn on a canvas of 500 by 550, like the web version's, with squares of 50.</p>
+
+  <h2>Step 3: A move is a list of legs</h2>
+<pre><code class="language-kotlin">private class Leg(val to: Point, val time: Float, val hop: Boolean)</code></pre>
+<pre><code class="language-kotlin">private class Moving(val player: Player, val legs: List&lt;Leg&gt;, var from: Point, val done: () -&gt; Unit) {
+    var index = 0
+    var t = 0f // seconds into this leg
+}</code></pre>
+  <p>A move is planned first, as a list of <strong>legs</strong>: a hop to each square, then perhaps a climb up a ladder, or many short legs down a snake's body. <code>Moving</code> walks through them, and when the last one is done calls <code>done</code>, a function it was given: <code>() -&gt; Unit</code> is the type of a function with no parameters that gives nothing back.</p>
+<pre><code class="language-kotlin">private fun roll() {
+    if (winner != null || busy) return
+    busy = true
+    val player = current()
+    val number = Random.nextInt(6) + 1
+    lastRoll = number
+    die.tilt = Random.nextFloat() * 30 - 15
+    Sound.play(Tone(300.0, 60, Wave.SQUARE, 0.08, toFreq = 500.0))
+    message = ""
+    val legs = mutableListOf&lt;Leg&gt;()
+    var square = player.square
+    var direction = 1
+    repeat(number) {
+        if (square == 100) direction = -1 // too much: bounce back from 100
+        square += direction
+        legs.add(Leg(squareCenter(square), STEP_TIME, true))
+    }
+    var text = "${NAMES[player.color]} rolled $number."
+    if (direction == -1) text += " Too much! Back to $square."
+    val ladder = LADDERS[square]
+    val snake = SNAKES[square]
+    var sound: Tone? = null
+    if (ladder != null) {
+        text += " A ladder, up to $ladder!"
+        square = ladder
+        legs.add(Leg(squareCenter(square), LADDER_TIME, false))
+        sound = Tone(400.0, 600, Wave.TRIANGLE, 0.12, toFreq = 900.0, exponential = false)
+    } else if (snake != null) {
+        text += " A snake, down to $snake!"
+        val path = SNAKE_PATHS.getValue(square)
+        path.forEach { legs.add(Leg(it, SNAKE_TIME / path.size, false)) }
+        square = snake
+        sound = Tone(900.0, 800, Wave.SAWTOOTH, 0.08, toFreq = 200.0, exponential = false)
+    }
+    update()
+    val thisGame = game
+    val end = square
+    handler.postDelayed({
+        if (thisGame != game) return@postDelayed
+        val from = restPosition(player)
+        player.x = from.x
+        player.y = from.y
+        moving = Moving(player, legs, from) {
+            busy = false
+            player.square = end
+            message = text
+            if (end == 100) {
+                winner = player
+                Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            } else {
+                turnIndex = (turnIndex + 1) % players.size
+            }
+            update()
+        }
+        sound?.let { s -&gt; handler.postDelayed({ Sound.play(s) }, (number * STEP_TIME * 1000).toLong()) }
+    }, DIE_TIME)
+}</code></pre>
+  <p>If the roll goes past 100, <code>direction</code> turns round, and the rest of the steps go back down.</p>
+
+  <h2>Step 4: Moving the piece</h2>
+<pre><code class="language-kotlin">override fun update(dt: Float) {
+    val m = moving ?: return
+    val leg = m.legs[m.index]
+    m.t += dt
+    val t = min(1f, m.t / leg.time)
+    m.player.x = m.from.x + (leg.to.x - m.from.x) * t
+    m.player.y = m.from.y + (leg.to.y - m.from.y) * t
+    if (leg.hop) m.player.y -= sin(PI * t).toFloat() * 14
+    if (t == 1f) {
+        if (leg.hop) Sound.play(Tone(700.0, 40, Wave.TRIANGLE, 0.1, attackMs = 1))
+        m.from = leg.to
+        m.index++
+        m.t = 0f
+        if (m.index == m.legs.size) { moving = null; m.done() }
+    }
+}</code></pre>
+  <p><code>update</code> moves the piece along its leg by the time that has gone: <code>t</code> goes from 0 to 1, and the piece is that part of the way. A hop lifts it by <code>sin(π t)</code>, which is 0 at both ends and 1 in the middle, so it jumps in an arc.</p>
+
+  <h2>Step 5: The snakes</h2>
+<pre><code class="language-kotlin">// A snake's body: a curve with a bend, from its head to its tail.
+private fun snakePath(head: Int, tail: Int, bendLeft: Boolean): List&lt;Point&gt; {
+    val a = squareCenter(head)
+    val b = squareCenter(tail)
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val length = sqrt(dx * dx + dy * dy)
+    val nx = -dy / length
+    val ny = dx / length
+    val bend = min(45f, length * 0.35f) * if (bendLeft) 1 else -1
+    val c1 = Point(a.x + dx / 3 + nx * bend, a.y + dy / 3 + ny * bend)
+    val c2 = Point(a.x + dx * 2 / 3 - nx * bend, a.y + dy * 2 / 3 - ny * bend)
+    return List(41) { i -&gt;
+        val t = i / 40f
+        val u = 1 - t
+        Point(u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
+            u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y)
+    }
+}</code></pre>
+  <p>A snake's body is a <strong>Bézier curve</strong>: it starts at the head, ends at the tail, and is pulled towards two control points on the way. The control points are pushed out to opposite sides of the straight line, so the snake bends like an S. The curve is worked out as 41 points, and these are both what is drawn and the path a piece slides down.</p>
+<pre><code class="language-kotlin">private val SNAKE_PATHS = SNAKES.keys.mapIndexed { i, head -&gt; head to snakePath(head, SNAKES.getValue(head), i % 2 == 0) }.toMap()</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Land on 1: the ladder takes you to 38.</li>
+    <li>Land on a snake's head: the piece slides down its body, with a falling sound.</li>
+    <li>Close to 100, roll too much: you go to 100 and back.</li>
+    <li>Two pieces on the same square sit side by side.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/snakesandladders/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.snakesandladders
+
+// Snakes and Ladders: roll the die and race up the board to 100.
+//
+// The board is drawn on a canvas of 500 x 550 (the same sizes as the web
+// version): 10 x 10 squares of 50, and a row under them where everyone
+// starts. A moving piece follows a list of "legs": a hop to the next
+// square, a climb up a ladder, or many short legs down a snake's body.
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Point(val x: Float, val y: Float)
+    private class Player(val color: Int, val type: String, var square: Int = 0, var x: Float = 0f, var y: Float = 0f)
+    private class Leg(val to: Point, val time: Float, val hop: Boolean)
+    private class Moving(val player: Player, val legs: List&lt;Leg&gt;, var from: Point, val done: () -&gt; Unit) {
+        var index = 0
+        var t = 0f // seconds into this leg
+    }
+
+    private val modeKeys = listOf("one", "three", "pvp", "pvp4")
+    private var mode = "one"
+
+    private var players = listOf&lt;Player&gt;()
+    private var turnIndex = 0
+    private var winner: Player? = null
+    private var moving: Moving? = null
+    private var busy = false
+    private var lastRoll = 6
+    private var message = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var die: DieView
+    private lateinit var rollButton: Button
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val canContinue get() = started &amp;&amp; winner == null
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "one")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play against").margins(0, 12, 0, 4))
+        val names = listOf("One computer", "Three computers", "A friend", "Three friends")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    // Who plays each color: "human", "computer", or null when it isn't in the game.
+    private fun kind(color: Int): String? = when (mode) {
+        "one" -&gt; when (color) { 0 -&gt; "human"; 1 -&gt; "computer"; else -&gt; null }
+        "three" -&gt; if (color == 0) "human" else "computer"
+        "pvp" -&gt; if (color == 0 || color == 2) "human" else null
+        else -&gt; "human"
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        busy = false
+        players = (0 until 4).mapNotNull { c -&gt; kind(c)?.let { Player(c, it) } }
+        turnIndex = 0
+        winner = null
+        moving = null
+        message = ""
+        lastRoll = 6
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        // Finish a move that was under way at once.
+        moving?.let { m -&gt; moving = null; m.done() }
+        busy = false
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Snakes and Ladders"))
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        val diceRow = row(Gravity.CENTER)
+        die = DieView(this, 6, lastRoll)
+        diceRow.addView(die, LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginEnd = dp(16) })
+        rollButton = button("Roll", Style.BLACK, 18f) { roll() }.apply { typeface = Fonts.bold; minWidth = dp(120) }
+        diceRow.addView(rollButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(diceRow, lp().apply { topMargin = dp(12) })
+        statusText = text("", 18f, C.TEXT).margins(0, 12, 0, 2)
+        card.addView(statusText)
+        messageText = text("", 15f, 0xffc25e00.toInt()).apply { minLines = 2 }
+        card.addView(messageText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); update() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Everyone starts below square 1. Red starts, and then it is the next player's turn.",
+            "Press Roll, and your piece moves as many squares as the die shows, along the numbers: right on the bottom row, left on the next, and so on, up to 100.",
+            "Stop at the bottom of a ladder, and you climb up it. Stop on the head of a snake, and you slide down to its tail.",
+            "You must land exactly on 100. If you roll too much, you go up to 100 and back again by the rest.",
+            "The first player on 100 wins.",
+        )))
+        boardView.startLoop()
+        update()
+        return page
+    }
+
+    private fun current() = players[turnIndex]
+
+    private fun restPosition(player: Player): Point {
+        val index = players.indexOf(player)
+        if (player.square == 0) return Point(30f + index * 34, START_Y)
+        val here = players.filter { it.square == player.square }
+        val center = squareCenter(player.square)
+        if (here.size == 1) return center
+        val (dx, dy) = OFFSETS[here.indexOf(player)]
+        return Point(center.x + dx, center.y + dy)
+    }
+
+    private fun roll() {
+        if (winner != null || busy) return
+        busy = true
+        val player = current()
+        val number = Random.nextInt(6) + 1
+        lastRoll = number
+        die.tilt = Random.nextFloat() * 30 - 15
+        Sound.play(Tone(300.0, 60, Wave.SQUARE, 0.08, toFreq = 500.0))
+        message = ""
+        val legs = mutableListOf&lt;Leg&gt;()
+        var square = player.square
+        var direction = 1
+        repeat(number) {
+            if (square == 100) direction = -1 // too much: bounce back from 100
+            square += direction
+            legs.add(Leg(squareCenter(square), STEP_TIME, true))
+        }
+        var text = "${NAMES[player.color]} rolled $number."
+        if (direction == -1) text += " Too much! Back to $square."
+        val ladder = LADDERS[square]
+        val snake = SNAKES[square]
+        var sound: Tone? = null
+        if (ladder != null) {
+            text += " A ladder, up to $ladder!"
+            square = ladder
+            legs.add(Leg(squareCenter(square), LADDER_TIME, false))
+            sound = Tone(400.0, 600, Wave.TRIANGLE, 0.12, toFreq = 900.0, exponential = false)
+        } else if (snake != null) {
+            text += " A snake, down to $snake!"
+            val path = SNAKE_PATHS.getValue(square)
+            path.forEach { legs.add(Leg(it, SNAKE_TIME / path.size, false)) }
+            square = snake
+            sound = Tone(900.0, 800, Wave.SAWTOOTH, 0.08, toFreq = 200.0, exponential = false)
+        }
+        update()
+        val thisGame = game
+        val end = square
+        handler.postDelayed({
+            if (thisGame != game) return@postDelayed
+            val from = restPosition(player)
+            player.x = from.x
+            player.y = from.y
+            moving = Moving(player, legs, from) {
+                busy = false
+                player.square = end
+                message = text
+                if (end == 100) {
+                    winner = player
+                    Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+                } else {
+                    turnIndex = (turnIndex + 1) % players.size
+                }
+                update()
+            }
+            sound?.let { s -&gt; handler.postDelayed({ Sound.play(s) }, (number * STEP_TIME * 1000).toLong()) }
+        }, DIE_TIME)
+    }
+
+    private fun playerName(player: Player): String {
+        val humans = players.count { it.type == "human" }
+        return if (humans == 1 &amp;&amp; player.type == "human") "You" else NAMES[player.color]
+    }
+
+    private fun update() {
+        if (!::boardView.isInitialized) return
+        val player = current()
+        die.value = lastRoll
+        die.pipColor = PIECE_COLORS[player.color]
+        die.invalidate()
+        rollButton.background = rounded(if (player.color == 3) 0xffc99a0e.toInt() else PIECE_COLORS[player.color], dpf(6))
+        messageText.text = message
+        val w = winner
+        if (w != null) {
+            val name = playerName(w)
+            statusText.text = if (name == "You") "You win! 🎉" else "$name wins!"
+            rollButton.enabled(false)
+            return
+        }
+        rollButton.enabled(!busy &amp;&amp; player.type != "computer")
+        if (busy) return
+        if (player.type == "computer") {
+            statusText.text = "${NAMES[player.color]} is rolling..."
+            val thisGame = game
+            handler.postDelayed({ if (thisGame == game) roll() }, COMPUTER_DELAY)
+        } else {
+            val name = playerName(player)
+            statusText.text = if (name == "You") "Your turn: press Roll." else "$name's turn: press Roll."
+        }
+    }
+
+    inner class BoardView(context: Context) : CanvasView(context, 500f, 550f) {
+
+        init { contentDescription = "The board, with the numbers 1 to 100, the snakes and the ladders" }
+
+        override fun update(dt: Float) {
+            val m = moving ?: return
+            val leg = m.legs[m.index]
+            m.t += dt
+            val t = min(1f, m.t / leg.time)
+            m.player.x = m.from.x + (leg.to.x - m.from.x) * t
+            m.player.y = m.from.y + (leg.to.y - m.from.y) * t
+            if (leg.hop) m.player.y -= sin(PI * t).toFloat() * 14
+            if (t == 1f) {
+                if (leg.hop) Sound.play(Tone(700.0, 40, Wave.TRIANGLE, 0.1, attackMs = 1))
+                m.from = leg.to
+                m.index++
+                m.t = 0f
+                if (m.index == m.legs.size) { moving = null; m.done() }
+            }
+        }
+
+        override fun draw(ctx: Ctx) {
+            drawSquares(ctx)
+            LADDERS.forEach { (from, to) -&gt; drawLadder(ctx, from, to) }
+            SNAKES.keys.forEachIndexed { i, head -&gt; drawSnake(ctx, SNAKE_PATHS.getValue(head), SNAKE_COLORS[i % SNAKE_COLORS.size]) }
+            val m = moving
+            for (player in players) {
+                if (m == null || m.player !== player) {
+                    val spot = restPosition(player)
+                    drawPiece(ctx, spot.x, spot.y, PIECE_COLORS[player.color])
+                }
+            }
+            if (m != null) drawPiece(ctx, m.player.x, m.player.y, PIECE_COLORS[m.player.color])
+        }
+
+        private fun drawSquares(ctx: Ctx) {
+            for (n in 1..100) {
+                val center = squareCenter(n)
+                val row = (n - 1) / 10
+                val col = floor(center.x / SQUARE).toInt()
+                val x = center.x - SQUARE / 2
+                val y = center.y - SQUARE / 2
+                ctx.fillStyle = if (n == 100) "#f6d77a" else ROW_COLORS[row % 4][(row + col) % 2]
+                ctx.fillRect(x, y, SQUARE, SQUARE)
+                ctx.fillStyle = "rgba(60, 40, 20, 0.6)"
+                ctx.font = "bold 12px Arial"
+                ctx.textAlign = "left"
+                ctx.textBaseline = "top"
+                ctx.fillText(n, x + 4, y + 4)
+            }
+            val goal = squareCenter(100)
+            ctx.fillStyle = "#c99a0e"
+            ctx.font = "26px Arial"
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            ctx.fillText("★", goal.x, goal.y + 4)
+            ctx.fillStyle = "#f3dfa8"
+            ctx.fillRect(0, 500, 500, 50)
+            ctx.fillStyle = "rgba(60, 40, 20, 0.6)"
+            ctx.font = "bold 14px Arial"
+            ctx.textAlign = "right"
+            ctx.fillText("START →  1", 490, START_Y)
+        }
+
+        private fun drawLadder(ctx: Ctx, from: Int, to: Int) {
+            val a = squareCenter(from)
+            val b = squareCenter(to)
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val length = sqrt(dx * dx + dy * dy)
+            val nx = -dy / length * 10 // half the width of the ladder, across it
+            val ny = dx / length * 10
+            ctx.lineCap = "round"
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.2)"
+            ctx.lineWidth = 6
+            for (side in listOf(-1, 1)) {
+                ctx.beginPath()
+                ctx.moveTo(a.x + nx * side + 4, a.y + ny * side + 4)
+                ctx.lineTo(b.x + nx * side + 4, b.y + ny * side + 4)
+                ctx.stroke()
+            }
+            ctx.strokeStyle = "#c98a4b"
+            ctx.lineWidth = 4
+            var d = 12f
+            while (d &lt; length - 6) {
+                val x = a.x + dx * d / length
+                val y = a.y + dy * d / length
+                ctx.beginPath()
+                ctx.moveTo(x - nx, y - ny)
+                ctx.lineTo(x + nx, y + ny)
+                ctx.stroke()
+                d += 16
+            }
+            for (side in listOf(-1, 1)) {
+                ctx.strokeStyle = "#6b4423"
+                ctx.lineWidth = 7
+                ctx.beginPath()
+                ctx.moveTo(a.x + nx * side, a.y + ny * side)
+                ctx.lineTo(b.x + nx * side, b.y + ny * side)
+                ctx.stroke()
+                ctx.strokeStyle = "#a0652e"
+                ctx.lineWidth = 4
+                ctx.stroke()
+            }
+        }
+
+        private fun drawSnake(ctx: Ctx, points: List&lt;Point&gt;, color: String) {
+            ctx.lineCap = "round"
+            val last = points.size - 1
+            for (pass in 0 until 3) {
+                for (i in 0 until last) {
+                    val width = 15f - 10f * i / last
+                    if (pass == 2 &amp;&amp; (i / 2) % 3 != 0) continue // the stripes are only on some pieces
+                    ctx.strokeStyle = when (pass) { 0 -&gt; "rgba(30, 20, 10, 0.7)"; 1 -&gt; color; else -&gt; "rgba(0, 0, 0, 0.25)" }
+                    ctx.lineWidth = if (pass == 0) width + 4 else width
+                    ctx.beginPath()
+                    ctx.moveTo(points[i].x, points[i].y)
+                    ctx.lineTo(points[i + 1].x, points[i + 1].y)
+                    ctx.stroke()
+                }
+            }
+            val head = points[0]
+            val angle = atan2(head.y - points[2].y, head.x - points[2].x)
+            ctx.save()
+            ctx.translate(head.x, head.y)
+            ctx.rotate(angle)
+            ctx.strokeStyle = "#d42020" // the tongue
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(10, 0)
+            ctx.lineTo(19, 0)
+            ctx.lineTo(23, -4)
+            ctx.moveTo(19, 0)
+            ctx.lineTo(23, 4)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.ellipse(2, 0, 12, 10, 0, 0, PI * 2)
+            ctx.fillStyle = color
+            ctx.fill()
+            ctx.strokeStyle = "rgba(30, 20, 10, 0.7)"
+            ctx.stroke()
+            for (side in listOf(-1, 1)) {
+                ctx.fillStyle = "white"
+                ctx.beginPath()
+                ctx.arc(5, side * 5, 3.5, 0, PI * 2)
+                ctx.fill()
+                ctx.fillStyle = "#111111"
+                ctx.beginPath()
+                ctx.arc(6, side * 5, 1.8, 0, PI * 2)
+                ctx.fill()
+            }
+            ctx.restore()
+        }
+
+        private fun drawPiece(ctx: Ctx, x: Float, y: Float, color: Int) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+            ctx.beginPath()
+            ctx.ellipse(x, y + 13, 11, 4, 0, 0, PI * 2)
+            ctx.fill()
+            val shine = ctx.createLinearGradient(x - 11, 0, x + 11, 0)
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.55)")
+            shine.addColorStop(0.4, "rgba(255, 255, 255, 0)")
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.25)")
+            ctx.beginPath()
+            ctx.moveTo(x - 11, y + 12)
+            ctx.quadraticCurveTo(x - 9, y + 2, x - 4, y - 3)
+            ctx.lineTo(x + 4, y - 3)
+            ctx.quadraticCurveTo(x + 9, y + 2, x + 11, y + 12)
+            ctx.closePath()
+            ctx.arc(x, y - 9, 7, 0, PI * 2)
+            ctx.fillStyle = String.format("#%06x", color and 0xffffff)
+            ctx.fill()
+            ctx.fillStyle = shine
+            ctx.fill()
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.6)"
+            ctx.lineWidth = 1.5
+            ctx.stroke()
+        }
+    }
+
+    companion object {
+        const val SQUARE = 50f          // pixels for one square; the board is 10 x 10
+        const val START_Y = 525f        // the row under the board where everyone starts
+        const val STEP_TIME = 0.17f     // seconds for one hop from square to square
+        const val LADDER_TIME = 0.7f    // seconds to climb a ladder
+        const val SNAKE_TIME = 0.9f     // seconds to slide down a snake
+        const val COMPUTER_DELAY = 700L // ms before a computer rolls
+        const val DIE_TIME = 450L       // ms the die shows before the piece moves
+
+        val NAMES = listOf("Red", "Blue", "Green", "Yellow") // in turn order
+        val PIECE_COLORS = intArrayOf(0xffd93a3a.toInt(), 0xff2f6fd6.toInt(), 0xff2e9e4f.toInt(), 0xffe8b923.toInt())
+        val LADDERS = linkedMapOf(1 to 38, 4 to 14, 9 to 31, 21 to 42, 28 to 84, 36 to 44, 51 to 67, 71 to 91, 80 to 100)
+        val SNAKES = linkedMapOf(16 to 6, 47 to 26, 49 to 11, 56 to 53, 62 to 19, 64 to 60, 87 to 24, 93 to 73, 95 to 75, 98 to 78)
+        val SNAKE_COLORS = listOf("#3f9e3a", "#8e4fd0", "#e07b1a", "#2f9fb0", "#c8344a")
+        val ROW_COLORS = listOf(
+            listOf("#fde9a9", "#fbd98a"),
+            listOf("#d8edbd", "#bfe0a0"),
+            listOf("#cbe8f5", "#a9d7ee"),
+            listOf("#f8d3dc", "#f1b8c6"),
+        )
+        private val OFFSETS = listOf(-9f to -6f, 9f to -6f, -9f to 9f, 9f to 9f)
+
+        private fun squareCenter(n: Int): Point {
+            val row = (n - 1) / 10        // 0 is the bottom row
+            var col = (n - 1) % 10
+            if (row % 2 == 1) col = 9 - col // every other row goes left
+            return Point(col * SQUARE + SQUARE / 2, (9 - row) * SQUARE + SQUARE / 2)
+        }
+
+        // A snake's body: a curve with a bend, from its head to its tail.
+        private fun snakePath(head: Int, tail: Int, bendLeft: Boolean): List&lt;Point&gt; {
+            val a = squareCenter(head)
+            val b = squareCenter(tail)
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val length = sqrt(dx * dx + dy * dy)
+            val nx = -dy / length
+            val ny = dx / length
+            val bend = min(45f, length * 0.35f) * if (bendLeft) 1 else -1
+            val c1 = Point(a.x + dx / 3 + nx * bend, a.y + dy / 3 + ny * bend)
+            val c2 = Point(a.x + dx * 2 / 3 - nx * bend, a.y + dy * 2 / 3 - ny * bend)
+            return List(41) { i -&gt;
+                val t = i / 40f
+                val u = 1 - t
+                Point(u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
+                    u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y)
+            }
+        }
+
+        private val SNAKE_PATHS = SNAKES.keys.mapIndexed { i, head -&gt; head to snakePath(head, SNAKES.getValue(head), i % 2 == 0) }.toMap()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make your own board, with your own snakes and ladders.</li>
+    <li>Let a 6 give another roll.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/snakes-and-ladders/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

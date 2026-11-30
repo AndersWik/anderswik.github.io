@@ -1,0 +1,436 @@
+---
+layout: default
+title: "Egg clock"
+permalink: /tutorials/android/egg-clock/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: [kotlin, android, timer, Handler, Runnable, postDelayed, sound, AudioTrack, synthesizer, sine wave, envelope, Sound.kt, keepScreenOn, coerceIn, Pair]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Egg clock</h1>
+<p>Set the minutes and seconds, tap Start, and the clock counts down and beeps when it reaches zero, again and again until you tap Stop. It is the first app with sound, so this tutorial also shows the toolkit's <strong>Sound kit</strong>, which every game uses for its sound effects.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/egg-clock/app.webp" alt="Egg Clock" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.eggclock</code> and the app name <strong>Egg Clock</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.eggclock</code>.</p>
+
+  <h2>Step 2: The screen</h2>
+<pre><code class="language-kotlin">override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val (page, card) = page(plain = true)
+    card.addView(title("Egg Clock"))
+    val row = row(Gravity.TOP)
+    val (m, mText) = bigNumber("Minutes", size = 56f)
+    val (s, sText) = bigNumber("Seconds", size = 56f)
+    row.addView(m, LinearLayout.LayoutParams(0, WRAP, 1f))
+    row.addView(s, LinearLayout.LayoutParams(0, WRAP, 1f))
+    card.addView(row, lp())
+    minutesText = mText
+    secondsText = sText
+
+    fun pair(a: android.widget.Button, b: android.widget.Button) = row(Gravity.CENTER).apply {
+        for (x in listOf(a, b)) {
+            x.minHeight = dp(70)
+            addView(x, LinearLayout.LayoutParams(0, dp(70), 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
+        }
+    }
+    card.addView(pair(button("Start", Style.SUCCESS, 18f) { start() },
+        button("Stop", Style.WARNING, 18f) { stop() }), lp().apply { topMargin = dp(16) })
+    card.addView(pair(button("Increase Min", Style.SECONDARY, 18f) { changeTime(60) },
+        button("Decrease Min", Style.SECONDARY, 18f) { changeTime(-60) }), lp())
+    card.addView(pair(button("Increase Sec", Style.SECONDARY, 18f) { changeTime(1) },
+        button("Decrease Sec", Style.SECONDARY, 18f) { changeTime(-1) }), lp())
+    setContentView(page)
+    showTime()
+}</code></pre>
+  <p><code>bigNumber</code> from the toolkit makes a label over a big number in a white box, and gives back both the whole thing and the number's <code>TextView</code>, as a <code>Pair</code>. The buttons come in pairs, side by side, made by the local function <code>pair</code>.</p>
+
+  <h2>Step 3: Counting down</h2>
+<pre><code class="language-kotlin">private val ticker = object : Runnable {
+    override fun run() {
+        tick()
+        if (running) handler.postDelayed(this, 1000)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// Called once every second while the clock runs.
+private fun tick() {
+    if (secondsLeft &gt; 0) {
+        secondsLeft--
+        showTime()
+    }
+    // Also true if the time was set to 0 with the buttons while running.
+    if (secondsLeft == 0) {
+        running = false
+        handler.removeCallbacks(ticker)
+        beeping = true
+        handler.post(beeper)
+    }
+}</code></pre>
+  <p>A <code>Handler</code> runs the <code>ticker</code> once a second, the way <code>setTimeout</code> calling itself does on the web. When the time is up, the ticker stops and the <code>beeper</code> starts, which beeps once a second until Stop:</p>
+<pre><code class="language-kotlin">private val beeper = object : Runnable {
+    override fun run() {
+        beep()
+        handler.postDelayed(this, 1000)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun start() {
+    // Don't start twice, and there is nothing to count down from 0.
+    if (running || secondsLeft == 0) return
+    // Stop a beep that is still going from the last time.
+    handler.removeCallbacks(beeper)
+    beeping = false
+    running = true
+    keepScreenOn(true)
+    handler.postDelayed(ticker, 1000)
+}</code></pre>
+<pre><code class="language-kotlin">// Pause the countdown and stop any beeping.
+private fun stop() {
+    running = false
+    beeping = false
+    handler.removeCallbacks(ticker)
+    handler.removeCallbacks(beeper)
+    keepScreenOn(false)
+}</code></pre>
+  <p><code>keepScreenOn</code> keeps the screen from going dark while the clock runs, so you can see it from the stove.</p>
+<pre><code class="language-kotlin">// Add (positive) or remove (negative) time, but stay within 0 and one hour.
+private fun changeTime(seconds: Int) {
+    secondsLeft = (secondsLeft + seconds).coerceIn(0, MAX_SECONDS)
+    showTime()
+}</code></pre>
+  <p><code>coerceIn(0, MAX_SECONDS)</code> keeps the time between 0 and an hour, like <code>Math.min(Math.max(...))</code>.</p>
+
+  <h2>Step 4: Making a sound</h2>
+<pre><code class="language-kotlin">// A short beep: a 880 Hz tone (a high A), 0.3 seconds long.
+private fun beep() = Sound.play(Tone(880.0, 300, Wave.SINE, 0.5, exponential = false, attackMs = 2))</code></pre>
+  <p>The web version beeps with the Web Audio API: an oscillator that makes a tone. Android has no oscillators, but it can play <strong>samples</strong>: a sound is a list of numbers, how far the speaker is pushed out or in, 22050 of them a second. The Sound kit computes those numbers for a tone, and plays them.</p>
+  <p>A <code>Tone</code> is a frequency, a length in milliseconds, a wave and a volume, and it can slide to another frequency, start later, and fade:</p>
+<pre><code class="language-kotlin">/** One sound: a frequency that can slide from [freq] to [toFreq], with an attack and a decay. */
+data class Tone(
+    val freq: Double,
+    val ms: Int,
+    val wave: Wave = Wave.SINE,
+    val volume: Double = 0.3,
+    val toFreq: Double = freq,
+    val delayMs: Int = 0,
+    val attackMs: Int = 5,
+    val exponential: Boolean = true,
+)</code></pre>
+<pre><code class="language-kotlin">private fun render(tones: List&lt;Tone&gt;): ShortArray {
+    val total = tones.maxOf { (it.delayMs + it.ms) } * RATE / 1000 + 1
+    val mix = DoubleArray(total)
+    val random = java.util.Random(1)
+    for (t in tones) {
+        val start = t.delayMs * RATE / 1000
+        val n = t.ms * RATE / 1000
+        val attack = maxOf(1, t.attackMs * RATE / 1000)
+        var phase = 0.0
+        for (i in 0 until n) {
+            val p = i.toDouble() / n
+            val f = if (t.toFreq == t.freq) t.freq else t.freq * Math.pow(t.toFreq / t.freq, p)
+            phase += f / RATE
+            val x = phase - Math.floor(phase)
+            val v = when (t.wave) {
+                Wave.SINE -&gt; sin(2 * PI * x)
+                Wave.SQUARE -&gt; if (x &lt; 0.5) 0.6 else -0.6
+                Wave.TRIANGLE -&gt; 4 * kotlin.math.abs(x - 0.5) - 1
+                Wave.SAWTOOTH -&gt; (2 * x - 1) * 0.7
+                Wave.NOISE -&gt; random.nextDouble() * 2 - 1
+            }
+            val env = min(1.0, i.toDouble() / attack) *
+                (if (t.exponential) exp(-5.0 * p) else 1 - p)
+            if (start + i &lt; total) mix[start + i] += v * env * t.volume
+        }
+    }
+    return ShortArray(total) { (mix[it].coerceIn(-1.0, 1.0) * 32000).toInt().toShort() }
+}</code></pre>
+  <p>For every sample, <code>phase</code> moves on by the frequency, and the wave turns where we are in one swing, 0 to 1, into a value: a <code>sin</code> for a soft sine tone, a jump from high to low for a square wave's buzz, a ramp for a sawtooth, random numbers for noise. The <strong>envelope</strong>, <code>env</code>, starts at 0, rises over the attack so the tone doesn't click, and fades out, fast with <code>exp</code> like a plucked string, or straight down. Several tones are added together, so one call can play a chord or a little tune.</p>
+<pre><code class="language-kotlin">/** Play tones at once (each with its own delay). Returns at once. */
+fun play(vararg tones: Tone) {
+    if (!enabled || tones.isEmpty()) return
+    val key = tones.toList()
+    executor.execute {
+        val samples = synchronized(cache) { cache.getOrPut(key) { render(key) } }
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(samples.size * 2)
+                .build()
+            track.write(samples, 0, samples.size)
+            track.play()
+            val ms = samples.size * 1000L / RATE
+            Thread {
+                Thread.sleep(ms + 100)
+                track.release()
+            }.start()
+        } catch (e: Exception) {
+            // No audio device: play nothing.
+        }
+    }
+}</code></pre>
+  <p>Computing the samples takes a moment, so <code>play</code> does it on a thread of its own, with an <code>Executor</code> that runs one job after the other. Every sound that has been made is kept in <code>cache</code>, so a sound played again starts at once. An <code>AudioTrack</code> plays the samples, and is let go when it is done.</p>
+  <p>Add <code>Sound.kt</code> (the whole file is below) next to <code>MainActivity.kt</code>, as in Step 1.</p>
+<p><strong>Sound.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.eggclock
+
+// Tiny synthesizer for the sound effects. The web apps make their sounds with
+// the Web Audio API (oscillators and envelopes); this makes the same kind of
+// sounds by computing the samples and playing them with an AudioTrack.
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.sin
+
+enum class Wave { SINE, SQUARE, TRIANGLE, SAWTOOTH, NOISE }
+
+/** One sound: a frequency that can slide from [freq] to [toFreq], with an attack and a decay. */
+data class Tone(
+    val freq: Double,
+    val ms: Int,
+    val wave: Wave = Wave.SINE,
+    val volume: Double = 0.3,
+    val toFreq: Double = freq,
+    val delayMs: Int = 0,
+    val attackMs: Int = 5,
+    val exponential: Boolean = true,
+)
+
+object Sound {
+    private const val RATE = 22050
+    private val executor = Executors.newSingleThreadExecutor()
+    private val cache = HashMap&lt;List&lt;Tone&gt;, ShortArray&gt;()
+    var enabled = true
+
+    /** Play tones at once (each with its own delay). Returns at once. */
+    fun play(vararg tones: Tone) {
+        if (!enabled || tones.isEmpty()) return
+        val key = tones.toList()
+        executor.execute {
+            val samples = synchronized(cache) { cache.getOrPut(key) { render(key) } }
+            try {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(samples.size * 2)
+                    .build()
+                track.write(samples, 0, samples.size)
+                track.play()
+                val ms = samples.size * 1000L / RATE
+                Thread {
+                    Thread.sleep(ms + 100)
+                    track.release()
+                }.start()
+            } catch (e: Exception) {
+                // No audio device: play nothing.
+            }
+        }
+    }
+
+    fun beep(freq: Double, ms: Int, wave: Wave = Wave.SINE, volume: Double = 0.3) =
+        play(Tone(freq, ms, wave, volume))
+
+    /** Notes one after another. */
+    fun melody(freqs: List&lt;Double&gt;, noteMs: Int, wave: Wave = Wave.TRIANGLE, volume: Double = 0.25) =
+        play(*freqs.mapIndexed { i, f -&gt; Tone(f, noteMs, wave, volume, delayMs = i * noteMs) }.toTypedArray())
+
+    private fun render(tones: List&lt;Tone&gt;): ShortArray {
+        val total = tones.maxOf { (it.delayMs + it.ms) } * RATE / 1000 + 1
+        val mix = DoubleArray(total)
+        val random = java.util.Random(1)
+        for (t in tones) {
+            val start = t.delayMs * RATE / 1000
+            val n = t.ms * RATE / 1000
+            val attack = maxOf(1, t.attackMs * RATE / 1000)
+            var phase = 0.0
+            for (i in 0 until n) {
+                val p = i.toDouble() / n
+                val f = if (t.toFreq == t.freq) t.freq else t.freq * Math.pow(t.toFreq / t.freq, p)
+                phase += f / RATE
+                val x = phase - Math.floor(phase)
+                val v = when (t.wave) {
+                    Wave.SINE -&gt; sin(2 * PI * x)
+                    Wave.SQUARE -&gt; if (x &lt; 0.5) 0.6 else -0.6
+                    Wave.TRIANGLE -&gt; 4 * kotlin.math.abs(x - 0.5) - 1
+                    Wave.SAWTOOTH -&gt; (2 * x - 1) * 0.7
+                    Wave.NOISE -&gt; random.nextDouble() * 2 - 1
+                }
+                val env = min(1.0, i.toDouble() / attack) *
+                    (if (t.exponential) exp(-5.0 * p) else 1 - p)
+                if (start + i &lt; total) mix[start + i] += v * env * t.volume
+            }
+        }
+        return ShortArray(total) { (mix[it].coerceIn(-1.0, 1.0) * 32000).toInt().toShort() }
+    }
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Set 0:05 and tap Start: it should count 5, 4, 3, 2, 1, 0, and beep every second.</li>
+    <li>Tap Stop: the beeping stops.</li>
+    <li>Tap Start with 0:00: nothing should happen.</li>
+    <li>Try to go above 60 minutes or below 0.</li>
+    <li>While it runs, the screen shouldn't turn off.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/eggclock/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.eggclock
+
+// Egg clock: count down from a chosen time and beep when it reaches zero.
+//
+// State:
+//   secondsLeft  how much time is left, in seconds
+//   running      the countdown is going
+//   beeping      the repeating beep is going
+//
+// A Handler calls tick() once every second while the clock runs.
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : AppActivity() {
+
+    private var secondsLeft = 0
+    private var running = false
+    private var beeping = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var minutesText: TextView
+    private lateinit var secondsText: TextView
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            tick()
+            if (running) handler.postDelayed(this, 1000)
+        }
+    }
+
+    private val beeper = object : Runnable {
+        override fun run() {
+            beep()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        card.addView(title("Egg Clock"))
+        val row = row(Gravity.TOP)
+        val (m, mText) = bigNumber("Minutes", size = 56f)
+        val (s, sText) = bigNumber("Seconds", size = 56f)
+        row.addView(m, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(s, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(row, lp())
+        minutesText = mText
+        secondsText = sText
+
+        fun pair(a: android.widget.Button, b: android.widget.Button) = row(Gravity.CENTER).apply {
+            for (x in listOf(a, b)) {
+                x.minHeight = dp(70)
+                addView(x, LinearLayout.LayoutParams(0, dp(70), 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
+            }
+        }
+        card.addView(pair(button("Start", Style.SUCCESS, 18f) { start() },
+            button("Stop", Style.WARNING, 18f) { stop() }), lp().apply { topMargin = dp(16) })
+        card.addView(pair(button("Increase Min", Style.SECONDARY, 18f) { changeTime(60) },
+            button("Decrease Min", Style.SECONDARY, 18f) { changeTime(-60) }), lp())
+        card.addView(pair(button("Increase Sec", Style.SECONDARY, 18f) { changeTime(1) },
+            button("Decrease Sec", Style.SECONDARY, 18f) { changeTime(-1) }), lp())
+        setContentView(page)
+        showTime()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    // 125 seconds -&gt; "02" minutes and "05" seconds
+    private fun showTime() {
+        minutesText.text = "%02d".format(secondsLeft / 60)
+        secondsText.text = "%02d".format(secondsLeft % 60)
+    }
+
+    // A short beep: a 880 Hz tone (a high A), 0.3 seconds long.
+    private fun beep() = Sound.play(Tone(880.0, 300, Wave.SINE, 0.5, exponential = false, attackMs = 2))
+
+    // Add (positive) or remove (negative) time, but stay within 0 and one hour.
+    private fun changeTime(seconds: Int) {
+        secondsLeft = (secondsLeft + seconds).coerceIn(0, MAX_SECONDS)
+        showTime()
+    }
+
+    // Called once every second while the clock runs.
+    private fun tick() {
+        if (secondsLeft &gt; 0) {
+            secondsLeft--
+            showTime()
+        }
+        // Also true if the time was set to 0 with the buttons while running.
+        if (secondsLeft == 0) {
+            running = false
+            handler.removeCallbacks(ticker)
+            beeping = true
+            handler.post(beeper)
+        }
+    }
+
+    private fun start() {
+        // Don't start twice, and there is nothing to count down from 0.
+        if (running || secondsLeft == 0) return
+        // Stop a beep that is still going from the last time.
+        handler.removeCallbacks(beeper)
+        beeping = false
+        running = true
+        keepScreenOn(true)
+        handler.postDelayed(ticker, 1000)
+    }
+
+    // Pause the countdown and stop any beeping.
+    private fun stop() {
+        running = false
+        beeping = false
+        handler.removeCallbacks(ticker)
+        handler.removeCallbacks(beeper)
+        keepScreenOn(false)
+    }
+
+    companion object {
+        const val MAX_SECONDS = 60 * 60 // one hour
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the beep a little tune: <code>Sound.melody(listOf(523.0, 659.0, 784.0), 150)</code>.</li>
+    <li>Change the wave to <code>Wave.SQUARE</code> and hear the difference.</li>
+    <li>Add buttons for 3, 6 and 9 minutes: soft, medium and hard boiled.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/egg-clock/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

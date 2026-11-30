@@ -1,0 +1,587 @@
+---
+layout: default
+title: "Yatzy"
+permalink: /tutorials/android/yatzy/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, yatzy, yahtzee, dice, DieView, lambda, function type, score sheet, HashMap, also, IntArray, computer player, best score]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Yatzy</h1>
+<p>Yatzy: five dice, three rolls a turn, and fifteen boxes to fill on the score sheet. Keep the dice you want between rolls, then score them in a box. Ones to Sixes give a bonus of 50 if they add up to 63. Play alone for a best score, or against the computer or friends.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/yatzy/menu.webp" alt="The menu of Yatzy" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/yatzy/game.webp" alt="Yatzy running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.yatzy</code> and the app name <strong>Yatzy</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.yatzy</code>.</p>
+
+  <h2>Step 2: Boxes as functions</h2>
+<pre><code class="language-kotlin">private class Box(val id: String, val name: String, val upper: Int = 0, val score: (List&lt;Int&gt;) -&gt; Int)</code></pre>
+<pre><code class="language-kotlin">private val BOXES = listOf(
+    Box("ones", "Ones", 1) { d -&gt; countDice(d)[1] * 1 },
+    Box("twos", "Twos", 2) { d -&gt; countDice(d)[2] * 2 },
+    Box("threes", "Threes", 3) { d -&gt; countDice(d)[3] * 3 },
+    Box("fours", "Fours", 4) { d -&gt; countDice(d)[4] * 4 },
+    Box("fives", "Fives", 5) { d -&gt; countDice(d)[5] * 5 },
+    Box("sixes", "Sixes", 6) { d -&gt; countDice(d)[6] * 6 },
+    Box("pair", "One pair") { d -&gt; highestGroup(d, 2) * 2 },
+    Box("twoPairs", "Two pairs") { d -&gt;
+        val counts = countDice(d)
+        val pairs = (6 downTo 1).filter { counts[it] &gt;= 2 }
+        if (pairs.size &gt;= 2) (pairs[0] + pairs[1]) * 2 else 0
+    },
+    Box("three", "Three of a kind") { d -&gt; highestGroup(d, 3) * 3 },
+    Box("four", "Four of a kind") { d -&gt; highestGroup(d, 4) * 4 },
+    Box("small", "Small straight") { d -&gt; if (sortedText(d) == "12345") 15 else 0 },
+    Box("large", "Large straight") { d -&gt; if (sortedText(d) == "23456") 20 else 0 },
+    Box("house", "Full house") { d -&gt;
+        val groups = countDice(d).filter { it &gt; 0 }.sorted()
+        if (groups == listOf(2, 3)) d.sum() else 0
+    },
+    Box("chance", "Chance") { d -&gt; d.sum() },
+    Box("yatzy", "Yatzy") { d -&gt; if (highestGroup(d, 5) &gt; 0) 50 else 0 },
+)</code></pre>
+  <p>As the bets in <a href="/tutorials/android/sic-bo/">Sic Bo</a>, every box has a function that scores the five dice. Most of them start from how many there are of each number:</p>
+<pre><code class="language-kotlin">fun countDice(dice: List&lt;Int&gt;) = IntArray(7).also { c -&gt; dice.forEach { c[it]++ } }</code></pre>
+<pre><code class="language-kotlin">fun highestGroup(dice: List&lt;Int&gt;, size: Int): Int {
+    val counts = countDice(dice)
+    for (value in 6 downTo 1) if (counts[value] &gt;= size) return value
+    return 0
+}</code></pre>
+<pre><code class="language-kotlin">private fun sortedText(dice: List&lt;Int&gt;) = dice.sorted().joinToString("")</code></pre>
+  <p><code>countDice</code> gives an array where place 1 is the number of ones, place 2 the number of twos, and so on. A full house is two groups, of 2 and 3. A straight is easiest to check as text: the dice sorted, "12345" or "23456".</p>
+
+  <h2>Step 3: Rolling and scoring</h2>
+<pre><code class="language-kotlin">private fun rollDice() {
+    for (i in 0 until 5) if (!kept[i]) dice[i] = Random.nextInt(6) + 1
+    rollsLeft--
+    Sound.play(Tone(250.0, 70, Wave.SQUARE, 0.06, toFreq = 450.0), Tone(300.0, 60, Wave.SQUARE, 0.06, toFreq = 520.0, delayMs = 90))
+}</code></pre>
+<pre><code class="language-kotlin">private fun scoreIn(id: String) {
+    val box = BOXES.first { it.id == id }
+    current().scores[id] = box.score(dice)
+    lastBox = turn to id
+    turn = (turn + 1) % players.size
+    rollsLeft = ROLLS
+    kept = BooleanArray(5)
+    gameOver = players.all { it.scores.size == BOXES.size }
+    Sound.play(Tone(784.0, 90, Wave.TRIANGLE, 0.12))
+}</code></pre>
+<pre><code class="language-kotlin">private fun upperSum(player: Player) = BOXES.filter { it.upper &gt; 0 }.sumOf { player.scores[it.id] ?: 0 }</code></pre>
+<pre><code class="language-kotlin">private fun bonus(player: Player) = if (upperSum(player) &gt;= BONUS_AT) BONUS else 0</code></pre>
+<pre><code class="language-kotlin">private fun total(player: Player) = bonus(player) + player.scores.values.sum()</code></pre>
+  <p>A player's scores are a map from a box's id to its score: a box that isn't in the map is still free.</p>
+<pre><code class="language-kotlin">private fun afterScore() {
+    if (gameOver) {
+        if (players.size == 1) {
+            val t = total(players[0])
+            newBest = t &gt; best()
+            if (newBest) prefs.edit().putInt("best", t).apply()
+        }
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    }
+    show()
+    if (!gameOver &amp;&amp; current().type == "computer") computerSoon()
+}</code></pre>
+
+  <h2>Step 4: The computer</h2>
+<pre><code class="language-kotlin">private fun computerKeep(player: Player): BooleanArray {
+    val counts = countDice(dice)
+    if (isFree(player, "small") || isFree(player, "large")) {
+        for (run in listOf(listOf(2, 3, 4, 5), listOf(1, 2, 3, 4), listOf(3, 4, 5, 6))) {
+            if (run.all { counts[it] &gt; 0 }) {
+                val used = mutableListOf&lt;Int&gt;()
+                return BooleanArray(5) { i -&gt;
+                    val keep = dice[i] in run &amp;&amp; dice[i] !in used
+                    if (keep) used.add(dice[i])
+                    keep
+                }
+            }
+        }
+    }
+    var target = 6
+    var bestScore = -1
+    for (value in 1..6) {
+        val upperFree = isFree(player, BOXES[value - 1].id)
+        val score = counts[value] * 10 + value + if (upperFree) 3 else 0
+        if (score &gt; bestScore) { bestScore = score; target = value }
+    }
+    return BooleanArray(5) { dice[it] == target }
+}</code></pre>
+  <p>Between rolls, the computer keeps four in a row if it has them and a straight box is free. Otherwise it keeps the number it has most of, the higher the better.</p>
+<pre><code class="language-kotlin">private fun computerHappy(player: Player) = listOf("yatzy", "large", "small", "house").any { id -&gt;
+    isFree(player, id) &amp;&amp; BOXES.first { it.id == id }.score(dice) &gt; 0
+}</code></pre>
+<pre><code class="language-kotlin">// What each lower box usually gives, for the computer.
+val USUAL = mapOf("pair" to 9, "twoPairs" to 15, "three" to 12, "four" to 10, "small" to 10, "large" to 12, "house" to 16, "chance" to 23, "yatzy" to 10)</code></pre>
+<pre><code class="language-kotlin">private fun boxValue(box: Box, player: Player): Int {
+    val score = box.score(dice)
+    val usual = if (box.upper &gt; 0) box.upper * 3 else USUAL.getValue(box.id)
+    if (score == 0) return -usual
+    if (box.upper &gt; 0 &amp;&amp; score &gt;= usual) return score - usual + 10
+    if (box.id == "chance" &amp;&amp; player.scores.size &lt; 12) return score - usual - 8 // save chance for later
+    return score - usual
+}</code></pre>
+<pre><code class="language-kotlin">private fun bestBox(player: Player) = BOXES.filter { isFree(player, it.id) }.maxByOrNull { boxValue(it, player) }!!.id</code></pre>
+  <p>When it is done rolling, it scores in the box where the dice do best compared with what that box usually gives. Three sixes in Sixes is good; the same dice in Chance is a waste. A 0 costs what the box usually gives. Chance is saved for late in the game.</p>
+<pre><code class="language-kotlin">private fun computerStep() {
+    val player = current()
+    if (rollsLeft == ROLLS || (rollsLeft &gt; 0 &amp;&amp; !computerHappy(player))) {
+        if (rollsLeft &lt; ROLLS) {
+            kept = computerKeep(player)
+            show()
+        }
+        val thisGame = game
+        handler.postDelayed({
+            if (thisGame != game) return@postDelayed
+            rollDice()
+            show(true)
+            computerSoon()
+        }, if (rollsLeft &lt; ROLLS) COMPUTER_DELAY else 0L)
+        return
+    }
+    scoreIn(bestBox(player))
+    afterScore()
+}</code></pre>
+
+  <h2>Step 5: The score sheet</h2>
+  <p>The sheet is a table with a column for each player, rebuilt after every turn. Local functions inside <code>showSheet</code> make the cells and rows. Each free box in the current player's column shows what the dice would score there, and a tap scores it.</p>
+<pre><code class="language-kotlin">fun addBox(box: Box) = addRow(box.name) { p, player -&gt;
+    val now = p == turn &amp;&amp; !gameOver
+    val score = player.scores[box.id]
+    when {
+        score != null -&gt; cell("$score", now, false, false).apply {
+            if (lastBox == p to box.id) {
+                background = rounded(0xfff6d77a.toInt(), 0f, 1, border)
+                handler.postDelayed({ background = rounded(if (p == turn &amp;&amp; !gameOver) 0xfffdf3d8.toInt() else Color.WHITE, 0f, 1, border) }, 1000)
+            }
+        }
+        canPick &amp;&amp; p == turn -&gt; cell("${box.score(dice)}", now, false, false).apply {
+            setTypeface(Fonts.regular, Typeface.ITALIC)
+            setTextColor(0xff999999.toInt())
+            contentDescription = "${box.name}: ${box.score(dice)} points"
+            setOnClickListener { if (canPick &amp;&amp; current().type == "human") { scoreIn(box.id); afterScore() } }
+        }
+        else -&gt; cell("", now, false, false)
+    }
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Roll, tap dice to keep them, and roll again: the kept dice stay.</li>
+    <li>The free boxes show what you would score.</li>
+    <li>Score 63 in the upper boxes: the bonus of 50 is added.</li>
+    <li>Play alone: a new best score is saved.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/yatzy/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.yatzy
+
+// Yatzy: five dice, three rolls a turn, and fifteen boxes to fill.
+//
+// Each box has a score function for the five dice. The computer keeps the
+// dice of a straight while a straight box is free, or else the number it
+// has most of, and stops rolling when it has a Yatzy, a straight or a full
+// house for a free box. Then it picks the box that beats what that box
+// usually gives by the most.
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Box(val id: String, val name: String, val upper: Int = 0, val score: (List&lt;Int&gt;) -&gt; Int)
+    private class Player(val name: String, val type: String, val scores: HashMap&lt;String, Int&gt; = HashMap())
+
+    private val modeKeys = listOf("solo", "computer", "pvp", "pvp4")
+    private var mode = "computer"
+
+    private var players = listOf&lt;Player&gt;()
+    private var turn = 0
+    private var dice = mutableListOf(1, 2, 3, 4, 5)
+    private var kept = BooleanArray(5)
+    private var rollsLeft = ROLLS
+    private var gameOver = false
+    private var lastBox: Pair&lt;Int, String&gt;? = null
+    private var newBest = false
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var dieViews: List&lt;DieView&gt;
+    private lateinit var keepTags: List&lt;TextView&gt;
+    private lateinit var rollButton: Button
+    private lateinit var statusText: TextView
+    private lateinit var sheet: LinearLayout
+
+    override val canContinue get() = started &amp;&amp; !gameOver
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "computer")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play").margins(0, 12, 0, 4))
+        val names = listOf("Alone", "Against the computer", "With a friend", "With three friends")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        players = when (mode) {
+            "solo" -&gt; listOf(Player("You", "human"))
+            "pvp" -&gt; listOf(Player("Player 1", "human"), Player("Player 2", "human"))
+            "pvp4" -&gt; listOf(Player("P1", "human"), Player("P2", "human"), Player("P3", "human"), Player("P4", "human"))
+            else -&gt; listOf(Player("You", "human"), Player("Computer", "computer"))
+        }
+        turn = 0
+        dice = mutableListOf(1, 2, 3, 4, 5)
+        kept = BooleanArray(5)
+        rollsLeft = ROLLS
+        gameOver = false
+        lastBox = null
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Yatzy"))
+        val diceRow = row(Gravity.CENTER)
+        val views = mutableListOf&lt;DieView&gt;()
+        val tags = mutableListOf&lt;TextView&gt;()
+        for (i in 0 until 5) {
+            val holder = column(Gravity.CENTER_HORIZONTAL)
+            val die = DieView(this, 6, dice[i]).apply { contentDescription = "Die ${i + 1}" }
+            die.setOnClickListener {
+                if (current().type != "human" || gameOver || rollsLeft == ROLLS || rollsLeft == 0) return@setOnClickListener
+                kept[i] = !kept[i]
+                Sound.play(Tone(if (kept[i]) 880.0 else 660.0, 40, Wave.TRIANGLE, 0.1, attackMs = 1))
+                showDice()
+            }
+            holder.addView(die, LinearLayout.LayoutParams(dp(54), dp(60)))
+            val tag = text("KEEP", 11f, 0xff222222.toInt(), bold = true).apply {
+                background = rounded(0xfff6d77a.toInt(), dpf(3))
+                setPadding(dp(5), dp(1), dp(5), dp(1))
+            }
+            holder.addView(tag, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(4) })
+            diceRow.addView(holder, LinearLayout.LayoutParams(0, WRAP, 1f))
+            views += die
+            tags += tag
+        }
+        dieViews = views
+        keepTags = tags
+        card.addView(diceRow, lp().apply { setMargins(0, dp(8), 0, dp(12)) })
+        rollButton = button("Roll", Style.GOLD, 17f) { humanRoll() }.apply { typeface = Fonts.bold }
+        card.addView(rollButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        statusText = text("", 16f, C.TEXT).margins(0, 10, 0, 12)
+        statusText.minLines = 2
+        card.addView(statusText)
+        sheet = column(Gravity.START)
+        card.addView(sheet, lp())
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(16) })
+        card.addView(rules(listOf(
+            "On your turn you can roll the five dice up to three times. Before a new roll, tap the dice you want to keep. Kept dice are marked KEEP.",
+            "After your rolls, pick a box on the score sheet for the dice. The sheet shows in grey what each free box would give. Every box can only be used once, so sometimes you have to put a 0 in one.",
+            "Ones to Sixes: the sum of the dice with that number. If these six boxes add up to 63 or more, you get a bonus of 50.",
+            "One pair, Three of a kind, Four of a kind: the sum of those dice. Two pairs: the sum of two different pairs.",
+            "Small straight: 1 2 3 4 5, gives 15. Large straight: 2 3 4 5 6, gives 20.",
+            "Full house: three of one number and two of another, the sum of all five. Chance: any dice, the sum of all five.",
+            "Yatzy: all five the same, gives 50.",
+            "After 15 rounds the sheet is full, and the highest total wins.",
+        )))
+        show()
+        if (!gameOver &amp;&amp; current().type == "computer") computerSoon()
+        return page
+    }
+
+    // --- Scoring ---------------------------------------------------------------------------
+
+    private fun current() = players[turn]
+    private fun isFree(player: Player, id: String) = id !in player.scores
+    private fun upperSum(player: Player) = BOXES.filter { it.upper &gt; 0 }.sumOf { player.scores[it.id] ?: 0 }
+    private fun bonus(player: Player) = if (upperSum(player) &gt;= BONUS_AT) BONUS else 0
+    private fun total(player: Player) = bonus(player) + player.scores.values.sum()
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun rollDice() {
+        for (i in 0 until 5) if (!kept[i]) dice[i] = Random.nextInt(6) + 1
+        rollsLeft--
+        Sound.play(Tone(250.0, 70, Wave.SQUARE, 0.06, toFreq = 450.0), Tone(300.0, 60, Wave.SQUARE, 0.06, toFreq = 520.0, delayMs = 90))
+    }
+
+    private fun humanRoll() {
+        if (gameOver || current().type != "human" || rollsLeft == 0) return
+        rollDice()
+        show(true)
+    }
+
+    private fun scoreIn(id: String) {
+        val box = BOXES.first { it.id == id }
+        current().scores[id] = box.score(dice)
+        lastBox = turn to id
+        turn = (turn + 1) % players.size
+        rollsLeft = ROLLS
+        kept = BooleanArray(5)
+        gameOver = players.all { it.scores.size == BOXES.size }
+        Sound.play(Tone(784.0, 90, Wave.TRIANGLE, 0.12))
+    }
+
+    private fun afterScore() {
+        if (gameOver) {
+            if (players.size == 1) {
+                val t = total(players[0])
+                newBest = t &gt; best()
+                if (newBest) prefs.edit().putInt("best", t).apply()
+            }
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        }
+        show()
+        if (!gameOver &amp;&amp; current().type == "computer") computerSoon()
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun boxValue(box: Box, player: Player): Int {
+        val score = box.score(dice)
+        val usual = if (box.upper &gt; 0) box.upper * 3 else USUAL.getValue(box.id)
+        if (score == 0) return -usual
+        if (box.upper &gt; 0 &amp;&amp; score &gt;= usual) return score - usual + 10
+        if (box.id == "chance" &amp;&amp; player.scores.size &lt; 12) return score - usual - 8 // save chance for later
+        return score - usual
+    }
+
+    private fun bestBox(player: Player) = BOXES.filter { isFree(player, it.id) }.maxByOrNull { boxValue(it, player) }!!.id
+
+    private fun computerKeep(player: Player): BooleanArray {
+        val counts = countDice(dice)
+        if (isFree(player, "small") || isFree(player, "large")) {
+            for (run in listOf(listOf(2, 3, 4, 5), listOf(1, 2, 3, 4), listOf(3, 4, 5, 6))) {
+                if (run.all { counts[it] &gt; 0 }) {
+                    val used = mutableListOf&lt;Int&gt;()
+                    return BooleanArray(5) { i -&gt;
+                        val keep = dice[i] in run &amp;&amp; dice[i] !in used
+                        if (keep) used.add(dice[i])
+                        keep
+                    }
+                }
+            }
+        }
+        var target = 6
+        var bestScore = -1
+        for (value in 1..6) {
+            val upperFree = isFree(player, BOXES[value - 1].id)
+            val score = counts[value] * 10 + value + if (upperFree) 3 else 0
+            if (score &gt; bestScore) { bestScore = score; target = value }
+        }
+        return BooleanArray(5) { dice[it] == target }
+    }
+
+    private fun computerHappy(player: Player) = listOf("yatzy", "large", "small", "house").any { id -&gt;
+        isFree(player, id) &amp;&amp; BOXES.first { it.id == id }.score(dice) &gt; 0
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) computerStep() }, COMPUTER_DELAY)
+    }
+
+    private fun computerStep() {
+        val player = current()
+        if (rollsLeft == ROLLS || (rollsLeft &gt; 0 &amp;&amp; !computerHappy(player))) {
+            if (rollsLeft &lt; ROLLS) {
+                kept = computerKeep(player)
+                show()
+            }
+            val thisGame = game
+            handler.postDelayed({
+                if (thisGame != game) return@postDelayed
+                rollDice()
+                show(true)
+                computerSoon()
+            }, if (rollsLeft &lt; ROLLS) COMPUTER_DELAY else 0L)
+            return
+        }
+        scoreIn(bestBox(player))
+        afterScore()
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show(rolled: Boolean = false) {
+        if (!::sheet.isInitialized) return
+        showDice(rolled)
+        showSheet()
+        showStatus()
+    }
+
+    private fun showDice(rolled: Boolean = false) {
+        val waiting = rollsLeft == ROLLS
+        dieViews.forEachIndexed { i, die -&gt;
+            die.value = dice[i]
+            die.alpha = if (waiting) 0.35f else 1f
+            die.translationY = if (kept[i]) -dpf(4) else 0f
+            die.background = if (kept[i]) rounded(Color.TRANSPARENT, dpf(12), dp(3), C.GOLD) else null
+            if (rolled &amp;&amp; !kept[i]) {
+                die.tilt = Random.nextFloat() * 24 - 12
+                die.rotation = -200f
+                die.animate().rotation(0f).setDuration(450).start()
+            }
+            die.invalidate()
+            keepTags[i].visibility = if (kept[i]) View.VISIBLE else View.INVISIBLE
+        }
+    }
+
+    private fun showSheet() {
+        sheet.removeAllViews()
+        val canPick = current().type == "human" &amp;&amp; rollsLeft &lt; ROLLS &amp;&amp; !gameOver
+        val border = 0xffdddddd.toInt()
+
+        fun cell(text: String, now: Boolean, total: Boolean, first: Boolean): TextView =
+            text(text, 15f, C.TEXT, bold = total, gravity = if (first) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER).apply {
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                val bg = when {
+                    now &amp;&amp; total -&gt; 0xfff7e6b4.toInt()
+                    now -&gt; 0xfffdf3d8.toInt()
+                    total -&gt; 0xfff3f3f3.toInt()
+                    else -&gt; Color.WHITE
+                }
+                background = rounded(bg, 0f, 1, border)
+            }
+
+        fun addRow(name: String, total: Boolean = false, header: Boolean = false, content: (Int, Player) -&gt; View) {
+            val r = LinearLayout(this)
+            r.addView(cell(name, false, total, true), LinearLayout.LayoutParams(0, MATCH, 1f))
+            players.forEachIndexed { p, player -&gt;
+                r.addView(content(p, player), LinearLayout.LayoutParams(dp(if (players.size &gt; 2) 50 else 84), MATCH))
+            }
+            sheet.addView(r, lp())
+        }
+
+        addRow("", header = true) { p, player -&gt; cell(player.name, p == turn &amp;&amp; !gameOver, true, false) }
+        fun addBox(box: Box) = addRow(box.name) { p, player -&gt;
+            val now = p == turn &amp;&amp; !gameOver
+            val score = player.scores[box.id]
+            when {
+                score != null -&gt; cell("$score", now, false, false).apply {
+                    if (lastBox == p to box.id) {
+                        background = rounded(0xfff6d77a.toInt(), 0f, 1, border)
+                        handler.postDelayed({ background = rounded(if (p == turn &amp;&amp; !gameOver) 0xfffdf3d8.toInt() else Color.WHITE, 0f, 1, border) }, 1000)
+                    }
+                }
+                canPick &amp;&amp; p == turn -&gt; cell("${box.score(dice)}", now, false, false).apply {
+                    setTypeface(Fonts.regular, Typeface.ITALIC)
+                    setTextColor(0xff999999.toInt())
+                    contentDescription = "${box.name}: ${box.score(dice)} points"
+                    setOnClickListener { if (canPick &amp;&amp; current().type == "human") { scoreIn(box.id); afterScore() } }
+                }
+                else -&gt; cell("", now, false, false)
+            }
+        }
+        BOXES.filter { it.upper &gt; 0 }.forEach { addBox(it) }
+        addRow("Sum", total = true) { p, player -&gt; cell("${upperSum(player)}", p == turn &amp;&amp; !gameOver, true, false) }
+        addRow("Bonus ($BONUS_AT+)", total = true) { p, player -&gt; cell("${bonus(player)}", p == turn &amp;&amp; !gameOver, true, false) }
+        BOXES.filter { it.upper == 0 }.forEach { addBox(it) }
+        addRow("Total", total = true) { p, player -&gt; cell("${total(player)}", p == turn &amp;&amp; !gameOver, true, false) }
+    }
+
+    private fun showStatus() {
+        val player = current()
+        rollButton.enabled(!gameOver &amp;&amp; player.type == "human" &amp;&amp; rollsLeft &gt; 0)
+        rollButton.text = if (rollsLeft == ROLLS || gameOver) "Roll" else "Roll again ($rollsLeft left)"
+        statusText.text = when {
+            gameOver -&gt; winnerText()
+            player.type == "computer" -&gt; "The computer is playing..."
+            rollsLeft == ROLLS -&gt; (if (players.size &gt; 1) "${player.name}: " else "") + "Roll the dice."
+            rollsLeft == 0 -&gt; "Pick a box on the score sheet."
+            else -&gt; "Tap the dice to keep, and roll again, or pick a box."
+        }
+    }
+
+    private fun winnerText(): String {
+        if (players.size == 1) {
+            return "Game over: you got ${total(players[0])} points." + if (newBest) " A new best! 🎉" else " Your best is ${best()}."
+        }
+        val top = players.maxOf { total(it) }
+        val winners = players.filter { total(it) == top }
+        if (winners.size &gt; 1) return "A tie, at $top points!"
+        return (if (winners[0].name == "You") "You win" else "${winners[0].name} wins") + ", with $top points!"
+    }
+
+    companion object {
+        const val ROLLS = 3              // rolls per turn
+        const val BONUS_AT = 63          // the upper boxes must add up to this...
+        const val BONUS = 50             // ...to get this bonus
+        const val COMPUTER_DELAY = 900L  // ms between the computer's actions
+
+        // What each lower box usually gives, for the computer.
+        val USUAL = mapOf("pair" to 9, "twoPairs" to 15, "three" to 12, "four" to 10, "small" to 10, "large" to 12, "house" to 16, "chance" to 23, "yatzy" to 10)
+
+        fun countDice(dice: List&lt;Int&gt;) = IntArray(7).also { c -&gt; dice.forEach { c[it]++ } }
+        fun highestGroup(dice: List&lt;Int&gt;, size: Int): Int {
+            val counts = countDice(dice)
+            for (value in 6 downTo 1) if (counts[value] &gt;= size) return value
+            return 0
+        }
+        private fun sortedText(dice: List&lt;Int&gt;) = dice.sorted().joinToString("")
+
+        private val BOXES = listOf(
+            Box("ones", "Ones", 1) { d -&gt; countDice(d)[1] * 1 },
+            Box("twos", "Twos", 2) { d -&gt; countDice(d)[2] * 2 },
+            Box("threes", "Threes", 3) { d -&gt; countDice(d)[3] * 3 },
+            Box("fours", "Fours", 4) { d -&gt; countDice(d)[4] * 4 },
+            Box("fives", "Fives", 5) { d -&gt; countDice(d)[5] * 5 },
+            Box("sixes", "Sixes", 6) { d -&gt; countDice(d)[6] * 6 },
+            Box("pair", "One pair") { d -&gt; highestGroup(d, 2) * 2 },
+            Box("twoPairs", "Two pairs") { d -&gt;
+                val counts = countDice(d)
+                val pairs = (6 downTo 1).filter { counts[it] &gt;= 2 }
+                if (pairs.size &gt;= 2) (pairs[0] + pairs[1]) * 2 else 0
+            },
+            Box("three", "Three of a kind") { d -&gt; highestGroup(d, 3) * 3 },
+            Box("four", "Four of a kind") { d -&gt; highestGroup(d, 4) * 4 },
+            Box("small", "Small straight") { d -&gt; if (sortedText(d) == "12345") 15 else 0 },
+            Box("large", "Large straight") { d -&gt; if (sortedText(d) == "23456") 20 else 0 },
+            Box("house", "Full house") { d -&gt;
+                val groups = countDice(d).filter { it &gt; 0 }.sorted()
+                if (groups == listOf(2, 3)) d.sum() else 0
+            },
+            Box("chance", "Chance") { d -&gt; d.sum() },
+            Box("yatzy", "Yatzy") { d -&gt; if (highestGroup(d, 5) &gt; 0) 50 else 0 },
+        )
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add Maxi Yatzy, with six dice and more boxes.</li>
+    <li>Let the computer think about the bonus: keep fours if it needs them for 63.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/yatzy/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

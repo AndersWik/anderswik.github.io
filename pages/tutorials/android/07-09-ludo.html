@@ -1,0 +1,658 @@
+---
+layout: default
+title: "Ludo"
+permalink: /tutorials/android/ludo/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, ludo, race game, dice, DieView, rotation, coordinates, IntArray, companion object, computer player, scoring moves, Handler]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Ludo</h1>
+<p>Ludo: roll the die and race your four pieces round the board and up your lane into the middle. A 6 brings a piece out of the base, and gives you another roll. Land on another player's piece, and it goes back to base. Play against one or three computer players, or with friends on the same phone.</p>
+  <p>It is the first of three race games. <a href="/tutorials/android/pop-and-bump/">Pop and Bump</a> and <a href="/tutorials/android/fia/">Fia</a> are built the same way, with a different board.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/ludo/menu.webp" alt="The menu of Ludo" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/ludo/game.webp" alt="Ludo running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.ludo</code> and the app name <strong>Ludo</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.ludo</code>.</p>
+
+  <h2>Step 2: Only one quarter of the board</h2>
+  <p>The board is 15 by 15 squares, and every color's part of it looks the same, turned round the middle. So only red's quarter is written down:</p>
+<pre><code class="language-kotlin">val RED_TRACK = listOf(
+    intArrayOf(6, 1), intArrayOf(6, 2), intArrayOf(6, 3), intArrayOf(6, 4), intArrayOf(6, 5),             // out from the start
+    intArrayOf(5, 6), intArrayOf(4, 6), intArrayOf(3, 6), intArrayOf(2, 6), intArrayOf(1, 6), intArrayOf(0, 6), // up
+    intArrayOf(0, 7), intArrayOf(0, 8),                                                                    // across the top
+)</code></pre>
+<pre><code class="language-kotlin">val RED_LANE = List(6) { intArrayOf(7, it + 1) }</code></pre>
+<pre><code class="language-kotlin">val RED_BASE = listOf(intArrayOf(1, 1), intArrayOf(1, 4), intArrayOf(4, 1), intArrayOf(4, 4))</code></pre>
+<pre><code class="language-kotlin">// Turn a square a quarter clockwise around the middle, `times` times.
+fun turn(square: IntArray, times: Int): IntArray {
+    var row = square[0]
+    var col = square[1]
+    repeat(times) { val r = row; row = col; col = SIZE - 1 - r }
+    return intArrayOf(row, col)
+}</code></pre>
+<pre><code class="language-kotlin">val TRACK_SQUARES = (0 until 4).flatMap { q -&gt; RED_TRACK.map { turn(it, q) } }</code></pre>
+  <p>Turning a square a quarter round the middle of a 15 by 15 board takes row, column to column, 14 − row. Red's thirteen track squares, turned 0, 1, 2 and 3 times, make the whole track of 52 squares, in order, and each color's lane and base are red's, turned as many times as the color's number.</p>
+
+  <h2>Step 3: A piece is a number</h2>
+<pre><code class="language-kotlin">const val TRACK = 52           // squares in the track around the board
+const val LAST_ON_TRACK = 50   // a piece goes 50 steps on the track,
+const val HOME = 56            // then 6 more up its lane, into the middle
+const val BASE = -1            // a piece that hasn't come out yet</code></pre>
+<pre><code class="language-kotlin">private var players = listOf&lt;Int&gt;()                 // the colors in this game (0-3)
+private var pieces = Array(4) { IntArray(4) { BASE } }
+private var turnIndex = 0
+private var dice: Int? = null                       // the number to move, or null when it's time to roll
+private var lastRoll = 6
+private var triesLeft = 0
+private var winner: Int? = null</code></pre>
+  <p>A piece is just how many steps it has gone: <code>BASE</code> before it is out, 0 to 50 on the track, then 51 to 56 up its lane. That makes the rules easy, and leaves where it is on the board to one function:</p>
+<pre><code class="language-kotlin">private fun trackIndex(color: Int, steps: Int) = (color * RED_TRACK.size + steps) % TRACK</code></pre>
+<pre><code class="language-kotlin">private fun squareOf(color: Int, index: Int): IntArray {
+    val steps = pieces[color][index]
+    return when {
+        steps == BASE -&gt; turn(RED_BASE[index], color)
+        steps &lt;= LAST_ON_TRACK -&gt; TRACK_SQUARES[trackIndex(color, steps)]
+        else -&gt; turn(RED_LANE[steps - LAST_ON_TRACK - 1], color)
+    }
+}</code></pre>
+  <p>Each color starts its track a quarter further round, so step <code>steps</code> of a color is square <code>color * 13 + steps</code> of the track, round to the start again with <code>% TRACK</code>.</p>
+
+  <h2>Step 4: The rules</h2>
+<pre><code class="language-kotlin">private fun canMove(color: Int, index: Int, number: Int): Boolean {
+    val steps = pieces[color][index]
+    if (steps == BASE) return number == 6
+    return steps + number &lt;= HOME // you need the exact number to get home
+}</code></pre>
+<pre><code class="language-kotlin">// The other players' pieces on track square `where`.
+private fun piecesOn(where: Int, color: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val found = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for (other in players) {
+        if (other == color) continue
+        pieces[other].forEachIndexed { index, steps -&gt;
+            if (steps != BASE &amp;&amp; steps &lt;= LAST_ON_TRACK &amp;&amp; trackIndex(other, steps) == where) found.add(other to index)
+        }
+    }
+    return found
+}</code></pre>
+<pre><code class="language-kotlin">private fun startTurn(update: Boolean = true) {
+    dice = null
+    triesLeft = if (onlyInBase(current())) 3 else 1
+    if (update) update()
+}</code></pre>
+<pre><code class="language-kotlin">private fun roll() {
+    if (winner != null || dice != null) return
+    val color = current()
+    val number = Random.nextInt(6) + 1
+    lastRoll = number
+    die.value = number
+    die.tilt = Random.nextFloat() * 20 - 10
+    die.invalidate()
+    Sound.play(Tone(300.0, 60, Wave.SQUARE, 0.08, toFreq = 500.0))
+    triesLeft--
+    message = ""
+    when {
+        movablePieces(color, number).isNotEmpty() -&gt; { dice = number; update() }
+        triesLeft &gt; 0 -&gt; { message = "${NAMES[color]} rolled $number. Try again!"; update() }
+        else -&gt; { message = "${NAMES[color]} rolled $number and can't move."; nextPlayer() }
+    }
+}</code></pre>
+  <p>A player with all pieces in the base gets three tries to roll a 6. The die is a <code>DieView</code> from the <a href="/tutorials/android/sic-bo/">dice kit</a>, turned a little at random each roll.</p>
+<pre><code class="language-kotlin">private fun move(index: Int) {
+    val color = current()
+    val d = dice ?: return
+    if (winner != null || !canMove(color, index, d)) return
+    val steps = pieces[color][index]
+    val to = if (steps == BASE) 0 else steps + d
+    pieces[color][index] = to
+    message = ""
+    Sound.play(Tone(600.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+    if (to &lt;= LAST_ON_TRACK) {
+        for ((other, otherIndex) in piecesOn(trackIndex(color, to), color)) {
+            pieces[other][otherIndex] = BASE
+            message = "${NAMES[color]} knocks ${NAMES[other]} back to base!"
+            Sound.play(Tone(400.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 120.0))
+        }
+    }
+    when {
+        pieces[color].all { it == HOME } -&gt; {
+            winner = color
+            dice = null
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            update()
+        }
+        d == 6 -&gt; {
+            message = "$message ${NAMES[color]} rolled a 6 and goes again.".trim()
+            startTurn()
+        }
+        else -&gt; nextPlayer()
+    }
+}</code></pre>
+  <p>A piece that lands on others' pieces sends them back to base. A 6 gives another turn; otherwise it is the next player's.</p>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-kotlin">private fun kind(color: Int): String? = when (mode) {
+    "easy" -&gt; if (color == 0) "human" else "easy"
+    "hard" -&gt; if (color == 0) "human" else "hard"
+    "pvp" -&gt; if (color == 0 || color == 2) "human" else null
+    else -&gt; "human"
+}</code></pre>
+<pre><code class="language-kotlin">private fun computerStep() {
+    val d = dice
+    if (d == null) { roll(); return }
+    val color = current()
+    val choices = movablePieces(color, d)
+    var best = choices.random()
+    if (kind(color) == "hard") best = choices.maxByOrNull { scoreMove(color, it, d) }!!
+    move(best)
+}</code></pre>
+<pre><code class="language-kotlin">private fun scoreMove(color: Int, index: Int, d: Int): Int {
+    val from = pieces[color][index]
+    val to = if (from == BASE) 0 else from + d
+    var score = to                                                   // further along is better
+    if (from == BASE) score += 40                                    // a new piece out
+    if (to == HOME) score += 50                                      // a piece home
+    if (from &lt;= LAST_ON_TRACK &amp;&amp; to &gt; LAST_ON_TRACK) score += 30     // into the lane, nobody can hit it there
+    if (to &lt;= LAST_ON_TRACK) {
+        score += 60 * piecesOn(trackIndex(color, to), color).size     // knock out
+        if (canBeHit(color, to)) score -= 40                         // don't stop where you can be hit
+    }
+    if (from != BASE &amp;&amp; from &lt;= LAST_ON_TRACK &amp;&amp; canBeHit(color, from)) score += 20 // run away
+    return score
+}</code></pre>
+<pre><code class="language-kotlin">private fun canBeHit(color: Int, steps: Int): Boolean {
+    val where = trackIndex(color, steps)
+    return players.any { other -&gt;
+        other != color &amp;&amp; pieces[other].any { otherSteps -&gt;
+            when {
+                otherSteps == BASE -&gt; trackIndex(other, 0) == where // comes out on a 6
+                otherSteps &gt; LAST_ON_TRACK -&gt; false                  // in its own lane
+                else -&gt; {
+                    val distance = (where - trackIndex(other, otherSteps) + TRACK) % TRACK
+                    distance in 1..6 &amp;&amp; otherSteps + distance &lt;= LAST_ON_TRACK
+                }
+            }
+        }
+    }
+}</code></pre>
+  <p>The easy computer moves a piece at random. The hard one scores each move: further along is good, bringing a piece out or home is better, knocking someone out is best, and stopping where someone behind can hit you is bad. A piece can be hit if another player's piece is 1 to 6 squares behind it, or in a base right by it.</p>
+
+  <h2>Step 6: The board on the screen</h2>
+  <p>The board is drawn square by square, with the colors of the bases, lanes and start squares. The pieces you can move blink: <code>blink</code> redraws the board 20 times a second while you choose, and the pieces' brightness goes up and down with the clock. A tap is turned into a row and a column:</p>
+<pre><code class="language-kotlin">override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (event.action == MotionEvent.ACTION_UP) {
+        val s = step()
+        val c = ((event.x - 1) / s).toInt()
+        val r = ((event.y - 1) / s).toInt()
+        if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) clickSquare(r, c)
+        performClick()
+    }
+    return true
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickSquare(row: Int, col: Int) {
+    val d = dice ?: return
+    if (isComputersTurn()) return
+    val color = current()
+    val index = movablePieces(color, d).firstOrNull { val s = squareOf(color, it); s[0] == row &amp;&amp; s[1] == col }
+    if (index != null) move(index)
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Roll until a 6 comes: you get three tries when all your pieces are in the base.</li>
+    <li>Bring a piece out with a 6: you roll again.</li>
+    <li>Get close to home: a roll that would go past it can't be used.</li>
+    <li>Play four friends on one phone: the turns go round red, green, yellow, blue.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/ludo/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.ludo
+
+// Ludo: roll the die and race your four pieces around the board and home.
+//
+// The board is 15 x 15 squares. Only red's quarter is written down (its part
+// of the track, its lane and its base); the other colors get the same
+// squares turned a quarter, a half or three quarters around the middle.
+// A piece's place is the number of steps it has gone: BASE before it is
+// out, 0 to 50 on the track, then up its own lane to HOME.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private val modeKeys = listOf("easy", "hard", "pvp", "pvp4")
+    private var mode = "easy"
+
+    private var players = listOf&lt;Int&gt;()                 // the colors in this game (0-3)
+    private var pieces = Array(4) { IntArray(4) { BASE } }
+    private var turnIndex = 0
+    private var dice: Int? = null                       // the number to move, or null when it's time to roll
+    private var lastRoll = 6
+    private var triesLeft = 0
+    private var winner: Int? = null
+    private var message = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var die: DieView
+    private lateinit var rollButton: Button
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val canContinue get() = started &amp;&amp; winner == null
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play against").margins(0, 12, 0, 4))
+        val names = listOf("Three computers (easy)", "Three computers (hard)", "A friend", "Three friends")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun kind(color: Int): String? = when (mode) {
+        "easy" -&gt; if (color == 0) "human" else "easy"
+        "hard" -&gt; if (color == 0) "human" else "hard"
+        "pvp" -&gt; if (color == 0 || color == 2) "human" else null
+        else -&gt; "human"
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        players = (0 until 4).filter { kind(it) != null }
+        pieces = Array(4) { IntArray(4) { BASE } }
+        turnIndex = 0
+        winner = null
+        message = ""
+        lastRoll = 6
+        started = true
+        startTurn(false)
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Ludo"))
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        val diceRow = row(Gravity.CENTER)
+        die = DieView(this, 6, lastRoll)
+        diceRow.addView(die, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(16) })
+        rollButton = button("Roll", Style.BLACK, 18f) { roll() }.apply { typeface = Fonts.bold; minWidth = dp(120) }
+        diceRow.addView(rollButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(diceRow, lp().apply { topMargin = dp(14) })
+        statusText = text("", 18f, C.TEXT).margins(0, 12, 0, 2)
+        card.addView(statusText)
+        messageText = text("", 15f, 0xffc25e00.toInt()).apply { minLines = 2 }
+        card.addView(messageText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Each player has four pieces in their base, the big square in their corner. Red starts, and the turn goes clockwise.",
+            "Coming out: roll a 6 to move a piece out to your start square, the square in your color by your base. With no pieces out, you get three tries to roll a 6.",
+            "Moving: tap one of your blinking pieces to move it as many squares as the die shows, clockwise around the board. If no piece can move, the turn goes on to the next player.",
+            "Rolling a 6 gives you another roll.",
+            "Knocking out: land on another player's piece, and it goes back to its base. Your own pieces may share a square.",
+            "Going home: after one lap, your pieces turn into the lane in your color and go up it to the middle. You need the exact number to reach the middle.",
+            "Winning: the first player with all four pieces in the middle wins.",
+        )))
+        show()
+        blink()
+        if (isComputersTurn()) computerSoon()
+        return page
+    }
+
+    // --- The board -------------------------------------------------------------------------
+
+    private fun current() = players[turnIndex]
+    private fun trackIndex(color: Int, steps: Int) = (color * RED_TRACK.size + steps) % TRACK
+
+    private fun squareOf(color: Int, index: Int): IntArray {
+        val steps = pieces[color][index]
+        return when {
+            steps == BASE -&gt; turn(RED_BASE[index], color)
+            steps &lt;= LAST_ON_TRACK -&gt; TRACK_SQUARES[trackIndex(color, steps)]
+            else -&gt; turn(RED_LANE[steps - LAST_ON_TRACK - 1], color)
+        }
+    }
+
+    private fun canMove(color: Int, index: Int, number: Int): Boolean {
+        val steps = pieces[color][index]
+        if (steps == BASE) return number == 6
+        return steps + number &lt;= HOME // you need the exact number to get home
+    }
+
+    private fun movablePieces(color: Int, number: Int) = (0 until 4).filter { canMove(color, it, number) }
+
+    // The other players' pieces on track square `where`.
+    private fun piecesOn(where: Int, color: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val found = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (other in players) {
+            if (other == color) continue
+            pieces[other].forEachIndexed { index, steps -&gt;
+                if (steps != BASE &amp;&amp; steps &lt;= LAST_ON_TRACK &amp;&amp; trackIndex(other, steps) == where) found.add(other to index)
+            }
+        }
+        return found
+    }
+
+    private fun onlyInBase(color: Int) = pieces[color].all { it == BASE || it == HOME }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private fun startTurn(update: Boolean = true) {
+        dice = null
+        triesLeft = if (onlyInBase(current())) 3 else 1
+        if (update) update()
+    }
+
+    private fun nextPlayer() {
+        turnIndex = (turnIndex + 1) % players.size
+        startTurn()
+    }
+
+    private fun roll() {
+        if (winner != null || dice != null) return
+        val color = current()
+        val number = Random.nextInt(6) + 1
+        lastRoll = number
+        die.value = number
+        die.tilt = Random.nextFloat() * 20 - 10
+        die.invalidate()
+        Sound.play(Tone(300.0, 60, Wave.SQUARE, 0.08, toFreq = 500.0))
+        triesLeft--
+        message = ""
+        when {
+            movablePieces(color, number).isNotEmpty() -&gt; { dice = number; update() }
+            triesLeft &gt; 0 -&gt; { message = "${NAMES[color]} rolled $number. Try again!"; update() }
+            else -&gt; { message = "${NAMES[color]} rolled $number and can't move."; nextPlayer() }
+        }
+    }
+
+    private fun move(index: Int) {
+        val color = current()
+        val d = dice ?: return
+        if (winner != null || !canMove(color, index, d)) return
+        val steps = pieces[color][index]
+        val to = if (steps == BASE) 0 else steps + d
+        pieces[color][index] = to
+        message = ""
+        Sound.play(Tone(600.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+        if (to &lt;= LAST_ON_TRACK) {
+            for ((other, otherIndex) in piecesOn(trackIndex(color, to), color)) {
+                pieces[other][otherIndex] = BASE
+                message = "${NAMES[color]} knocks ${NAMES[other]} back to base!"
+                Sound.play(Tone(400.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 120.0))
+            }
+        }
+        when {
+            pieces[color].all { it == HOME } -&gt; {
+                winner = color
+                dice = null
+                Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+                update()
+            }
+            d == 6 -&gt; {
+                message = "$message ${NAMES[color]} rolled a 6 and goes again.".trim()
+                startTurn()
+            }
+            else -&gt; nextPlayer()
+        }
+    }
+
+    private fun isComputersTurn() = winner == null &amp;&amp; players.isNotEmpty() &amp;&amp; kind(current()) != "human"
+
+    private fun update() {
+        show()
+        if (isComputersTurn()) computerSoon()
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game &amp;&amp; isComputersTurn()) computerStep() }, COMPUTER_DELAY)
+    }
+
+    private fun computerStep() {
+        val d = dice
+        if (d == null) { roll(); return }
+        val color = current()
+        val choices = movablePieces(color, d)
+        var best = choices.random()
+        if (kind(color) == "hard") best = choices.maxByOrNull { scoreMove(color, it, d) }!!
+        move(best)
+    }
+
+    private fun scoreMove(color: Int, index: Int, d: Int): Int {
+        val from = pieces[color][index]
+        val to = if (from == BASE) 0 else from + d
+        var score = to                                                   // further along is better
+        if (from == BASE) score += 40                                    // a new piece out
+        if (to == HOME) score += 50                                      // a piece home
+        if (from &lt;= LAST_ON_TRACK &amp;&amp; to &gt; LAST_ON_TRACK) score += 30     // into the lane, nobody can hit it there
+        if (to &lt;= LAST_ON_TRACK) {
+            score += 60 * piecesOn(trackIndex(color, to), color).size     // knock out
+            if (canBeHit(color, to)) score -= 40                         // don't stop where you can be hit
+        }
+        if (from != BASE &amp;&amp; from &lt;= LAST_ON_TRACK &amp;&amp; canBeHit(color, from)) score += 20 // run away
+        return score
+    }
+
+    private fun canBeHit(color: Int, steps: Int): Boolean {
+        val where = trackIndex(color, steps)
+        return players.any { other -&gt;
+            other != color &amp;&amp; pieces[other].any { otherSteps -&gt;
+                when {
+                    otherSteps == BASE -&gt; trackIndex(other, 0) == where // comes out on a 6
+                    otherSteps &gt; LAST_ON_TRACK -&gt; false                  // in its own lane
+                    else -&gt; {
+                        val distance = (where - trackIndex(other, otherSteps) + TRACK) % TRACK
+                        distance in 1..6 &amp;&amp; otherSteps + distance &lt;= LAST_ON_TRACK
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clickSquare(row: Int, col: Int) {
+        val d = dice ?: return
+        if (isComputersTurn()) return
+        val color = current()
+        val index = movablePieces(color, d).firstOrNull { val s = squareOf(color, it); s[0] == row &amp;&amp; s[1] == col }
+        if (index != null) move(index)
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        val color = current()
+        die.value = lastRoll
+        die.pipColor = STRONG[color]
+        die.invalidate()
+        rollButton.background = rounded(if (color == 2) 0xffc99a0e.toInt() else STRONG[color], dpf(6))
+        rollButton.enabled(winner == null &amp;&amp; !isComputersTurn() &amp;&amp; dice == null)
+        val w = winner
+        statusText.text = when {
+            w != null -&gt; "${NAMES[w]} wins!"
+            isComputersTurn() -&gt; "${NAMES[color]} is playing..."
+            dice == null -&gt; "${NAMES[color]}'s turn: roll the die."
+            else -&gt; "${NAMES[color]} rolled $dice: tap a piece to move."
+        }
+        messageText.text = message
+        boardView.invalidate()
+    }
+
+    // Redraw now and then, for the blinking pieces.
+    private fun blink() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) { if (dice != null &amp;&amp; !isComputersTurn()) boardView.invalidate(); blink() } }, 50)
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val squares = squareColors()
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        private fun step() = (width - 2f) / SIZE
+
+        override fun onDraw(canvas: Canvas) {
+            val s = step()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff555555.toInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            for (r in 0 until SIZE) for (c in 0 until SIZE) {
+                val rect = RectF(1 + c * s + 0.5f, 1 + r * s + 0.5f, 1 + (c + 1) * s - 0.5f, 1 + (r + 1) * s - 0.5f)
+                paint.color = squares[r][c]
+                canvas.drawRect(rect, paint)
+                if (slots[r][c]) {
+                    paint.color = Color.WHITE
+                    canvas.drawCircle(rect.centerX(), rect.centerY(), s * 0.3f, paint)
+                }
+            }
+            // The pieces, a few to a square.
+            val color = if (players.isEmpty()) 0 else current()
+            val d = dice
+            val humanMoves = !isComputersTurn() &amp;&amp; d != null
+            val phase = ((SystemClock.uptimeMillis() % 1600) / 1600f).let { if (it &lt; 0.5f) it * 2 else 2 - it * 2 }
+            val at = HashMap&lt;Int, MutableList&lt;Pair&lt;Int, Int&gt;&gt;&gt;()
+            for (who in players) for (i in 0 until 4) {
+                val sq = squareOf(who, i)
+                at.getOrPut(sq[0] * SIZE + sq[1]) { mutableListOf() }.add(who to i)
+            }
+            for ((key, list) in at) {
+                val r = key / SIZE
+                val c = key % SIZE
+                val many = list.size &gt; 1
+                list.forEachIndexed { n, (who, i) -&gt;
+                    var cx = 1 + (c + 0.5f) * s
+                    var cy = 1 + (r + 0.5f) * s
+                    val radius = if (many) s * 0.23f else s * 0.39f
+                    if (many) {
+                        cx += (if (n % 2 == 0) -1 else 1) * s * 0.24f
+                        cy += (if (n / 2 % 2 == 0) -1 else 1) * s * 0.24f * (if (list.size == 2) 0f else 1f)
+                    }
+                    val movable = humanMoves &amp;&amp; who == color &amp;&amp; canMove(who, i, d!!)
+                    if (movable) {
+                        val ring = s * (0.06f + 0.08f * (1 - phase))
+                        paint.color = 0xff222222.toInt()
+                        canvas.drawCircle(cx, cy, radius + ring + s * 0.04f, paint)
+                        paint.color = Color.WHITE
+                        canvas.drawCircle(cx, cy, radius + ring, paint)
+                    }
+                    paint.color = 0xff222222.toInt()
+                    canvas.drawCircle(cx, cy, radius, paint)
+                    paint.color = STRONG[who]
+                    canvas.drawCircle(cx, cy, radius - (if (many) 1.5f else 3f) * resources.displayMetrics.density / 1.5f, paint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val s = step()
+                val c = ((event.x - 1) / s).toInt()
+                val r = ((event.y - 1) / s).toInt()
+                if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) clickSquare(r, c)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    private val slots = Array(SIZE) { BooleanArray(SIZE) }
+
+    private fun squareColors(): Array&lt;IntArray&gt; {
+        val colors = Array(SIZE) { IntArray(SIZE) { 0xff444444.toInt() } }
+        for (q in 0 until 4) {
+            for (row in 0 until 6) for (col in 0 until 6) { val (r, c) = turn(intArrayOf(row, col), q); colors[r][c] = LIGHT[q] }
+            RED_BASE.forEach { val (r, c) = turn(it, q); slots[r][c] = true }
+            RED_TRACK.forEach { val (r, c) = turn(it, q); colors[r][c] = Color.WHITE }
+            RED_LANE.forEach { val (r, c) = turn(it, q); colors[r][c] = LIGHT[q] }
+            val (r, c) = turn(RED_TRACK[0], q)
+            colors[r][c] = STRONG[q]
+        }
+        return colors
+    }
+
+    companion object {
+        const val SIZE = 15            // the board is 15 by 15 squares
+        const val TRACK = 52           // squares in the track around the board
+        const val LAST_ON_TRACK = 50   // a piece goes 50 steps on the track,
+        const val HOME = 56            // then 6 more up its lane, into the middle
+        const val BASE = -1            // a piece that hasn't come out yet
+        const val COMPUTER_DELAY = 600L
+
+        val NAMES = listOf("Red", "Green", "Yellow", "Blue") // in turn order
+        val STRONG = intArrayOf(0xffd93a3a.toInt(), 0xff2e9e4f.toInt(), 0xffe8b923.toInt(), 0xff2f6fd6.toInt())
+        val LIGHT = intArrayOf(0xfff4b4b4.toInt(), 0xffb4e0c0.toInt(), 0xfff6e3a1.toInt(), 0xffb4caf0.toInt())
+
+        val RED_TRACK = listOf(
+            intArrayOf(6, 1), intArrayOf(6, 2), intArrayOf(6, 3), intArrayOf(6, 4), intArrayOf(6, 5),             // out from the start
+            intArrayOf(5, 6), intArrayOf(4, 6), intArrayOf(3, 6), intArrayOf(2, 6), intArrayOf(1, 6), intArrayOf(0, 6), // up
+            intArrayOf(0, 7), intArrayOf(0, 8),                                                                    // across the top
+        )
+        val RED_LANE = List(6) { intArrayOf(7, it + 1) }
+        val RED_BASE = listOf(intArrayOf(1, 1), intArrayOf(1, 4), intArrayOf(4, 1), intArrayOf(4, 4))
+
+        // Turn a square a quarter clockwise around the middle, `times` times.
+        fun turn(square: IntArray, times: Int): IntArray {
+            var row = square[0]
+            var col = square[1]
+            repeat(times) { val r = row; row = col; col = SIZE - 1 - r }
+            return intArrayOf(row, col)
+        }
+
+        val TRACK_SQUARES = (0 until 4).flatMap { q -&gt; RED_TRACK.map { turn(it, q) } }
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add safe squares, with a star, where nobody can be knocked out.</li>
+    <li>Let two pieces of the same color make a block that others can't pass.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/ludo/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

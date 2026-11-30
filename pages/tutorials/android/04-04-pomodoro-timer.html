@@ -1,0 +1,410 @@
+---
+layout: default
+title: "Pomodoro timer"
+permalink: /tutorials/android/pomodoro-timer/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: [kotlin, android, pomodoro, timer, SystemClock, elapsedRealtime, end time, custom view, Canvas, drawArc, onTouchEvent, performClick, Path, Handler, sound]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pomodoro timer</h1>
+<p>The Pomodoro technique: work for 25 minutes, then take a 5 minute break, and again. Tap the play button in the middle of the ring to start and pause, and watch the ring fill up. The − and + change the length of focus or break by a minute. When a session ends, the timer beeps and switches to the other.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/pomodoro-timer/app.webp" alt="Pomodoro Timer" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.pomodorotimer</code> and the app name <strong>Pomodoro</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.pomodorotimer</code>.</p>
+
+  <h2>Step 2: Time from an end time</h2>
+<pre><code class="language-kotlin">private fun start() {
+    endTime = now() + remainingMs
+    handler.post(ticker)
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun pause() {
+    remainingMs = maxOf(0, endTime!! - now())
+    endTime = null
+    handler.removeCallbacks(ticker)
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun tick() {
+    val end = endTime ?: return
+    remainingMs = maxOf(0, end - now())
+    if (remainingMs == 0L) {
+        endTime = null
+        handler.removeCallbacks(ticker)
+        beep()
+        setMode(if (mode == "focus") "break" else "focus")
+        return
+    }
+    render()
+}</code></pre>
+  <p>The <a href="/tutorials/android/egg-clock/">egg clock</a> counts down a number once a second. This timer keeps the <strong>end time</strong> instead, and works out what is left from the clock at every tick, like the <a href="/tutorials/android/countdown/">countdown</a>. A tick that comes late, or a phone that pauses the app, can't make it wrong.</p>
+  <p><code>SystemClock.elapsedRealtime()</code> is the time since the phone started. Unlike the clock on the wall, it never jumps when the phone sets its clock or the time zone changes, so it is the right clock for measuring how long something takes.</p>
+<pre><code class="language-kotlin">private fun now() = SystemClock.elapsedRealtime()</code></pre>
+<pre><code class="language-kotlin">private fun format(ms: Long): String {
+    val secs = ceil(ms / 1000.0).toLong()
+    return "%02d:%02d".format(secs / 60, secs % 60)
+}</code></pre>
+<pre><code class="language-kotlin">// Three short beeps at 880 Hz.
+private fun beep() = Sound.play(*listOf(0, 350, 700).map {
+    Tone(880.0, 250, Wave.SINE, 0.3, delayMs = it, attackMs = 1)
+}.toTypedArray())</code></pre>
+  <p>Three short beeps: three tones, each with a later <code>delayMs</code>, played together with one <code>Sound.play</code>. <code>*</code> spreads the list out as the separate values <code>play</code> wants.</p>
+
+  <h2>Step 3: The ring</h2>
+<pre><code class="language-kotlin">/** The ring that fills up, with the play/pause button in the middle. */
+class RingView(context: Context, val onPlay: () -&gt; Unit) : View(context) {
+    var done = 0f
+    var running = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val size = minOf(width, height).toFloat()
+        val stroke = size * 18 / 120
+        val r = size * 50 / 120
+        val cx = width / 2f
+        val cy = height / 2f
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = stroke
+        paint.color = TRACK
+        canvas.drawCircle(cx, cy, r, paint)
+        // Progress starts at 12 o'clock. Hide the round cap when nothing has elapsed yet.
+        if (done &gt; 0) {
+            paint.color = GREEN
+            paint.strokeCap = Paint.Cap.ROUND
+            canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * done, false, paint)
+        }
+        // The button.
+        paint.style = Paint.Style.FILL
+        paint.color = GREEN
+        paint.setShadowLayer(size * 0.03f, 0f, size * 0.015f, 0x33000000)
+        val br = size * 26 / 120
+        canvas.drawCircle(cx, cy, br, paint)
+        paint.clearShadowLayer()
+        paint.color = Color.WHITE
+        val s = size * 22 / 120 / 24 // the icons are drawn on a 24 x 24 grid
+        canvas.save()
+        canvas.translate(cx - 12 * s, cy - 12 * s)
+        canvas.scale(s, s)
+        if (running) {
+            canvas.drawRect(6f, 4f, 10.5f, 20f, paint)
+            canvas.drawRect(13.5f, 4f, 18f, 20f, paint)
+        } else {
+            canvas.drawPath(Path().apply { moveTo(7f, 4.5f); lineTo(7f, 19.5f); lineTo(20f, 12f); close() }, paint)
+        }
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val size = minOf(width, height).toFloat()
+        val inside = hypot(event.x - width / 2f, event.y - height / 2f) &lt; size * 26 / 120 * 1.3f
+        if (event.action == MotionEvent.ACTION_DOWN) return inside
+        if (event.action == MotionEvent.ACTION_UP &amp;&amp; inside) {
+            performClick()
+            onPlay()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean = super.performClick()
+}</code></pre>
+  <p>The ring is a custom view. In <code>onDraw</code>, a grey circle is drawn with a thick line, and over it a green <strong>arc</strong>: <code>drawArc</code> starts at −90°, which is twelve o'clock, and sweeps <code>360 × done</code> degrees clockwise. The sizes are worked out from the view's size, so the ring fits any screen.</p>
+  <p>The play and pause icons are drawn on a 24 by 24 grid, as SVG icons are, with <code>translate</code> and <code>scale</code> to put the grid where the button is.</p>
+  <p>The view handles touches itself, in <code>onTouchEvent</code>: only a tap on the round button counts. Returning <code>true</code> for <code>ACTION_DOWN</code> means "I want the rest of this touch", and then <code>ACTION_UP</code> comes too. <code>performClick</code> lets TalkBack, Android's screen reader, know there was a click.</p>
+
+  <h2>Step 4: Drawing the rest</h2>
+<pre><code class="language-kotlin">private fun render() {
+    timeText.text = format(remainingMs)
+    ring.done = 1f - remainingMs.toFloat() / totalMs()
+    ring.running = isRunning()
+    ring.invalidate()
+    minus.isEnabled = !isRunning() &amp;&amp; minutes.getValue(mode) &gt; 1
+    plus.isEnabled = !isRunning() &amp;&amp; minutes.getValue(mode) &lt; 99
+    minus.alpha = if (minus.isEnabled) 1f else 0.3f
+    plus.alpha = if (plus.isEnabled) 1f else 0.3f
+    modeButtons.forEach { (key, b) -&gt;
+        val active = key == mode
+        b.background = rounded(if (active) GREEN else Color.TRANSPARENT, dpf(999))
+        b.setTextColor(if (active) Color.WHITE else TEXT)
+    }
+    keepScreenOn(isRunning())
+}</code></pre>
+  <p>As always, <code>render</code> draws the screen from the state. <code>invalidate()</code> asks the ring to draw itself again.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Tap play: the time counts down and the ring fills from the top.</li>
+    <li>Tap pause, wait, and play again: it goes on from where it was.</li>
+    <li>Set focus to 1 minute and let it run out: three beeps, and it switches to Break.</li>
+    <li>While it runs, − and + should be dimmed.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/pomodorotimer/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.pomodorotimer
+
+// A Pomodoro timer.
+//
+// Two modes: "focus" (default 25 min) and "break" (default 5 min).
+// The play button in the middle of the ring starts and pauses the timer,
+// and the ring fills up as time passes. The - and + buttons change the
+// length of the current mode by one minute (only while not running).
+//
+// When a session ends we play a short beep and switch to the other mode,
+// so the next press on play starts the break (or the next focus).
+//
+// The time left is calculated from a fixed end time rather than by
+// counting ticks, so it stays correct even if the app is paused.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.ceil
+import kotlin.math.hypot
+
+class MainActivity : AppActivity() {
+
+    private val minutes = mutableMapOf("focus" to 25, "break" to 5)
+    private var mode = "focus"
+    private var remainingMs = 25 * 60 * 1000L
+    private var endTime: Long? = null // set while running
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var ring: RingView
+    private lateinit var timeText: TextView
+    private lateinit var minus: Button
+    private lateinit var plus: Button
+    private lateinit var modeButtons: Map&lt;String, Button&gt;
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            tick()
+            if (isRunning()) handler.postDelayed(this, 250)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val (page, card) = page(plain = true)
+        card.addView(title("Pomodoro Timer"))
+
+        val box = card().apply {
+            background = rounded(Color.WHITE, dpf(14), dp(1), 0xffe3e3e8.toInt())
+            setPadding(dp(24), dp(28), dp(24), dp(24))
+        }
+        ring = RingView(this) { if (isRunning()) pause() else start() }
+        box.addView(ring, LinearLayout.LayoutParams(dp(220), dp(220)))
+
+        val timeRow = row(Gravity.CENTER)
+        minus = stepButton("−") { adjust(-1) }
+        plus = stepButton("+") { adjust(1) }
+        timeText = text("25:00", 40f, TEXT).apply { fontFeatureSettings = "tnum" }
+        timeRow.addView(minus, LinearLayout.LayoutParams(dp(48), dp(48)))
+        timeRow.addView(timeText, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(18), 0, dp(18), 0) })
+        timeRow.addView(plus, LinearLayout.LayoutParams(dp(48), dp(48)))
+        box.addView(timeRow, lp().apply { topMargin = dp(22) })
+
+        val modes = row(Gravity.CENTER).apply {
+            background = rounded(Color.WHITE, dpf(999), dp(1), 0xff555555.toInt())
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        modeButtons = listOf("focus" to "Focus", "break" to "Break").associate { (key, label) -&gt;
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                typeface = Fonts.bold
+                textSize = 16f
+                stateListAnimator = null
+                minHeight = dp(40); minimumHeight = dp(40)
+                setPadding(dp(22), 0, dp(22), 0)
+                setOnClickListener { setMode(key) }
+            }
+            modes.addView(b, LinearLayout.LayoutParams(WRAP, dp(40)).apply { setMargins(dp(2), 0, dp(2), 0) })
+            key to b
+        }
+        box.addView(modes, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(14) })
+        card.addView(box, LinearLayout.LayoutParams(dp(340), WRAP).apply { topMargin = dp(16) })
+        setContentView(page)
+        render()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun stepButton(label: String, onClick: () -&gt; Unit) = Button(this).apply {
+        text = label
+        textSize = 26f
+        setTextColor(TEXT)
+        background = null
+        stateListAnimator = null
+        setPadding(0, 0, 0, 0)
+        setOnClickListener { onClick() }
+    }
+
+    // --- Helpers -------------------------------------------------------------------
+
+    private fun totalMs() = minutes.getValue(mode) * 60 * 1000L
+    private fun isRunning() = endTime != null
+    private fun now() = SystemClock.elapsedRealtime()
+
+    private fun format(ms: Long): String {
+        val secs = ceil(ms / 1000.0).toLong()
+        return "%02d:%02d".format(secs / 60, secs % 60)
+    }
+
+    // Three short beeps at 880 Hz.
+    private fun beep() = Sound.play(*listOf(0, 350, 700).map {
+        Tone(880.0, 250, Wave.SINE, 0.3, delayMs = it, attackMs = 1)
+    }.toTypedArray())
+
+    // --- Drawing -------------------------------------------------------------------
+
+    private fun render() {
+        timeText.text = format(remainingMs)
+        ring.done = 1f - remainingMs.toFloat() / totalMs()
+        ring.running = isRunning()
+        ring.invalidate()
+        minus.isEnabled = !isRunning() &amp;&amp; minutes.getValue(mode) &gt; 1
+        plus.isEnabled = !isRunning() &amp;&amp; minutes.getValue(mode) &lt; 99
+        minus.alpha = if (minus.isEnabled) 1f else 0.3f
+        plus.alpha = if (plus.isEnabled) 1f else 0.3f
+        modeButtons.forEach { (key, b) -&gt;
+            val active = key == mode
+            b.background = rounded(if (active) GREEN else Color.TRANSPARENT, dpf(999))
+            b.setTextColor(if (active) Color.WHITE else TEXT)
+        }
+        keepScreenOn(isRunning())
+    }
+
+    // --- Actions -------------------------------------------------------------------
+
+    private fun start() {
+        endTime = now() + remainingMs
+        handler.post(ticker)
+        render()
+    }
+
+    private fun pause() {
+        remainingMs = maxOf(0, endTime!! - now())
+        endTime = null
+        handler.removeCallbacks(ticker)
+        render()
+    }
+
+    private fun tick() {
+        val end = endTime ?: return
+        remainingMs = maxOf(0, end - now())
+        if (remainingMs == 0L) {
+            endTime = null
+            handler.removeCallbacks(ticker)
+            beep()
+            setMode(if (mode == "focus") "break" else "focus")
+            return
+        }
+        render()
+    }
+
+    private fun setMode(newMode: String) {
+        if (isRunning()) pause()
+        mode = newMode
+        remainingMs = totalMs()
+        render()
+    }
+
+    private fun adjust(delta: Int) {
+        if (isRunning()) return
+        minutes[mode] = (minutes.getValue(mode) + delta).coerceIn(1, 99)
+        remainingMs = totalMs()
+        render()
+    }
+
+    /** The ring that fills up, with the play/pause button in the middle. */
+    class RingView(context: Context, val onPlay: () -&gt; Unit) : View(context) {
+        var done = 0f
+        var running = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            val size = minOf(width, height).toFloat()
+            val stroke = size * 18 / 120
+            val r = size * 50 / 120
+            val cx = width / 2f
+            val cy = height / 2f
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = stroke
+            paint.color = TRACK
+            canvas.drawCircle(cx, cy, r, paint)
+            // Progress starts at 12 o'clock. Hide the round cap when nothing has elapsed yet.
+            if (done &gt; 0) {
+                paint.color = GREEN
+                paint.strokeCap = Paint.Cap.ROUND
+                canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * done, false, paint)
+            }
+            // The button.
+            paint.style = Paint.Style.FILL
+            paint.color = GREEN
+            paint.setShadowLayer(size * 0.03f, 0f, size * 0.015f, 0x33000000)
+            val br = size * 26 / 120
+            canvas.drawCircle(cx, cy, br, paint)
+            paint.clearShadowLayer()
+            paint.color = Color.WHITE
+            val s = size * 22 / 120 / 24 // the icons are drawn on a 24 x 24 grid
+            canvas.save()
+            canvas.translate(cx - 12 * s, cy - 12 * s)
+            canvas.scale(s, s)
+            if (running) {
+                canvas.drawRect(6f, 4f, 10.5f, 20f, paint)
+                canvas.drawRect(13.5f, 4f, 18f, 20f, paint)
+            } else {
+                canvas.drawPath(Path().apply { moveTo(7f, 4.5f); lineTo(7f, 19.5f); lineTo(20f, 12f); close() }, paint)
+            }
+            canvas.restore()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val size = minOf(width, height).toFloat()
+            val inside = hypot(event.x - width / 2f, event.y - height / 2f) &lt; size * 26 / 120 * 1.3f
+            if (event.action == MotionEvent.ACTION_DOWN) return inside
+            if (event.action == MotionEvent.ACTION_UP &amp;&amp; inside) {
+                performClick()
+                onPlay()
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+    }
+
+    companion object {
+        const val GREEN = 0xff2e9e5b.toInt()
+        const val TRACK = 0xffd8d7dc.toInt()
+        const val TEXT = 0xff1f1a2e.toInt()
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Count the focus sessions, and make every fourth break 15 minutes long.</li>
+    <li>Save the lengths in <code>prefs</code>, so your own times are kept.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/pomodoro-timer/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

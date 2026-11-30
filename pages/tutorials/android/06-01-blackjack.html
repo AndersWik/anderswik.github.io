@@ -1,0 +1,924 @@
+---
+layout: default
+title: "Blackjack"
+permalink: /tutorials/android/blackjack/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: [kotlin, android, game, GameActivity, menu, onNewGame, buildGame, canContinue, cards, Cards.kt, PlayingCard, CardView, ChipView, deck, shuffled, felt, animation, ObjectAnimator, rotationY, ace]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Blackjack</h1>
+<p>Blackjack against the dealer: get closer to 21 than the dealer without going over. Place a bet with the chips, deal, and hit, stand, double down, split or take insurance, by the same rules as the web version. New cards slide in one after the other, and the dealer's hidden card turns over at the end.</p>
+  <p>It is the first game, so this tutorial also shows two parts of the toolkit: <strong>GameActivity</strong>, the menu screen every game starts with, and the <strong>Cards kit</strong>, the playing cards of all the card games.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/blackjack/menu.webp" alt="The menu of Blackjack" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/blackjack/game.webp" alt="Blackjack running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.blackjack</code> and the app name <strong>Blackjack</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.blackjack</code>.</p>
+
+  <h2>Step 2: A game activity</h2>
+<pre><code class="language-kotlin">/**
+ * A game: a menu screen first, and the game itself after Play.
+ * Back in the game goes to the menu, back in the menu leaves the app.
+ */
+abstract class GameActivity : AppActivity() {
+    var inGame = false
+        private set
+
+    abstract fun buildGame(): View
+    open fun menuOptions(menu: LinearLayout) {}
+    open val playLabel = "Play"
+    open val subtitle: String? = null
+    open val canContinue: Boolean get() = false
+    open fun onNewGame() {}
+    open fun onLeaveGame() {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        showMenu()
+    }
+
+    fun showMenu() {
+        if (inGame) onLeaveGame()
+        inGame = false
+        val (page, card) = page(center = true)
+        card.addView(image(R.mipmap.ic_launcher, 96).margins(0, 8, 0, 12))
+        card.addView(title(getString(R.string.app_name)))
+        subtitle?.let { card.addView(text(it, 15f, C.MUTED).margins(0, 0, 0, 16)) }
+        if (canContinue) card.addView(button("Continue", Style.SUCCESS) { showGame() })
+        card.addView(button(playLabel, Style.PRIMARY) { onNewGame(); showGame() })
+        menuOptions(card)
+        setContentView(page)
+    }
+
+    fun showGame() {
+        inGame = true
+        setContentView(buildGame())
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (inGame) showMenu() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    /** A row of choices for the menu, like 1 player / 2 players. */
+    fun choice(label: String, options: List&lt;String&gt;, selected: Int, onPick: (Int) -&gt; Unit): View {
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label(label).margins(0, 12, 0, 4))
+        val row = row(Gravity.CENTER)
+        val buttons = mutableListOf&lt;Button&gt;()
+        options.forEachIndexed { i, o -&gt;
+            val b = button(o, if (i == selected) Style.DARK else Style.OUTLINE, 14f)
+            b.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+            b.setOnClickListener {
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+                onPick(i)
+            }
+            buttons += b
+            row.addView(b)
+        }
+        box.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
+        return box
+    }
+}</code></pre>
+  <p>Every game is a <code>GameActivity</code>. When the app opens it shows the <strong>menu</strong>: the icon, the name, a Play button, and Continue if there is a game to go back to. Play calls <code>onNewGame</code>, which sets up a new game, and then <code>buildGame</code>, which makes the game's screen. Back in the game goes to the menu, and Back in the menu leaves the app.</p>
+  <p>A game fills in the parts it needs, with <code>override</code>:</p>
+<pre><code class="language-kotlin">override fun onNewGame() {
+    balance = START_BALANCE; bet = 0; playing = false
+    dealer.clear(); hands.clear(); active = 0
+    message = "Tap the chips to place a bet."
+}</code></pre>
+<pre><code class="language-kotlin">override val canContinue get() = dealer.isNotEmpty() || balance != START_BALANCE</code></pre>
+  <p><code>canContinue</code> is a property with its own <code>get()</code>: it is worked out every time it is read. Here there is a game to continue when cards are on the table or the money isn't what it started with. Continue calls <code>buildGame</code> without <code>onNewGame</code>, so the game goes on from where it was. That is why <code>buildGame</code> must always draw the screen from the state, never assume a new game.</p>
+
+  <h2>Step 3: The cards</h2>
+<pre><code class="language-kotlin">/** A card: rank 1 (ace) to 13 (king), and suit "♠", "♥", "♦" or "♣". */
+data class PlayingCard(val rank: Int, val suit: String) {
+    val red get() = suit == "♥" || suit == "♦"
+    val label get() = Cards.rankLabel(rank)
+    override fun toString() = label + suit
+}</code></pre>
+<pre><code class="language-kotlin">/** A new deck of 52 cards, shuffled. */
+fun deck(): MutableList&lt;PlayingCard&gt; = suits.flatMap { s -&gt; (1..13).map { PlayingCard(it, s) } }.shuffled().toMutableList()</code></pre>
+  <p>A card is a rank, 1 (the ace) to 13 (the king), and a suit. <code>flatMap</code> makes the 52 cards, four suits of thirteen, and <code>shuffled</code> mixes them. The kit draws a card the way the web cards look in CSS: a white face with the value in two corners and a big suit in the middle, and a red back with a diamond pattern.</p>
+<pre><code class="language-kotlin">/** One playing card. Set [card] and [faceUp], or deal() and turn() it. */
+class CardView(context: Context, var card: PlayingCard? = null, var faceUp: Boolean = true) : View(context) {
+    var highlight = 0
+    private val rect = RectF()
+    private var showFront = faceUp
+
+    init {
+        cameraDistance = 6000 * resources.displayMetrics.density
+        describe()
+    }
+
+    private fun describe() {
+        contentDescription = card?.let { if (faceUp) Cards.name(it) else "A card, face down" } ?: "A card, face down"
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = 2 * resources.displayMetrics.density
+        rect.set(pad, pad, width - pad, height - pad)
+        Cards.draw(canvas, rect, card, showFront, highlight = highlight)
+    }
+
+    /** Show the card at once, without animation. */
+    fun set(card: PlayingCard?, faceUp: Boolean) {
+        this.card = card
+        this.faceUp = faceUp
+        showFront = faceUp
+        rotationY = 0f
+        describe()
+        invalidate()
+    }
+
+    /** Slide in from above, as when dealt. */
+    fun deal(delay: Long = 0) {
+        alpha = 0f
+        translationY = -40 * resources.displayMetrics.density
+        animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(300).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Turn the card over: face up if it is down, and down if it is up. */
+    fun turn(faceUp: Boolean = !this.faceUp, delay: Long = 0, done: () -&gt; Unit = {}) {
+        this.faceUp = faceUp
+        describe()
+        val half = ObjectAnimator.ofFloat(this, View.ROTATION_Y, 0f, 90f).setDuration(225)
+        half.startDelay = delay
+        half.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                showFront = faceUp
+                invalidate()
+                ObjectAnimator.ofFloat(this@CardView, View.ROTATION_Y, -90f, 0f).setDuration(225).apply {
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) = done()
+                    })
+                    start()
+                }
+            }
+        })
+        half.start()
+    }
+}</code></pre>
+  <p>A <code>CardView</code> is one card on the screen. <code>deal</code> slides it in from above with <code>animate()</code>, and <code>turn</code> turns it over in two halves: it turns to 90°, edge on, where it can't be seen, then the other side is drawn, and it turns on from −90° to 0°. <code>rotationY</code> turns a view around its upright middle line, in 3D, and <code>cameraDistance</code> says how far away the eye is, so the turn doesn't look too wide.</p>
+  <p>Add <code>Cards.kt</code> next to <code>MainActivity.kt</code>; the whole file is below.</p>
+<p><strong>Cards.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.blackjack
+
+// Playing cards: the deck, and the card drawn like the web versions' CSS
+// cards. A white face with the value and suit in two corners (the bottom
+// one upside down) and a big suit in the middle; a red back with a white
+// edge and a fine diamond pattern.
+//
+// CardView is one card. It can slide in when dealt and turn over.
+// Cards.draw() draws a card on any canvas, for games that draw the table.
+// Shared by the card games (scripts/template/common).
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+
+/** A card: rank 1 (ace) to 13 (king), and suit "♠", "♥", "♦" or "♣". */
+data class PlayingCard(val rank: Int, val suit: String) {
+    val red get() = suit == "♥" || suit == "♦"
+    val label get() = Cards.rankLabel(rank)
+    override fun toString() = label + suit
+}
+
+object Cards {
+    val suits = listOf("♠", "♥", "♦", "♣")
+
+    fun rankLabel(rank: Int) = when (rank) {
+        1, 14 -&gt; "A"
+        11 -&gt; "J"
+        12 -&gt; "Q"
+        13 -&gt; "K"
+        else -&gt; rank.toString()
+    }
+
+    fun suitName(suit: String) = mapOf("♠" to "spades", "♥" to "hearts", "♦" to "diamonds", "♣" to "clubs")[suit] ?: suit
+
+    fun rankName(rank: Int) = when (rank) {
+        1, 14 -&gt; "ace"; 11 -&gt; "jack"; 12 -&gt; "queen"; 13 -&gt; "king"; else -&gt; rank.toString()
+    }
+
+    /** "the queen of hearts" */
+    fun name(card: PlayingCard) = "the ${rankName(card.rank)} of ${suitName(card.suit)}"
+
+    /** A new deck of 52 cards, shuffled. */
+    fun deck(): MutableList&lt;PlayingCard&gt; = suits.flatMap { s -&gt; (1..13).map { PlayingCard(it, s) } }.shuffled().toMutableList()
+
+    const val RED = 0xffc8102e.toInt()
+    const val BLACK = 0xff1a1a1a.toInt()
+    const val BACK = 0xffb3202a.toInt()
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val serifBold: Typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    private val serif: Typeface = Typeface.SERIF
+
+    /**
+     * Draw a card in [r]. With [card] null, or [faceUp] false, the back is drawn.
+     * The sizes follow the web cards: 64 x 92 with 15px corners and a 34px pip.
+     */
+    fun draw(canvas: Canvas, r: RectF, card: PlayingCard?, faceUp: Boolean = true, shadow: Boolean = true,
+             highlight: Int = 0, back: Int = BACK) {
+        val s = r.width() / 64f
+        val radius = 6 * s
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.style = Paint.Style.FILL
+        if (shadow) paint.setShadowLayer(4 * s / 2 + 1, -1 * s, 1 * s, 0x73000000)
+        if (card == null || !faceUp) {
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(r, radius, radius, paint)
+            paint.clearShadowLayer()
+            val inner = RectF(r.left + 4 * s, r.top + 4 * s, r.right - 4 * s, r.bottom - 4 * s)
+            paint.color = back
+            canvas.drawRoundRect(inner, 2 * s, 2 * s, paint)
+            // The fine diamond pattern: white lines both ways at 45 degrees.
+            canvas.save()
+            canvas.clipRect(inner)
+            paint.color = 0x38ffffff
+            paint.strokeWidth = maxOf(1f, s)
+            val step = 6 * s
+            var k = -inner.height()
+            while (k &lt; inner.width() + inner.height()) {
+                canvas.drawLine(inner.left + k, inner.bottom, inner.left + k + inner.height(), inner.top, paint)
+                canvas.drawLine(inner.left + k, inner.top, inner.left + k + inner.height(), inner.bottom, paint)
+                k += step
+            }
+            canvas.restore()
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = maxOf(1f, s)
+            paint.color = 0xffc9c9c9.toInt()
+            canvas.drawRoundRect(r, radius, radius, paint)
+        } else {
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(r, radius, radius, paint)
+            paint.clearShadowLayer()
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = maxOf(1f, s)
+            paint.color = if (highlight != 0) highlight else 0xffc9c9c9.toInt()
+            if (highlight != 0) paint.strokeWidth = 3 * s
+            canvas.drawRoundRect(r, radius, radius, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = if (card.red) RED else BLACK
+            paint.typeface = serifBold
+            paint.textAlign = Paint.Align.CENTER
+            // The corners: value over suit.
+            paint.textSize = 15 * s
+            val cx = r.left + 4 * s + paint.measureText(if (card.label == "10") "10" else "W") / 2
+            canvas.drawText(card.label, cx, r.top + 4 * s + 13 * s, paint)
+            canvas.drawText(card.suit, cx, r.top + 4 * s + 28 * s, paint)
+            canvas.save()
+            canvas.rotate(180f, r.centerX(), r.centerY())
+            canvas.drawText(card.label, cx, r.top + 4 * s + 13 * s, paint)
+            canvas.drawText(card.suit, cx, r.top + 4 * s + 28 * s, paint)
+            canvas.restore()
+            // The big suit in the middle.
+            paint.typeface = serif
+            paint.textSize = 34 * s
+            canvas.drawText(card.suit, r.centerX(), r.centerY() - (paint.descent() + paint.ascent()) / 2, paint)
+        }
+    }
+}
+
+/** One playing card. Set [card] and [faceUp], or deal() and turn() it. */
+class CardView(context: Context, var card: PlayingCard? = null, var faceUp: Boolean = true) : View(context) {
+    var highlight = 0
+    private val rect = RectF()
+    private var showFront = faceUp
+
+    init {
+        cameraDistance = 6000 * resources.displayMetrics.density
+        describe()
+    }
+
+    private fun describe() {
+        contentDescription = card?.let { if (faceUp) Cards.name(it) else "A card, face down" } ?: "A card, face down"
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = 2 * resources.displayMetrics.density
+        rect.set(pad, pad, width - pad, height - pad)
+        Cards.draw(canvas, rect, card, showFront, highlight = highlight)
+    }
+
+    /** Show the card at once, without animation. */
+    fun set(card: PlayingCard?, faceUp: Boolean) {
+        this.card = card
+        this.faceUp = faceUp
+        showFront = faceUp
+        rotationY = 0f
+        describe()
+        invalidate()
+    }
+
+    /** Slide in from above, as when dealt. */
+    fun deal(delay: Long = 0) {
+        alpha = 0f
+        translationY = -40 * resources.displayMetrics.density
+        animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(300).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Turn the card over: face up if it is down, and down if it is up. */
+    fun turn(faceUp: Boolean = !this.faceUp, delay: Long = 0, done: () -&gt; Unit = {}) {
+        this.faceUp = faceUp
+        describe()
+        val half = ObjectAnimator.ofFloat(this, View.ROTATION_Y, 0f, 90f).setDuration(225)
+        half.startDelay = delay
+        half.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                showFront = faceUp
+                invalidate()
+                ObjectAnimator.ofFloat(this@CardView, View.ROTATION_Y, -90f, 0f).setDuration(225).apply {
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) = done()
+                    })
+                    start()
+                }
+            }
+        })
+        half.start()
+    }
+}
+
+/** A casino chip button: a colored disc with a dashed white ring and the value on it. */
+class ChipView(context: Context, var label: String, var color: Int, private val onTap: () -&gt; Unit) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        contentDescription = label
+        isClickable = true
+        setOnClickListener { if (isEnabled) onTap() }
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        alpha = if (enabled) 1f else 0.35f
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val d = resources.displayMetrics.density
+        val r = minOf(width, height) / 2f - 4 * d
+        val cx = width / 2f
+        val cy = height / 2f - d
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        paint.setShadowLayer(3 * d, 0f, 3 * d, 0x59000000)
+        canvas.drawCircle(cx, cy, r + 3 * d, paint)
+        paint.clearShadowLayer()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 5 * d
+        paint.color = 0xe6ffffff.toInt()
+        paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(10 * d, 6 * d), 0f)
+        canvas.drawCircle(cx, cy, r - 2.5f * d, paint)
+        paint.pathEffect = null
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        paint.typeface = Fonts.bold
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = r * 0.5f
+        canvas.drawText(label, cx, cy - (paint.descent() + paint.ascent()) / 2, paint)
+    }
+}</code></pre>
+
+  <h2>Step 4: Counting</h2>
+<pre><code class="language-kotlin">private fun cardValue(c: Card) = when (c.card.rank) { 1 -&gt; 11; 11, 12, 13 -&gt; 10; else -&gt; c.card.rank }</code></pre>
+<pre><code class="language-kotlin">// Aces count 11, or 1 when 11 would go over 21.
+private fun score(cards: List&lt;Card&gt;): Int {
+    var total = cards.sumOf { cardValue(it) }
+    var aces = cards.count { it.card.rank == 1 }
+    while (total &gt; 21 &amp;&amp; aces &gt; 0) { total -= 10; aces-- }
+    return total
+}</code></pre>
+  <p>An ace counts 11, unless that goes over 21: then 10 is taken off for every ace until it fits. Blackjack is 21 with the first two cards, and not after a split.</p>
+<pre><code class="language-kotlin">// Blackjack is 21 with the first two cards, and not after a split.
+private fun isBlackjack(cards: List&lt;Card&gt;) = cards.size == 2 &amp;&amp; score(cards) == 21 &amp;&amp; hands.size == 1</code></pre>
+
+  <h2>Step 5: Playing a round</h2>
+<pre><code class="language-kotlin">private fun deal() {
+    if (bet == 0 &amp;&amp; balance &lt; chips[0]) {
+        balance = START_BALANCE
+        message = "New game! Tap the chips to place a bet."
+        render()
+        return
+    }
+    if (playing || bet == 0) return
+    deck = Cards.deck()
+    drawn = 0
+    // Dealt in turn: you, the dealer (face down), you, the dealer.
+    val first = drawCard(); val hidden = drawCard(); val second = drawCard(); val up = drawCard()
+    hands = mutableListOf(Hand(mutableListOf(first, second), bet))
+    dealer = mutableListOf(hidden, up)
+    bet = 0; active = 0; insurance = 0.0; peeked = false
+    playing = true
+    message = ""
+    when {
+        isBlackjack(hand().cards) -&gt; finishRound() // nothing to decide; the dealer shows the cards
+        cardValue(dealer[1]) == 10 -&gt; peek()
+        dealer[1].card.rank == 1 -&gt; message = "The dealer shows an ace. Insurance?"
+    }
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun hit() {
+    if (peek()) { render(); return }
+    hand().cards.add(drawCard())
+    if (score(hand().cards) &gt;= 21) nextHand() // bust, or 21: nothing more to do
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun stand() {
+    if (!peek()) nextHand()
+    render()
+}</code></pre>
+<pre><code class="language-kotlin">private fun split() {
+    if (peek()) { render(); return }
+    val (first, second) = hand().cards
+    balance -= hand().bet
+    val b = hand().bet
+    hands = mutableListOf(Hand(mutableListOf(first, drawCard()), b), Hand(mutableListOf(second, drawCard()), b))
+    message = "Playing hand 1."
+    render()
+}</code></pre>
+  <p>The cards are dealt in the real order: you, the dealer face down, you, the dealer face up. With a 10 or an ace showing, the dealer <strong>peeks</strong> at the hidden card for blackjack before you play, as in a casino, and the round ends at once if it is there:</p>
+<pre><code class="language-kotlin">// With a 10 or an ace showing, the dealer looks at the hidden card for blackjack.
+private fun peek(): Boolean {
+    if (peeked) return false
+    peeked = true
+    if (dealerHasBlackjack()) {
+        finishRound()
+        return true
+    }
+    return false
+}</code></pre>
+<pre><code class="language-kotlin">// The dealer has no choice: draw to 17. Not needed if every hand is bust.
+private fun dealerPlays() {
+    if (!hands.all { score(it.cards) &gt; 21 }) {
+        while (score(dealer) &lt; 17) dealer.add(drawCard())
+    }
+    finishRound()
+}</code></pre>
+<pre><code class="language-kotlin">private fun finishRound() {
+    playing = false
+    val dealerScore = score(dealer)
+    val lines = mutableListOf&lt;String&gt;()
+    if (insurance &gt; 0 &amp;&amp; dealerHasBlackjack()) {
+        balance += (insurance * 3).toInt()
+        lines += "Insurance pays ${(insurance * 2).toInt()}!"
+    }
+    hands.forEachIndexed { index, h -&gt;
+        val playerScore = score(h.cards)
+        var payout = 0.0
+        val result = when {
+            playerScore &gt; 21 -&gt; "Bust"
+            isBlackjack(h.cards) &amp;&amp; dealerHasBlackjack() -&gt; { payout = h.bet.toDouble(); "Push" }
+            isBlackjack(h.cards) -&gt; { payout = h.bet * 2.5; "Blackjack!" } // the bet back, plus 3 to 2
+            dealerHasBlackjack() -&gt; "Dealer has blackjack"
+            dealerScore &gt; 21 || playerScore &gt; dealerScore -&gt; { payout = h.bet * 2.0; "Win" }
+            playerScore &lt; dealerScore -&gt; "Lose"
+            else -&gt; { payout = h.bet.toDouble(); "Push" }
+        }
+        balance += payout.toInt()
+        lines += (if (hands.size &gt; 1) "Hand ${index + 1}: " else "") + result
+    }
+    if (balance &lt; chips[0]) lines += "You are out of money. Press Deal to start again."
+    message = lines.joinToString("\n")
+}</code></pre>
+  <p>The dealer has no choices: draw until 17. Each hand is then paid by the rules: blackjack 3 to 2, a win 1 to 1, a tie gives the bet back. The bet was already taken from the balance, so a win pays back twice the bet.</p>
+
+  <h2>Step 6: Drawing the table</h2>
+<pre><code class="language-kotlin">private fun cardView(c: Card, faceDown: Boolean, moves: MutableList&lt;Move&gt;, first: Boolean): View {
+    val v = CardView(this)
+    val isNew = c.state == null
+    val turns = !faceDown &amp;&amp; c.state != "up"
+    // A card that is about to turn starts face down.
+    v.set(c.card, if (turns) false else !faceDown)
+    if (isNew || turns) moves += Move(v, if (c.state == "down" &amp;&amp; !faceDown) 0 else c.number, isNew, turns)
+    c.state = if (faceDown) "down" else "up"
+    v.layoutParams = LinearLayout.LayoutParams(dp(68), dp(96)).apply { if (!first) marginStart = -dp(30) }
+    return v
+}</code></pre>
+<pre><code class="language-kotlin">// Deal the moving cards one after the other, in the order they were dealt.
+private fun stagger(moves: List&lt;Move&gt;): Long {
+    var done = 0L
+    moves.sortedBy { it.number }.forEachIndexed { i, m -&gt;
+        val start = i * DEAL_GAP
+        if (m.slides) m.view.deal(start) else m.view.alpha = 1f
+        var end = start + if (m.slides) SLIDE_TIME else 0
+        if (m.turns) {
+            m.view.turn(true, end)
+            end += TURN_TIME
+        }
+        done = maxOf(done, end)
+    }
+    return done
+}</code></pre>
+  <p><code>render</code> makes the whole table again from the state, but it should only animate what is new. Each card remembers how it was last shown, in <code>state</code>: <code>null</code> if it was never shown, then <code>"down"</code> or <code>"up"</code>. A new card slides in, and a card that was down and is now up turns. <code>stagger</code> starts the moves one after the other, in the order the cards were dealt, and says when they will all be done, so the result can appear after the cards.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Tap the chips, then Deal: the cards slide in one at a time, and one dealer card is face down.</li>
+    <li>Hit until you are over 21: Bust, and the bet is gone.</li>
+    <li>Stand: the dealer's card turns over, and it draws to 17.</li>
+    <li>Get two cards of the same value, and Split: two hands, played one after the other.</li>
+    <li>Press Back in the middle of a round, and Continue: the table is as you left it.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/blackjack/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.blackjack
+
+// Blackjack: get closer to 21 than the dealer, without going over.
+//
+// The state is the deck, the dealer's cards (the first one face down) and
+// the player's hands, each with its own cards and bet (two hands after a
+// split). Every action changes the state, and render() draws the table
+// from it. New cards slide in one after the other, and the dealer's hidden
+// card turns over at the end.
+
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private class Card(val card: PlayingCard, val number: Int) {
+        var state: String? = null // null when new, then "down" or "up"
+    }
+
+    private class Hand(val cards: MutableList&lt;Card&gt;, var bet: Int)
+
+    private val chips = listOf(10, 50, 100)
+    private val chipColors = listOf(0xff2f6fd6.toInt(), 0xffc8102e.toInt(), 0xff222222.toInt())
+
+    private var balance = START_BALANCE
+    private var bet = 0            // the bet being placed before Deal
+    private var playing = false    // true while the player is playing a hand
+    private var deck = mutableListOf&lt;PlayingCard&gt;()
+    private var dealer = mutableListOf&lt;Card&gt;() // dealer[0] is face down
+    private var hands = mutableListOf&lt;Hand&gt;()
+    private var active = 0         // which hand the player is playing
+    private var insurance = 0.0
+    private var peeked = false     // has the dealer looked for blackjack?
+    private var drawn = 0          // cards dealt this round, to number them
+    private var message = "Tap the chips to place a bet."
+    private var shownMessage = ""
+
+    private lateinit var dealerScoreText: TextView
+    private lateinit var dealerCards: LinearLayout
+    private lateinit var resultText: TextView
+    private lateinit var playerHands: LinearLayout
+    private lateinit var bankText: TextView
+    private lateinit var chipViews: List&lt;ChipView&gt;
+    private lateinit var clearButton: Button
+    private lateinit var dealButton: Button
+    private lateinit var hitButton: Button
+    private lateinit var standButton: Button
+    private lateinit var doubleButton: Button
+    private lateinit var splitButton: Button
+    private lateinit var insuranceButton: Button
+
+    override val canContinue get() = dealer.isNotEmpty() || balance != START_BALANCE
+
+    override fun onNewGame() {
+        balance = START_BALANCE; bet = 0; playing = false
+        dealer.clear(); hands.clear(); active = 0
+        message = "Tap the chips to place a bet."
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Blackjack"))
+        val felt = felt().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
+        dealerScoreText = label("DEALER")
+        felt.addView(dealerScoreText)
+        dealerCards = row(Gravity.CENTER).apply { minimumHeight = dp(92) }
+        felt.addView(dealerCards, lp().apply { bottomMargin = dp(8) })
+        resultText = text("", 20f, 0xfff6d77a.toInt(), bold = true).apply {
+            minHeight = dp(54)
+            setShadowLayer(dpf(2), 0f, dpf(1), 0x80000000.toInt())
+        }
+        felt.addView(resultText, lp().apply { setMargins(0, dp(6), 0, dp(6)) })
+        felt.addView(label("YOU"))
+        playerHands = row(Gravity.CENTER)
+        felt.addView(playerHands, lp())
+        card.addView(felt, lp().apply { topMargin = dp(8) })
+
+        bankText = text("", 18f, C.TEXT).margins(0, 16, 0, 6)
+        card.addView(bankText)
+        val chipRow = row(Gravity.CENTER)
+        chipViews = chips.mapIndexed { i, chip -&gt;
+            ChipView(this, "$$chip", chipColors[i]) { addChip(chip) }.also {
+                chipRow.addView(it, LinearLayout.LayoutParams(dp(68), dp(68)).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }
+        }
+        clearButton = button("Clear", Style.OUTLINE, 15f) { clearBet() }.apply {
+            background = rounded(Color.WHITE, dpf(5), dp(2), 0xff222222.toInt())
+            setTextColor(0xff222222.toInt())
+        }
+        chipRow.addView(clearButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) })
+        card.addView(chipRow, lp())
+
+        fun buttonRow(vararg labels: Pair&lt;String, () -&gt; Unit&gt;) = row(Gravity.CENTER).also { r -&gt;
+            labels.forEach { (l, f) -&gt; r.addView(button(l, Style.BLACK, 16f) { f() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }) }
+            card.addView(r, lp().apply { topMargin = dp(6) })
+        }
+        val controls = buttonRow("Deal" to { deal() }, "Hit" to { hit() }, "Stand" to { stand() })
+        dealButton = controls.getChildAt(0) as Button
+        hitButton = controls.getChildAt(1) as Button
+        standButton = controls.getChildAt(2) as Button
+        val extra = buttonRow("Double" to { doubleDown() }, "Split" to { split() }, "Insurance" to { takeInsurance() })
+        doubleButton = extra.getChildAt(0) as Button
+        splitButton = extra.getChildAt(1) as Button
+        insuranceButton = extra.getChildAt(2) as Button
+
+        card.addView(accordion("How to play") { body -&gt;
+            listOf(
+                "Get closer to 21 than the dealer, without going over. Number cards count their number, J, Q and K count 10, and an ace counts 11 or 1.",
+                "Betting: tap the chips to place a bet, then Deal. You get two cards, and the dealer gets one face up and one face down.",
+                "Hit takes another card, Stand keeps what you have. Over 21 is bust, and you lose the bet.",
+                "The dealer turns the hidden card, and draws until 17 or more.",
+                "Blackjack, 21 with your first two cards, pays 3 to 2. Other wins pay 1 to 1, and a tie gives your bet back.",
+                "Double down: double your bet on your first two cards, and get exactly one more card.",
+                "Split: two cards of the same value become two hands, each with the same bet. Once per round.",
+                "Insurance: when the dealer shows an ace, bet half your bet that the dealer has blackjack. It pays 2 to 1.",
+            ).forEach { body.addView(text("• $it", 15f, C.TEXT, gravity = Gravity.START).margins(0, 6, 0, 0)) }
+        }.margins(0, 20, 0, 0))
+        // Everything already on the table is shown without animation.
+        dealer.forEach { it.state = it.state ?: "up" }
+        hands.forEach { h -&gt; h.cards.forEach { it.state = "up" } }
+        shownMessage = ""
+        render()
+        return page
+    }
+
+    private fun label(s: String) = text(s, 14f, 0xd9ffffff.toInt()).apply { letterSpacing = 0.08f }.margins(0, 0, 0, 8)
+
+    // --- Rules ---------------------------------------------------------------------
+
+    private fun drawCard(): Card {
+        drawn++
+        return Card(deck.removeAt(deck.size - 1), drawn)
+    }
+
+    private fun cardValue(c: Card) = when (c.card.rank) { 1 -&gt; 11; 11, 12, 13 -&gt; 10; else -&gt; c.card.rank }
+
+    // Aces count 11, or 1 when 11 would go over 21.
+    private fun score(cards: List&lt;Card&gt;): Int {
+        var total = cards.sumOf { cardValue(it) }
+        var aces = cards.count { it.card.rank == 1 }
+        while (total &gt; 21 &amp;&amp; aces &gt; 0) { total -= 10; aces-- }
+        return total
+    }
+
+    // Blackjack is 21 with the first two cards, and not after a split.
+    private fun isBlackjack(cards: List&lt;Card&gt;) = cards.size == 2 &amp;&amp; score(cards) == 21 &amp;&amp; hands.size == 1
+    private fun dealerHasBlackjack() = dealer.size == 2 &amp;&amp; score(dealer) == 21
+    private fun hand() = hands[active]
+
+    // --- Actions -------------------------------------------------------------------
+
+    private fun addChip(chip: Int) {
+        if (playing || balance &lt; chip) return
+        balance -= chip
+        bet += chip
+        message = ""
+        render()
+    }
+
+    private fun clearBet() {
+        balance += bet
+        bet = 0
+        render()
+    }
+
+    private fun deal() {
+        if (bet == 0 &amp;&amp; balance &lt; chips[0]) {
+            balance = START_BALANCE
+            message = "New game! Tap the chips to place a bet."
+            render()
+            return
+        }
+        if (playing || bet == 0) return
+        deck = Cards.deck()
+        drawn = 0
+        // Dealt in turn: you, the dealer (face down), you, the dealer.
+        val first = drawCard(); val hidden = drawCard(); val second = drawCard(); val up = drawCard()
+        hands = mutableListOf(Hand(mutableListOf(first, second), bet))
+        dealer = mutableListOf(hidden, up)
+        bet = 0; active = 0; insurance = 0.0; peeked = false
+        playing = true
+        message = ""
+        when {
+            isBlackjack(hand().cards) -&gt; finishRound() // nothing to decide; the dealer shows the cards
+            cardValue(dealer[1]) == 10 -&gt; peek()
+            dealer[1].card.rank == 1 -&gt; message = "The dealer shows an ace. Insurance?"
+        }
+        render()
+    }
+
+    // With a 10 or an ace showing, the dealer looks at the hidden card for blackjack.
+    private fun peek(): Boolean {
+        if (peeked) return false
+        peeked = true
+        if (dealerHasBlackjack()) {
+            finishRound()
+            return true
+        }
+        return false
+    }
+
+    private fun takeInsurance() {
+        insurance = hand().bet / 2.0
+        balance -= insurance.toInt()
+        message = ""
+        if (!peek()) message = "No dealer blackjack. Insurance lost."
+        render()
+    }
+
+    private fun hit() {
+        if (peek()) { render(); return }
+        hand().cards.add(drawCard())
+        if (score(hand().cards) &gt;= 21) nextHand() // bust, or 21: nothing more to do
+        render()
+    }
+
+    private fun stand() {
+        if (!peek()) nextHand()
+        render()
+    }
+
+    private fun doubleDown() {
+        if (peek()) { render(); return }
+        balance -= hand().bet
+        hand().bet *= 2
+        hand().cards.add(drawCard())
+        nextHand()
+        render()
+    }
+
+    private fun split() {
+        if (peek()) { render(); return }
+        val (first, second) = hand().cards
+        balance -= hand().bet
+        val b = hand().bet
+        hands = mutableListOf(Hand(mutableListOf(first, drawCard()), b), Hand(mutableListOf(second, drawCard()), b))
+        message = "Playing hand 1."
+        render()
+    }
+
+    private fun nextHand() {
+        active++
+        if (active &lt; hands.size) message = "Playing hand ${active + 1}." else dealerPlays()
+    }
+
+    // The dealer has no choice: draw to 17. Not needed if every hand is bust.
+    private fun dealerPlays() {
+        if (!hands.all { score(it.cards) &gt; 21 }) {
+            while (score(dealer) &lt; 17) dealer.add(drawCard())
+        }
+        finishRound()
+    }
+
+    private fun finishRound() {
+        playing = false
+        val dealerScore = score(dealer)
+        val lines = mutableListOf&lt;String&gt;()
+        if (insurance &gt; 0 &amp;&amp; dealerHasBlackjack()) {
+            balance += (insurance * 3).toInt()
+            lines += "Insurance pays ${(insurance * 2).toInt()}!"
+        }
+        hands.forEachIndexed { index, h -&gt;
+            val playerScore = score(h.cards)
+            var payout = 0.0
+            val result = when {
+                playerScore &gt; 21 -&gt; "Bust"
+                isBlackjack(h.cards) &amp;&amp; dealerHasBlackjack() -&gt; { payout = h.bet.toDouble(); "Push" }
+                isBlackjack(h.cards) -&gt; { payout = h.bet * 2.5; "Blackjack!" } // the bet back, plus 3 to 2
+                dealerHasBlackjack() -&gt; "Dealer has blackjack"
+                dealerScore &gt; 21 || playerScore &gt; dealerScore -&gt; { payout = h.bet * 2.0; "Win" }
+                playerScore &lt; dealerScore -&gt; "Lose"
+                else -&gt; { payout = h.bet.toDouble(); "Push" }
+            }
+            balance += payout.toInt()
+            lines += (if (hands.size &gt; 1) "Hand ${index + 1}: " else "") + result
+        }
+        if (balance &lt; chips[0]) lines += "You are out of money. Press Deal to start again."
+        message = lines.joinToString("\n")
+    }
+
+    // --- Drawing -------------------------------------------------------------------
+
+    private class Move(val view: CardView, val number: Int, val slides: Boolean, val turns: Boolean)
+
+    private fun cardView(c: Card, faceDown: Boolean, moves: MutableList&lt;Move&gt;, first: Boolean): View {
+        val v = CardView(this)
+        val isNew = c.state == null
+        val turns = !faceDown &amp;&amp; c.state != "up"
+        // A card that is about to turn starts face down.
+        v.set(c.card, if (turns) false else !faceDown)
+        if (isNew || turns) moves += Move(v, if (c.state == "down" &amp;&amp; !faceDown) 0 else c.number, isNew, turns)
+        c.state = if (faceDown) "down" else "up"
+        v.layoutParams = LinearLayout.LayoutParams(dp(68), dp(96)).apply { if (!first) marginStart = -dp(30) }
+        return v
+    }
+
+    // Deal the moving cards one after the other, in the order they were dealt.
+    private fun stagger(moves: List&lt;Move&gt;): Long {
+        var done = 0L
+        moves.sortedBy { it.number }.forEachIndexed { i, m -&gt;
+            val start = i * DEAL_GAP
+            if (m.slides) m.view.deal(start) else m.view.alpha = 1f
+            var end = start + if (m.slides) SLIDE_TIME else 0
+            if (m.turns) {
+                m.view.turn(true, end)
+                end += TURN_TIME
+            }
+            done = maxOf(done, end)
+        }
+        return done
+    }
+
+    private fun render() {
+        val moves = mutableListOf&lt;Move&gt;()
+        dealerCards.removeAllViews()
+        dealer.forEachIndexed { i, c -&gt; dealerCards.addView(cardView(c, i == 0 &amp;&amp; playing, moves, i == 0)) }
+        dealerScoreText.text = when {
+            dealer.isEmpty() -&gt; "DEALER"
+            playing -&gt; "DEALER (${cardValue(dealer[1])} + ?)"
+            else -&gt; "DEALER (${score(dealer)})"
+        }
+        playerHands.removeAllViews()
+        hands.forEachIndexed { index, h -&gt;
+            val box = column(Gravity.CENTER_HORIZONTAL).apply { setPadding(dp(8), dp(4), dp(8), dp(10)) }
+            if (playing &amp;&amp; index == active &amp;&amp; hands.size &gt; 1) box.background = rounded(0x1f000000, dpf(10), dp(2), C.GOLD)
+            box.addView(text("Score ${score(h.cards)}, bet $${h.bet}", 14f, Color.WHITE).margins(0, 0, 0, 8))
+            val cards = row(Gravity.CENTER)
+            h.cards.forEachIndexed { i, c -&gt; cards.addView(cardView(c, false, moves, i == 0)) }
+            box.addView(cards)
+            playerHands.addView(box, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+        val done = stagger(moves)
+        if (message != shownMessage) {
+            resultText.text = message
+            shownMessage = message
+            reveal(resultText, done)
+        }
+        if (!playing &amp;&amp; dealer.isNotEmpty() &amp;&amp; done &gt; 0) reveal(dealerScoreText, done)
+
+        bankText.text = "Balance: $$balance · Bet: $$bet"
+        val current = hands.getOrNull(active)
+        val twoCards = playing &amp;&amp; current != null &amp;&amp; current.cards.size == 2
+        chipViews.forEachIndexed { i, v -&gt; v.isEnabled = !playing &amp;&amp; balance &gt;= chips[i] }
+        enable(clearButton, !playing &amp;&amp; bet &gt; 0)
+        enable(dealButton, !playing &amp;&amp; !(bet == 0 &amp;&amp; balance &gt;= chips[0]))
+        enable(hitButton, playing)
+        enable(standButton, playing)
+        enable(doubleButton, twoCards &amp;&amp; balance &gt;= current!!.bet)
+        enable(splitButton, twoCards &amp;&amp; hands.size == 1 &amp;&amp; cardValue(current!!.cards[0]) == cardValue(current.cards[1]) &amp;&amp; balance &gt;= current.bet)
+        enable(insuranceButton, playing &amp;&amp; !peeked &amp;&amp; dealer[1].card.rank == 1 &amp;&amp; current!!.cards.size == 2 &amp;&amp; hands.size == 1 &amp;&amp; balance &gt;= current.bet / 2)
+    }
+
+    private fun enable(b: Button, on: Boolean) {
+        b.isEnabled = on
+        b.alpha = if (on) 1f else 0.35f
+    }
+
+    // The message and the score appear when the cards have stopped moving.
+    private fun reveal(v: View, delay: Long) {
+        v.alpha = 0f
+        v.scaleX = 0.9f; v.scaleY = 0.9f
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(delay).setDuration(400).start()
+    }
+
+    companion object {
+        const val START_BALANCE = 1000
+        const val DEAL_GAP = 350L   // ms between two cards being dealt
+        const val SLIDE_TIME = 300L // ms for a card to slide onto the table
+        const val TURN_TIME = 450L  // ms for a card to turn over
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play with six decks, like a casino, and only shuffle when a quarter is left.</li>
+    <li>Save the balance in <code>prefs</code>, so it is still there when the app is closed.</li>
+    <li>Show the "basic strategy" hint: what a perfect player would do with this hand.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/blackjack/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,756 @@
+---
+layout: default
+title: "Hnefatafl"
+permalink: /tutorials/android/hnefatafl/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, hnefatafl, viking chess, tafl, CharArray, negamax, alpha-beta pruning, move ordering, iterative deepening, time limit, exception, background thread, custom view]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Hnefatafl</h1>
+<p>Hnefatafl, Viking chess: the king and his defenders stand in the middle, surrounded by twice as many attackers. The defenders win if the king reaches a corner. The attackers win if they surround the king on all four sides. Every piece moves like a rook in chess, and a piece is taken when it is closed in between two enemies.</p>
+  <p>The computer uses alpha-beta, as in <a href="/tutorials/android/checkers/">Checkers</a>, written a shorter way, and stops thinking when its time is up.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/hnefatafl/menu.webp" alt="The menu of Hnefatafl" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/hnefatafl/game.webp" alt="Hnefatafl running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.hnefatafl</code> and the app name <strong>Hnefatafl</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.hnefatafl</code>.</p>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-kotlin">val START = listOf(
+    "...aaaaa...",
+    ".....a.....",
+    "...........",
+    "a....d....a",
+    "a...ddd...a",
+    "aa.ddkdd.aa",
+    "a...ddd...a",
+    "a....d....a",
+    "...........",
+    ".....a.....",
+    "...aaaaa...",
+)</code></pre>
+<pre><code class="language-kotlin">const val THRONE = 60                // the square in the middle</code></pre>
+<pre><code class="language-kotlin">val CORNERS = intArrayOf(0, 10, 110, 120)</code></pre>
+  <p>The board is 121 characters, read from <code>START</code>: <code>'a'</code> attacker, <code>'d'</code> defender, <code>'k'</code> the king, <code>'.'</code> empty. The throne in the middle and the four corners are special squares: only the king may stop on them.</p>
+<pre><code class="language-kotlin">private fun step(i: Int, d: IntArray, n: Int): Int {
+    val r = i / SIZE + d[0] * n
+    val c = i % SIZE + d[1] * n
+    if (r &lt; 0 || r &gt;= SIZE || c &lt; 0 || c &gt;= SIZE) return -1
+    return r * SIZE + c
+}</code></pre>
+<pre><code class="language-kotlin">private fun sideOf(piece: Char) = when (piece) { 'a' -&gt; ATTACKERS; 'd', 'k' -&gt; DEFENDERS; else -&gt; NONE }</code></pre>
+
+  <h2>Step 3: Moves and captures</h2>
+<pre><code class="language-kotlin">private fun legalMoves(b: CharArray, who: Int): MutableList&lt;Move&gt; {
+    val moves = mutableListOf&lt;Move&gt;()
+    for (from in b.indices) {
+        val piece = b[from]
+        if (sideOf(piece) != who) continue
+        for (d in DIRECTIONS) {
+            var n = 1
+            while (true) {
+                val to = step(from, d, n++)
+                if (to == -1 || b[to] != '.') break      // the edge, or another piece: stop here
+                if (isSpecial(to) &amp;&amp; piece != 'k') continue // may pass over the empty throne, but not stop
+                moves.add(Move(from, to))
+            }
+        }
+    }
+    return moves
+}</code></pre>
+  <p>A piece slides any number of empty squares up, down, left or right. Other pieces may pass over the empty throne, but not stop there: <code>continue</code> goes on to the next square without adding the move.</p>
+<pre><code class="language-kotlin">private fun hostileTo(b: CharArray, i: Int, who: Int) = if (b[i] == '.') isSpecial(i) else sideOf(b[i]) != who</code></pre>
+<pre><code class="language-kotlin">// The board after a move, and the squares captured.
+private fun applyMove(b: CharArray, move: Move): Pair&lt;CharArray, List&lt;Int&gt;&gt; {
+    val next = b.copyOf()
+    val piece = next[move.from]
+    next[move.to] = piece
+    next[move.from] = '.'
+    val mover = sideOf(piece)
+    val captured = mutableListOf&lt;Int&gt;()
+    for (d in DIRECTIONS) {
+        val victim = step(move.to, d, 1)
+        val beyond = step(move.to, d, 2)
+        if (victim == -1 || beyond == -1) continue
+        val enemy = next[victim]
+        if (enemy == '.' || enemy == 'k' || sideOf(enemy) == mover) continue
+        if (hostileTo(next, beyond, sideOf(enemy))) { next[victim] = '.'; captured.add(victim) }
+    }
+    return next to captured
+}</code></pre>
+  <p>After a move, each enemy next to the piece is captured if the square beyond it is hostile to it: a piece of the other side, or an empty special square. The king can't be captured that way:</p>
+<pre><code class="language-kotlin">private fun kingCaught(b: CharArray): Boolean {
+    val king = b.indexOf('k')
+    return DIRECTIONS.all { d -&gt; val n = step(king, d, 1); n != -1 &amp;&amp; (b[n] == 'a' || n == THRONE) }
+}</code></pre>
+<pre><code class="language-kotlin">private fun winnerOf(b: CharArray): Int {
+    if (b.indexOf('k') in CORNERS) return DEFENDERS
+    if (kingCaught(b)) return ATTACKERS
+    return NONE
+}</code></pre>
+
+  <h2>Step 4: What a position is worth</h2>
+<pre><code class="language-kotlin">// How good the board is for the defenders.
+private fun scoreBoard(b: CharArray): Int {
+    var attackers = 0
+    var defenders = 0
+    for (p in b) if (p == 'a') attackers++ else if (p == 'd') defenders++
+    var score = 10 * defenders - 6 * attackers
+    val king = b.indexOf('k')
+    val r = king / SIZE
+    val c = king % SIZE
+    score -= 3 * (minOf(r, SIZE - 1 - r) + minOf(c, SIZE - 1 - c)) // near an edge is good for the king
+    for (d in DIRECTIONS) {
+        var n = 1
+        while (true) { val to = step(king, d, n++); if (to == -1 || b[to] != '.') break; score += 2 } // room to move
+    }
+    for (d in DIRECTIONS) { val n = step(king, d, 1); if (n != -1 &amp;&amp; b[n] == 'a') score -= 15 }
+    for (i in GUARDS) if (b[i] == 'a') score -= 8 // attackers guarding the corners
+    val roads = cornersInReach(b, king)
+    score += if (roads &gt;= 2) 500 else roads * 60
+    return score
+}</code></pre>
+<pre><code class="language-kotlin">private fun cornersInReach(b: CharArray, king: Int): Int {
+    var count = 0
+    for (d in DIRECTIONS) {
+        var n = 1
+        while (true) {
+            val to = step(king, d, n++)
+            if (to == -1 || b[to] != '.') break
+            if (to in CORNERS) count++
+        }
+    }
+    return count
+}</code></pre>
+  <p>The score is from the defenders' side: more pieces, a king near the edge with room to move, and few attackers next to the king or guarding the corners. Most of all: two open roads to corners can't both be blocked, so they are worth 500.</p>
+
+  <h2>Step 5: Searching</h2>
+<pre><code class="language-kotlin">private fun search(b: CharArray, who: Int, depth: Int, alphaIn: Int, beta: Int): Int {
+    if (SystemClock.uptimeMillis() &gt; deadline) throw OutOfTime()
+    if (depth == 0) return if (who == DEFENDERS) scoreBoard(b) else -scoreBoard(b)
+    val moves = legalMoves(b, who).sortedByDescending { promise(b, it) }
+    if (moves.isEmpty()) return -WIN // a side that can't move loses
+    var alpha = alphaIn
+    var best = Int.MIN_VALUE
+    for (move in moves) {
+        val next = applyMove(b, move).first
+        val winner = winnerOf(next)
+        val value = if (winner != NONE) (if (winner == who) WIN + depth else -WIN - depth)
+            else -search(next, other(who), depth - 1, -beta, -alpha)
+        best = maxOf(best, value)
+        alpha = maxOf(alpha, value)
+        if (alpha &gt;= beta) break // the other side would never allow this: stop looking
+    }
+    return best
+}</code></pre>
+  <p>This is alpha-beta written as <strong>negamax</strong>: a score good for one side is just as bad for the other, so instead of a branch for each side, each level asks for the score from the other side's view and turns it round with a minus. <code>-beta, -alpha</code> turns the window round too.</p>
+<pre><code class="language-kotlin">// Moves that look good are tried first, so alpha-beta can skip more.
+private fun promise(b: CharArray, move: Move): Int {
+    if (b[move.from] == 'k') return 2
+    val mover = sideOf(b[move.from])
+    return if (DIRECTIONS.any { d -&gt; val n = step(move.to, d, 1); n != -1 &amp;&amp; b[n] != '.' &amp;&amp; sideOf(b[n]) != mover }) 1 else 0
+}</code></pre>
+  <p>Alpha-beta skips the most when the best move is tried first. So moves of the king, and moves next to an enemy, are tried before the rest.</p>
+<pre><code class="language-kotlin">private fun bestMove(b: CharArray, who: Int, depth: Int, noise: Int): Move? {
+    var best: Move? = null
+    var bestValue = Double.NEGATIVE_INFINITY
+    for (move in legalMoves(b, who)) {
+        val next = applyMove(b, move).first
+        val winner = winnerOf(next)
+        var value = if (winner != NONE) (if (winner == who) WIN else -WIN).toDouble()
+            else -search(next, other(who), depth - 1, -Int.MAX_VALUE, Int.MAX_VALUE).toDouble()
+        value += Random.nextDouble() * noise
+        if (value &gt; bestValue) { bestValue = value; best = move }
+    }
+    return best
+}</code></pre>
+
+  <h2>Step 6: Thinking against the clock</h2>
+<pre><code class="language-kotlin">private class OutOfTime : RuntimeException()</code></pre>
+<pre><code class="language-kotlin">private fun computerMove() {
+    if (thinking) return
+    thinking = true
+    val thisGame = game
+    val b = board.copyOf()
+    val who = side
+    val level = playerOf(side)
+    background({
+        if (level == "easy") bestMove(b, who, 1, 25)
+        else {
+            deadline = Long.MAX_VALUE
+            var move = bestMove(b, who, 2, 2)
+            deadline = SystemClock.uptimeMillis() + THINK_TIME
+            try { move = bestMove(b, who, HARD_DEPTH, 2) } catch (_: OutOfTime) { }
+            deadline = Long.MAX_VALUE
+            move
+        }
+    }) { result -&gt;
+        if (thisGame != game) return@background
+        thinking = false
+        result.getOrThrow()?.let { play(it) }
+    }
+}</code></pre>
+  <p>Three moves deep can take a second on a slow phone, or less on a fast one. So the hard computer first finds a move two deep, which is quick, then tries three deep until <code>deadline</code>. If time runs out, <code>search</code> throws <code>OutOfTime</code>, an exception of our own, and the <code>catch</code> keeps the move it already had. Throwing is the quickest way out of a search many calls deep.</p>
+  <p>The thinking runs with <code>background</code> from the toolkit, and the move comes back on the main thread. The easy computer looks one move deep, and adds a lot of chance with <code>noise</code>.</p>
+
+  <h2>Step 7: Playing</h2>
+<pre><code class="language-kotlin">private fun play(move: Move) {
+    val (next, captured) = applyMove(board, move)
+    board = next
+    lastMove = move
+    taken = captured
+    takenAt = SystemClock.uptimeMillis()
+    selected = null
+    quietMoves = if (captured.isNotEmpty()) 0 else quietMoves + 1
+    message = if (captured.isEmpty()) "" else "${NAMES[side]} captured " + (if (captured.size == 1) "a piece." else "${captured.size} pieces.")
+    Sound.play(Tone(500.0, 50, Wave.TRIANGLE, 0.12, attackMs = 1))
+    if (captured.isNotEmpty()) Sound.play(Tone(300.0, 220, Wave.SAWTOOTH, 0.1, toFreq = 120.0, delayMs = 60))
+    val winner = winnerOf(board)
+    if (winner != NONE) {
+        gameOver = true
+        message = if (winner == DEFENDERS) "The king escaped to a corner!" else "The king is caught!"
+        status = winText(winner)
+        if (playerOf(winner) == "human") Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else {
+        side = other(side)
+        if (legalMoves(board, side).isEmpty()) {
+            gameOver = true
+            status = winText(other(side))
+            message = "${NAMES[side]} can't move."
+        } else if (quietMoves &gt;= DRAW_MOVES) {
+            gameOver = true
+            status = "A draw: 50 moves each without a capture."
+        }
+    }
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickSquare(i: Int) {
+    if (gameOver || isComputersTurn()) return
+    if (sideOf(board[i]) == side) {
+        selected = if (selected == i) null else i
+        show()
+        return
+    }
+    val sel = selected ?: return
+    val move = legalMoves(board, side).firstOrNull { it.from == sel &amp;&amp; it.to == i }
+    selected = null
+    if (move != null) play(move) else show()
+}</code></pre>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Move a piece onto the throne: you can't, unless it is the king.</li>
+    <li>Close an attacker in between two defenders: it is taken.</li>
+    <li>Give the king two open roads to corners: the attackers can block only one.</li>
+    <li>Play the attackers against the hard computer, and surround the king on four sides.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/hnefatafl/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.hnefatafl
+
+// Hnefatafl, Viking chess: the defenders get their king to a corner, the
+// attackers try to catch him.
+//
+// The board is 121 squares in a CharArray: 'a' attacker, 'd' defender,
+// 'k' the king, '.' empty. The computer looks ahead with minimax and
+// alpha-beta pruning. The hard one looks three moves ahead if it can in
+// THINK_TIME, else two. It thinks on a thread of its own.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Move(val from: Int, val to: Int)
+    private class OutOfTime : RuntimeException()
+
+    private val modeKeys = listOf("defend-easy", "defend-hard", "attack-easy", "attack-hard", "pvp")
+    private var mode = "defend-easy"
+
+    private var board = CharArray(121)
+    private var side = ATTACKERS        // whose turn it is
+    private var selected: Int? = null
+    private var lastMove: Move? = null
+    private var taken = listOf&lt;Int&gt;()
+    private var takenAt = 0L
+    private var quietMoves = 0
+    private var gameOver = false
+    private var status = ""
+    private var message = ""
+    private var thinking = false
+    private var started = false
+    private var game = 0
+    @Volatile private var deadline = Long.MAX_VALUE
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val subtitle = "Viking chess"
+    override val canContinue get() = started &amp;&amp; !gameOver
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "defend-easy")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play").margins(0, 12, 0, 4))
+        val names = listOf("Defend the king (easy)", "Defend the king (hard)", "Attack (easy)", "Attack (hard)", "With a friend")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    // Who plays a side: "human", "easy" or "hard".
+    private fun playerOf(who: Int): String = when (mode) {
+        "defend-easy" -&gt; if (who == ATTACKERS) "easy" else "human"
+        "defend-hard" -&gt; if (who == ATTACKERS) "hard" else "human"
+        "attack-easy" -&gt; if (who == ATTACKERS) "human" else "easy"
+        "attack-hard" -&gt; if (who == ATTACKERS) "human" else "hard"
+        else -&gt; "human"
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        board = START.joinToString("").toCharArray()
+        side = ATTACKERS
+        selected = null
+        lastMove = null
+        taken = emptyList()
+        quietMoves = 0
+        gameOver = false
+        message = ""
+        thinking = false
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        thinking = false
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Hnefatafl"))
+        card.addView(text("Viking chess", 15f, C.MUTED).margins(0, 0, 0, 12))
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        statusText = text("", 18f, C.TEXT).margins(0, 14, 0, 2)
+        card.addView(statusText)
+        messageText = text("", 15f, 0xffc25e00.toInt()).apply { minLines = 1 }
+        card.addView(messageText, lp().apply { bottomMargin = dp(10) })
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "The defenders (white) have a king in the middle, and want to get him to one of the four corners. The attackers (dark) are twice as many, and want to catch the king. The attackers move first.",
+            "Tap a piece, then tap where it should go: the dots show where it may move. Every piece moves like a rook in chess: any number of squares in a straight line, but not over other pieces.",
+            "Only the king may stop on the throne in the middle and on the corners. Other pieces may pass over the empty throne.",
+            "Capturing: trap an enemy piece between two of your own, in a row or a column, by moving one of them into place. The corners and the empty throne count as an enemy piece for both sides. The king can help capture. A piece that moves in between two enemies is safe.",
+            "Catching the king: the attackers must surround him on all four sides, or on three sides and the throne. The king can't be caught on the edge of the board.",
+            "Winning: the defenders win when the king reaches a corner. The attackers win when they catch the king. A side that can't move loses. If 50 moves each go by without a capture, it is a draw.",
+        )))
+        show()
+        return page
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private fun step(i: Int, d: IntArray, n: Int): Int {
+        val r = i / SIZE + d[0] * n
+        val c = i % SIZE + d[1] * n
+        if (r &lt; 0 || r &gt;= SIZE || c &lt; 0 || c &gt;= SIZE) return -1
+        return r * SIZE + c
+    }
+
+    private fun sideOf(piece: Char) = when (piece) { 'a' -&gt; ATTACKERS; 'd', 'k' -&gt; DEFENDERS; else -&gt; NONE }
+    private fun other(who: Int) = if (who == ATTACKERS) DEFENDERS else ATTACKERS
+    private fun isSpecial(i: Int) = i == THRONE || i in CORNERS
+
+    private fun legalMoves(b: CharArray, who: Int): MutableList&lt;Move&gt; {
+        val moves = mutableListOf&lt;Move&gt;()
+        for (from in b.indices) {
+            val piece = b[from]
+            if (sideOf(piece) != who) continue
+            for (d in DIRECTIONS) {
+                var n = 1
+                while (true) {
+                    val to = step(from, d, n++)
+                    if (to == -1 || b[to] != '.') break      // the edge, or another piece: stop here
+                    if (isSpecial(to) &amp;&amp; piece != 'k') continue // may pass over the empty throne, but not stop
+                    moves.add(Move(from, to))
+                }
+            }
+        }
+        return moves
+    }
+
+    private fun hostileTo(b: CharArray, i: Int, who: Int) = if (b[i] == '.') isSpecial(i) else sideOf(b[i]) != who
+
+    // The board after a move, and the squares captured.
+    private fun applyMove(b: CharArray, move: Move): Pair&lt;CharArray, List&lt;Int&gt;&gt; {
+        val next = b.copyOf()
+        val piece = next[move.from]
+        next[move.to] = piece
+        next[move.from] = '.'
+        val mover = sideOf(piece)
+        val captured = mutableListOf&lt;Int&gt;()
+        for (d in DIRECTIONS) {
+            val victim = step(move.to, d, 1)
+            val beyond = step(move.to, d, 2)
+            if (victim == -1 || beyond == -1) continue
+            val enemy = next[victim]
+            if (enemy == '.' || enemy == 'k' || sideOf(enemy) == mover) continue
+            if (hostileTo(next, beyond, sideOf(enemy))) { next[victim] = '.'; captured.add(victim) }
+        }
+        return next to captured
+    }
+
+    private fun kingCaught(b: CharArray): Boolean {
+        val king = b.indexOf('k')
+        return DIRECTIONS.all { d -&gt; val n = step(king, d, 1); n != -1 &amp;&amp; (b[n] == 'a' || n == THRONE) }
+    }
+
+    private fun winnerOf(b: CharArray): Int {
+        if (b.indexOf('k') in CORNERS) return DEFENDERS
+        if (kingCaught(b)) return ATTACKERS
+        return NONE
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun cornersInReach(b: CharArray, king: Int): Int {
+        var count = 0
+        for (d in DIRECTIONS) {
+            var n = 1
+            while (true) {
+                val to = step(king, d, n++)
+                if (to == -1 || b[to] != '.') break
+                if (to in CORNERS) count++
+            }
+        }
+        return count
+    }
+
+    // How good the board is for the defenders.
+    private fun scoreBoard(b: CharArray): Int {
+        var attackers = 0
+        var defenders = 0
+        for (p in b) if (p == 'a') attackers++ else if (p == 'd') defenders++
+        var score = 10 * defenders - 6 * attackers
+        val king = b.indexOf('k')
+        val r = king / SIZE
+        val c = king % SIZE
+        score -= 3 * (minOf(r, SIZE - 1 - r) + minOf(c, SIZE - 1 - c)) // near an edge is good for the king
+        for (d in DIRECTIONS) {
+            var n = 1
+            while (true) { val to = step(king, d, n++); if (to == -1 || b[to] != '.') break; score += 2 } // room to move
+        }
+        for (d in DIRECTIONS) { val n = step(king, d, 1); if (n != -1 &amp;&amp; b[n] == 'a') score -= 15 }
+        for (i in GUARDS) if (b[i] == 'a') score -= 8 // attackers guarding the corners
+        val roads = cornersInReach(b, king)
+        score += if (roads &gt;= 2) 500 else roads * 60
+        return score
+    }
+
+    // Moves that look good are tried first, so alpha-beta can skip more.
+    private fun promise(b: CharArray, move: Move): Int {
+        if (b[move.from] == 'k') return 2
+        val mover = sideOf(b[move.from])
+        return if (DIRECTIONS.any { d -&gt; val n = step(move.to, d, 1); n != -1 &amp;&amp; b[n] != '.' &amp;&amp; sideOf(b[n]) != mover }) 1 else 0
+    }
+
+    private fun search(b: CharArray, who: Int, depth: Int, alphaIn: Int, beta: Int): Int {
+        if (SystemClock.uptimeMillis() &gt; deadline) throw OutOfTime()
+        if (depth == 0) return if (who == DEFENDERS) scoreBoard(b) else -scoreBoard(b)
+        val moves = legalMoves(b, who).sortedByDescending { promise(b, it) }
+        if (moves.isEmpty()) return -WIN // a side that can't move loses
+        var alpha = alphaIn
+        var best = Int.MIN_VALUE
+        for (move in moves) {
+            val next = applyMove(b, move).first
+            val winner = winnerOf(next)
+            val value = if (winner != NONE) (if (winner == who) WIN + depth else -WIN - depth)
+                else -search(next, other(who), depth - 1, -beta, -alpha)
+            best = maxOf(best, value)
+            alpha = maxOf(alpha, value)
+            if (alpha &gt;= beta) break // the other side would never allow this: stop looking
+        }
+        return best
+    }
+
+    private fun bestMove(b: CharArray, who: Int, depth: Int, noise: Int): Move? {
+        var best: Move? = null
+        var bestValue = Double.NEGATIVE_INFINITY
+        for (move in legalMoves(b, who)) {
+            val next = applyMove(b, move).first
+            val winner = winnerOf(next)
+            var value = if (winner != NONE) (if (winner == who) WIN else -WIN).toDouble()
+                else -search(next, other(who), depth - 1, -Int.MAX_VALUE, Int.MAX_VALUE).toDouble()
+            value += Random.nextDouble() * noise
+            if (value &gt; bestValue) { bestValue = value; best = move }
+        }
+        return best
+    }
+
+    private fun isComputersTurn() = !gameOver &amp;&amp; playerOf(side) != "human"
+
+    private fun computerMove() {
+        if (thinking) return
+        thinking = true
+        val thisGame = game
+        val b = board.copyOf()
+        val who = side
+        val level = playerOf(side)
+        background({
+            if (level == "easy") bestMove(b, who, 1, 25)
+            else {
+                deadline = Long.MAX_VALUE
+                var move = bestMove(b, who, 2, 2)
+                deadline = SystemClock.uptimeMillis() + THINK_TIME
+                try { move = bestMove(b, who, HARD_DEPTH, 2) } catch (_: OutOfTime) { }
+                deadline = Long.MAX_VALUE
+                move
+            }
+        }) { result -&gt;
+            if (thisGame != game) return@background
+            thinking = false
+            result.getOrThrow()?.let { play(it) }
+        }
+    }
+
+    // --- Playing ---------------------------------------------------------------------------
+
+    private fun play(move: Move) {
+        val (next, captured) = applyMove(board, move)
+        board = next
+        lastMove = move
+        taken = captured
+        takenAt = SystemClock.uptimeMillis()
+        selected = null
+        quietMoves = if (captured.isNotEmpty()) 0 else quietMoves + 1
+        message = if (captured.isEmpty()) "" else "${NAMES[side]} captured " + (if (captured.size == 1) "a piece." else "${captured.size} pieces.")
+        Sound.play(Tone(500.0, 50, Wave.TRIANGLE, 0.12, attackMs = 1))
+        if (captured.isNotEmpty()) Sound.play(Tone(300.0, 220, Wave.SAWTOOTH, 0.1, toFreq = 120.0, delayMs = 60))
+        val winner = winnerOf(board)
+        if (winner != NONE) {
+            gameOver = true
+            message = if (winner == DEFENDERS) "The king escaped to a corner!" else "The king is caught!"
+            status = winText(winner)
+            if (playerOf(winner) == "human") Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            side = other(side)
+            if (legalMoves(board, side).isEmpty()) {
+                gameOver = true
+                status = winText(other(side))
+                message = "${NAMES[side]} can't move."
+            } else if (quietMoves &gt;= DRAW_MOVES) {
+                gameOver = true
+                status = "A draw: 50 moves each without a capture."
+            }
+        }
+        show()
+    }
+
+    private fun winText(winner: Int): String {
+        if (mode == "pvp") return "${NAMES[winner]} win!"
+        return if (playerOf(winner) == "human") "You win! 🎉" else "The computer wins."
+    }
+
+    private fun clickSquare(i: Int) {
+        if (gameOver || isComputersTurn()) return
+        if (sideOf(board[i]) == side) {
+            selected = if (selected == i) null else i
+            show()
+            return
+        }
+        val sel = selected ?: return
+        val move = legalMoves(board, side).firstOrNull { it.from == sel &amp;&amp; it.to == i }
+        selected = null
+        if (move != null) play(move) else show()
+    }
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        if (!gameOver) {
+            status = when {
+                isComputersTurn() -&gt; "The computer is thinking..."
+                mode == "pvp" -&gt; (if (side == ATTACKERS) "Dark" else "White") + " to move: " +
+                    if (side == ATTACKERS) "catch the king." else "get the king to a corner."
+                side == ATTACKERS -&gt; "Your move: catch the king."
+                else -&gt; "Your move: get the king to a corner."
+            }
+            if (isComputersTurn()) {
+                val thisGame = game
+                handler.postDelayed({ if (thisGame == game) computerMove() }, COMPUTER_DELAY)
+            }
+        }
+        statusText.text = status
+        messageText.text = message
+        boardView.invalidate()
+        if (taken.isNotEmpty()) handler.postDelayed({ boardView.invalidate() }, 850)
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        private fun frame() = width * 0.02f
+        private fun step() = (width - 2 * frame()) / SIZE
+
+        override fun onDraw(canvas: Canvas) {
+            val f = frame()
+            val s = step()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff6b4423.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(6), dpf(6), paint)
+            paint.color = 0xff8a6436.toInt()
+            canvas.drawRect(f, f, width - f, height - f, paint)
+            val moves = if (gameOver) emptyList() else legalMoves(board, side)
+            val human = !gameOver &amp;&amp; !isComputersTurn()
+            val sel = selected
+            val flash = (SystemClock.uptimeMillis() - takenAt) &lt; 800
+            for (i in 0 until SIZE * SIZE) {
+                val x = f + (i % SIZE) * s
+                val y = f + (i / SIZE) * s
+                val rect = RectF(x + 0.5f, y + 0.5f, x + s - 0.5f, y + s - 0.5f)
+                val last = lastMove?.let { it.from == i || it.to == i } ?: false
+                paint.color = when {
+                    flash &amp;&amp; i in taken -&gt; 0xffe07a6a.toInt()
+                    isSpecial(i) &amp;&amp; last -&gt; 0xffdcb56b.toInt()
+                    isSpecial(i) -&gt; 0xffc99a5e.toInt()
+                    last -&gt; 0xfff3e3a0.toInt()
+                    else -&gt; 0xffead2a2.toInt()
+                }
+                canvas.drawRect(rect, paint)
+                if (isSpecial(i)) {
+                    paint.color = 0x73503214
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = s * 0.55f
+                    canvas.drawText("✦", rect.centerX(), rect.centerY() + paint.textSize * 0.36f, paint)
+                }
+                val piece = board[i]
+                if (piece != '.') {
+                    val king = piece == 'k'
+                    val lifted = i == sel
+                    val inset = if (king) 0.04f else 0.09f
+                    var r = s * (0.5f - inset)
+                    if (lifted) r *= 1.08f
+                    val cx = rect.centerX()
+                    val cy = rect.centerY() - if (lifted) dpf(2) else 0f
+                    val movable = human &amp;&amp; sideOf(piece) == side &amp;&amp; moves.any { it.from == i }
+                    if (lifted) { paint.color = 0xfff6d77a.toInt(); canvas.drawCircle(cx, cy, r + dpf(3), paint) }
+                    else if (movable) { paint.color = 0xccf6d77a.toInt(); canvas.drawCircle(cx, cy, r + dpf(2), paint) }
+                    if (king) { paint.color = 0xffc99a0e.toInt(); canvas.drawCircle(cx, cy, r + dpf(2) * (if (movable || lifted) 0.5f else 1f), paint) }
+                    paint.setShadowLayer(dpf(2), 0f, dpf(1.5f), 0x73000000)
+                    paint.shader = if (piece == 'a')
+                        RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.4f, intArrayOf(0xff6b5a4a.toInt(), 0xff241a12.toInt(), 0xff241a12.toInt()), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+                    else RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.4f, intArrayOf(0xffffffff.toInt(), 0xffd8ccb0.toInt(), 0xffd8ccb0.toInt()), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+                    canvas.drawCircle(cx, cy, r, paint)
+                    paint.shader = null
+                    paint.clearShadowLayer()
+                    // The raised ring.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = dpf(2)
+                    paint.color = 0x26000000
+                    canvas.drawCircle(cx, cy, r - dpf(3), paint)
+                    paint.style = Paint.Style.FILL
+                    if (king) {
+                        paint.color = 0xffc99a0e.toInt()
+                        paint.textAlign = Paint.Align.CENTER
+                        paint.textSize = r * 1.3f
+                        canvas.drawText("♚︎", cx, cy + paint.textSize * 0.36f, paint)
+                    }
+                }
+                if (sel != null &amp;&amp; moves.any { it.from == sel &amp;&amp; it.to == i }) {
+                    paint.color = 0x993c783c.toInt()
+                    canvas.drawCircle(rect.centerX(), rect.centerY(), s * 0.14f, paint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val s = step()
+                val c = ((event.x - frame()) / s).toInt()
+                val r = ((event.y - frame()) / s).toInt()
+                if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) clickSquare(r * SIZE + c)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 11
+        const val THRONE = 60                // the square in the middle
+        val CORNERS = intArrayOf(0, 10, 110, 120)
+        const val DRAW_MOVES = 100           // 50 moves each without a capture is a draw
+        const val COMPUTER_DELAY = 500L      // ms before the computer moves
+        const val WIN = 100000
+        const val HARD_DEPTH = 3             // moves the hard computer looks ahead...
+        const val THINK_TIME = 800L          // ...if it can in this many ms
+        const val ATTACKERS = 0
+        const val DEFENDERS = 1
+        const val NONE = -1
+        val NAMES = listOf("The attackers", "The defenders")
+        val START = listOf(
+            "...aaaaa...",
+            ".....a.....",
+            "...........",
+            "a....d....a",
+            "a...ddd...a",
+            "aa.ddkdd.aa",
+            "a...ddd...a",
+            "a....d....a",
+            "...........",
+            ".....a.....",
+            "...aaaaa...",
+        )
+        val DIRECTIONS = listOf(intArrayOf(-1, 0), intArrayOf(1, 0), intArrayOf(0, -1), intArrayOf(0, 1)) // up, down, left, right
+        val GUARDS = intArrayOf(2, 12, 22, 8, 20, 32, 88, 100, 112, 98, 108, 118) // squares that guard the corners
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the king unarmed, as in some old rules: now he helps capture attackers like any defender.</li>
+    <li>Add the "edge fort" rule, or play on the bigger 13 by 13 board.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/hnefatafl/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

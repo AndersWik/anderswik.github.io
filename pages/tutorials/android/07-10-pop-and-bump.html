@@ -1,0 +1,577 @@
+---
+layout: default
+title: "Pop and Bump"
+permalink: /tutorials/android/pop-and-bump/
+chapter: "07"
+chapter_title: "Board games"
+keywords: [kotlin, android, race game, pop bubble, ring, polar coordinates, cos, sin, hypot, percent, animation, SystemClock]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pop and Bump</h1>
+<p>Pop and Bump: the race game with a bubble in the middle. Press the bubble to "pop" the die under it, and race your four pieces round a ring of 28 holes and into your home. Land on someone, and they are bumped back to base.</p>
+  <p>The game is built like <a href="/tutorials/android/ludo/">Ludo</a>: a piece is the number of steps it has gone, and the turns, the rolls and the computer players are almost the same. This tutorial is about what is different: a round board, and the bubble.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/pop-and-bump/menu.webp" alt="The menu of Pop and Bump" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/pop-and-bump/game.webp" alt="Pop and Bump running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.popandbump</code> and the app name <strong>Pop and Bump</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/sic-bo/"><code>Dice.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.popandbump</code>.</p>
+
+  <h2>Step 2: A round board in percent</h2>
+<pre><code class="language-kotlin">const val TRACK = 28                  // holes in the ring
+const val QUARTER = TRACK / 4         // holes from one start hole to the next
+const val LAST_ON_TRACK = 27          // a piece goes 27 steps around the ring,
+const val LAST = 31                   // then into its home holes: steps 28 to 31
+const val BASE = -1                   // a piece that hasn't come out yet</code></pre>
+<pre><code class="language-kotlin">fun pointAt(angle: Float, radius: Float): FloatArray {
+    val radians = Math.toRadians(angle.toDouble())
+    return floatArrayOf(50f + radius * cos(radians).toFloat(), 50f + radius * sin(radians).toFloat())
+}</code></pre>
+<pre><code class="language-kotlin">val TRACK_HOLES = List(TRACK) { pointAt(RED_ANGLE + (it + 0.5f) * 360f / TRACK, RING) }</code></pre>
+<pre><code class="language-kotlin">val HOME_HOLES_AT = List(4) { q -&gt; HOME_RADII.map { pointAt(RED_ANGLE + 90f * q, it) } }</code></pre>
+  <p>The holes go round a circle, so each has an angle and a distance from the middle. <code>pointAt</code> turns them into x and y with <code>cos</code> and <code>sin</code>, in percent of the board: 0 to 100 across and down, so the board can be drawn at any size. The home holes go in towards the middle along each color's corner.</p>
+<pre><code class="language-kotlin">// Where a piece is, in percent of the board.
+private fun holeOf(color: Int, index: Int): FloatArray {
+    val steps = pieces[color][index]
+    return when {
+        steps == BASE -&gt; BASE_HOLES[color][index]
+        steps &lt;= LAST_ON_TRACK -&gt; TRACK_HOLES[trackIndex(color, steps)]
+        else -&gt; HOME_HOLES_AT[color][steps - LAST_ON_TRACK - 1]
+    }
+}</code></pre>
+
+  <h2>Step 3: Rules that differ</h2>
+<pre><code class="language-kotlin">private fun canMove(color: Int, index: Int, number: Int): Boolean {
+    if (pieces[color][index] == BASE &amp;&amp; number != 6) return false
+    val to = stepsAfter(color, index, number)
+    if (to &gt; LAST) return false        // past the last home hole
+    return to !in pieces[color]        // never onto your own piece
+}</code></pre>
+  <p>As in Ludo, a 6 brings a piece out. But here a piece can never land on another of your own, and the exact number isn't needed to go home: any roll that ends in a home hole will do.</p>
+<pre><code class="language-kotlin">private fun move(index: Int) {
+    val color = current()
+    val d = dice ?: return
+    if (winner != null || !canMove(color, index, d)) return
+    val to = stepsAfter(color, index, d)
+    pieces[color][index] = to
+    message = ""
+    Sound.play(Tone(600.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+    if (to &lt;= LAST_ON_TRACK) {
+        for ((other, otherIndex) in piecesOn(trackIndex(color, to), color)) {
+            pieces[other][otherIndex] = BASE
+            message = "${NAMES[color]} bumps ${NAMES[other]} back to base!"
+            Sound.play(Tone(400.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 120.0))
+        }
+    }
+    when {
+        pieces[color].all { isHome(it) } -&gt; {
+            winner = color
+            dice = null
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            update()
+        }
+        d == 6 -&gt; {
+            message = "$message ${NAMES[color]} rolled a 6 and pops again.".trim()
+            startTurn()
+        }
+        else -&gt; nextPlayer()
+    }
+}</code></pre>
+
+  <h2>Step 4: The bubble</h2>
+<pre><code class="language-kotlin">private fun clickAt(x: Float, y: Float) {
+    if (isComputersTurn() || winner != null) return
+    if (hypot(x - 50f, y - 50f) &lt; 9f) { roll(); return }
+    val d = dice ?: return
+    val color = current()
+    val index = movablePieces(color, d).firstOrNull { val h = holeOf(color, it); hypot(x - h[0], y - h[1]) &lt; 4.5f }
+    if (index != null) move(index)
+}</code></pre>
+  <p>A tap within 9 percent of the middle presses the bubble. Any other tap goes to the nearest movable piece within 4.5 percent: <code>hypot</code> is the distance between two points.</p>
+<pre><code class="language-kotlin">private fun roll() {
+    if (winner != null || dice != null) return
+    val color = current()
+    val number = Random.nextInt(6) + 1
+    lastRoll = number
+    poppedAt = SystemClock.uptimeMillis()
+    Sound.play(Tone(500.0, 90, Wave.SINE, 0.25, toFreq = 1400.0, attackMs = 1))
+    triesLeft--
+    message = ""
+    when {
+        movablePieces(color, number).isNotEmpty() -&gt; { dice = number; update() }
+        triesLeft &gt; 0 -&gt; { message = "${NAMES[color]} rolled $number. Try again!"; update() }
+        else -&gt; { message = "${NAMES[color]} rolled $number and can't move."; nextPlayer() }
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// Redraw all the time, for the breathing bubble and the blinking pieces.
+private fun animate() {
+    val thisGame = game
+    handler.postDelayed({ if (thisGame == game) { boardView.invalidate(); animate() } }, 33)
+}</code></pre>
+  <p>The bubble breathes while it waits, and squashes and jumps when popped, for 400 milliseconds after <code>poppedAt</code>. So the board is drawn again 30 times a second for as long as the game is on screen.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Tap the bubble: it pops, and the die shows the number.</li>
+    <li>Roll a number that would put a piece on your own: that piece doesn't blink.</li>
+    <li>Bump a computer piece: it goes back to its base.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/popandbump/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.popandbump
+
+// Pop and Bump: the race game with a pop bubble in the middle.
+//
+// The board is a ring of 28 holes. Every hole has a place on the board in
+// percent (0 to 100 across and down). A piece's place is the number of
+// steps it has gone: BASE before it is out, 0 to 27 around the ring, then
+// 28 to 31 in its home holes, towards the middle.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private val modeKeys = listOf("easy", "hard", "pvp", "pvp4")
+    private var mode = "easy"
+
+    private var players = listOf&lt;Int&gt;()                 // the colors in this game (0-3)
+    private var pieces = Array(4) { IntArray(4) { BASE } }
+    private var turnIndex = 0
+    private var dice: Int? = null                       // the number to move, or null when it's time to pop
+    private var lastRoll = 6
+    private var poppedAt = 0L
+    private var triesLeft = 0
+    private var winner: Int? = null
+    private var message = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val canContinue get() = started &amp;&amp; winner == null
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play against").margins(0, 12, 0, 4))
+        val names = listOf("Three computers (easy)", "Three computers (hard)", "A friend", "Three friends")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    // Who plays each color: "human", "easy", "hard", or null when it isn't in the game.
+    private fun kind(color: Int): String? = when (mode) {
+        "easy" -&gt; if (color == 0) "human" else "easy"
+        "hard" -&gt; if (color == 0) "human" else "hard"
+        "pvp" -&gt; if (color == 0 || color == 2) "human" else null
+        else -&gt; "human"
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        players = (0 until 4).filter { kind(it) != null }
+        pieces = Array(4) { IntArray(4) { BASE } }
+        turnIndex = 0
+        winner = null
+        message = ""
+        lastRoll = 6
+        poppedAt = 0L
+        started = true
+        startTurn(false)
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Pop and Bump"))
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        statusText = text("", 18f, C.TEXT).margins(0, 14, 0, 2)
+        card.addView(statusText)
+        messageText = text("", 15f, 0xffc25e00.toInt()).apply { minLines = 2 }
+        card.addView(messageText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Each player has four pieces in their base, in their corner. Red starts, and the turn goes clockwise.",
+            "Rolling: pop the bubble in the middle to roll the die.",
+            "Coming out: roll a 6 to move a piece out to your start hole, the hole with a ring in your color. With no pieces out, you get three tries to roll a 6.",
+            "Moving: tap one of your blinking pieces to move it as many holes as the die shows, clockwise around the ring. If no piece can move, the turn goes on to the next player.",
+            "Rolling a 6 gives you another pop.",
+            "One piece per hole: you can never land on your own piece.",
+            "Bumping: land on another player's piece, and it goes back to its base.",
+            "Going home: after one lap, your pieces go into the four home holes in your color, towards the middle. You can't go past the last one.",
+            "Winning: the first player with all four pieces in the home holes wins.",
+        )))
+        show()
+        animate()
+        if (isComputersTurn()) computerSoon()
+        return page
+    }
+
+    // --- The board -------------------------------------------------------------------------
+
+    private fun current() = players[turnIndex]
+    private fun trackIndex(color: Int, steps: Int) = (color * QUARTER + steps) % TRACK
+    private fun isHome(steps: Int) = steps &gt; LAST_ON_TRACK
+
+    // Where a piece is, in percent of the board.
+    private fun holeOf(color: Int, index: Int): FloatArray {
+        val steps = pieces[color][index]
+        return when {
+            steps == BASE -&gt; BASE_HOLES[color][index]
+            steps &lt;= LAST_ON_TRACK -&gt; TRACK_HOLES[trackIndex(color, steps)]
+            else -&gt; HOME_HOLES_AT[color][steps - LAST_ON_TRACK - 1]
+        }
+    }
+
+    private fun stepsAfter(color: Int, index: Int, number: Int): Int {
+        val steps = pieces[color][index]
+        return if (steps == BASE) 0 else steps + number
+    }
+
+    private fun canMove(color: Int, index: Int, number: Int): Boolean {
+        if (pieces[color][index] == BASE &amp;&amp; number != 6) return false
+        val to = stepsAfter(color, index, number)
+        if (to &gt; LAST) return false        // past the last home hole
+        return to !in pieces[color]        // never onto your own piece
+    }
+
+    private fun movablePieces(color: Int, number: Int) = (0 until 4).filter { canMove(color, it, number) }
+
+    // The other players' pieces on ring hole `where`.
+    private fun piecesOn(where: Int, color: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val found = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (other in players) {
+            if (other == color) continue
+            pieces[other].forEachIndexed { index, steps -&gt;
+                if (steps != BASE &amp;&amp; steps &lt;= LAST_ON_TRACK &amp;&amp; trackIndex(other, steps) == where) found.add(other to index)
+            }
+        }
+        return found
+    }
+
+    private fun onlyInBase(color: Int) = pieces[color].all { it == BASE || isHome(it) }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private fun startTurn(update: Boolean = true) {
+        dice = null
+        triesLeft = if (onlyInBase(current())) 3 else 1
+        if (update) update()
+    }
+
+    private fun nextPlayer() {
+        turnIndex = (turnIndex + 1) % players.size
+        startTurn()
+    }
+
+    private fun roll() {
+        if (winner != null || dice != null) return
+        val color = current()
+        val number = Random.nextInt(6) + 1
+        lastRoll = number
+        poppedAt = SystemClock.uptimeMillis()
+        Sound.play(Tone(500.0, 90, Wave.SINE, 0.25, toFreq = 1400.0, attackMs = 1))
+        triesLeft--
+        message = ""
+        when {
+            movablePieces(color, number).isNotEmpty() -&gt; { dice = number; update() }
+            triesLeft &gt; 0 -&gt; { message = "${NAMES[color]} rolled $number. Try again!"; update() }
+            else -&gt; { message = "${NAMES[color]} rolled $number and can't move."; nextPlayer() }
+        }
+    }
+
+    private fun move(index: Int) {
+        val color = current()
+        val d = dice ?: return
+        if (winner != null || !canMove(color, index, d)) return
+        val to = stepsAfter(color, index, d)
+        pieces[color][index] = to
+        message = ""
+        Sound.play(Tone(600.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+        if (to &lt;= LAST_ON_TRACK) {
+            for ((other, otherIndex) in piecesOn(trackIndex(color, to), color)) {
+                pieces[other][otherIndex] = BASE
+                message = "${NAMES[color]} bumps ${NAMES[other]} back to base!"
+                Sound.play(Tone(400.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 120.0))
+            }
+        }
+        when {
+            pieces[color].all { isHome(it) } -&gt; {
+                winner = color
+                dice = null
+                Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+                update()
+            }
+            d == 6 -&gt; {
+                message = "$message ${NAMES[color]} rolled a 6 and pops again.".trim()
+                startTurn()
+            }
+            else -&gt; nextPlayer()
+        }
+    }
+
+    private fun isComputersTurn() = winner == null &amp;&amp; players.isNotEmpty() &amp;&amp; kind(current()) != "human"
+
+    private fun update() {
+        show()
+        if (isComputersTurn()) computerSoon()
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game &amp;&amp; isComputersTurn()) computerStep() }, COMPUTER_DELAY)
+    }
+
+    private fun computerStep() {
+        val d = dice
+        if (d == null) { roll(); return }
+        val color = current()
+        val choices = movablePieces(color, d)
+        var best = choices.random()
+        if (kind(color) == "hard") best = choices.maxByOrNull { scoreMove(color, it, d) }!!
+        move(best)
+    }
+
+    private fun scoreMove(color: Int, index: Int, d: Int): Int {
+        val from = pieces[color][index]
+        val to = stepsAfter(color, index, d)
+        if (isHome(from)) return 1                                    // moving up inside home can wait
+        var score = to                                                // further along is better
+        if (from == BASE) score += 40                                 // a new piece out
+        if (isHome(to)) {
+            score += 50                                               // home, nobody can bump it there
+        } else {
+            score += 60 * piecesOn(trackIndex(color, to), color).size  // bump
+            if (canBeHit(color, to)) score -= 40                      // don't stop where you can be bumped
+        }
+        if (from != BASE &amp;&amp; canBeHit(color, from)) score += 20        // run away
+        return score
+    }
+
+    private fun canBeHit(color: Int, steps: Int): Boolean {
+        val where = trackIndex(color, steps)
+        return players.any { other -&gt;
+            other != color &amp;&amp; pieces[other].any { otherSteps -&gt;
+                when {
+                    otherSteps == BASE -&gt; trackIndex(other, 0) == where // comes out on a 6
+                    isHome(otherSteps) -&gt; false
+                    else -&gt; {
+                        val distance = (where - trackIndex(other, otherSteps) + TRACK) % TRACK
+                        distance in 1..6 &amp;&amp; otherSteps + distance &lt;= LAST_ON_TRACK
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clickAt(x: Float, y: Float) {
+        if (isComputersTurn() || winner != null) return
+        if (hypot(x - 50f, y - 50f) &lt; 9f) { roll(); return }
+        val d = dice ?: return
+        val color = current()
+        val index = movablePieces(color, d).firstOrNull { val h = holeOf(color, it); hypot(x - h[0], y - h[1]) &lt; 4.5f }
+        if (index != null) move(index)
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        val color = current()
+        val w = winner
+        statusText.text = when {
+            w != null -&gt; "${NAMES[w]} wins!"
+            isComputersTurn() -&gt; "${NAMES[color]} is playing..."
+            dice == null -&gt; "${NAMES[color]}'s turn: pop the bubble."
+            else -&gt; "${NAMES[color]} rolled $dice: tap a piece to move."
+        }
+        messageText.text = message
+        boardView.invalidate()
+    }
+
+    // Redraw all the time, for the breathing bubble and the blinking pieces.
+    private fun animate() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) { boardView.invalidate(); animate() } }, 33)
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val u = width / 100f // one percent of the board
+            val now = SystemClock.uptimeMillis()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff23364a.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 8 * u, 8 * u, paint)
+            // A line through the ring of holes.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpf(2)
+            paint.color = 0xff3e5873.toInt()
+            canvas.drawCircle(50 * u, 50 * u, 38 * u, paint)
+            paint.style = Paint.Style.FILL
+            val holeR = 3.2f * u
+            fun hole(p: FloatArray, color: Int) {
+                paint.color = color
+                canvas.drawCircle(p[0] * u, p[1] * u, holeR, paint)
+                paint.shader = RadialGradient(p[0] * u, p[1] * u - holeR * 0.3f, holeR, 0x00000000, 0x99000000.toInt(), Shader.TileMode.CLAMP)
+                canvas.drawCircle(p[0] * u, p[1] * u, holeR, paint)
+                paint.shader = null
+            }
+            TRACK_HOLES.forEachIndexed { i, p -&gt;
+                if (i % QUARTER == 0) {
+                    paint.color = STRONG[i / QUARTER]
+                    canvas.drawCircle(p[0] * u, p[1] * u, holeR + dpf(3), paint)
+                }
+                hole(p, 0xff10202f.toInt())
+            }
+            for (q in 0 until 4) {
+                HOME_HOLES_AT[q].forEach { hole(it, TINT[q]) }
+                BASE_HOLES[q].forEach { hole(it, TINT[q]) }
+            }
+            // The pieces.
+            val color = if (players.isEmpty()) 0 else current()
+            val d = dice
+            val humanMoves = !isComputersTurn() &amp;&amp; d != null
+            val phase = ((now % 1600) / 1600f).let { if (it &lt; 0.5f) it * 2 else 2 - it * 2 }
+            val ball = holeR * 0.85f
+            for (who in players) for (i in 0 until 4) {
+                val p = holeOf(who, i)
+                val x = p[0] * u
+                val y = p[1] * u
+                if (humanMoves &amp;&amp; who == color &amp;&amp; canMove(who, i, d!!)) {
+                    paint.color = Color.WHITE
+                    canvas.drawCircle(x, y, ball + dpf(1) + dpf(2) * (1 - phase), paint)
+                }
+                paint.color = STRONG[who]
+                canvas.drawCircle(x, y, ball, paint)
+                paint.shader = RadialGradient(x - ball * 0.3f, y - ball * 0.3f, ball * 0.9f, 0xb3ffffff.toInt(), 0x00ffffff, Shader.TileMode.CLAMP)
+                canvas.drawCircle(x, y, ball, paint)
+                paint.shader = null
+            }
+            // The bubble: it breathes while it waits for a pop, and squashes and jumps when popped.
+            val waiting = winner == null &amp;&amp; d == null &amp;&amp; !isComputersTurn()
+            var scale = if (waiting) 1f + 0.06f * phase else 1f
+            val t = (now - poppedAt) / 400f
+            if (t in 0f..1f) scale = when {
+                t &lt; 0.3f -&gt; 1f - 0.25f * (t / 0.3f)
+                t &lt; 0.6f -&gt; 0.75f + 0.4f * ((t - 0.3f) / 0.3f)
+                else -&gt; 1.15f - 0.15f * ((t - 0.6f) / 0.4f)
+            }
+            val r = 8 * u * scale
+            val cx = 50 * u
+            val cy = 50 * u
+            paint.shader = RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.4f,
+                intArrayOf(0xccffffff.toInt(), 0x26ffffff, 0x0dffffff), floatArrayOf(0f, 0.4f, 0.7f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpf(4)
+            paint.color = if (players.isEmpty()) Color.WHITE else STRONG[color]
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.style = Paint.Style.FILL
+            val size = r * 1.05f
+            Dice.draw(canvas, 6, lastRoll, cx - size / 2, cy - size / 2, size, shadow = false)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val u = width / 100f
+                clickAt(event.x / u, event.y / u)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val TRACK = 28                  // holes in the ring
+        const val QUARTER = TRACK / 4         // holes from one start hole to the next
+        const val LAST_ON_TRACK = 27          // a piece goes 27 steps around the ring,
+        const val LAST = 31                   // then into its home holes: steps 28 to 31
+        const val BASE = -1                   // a piece that hasn't come out yet
+        const val COMPUTER_DELAY = 600L
+        const val RED_ANGLE = 225f            // red's corner, the top left
+        const val RING = 38f                  // how far the ring is from the middle
+
+        val NAMES = listOf("Red", "Green", "Yellow", "Blue") // in turn order
+        val STRONG = intArrayOf(0xffe04848.toInt(), 0xff36b35c.toInt(), 0xfff0c330.toInt(), 0xff4c86e8.toInt())
+        val TINT = intArrayOf(0xff6b2a2a.toInt(), 0xff1f5232.toInt(), 0xff6b5714.toInt(), 0xff233f73.toInt())
+        val HOME_RADII = floatArrayOf(31f, 24.5f, 18f, 11.5f)
+        val RED_BASE = listOf(floatArrayOf(5f, 5f), floatArrayOf(13f, 5f), floatArrayOf(5f, 13f), floatArrayOf(13f, 13f))
+
+        fun pointAt(angle: Float, radius: Float): FloatArray {
+            val radians = Math.toRadians(angle.toDouble())
+            return floatArrayOf(50f + radius * cos(radians).toFloat(), 50f + radius * sin(radians).toFloat())
+        }
+
+        // Turn a point a quarter clockwise around the middle, `times` times.
+        fun turn(p: FloatArray, times: Int): FloatArray {
+            var x = p[0]
+            var y = p[1]
+            repeat(times) { val ox = x; x = 100 - y; y = ox }
+            return floatArrayOf(x, y)
+        }
+
+        val TRACK_HOLES = List(TRACK) { pointAt(RED_ANGLE + (it + 0.5f) * 360f / TRACK, RING) }
+        val HOME_HOLES_AT = List(4) { q -&gt; HOME_RADII.map { pointAt(RED_ANGLE + 90f * q, it) } }
+        val BASE_HOLES = List(4) { q -&gt; RED_BASE.map { turn(it, q) } }
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the ring bigger, with 40 holes.</li>
+    <li>Add a "double trouble" hole, where a piece that lands there moves again.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/pop-and-bump/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

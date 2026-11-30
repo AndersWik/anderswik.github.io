@@ -1,0 +1,669 @@
+---
+layout: default
+title: "Moon Lander"
+permalink: /tutorials/android/moon-lander/
+chapter: "13"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, moon lander, lunar lander, accelerometer, tilt to steer, thrust, gravity, rotation, sin, cos, terrain, landing pads, collision, debris, vibration, CanvasView]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Moon Lander</h1>
+<p>Moon Lander: tilt the phone to turn the lander, hold a finger on the screen to fire the engine, and touch down gently on a pad. Narrow pads are worth more, and fuel left over adds to your score. Each level has rougher ground and stronger gravity, and from level 3 there is wind. You have three landers.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/moon-lander/menu.webp" alt="The menu of Moon Lander" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/moon-lander/game.webp" alt="Moon Lander running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.moonlander</code> and the app name <strong>Moon Lander</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.moonlander</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: The ground</h2>
+<pre><code class="language-kotlin">private fun makeGround() {
+    val count = (WIDTH / SEGMENT).toInt() + 1
+    val rough = 14f + level * 3
+    ground = FloatArray(count)
+    var y = HEIGHT - 110 + Random.nextFloat() * 40
+    for (i in 0 until count) {
+        y += (Random.nextFloat() - 0.5f) * rough * 2
+        y = max(HEIGHT - 190, min(HEIGHT - 30, y))
+        ground[i] = y
+    }
+    // Three pads, one in each third: [pieces wide, points times].
+    val kinds = if (level &gt;= 4) listOf(3 to 3, 2 to 5) else listOf(4 to 2, 3 to 3, 2 to 5)
+    val zones = listOf(0, 1, 2).shuffled()
+    val zoneSize = (count - 2) / 3
+    pads = kinds.mapIndexed { k, (pieces, times) -&gt;
+        val zoneStart = 1 + zones[k] * zoneSize
+        val start = zoneStart + floor(Random.nextFloat() * (zoneSize - pieces - 1)).toInt()
+        val end = start + pieces
+        val height = ground[start]
+        for (i in start..end) ground[i] = height
+        Pad(start * SEGMENT, end * SEGMENT, height, times)
+    }
+}</code></pre>
+  <p>The ground is a list of heights, one every 18 pixels, each a random step up or down from the last: a <strong>random walk</strong>, rougher every level. Then three pads are flattened in, one in each third of the screen, in a random order: a wide one worth ×2, a middle one ×3, and a narrow one ×5. From level 4, the wide pad is gone.
+<pre><code class="language-kotlin">private fun groundAt(x: Float): Float {
+    val i = max(0, min(ground.size - 2, floor(x / SEGMENT).toInt()))
+    val t = (x - i * SEGMENT) / SEGMENT
+    return ground[i] + (ground[i + 1] - ground[i]) * t
+}</code></pre>
+  <p>Between two heights, the ground is a straight line.</p>
+
+  <h2>Step 3: Steering by tilt</h2>
+<pre><code class="language-kotlin">// The tilt to the side, like the browser's gamma.
+override fun onSensorChanged(event: SensorEvent) {
+    sensor = Math.toDegrees(asin((-event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1f, 1f).toDouble())).toFloat()
+}</code></pre>
+<pre><code class="language-kotlin">private fun steer(seconds: Float) {
+    val now = sensor ?: return
+    val zero = straight ?: now.also { straight = it }
+    val target = (now - zero) * PI.toFloat() / 180 * TILT_TURN
+    lander.angle += (target - lander.angle) * min(1f, seconds * 10)
+    lander.angle = max(-MAX_ANGLE, min(MAX_ANGLE, lander.angle))
+}</code></pre>
+  <p>The side tilt is read from the accelerometer, as in <a href="/tutorials/android/marble-maze/">Marble Maze</a>. When a landing starts, the way you hold the phone counts as straight. The lander turns 1.6 times as far as the phone, and gets there smoothly, a part of the way each step.</p>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            if (paused &amp;&amp; screen == "flying") { paused = false; straight = sensor; show() }
+            thrusting = true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -&gt; thrusting = false
+    }
+}</code></pre>
+  <p>The engine fires while any finger is on the screen.</p>
+
+  <h2>Step 4: Flying</h2>
+<pre><code class="language-kotlin">private fun update() {
+    val seconds = STEP
+    steps++
+    for (p in debris) { p.vy += GRAVITY * seconds; p.x += p.vx * seconds; p.y += p.vy * seconds; p.angle += p.spin * seconds }
+    if (screen != "flying") return
+    steer(seconds)
+    if (burning()) {
+        lander.vx += sin(lander.angle) * THRUST * seconds
+        lander.vy -= cos(lander.angle) * THRUST * seconds
+        lander.fuel = max(0f, lander.fuel - FUEL_USE * seconds)
+        if (++engineClock % 6 == 0) Sound.play(Tone(400.0, 130, Wave.NOISE, 0.25, exponential = false)) // the engine's roar
+    }
+    lander.vy += (GRAVITY + level) * seconds
+    lander.vx += wind * seconds
+    lander.x += lander.vx * seconds
+    lander.y += lander.vy * seconds
+    if (lander.x &lt; 14 || lander.x &gt; WIDTH - 14) { lander.x = max(14f, min(WIDTH - 14, lander.x)); lander.vx = 0f }
+    if ((FEET + listOf(TOP)).map { worldPoint(it) }.any { (x, y) -&gt; y &gt;= groundAt(x) }) touchDown()
+}</code></pre>
+  <p>The engine pushes along the lander's own up: <code>sin(angle)</code> of the thrust goes sideways, and <code>cos(angle)</code> up. Gravity, a little stronger each level, pulls down, and the wind pushes sideways. Fuel burns while the engine fires.</p>
+<pre><code class="language-kotlin">private fun worldPoint(p: FloatArray): FloatArray {
+    val c = cos(lander.angle)
+    val s = sin(lander.angle)
+    return floatArrayOf(lander.x + p[0] * c - p[1] * s, lander.y + p[0] * s + p[1] * c)
+}</code></pre>
+  <p>To check the feet against the ground, they are turned with the lander: a point (x, y) of the lander turned by an angle is (x cos − y sin, x sin + y cos), then moved to where the lander is.</p>
+
+  <h2>Step 5: Touching down</h2>
+<pre><code class="language-kotlin">private fun touchDown() {
+    val feet = FEET.map { worldPoint(it) }
+    val pad = pads.firstOrNull { p -&gt; feet.all { (x) -&gt; x &gt;= p.left &amp;&amp; x &lt;= p.right } }
+    val gentle = lander.vy &lt;= SAFE_DOWN &amp;&amp; abs(lander.vx) &lt;= SAFE_SIDE
+    val upright = abs(lander.angle) &lt;= SAFE_ANGLE
+    if (pad != null &amp;&amp; gentle &amp;&amp; upright) { land(pad); return }
+    val why = when {
+        pad == null -&gt; "You missed the pads!"
+        !upright -&gt; "Too far over: it tipped!"
+        lander.vy &gt; SAFE_DOWN -&gt; "Too fast: ${String.format("%.1f", lander.vy / 10)} m/s down!"
+        else -&gt; "Too fast to the side!"
+    }
+    crash(why)
+}</code></pre>
+  <p>A landing needs both feet on one pad, a slow fall and drift, and the lander almost upright. Anything else is a crash, and the message says why.</p>
+<pre><code class="language-kotlin">private fun land(pad: Pad) {
+    screen = "landed"
+    lander.y = pad.y - 14
+    lander.angle = 0f
+    val points = ((50 + lander.fuel) * pad.times).roundToInt()
+    score += points
+    level++
+    Sound.play(Tone(880.0, 150, Wave.SINE, 0.2), Tone(1320.0, 300, Wave.SINE, 0.2, delayMs = 150))
+    message = "Landed on the ×${pad.times} pad! +$points points."
+    runOnUiThread { show() }
+}</code></pre>
+<pre><code class="language-kotlin">private fun crash(why: String) {
+    screen = "crashed"
+    landers--
+    repeat(12) {
+        val angle = Random.nextFloat() * PI.toFloat() * 2
+        val speed = 30 + Random.nextFloat() * 90
+        debris.add(Piece(lander.x, lander.y, cos(angle) * speed + lander.vx * 0.3f, sin(angle) * speed - 40,
+            Random.nextFloat() * 6, (Random.nextFloat() - 0.5f) * 12, 4 + Random.nextFloat() * 8))
+    }
+    Sound.play(Tone(120.0, 900, Wave.SAWTOOTH, 0.4, toFreq = 30.0))
+    vibrate(longArrayOf(0, 100, 50, 200))
+    if (landers &gt; 0) {
+        message = "$why $landers" + (if (landers == 1) " lander" else " landers") + " left."
+    } else {
+        screen = "over"
+        var text = "$why Game over, with $score points."
+        if (score &gt; best()) { prefs.edit().putInt("best", score).apply(); text += " A new best!" }
+        message = text
+    }
+    runOnUiThread { show() }
+}</code></pre>
+  <p>A crash throws a dozen pieces of the lander out in all directions, which fall and spin with the Moon's gravity.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Don't touch the screen: the lander falls and crashes.</li>
+    <li>Tilt the phone: the lander turns, and the engine pushes it sideways.</li>
+    <li>Land on the narrow pad: five times the points.</li>
+    <li>Reach level 3: the wind drifts you.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/moonlander/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.moonlander
+
+// Moon Lander: tilt the phone to turn the lander, hold a finger on the
+// screen to fire the engine, and touch down gently on a pad.
+//
+// The ground is a line of heights every SEGMENT pixels, with three flat
+// pads; the narrower the pad, the more it is worth. The lander lands if
+// both feet are on one pad, it falls and drifts slowly enough, and it is
+// nearly upright.
+//
+// The tilt comes from the accelerometer: when a landing starts, the way you
+// hold the phone counts as straight. The Moon is a canvas of 360 x 560,
+// like the web version.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private class Lander(var x: Float, var y: Float, var vx: Float, var vy: Float, var angle: Float = 0f, var fuel: Float = 100f)
+    private class Pad(val left: Float, val right: Float, val y: Float, val times: Int)
+    private class Piece(var x: Float, var y: Float, var vx: Float, var vy: Float, var angle: Float, val spin: Float, val size: Float)
+    private class Star(val x: Float, val y: Float, val size: Float)
+
+    private var screen = "menu"     // "menu", "flying", "landed", "crashed", "over"
+    private var level = 1
+    private var score = 0
+    private var landers = LANDERS
+    private var lander = Lander(WIDTH / 2, 60f, 0f, 0f)
+    private var ground = FloatArray(0)
+    private var pads = listOf&lt;Pad&gt;()
+    private var wind = 0f            // pushes the lander sideways, from level 3
+    private var thrusting = false    // a finger on the screen
+    private var debris = mutableListOf&lt;Piece&gt;()
+    private val stars = List(70) { Star(Random.nextFloat() * WIDTH, Random.nextFloat() * HEIGHT * 0.7f, if (Random.nextFloat() &lt; 0.2f) 1.5f else 1f) }
+    private var sensor: Float? = null    // the phone's tilt to the side, in degrees
+    private var straight: Float? = null  // the tilt when the landing started: that counts as upright
+    private var steps = 0
+    private var engineClock = 0
+    private var message = "Tilt your phone to turn the lander. Hold a finger on the screen to fire the engine."
+    private var paused = false
+
+    private lateinit var sensors: SensorManager
+    private lateinit var moon: MoonView
+    private lateinit var messageText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = screen != "menu" &amp;&amp; screen != "over"
+
+    override fun onNewGame() {
+        screen = "menu"
+        level = 1
+        score = 0
+        landers = LANDERS
+        debris.clear()
+        message = "Tilt your phone to turn the lander. Hold a finger on the screen to fire the engine."
+    }
+
+    override fun onLeaveGame() { paused = true }
+
+    override fun onStart() {
+        super.onStart()
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+        paused = true
+        thrusting = false
+    }
+
+    // The tilt to the side, like the browser's gamma.
+    override fun onSensorChanged(event: SensorEvent) {
+        sensor = Math.toDegrees(asin((-event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1f, 1f).toDouble())).toFloat()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Moon Lander"))
+        moon = MoonView(this)
+        card.addView(moon, LinearLayout.LayoutParams(MATCH, resources.displayMetrics.heightPixels - dp(320)))
+        messageText = text("", 16f, C.TEXT).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        startButton = button("Start", Style.GOLD, 17f) { start() }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Land on a flat pad. The narrower the pad, the more it is worth: ×2, ×3 or ×5.",
+            "Tilt your phone left and right to turn the lander. Hold a finger anywhere on the Moon to fire the engine: it pushes the lander the way its top points.",
+            "Touch down gently: falling slower than 3 m/s, drifting slower than 1.5 m/s to the side, and nearly upright. The numbers at the top turn green when they are safe.",
+            "Fuel is limited. Fuel left over when you land is extra points.",
+            "You have three landers. Each new landing has new ground, stronger gravity and narrower pads, and from the third one, wind.",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) message = "This phone has no tilt sensor, so the lander can't turn."
+        show()
+        moon.startLoop()
+        return page
+    }
+
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun start() {
+        if (screen == "menu" || screen == "over") { level = 1; score = 0; landers = LANDERS }
+        startLanding()
+    }
+
+    // --- The Moon --------------------------------------------------------------------------
+
+    private fun makeGround() {
+        val count = (WIDTH / SEGMENT).toInt() + 1
+        val rough = 14f + level * 3
+        ground = FloatArray(count)
+        var y = HEIGHT - 110 + Random.nextFloat() * 40
+        for (i in 0 until count) {
+            y += (Random.nextFloat() - 0.5f) * rough * 2
+            y = max(HEIGHT - 190, min(HEIGHT - 30, y))
+            ground[i] = y
+        }
+        // Three pads, one in each third: [pieces wide, points times].
+        val kinds = if (level &gt;= 4) listOf(3 to 3, 2 to 5) else listOf(4 to 2, 3 to 3, 2 to 5)
+        val zones = listOf(0, 1, 2).shuffled()
+        val zoneSize = (count - 2) / 3
+        pads = kinds.mapIndexed { k, (pieces, times) -&gt;
+            val zoneStart = 1 + zones[k] * zoneSize
+            val start = zoneStart + floor(Random.nextFloat() * (zoneSize - pieces - 1)).toInt()
+            val end = start + pieces
+            val height = ground[start]
+            for (i in start..end) ground[i] = height
+            Pad(start * SEGMENT, end * SEGMENT, height, times)
+        }
+    }
+
+    private fun groundAt(x: Float): Float {
+        val i = max(0, min(ground.size - 2, floor(x / SEGMENT).toInt()))
+        val t = (x - i * SEGMENT) / SEGMENT
+        return ground[i] + (ground[i + 1] - ground[i]) * t
+    }
+
+    private fun worldPoint(p: FloatArray): FloatArray {
+        val c = cos(lander.angle)
+        val s = sin(lander.angle)
+        return floatArrayOf(lander.x + p[0] * c - p[1] * s, lander.y + p[0] * s + p[1] * c)
+    }
+
+    private fun startLanding() {
+        makeGround()
+        lander = Lander(60 + Random.nextFloat() * (WIDTH - 120), 60f, (Random.nextFloat() - 0.5f) * 40, 0f)
+        wind = if (level &gt;= 3) (if (Random.nextBoolean()) -1 else 1) * (level - 2) * 2f else 0f
+        debris.clear()
+        straight = sensor
+        screen = "flying"
+        paused = false
+        message = "Level $level. Land on a pad!" + if (wind != 0f) " Watch out for the wind." else ""
+        show()
+    }
+
+    // --- Flying ----------------------------------------------------------------------------
+
+    private fun steer(seconds: Float) {
+        val now = sensor ?: return
+        val zero = straight ?: now.also { straight = it }
+        val target = (now - zero) * PI.toFloat() / 180 * TILT_TURN
+        lander.angle += (target - lander.angle) * min(1f, seconds * 10)
+        lander.angle = max(-MAX_ANGLE, min(MAX_ANGLE, lander.angle))
+    }
+
+    private fun burning() = screen == "flying" &amp;&amp; thrusting &amp;&amp; lander.fuel &gt; 0
+
+    private fun update() {
+        val seconds = STEP
+        steps++
+        for (p in debris) { p.vy += GRAVITY * seconds; p.x += p.vx * seconds; p.y += p.vy * seconds; p.angle += p.spin * seconds }
+        if (screen != "flying") return
+        steer(seconds)
+        if (burning()) {
+            lander.vx += sin(lander.angle) * THRUST * seconds
+            lander.vy -= cos(lander.angle) * THRUST * seconds
+            lander.fuel = max(0f, lander.fuel - FUEL_USE * seconds)
+            if (++engineClock % 6 == 0) Sound.play(Tone(400.0, 130, Wave.NOISE, 0.25, exponential = false)) // the engine's roar
+        }
+        lander.vy += (GRAVITY + level) * seconds
+        lander.vx += wind * seconds
+        lander.x += lander.vx * seconds
+        lander.y += lander.vy * seconds
+        if (lander.x &lt; 14 || lander.x &gt; WIDTH - 14) { lander.x = max(14f, min(WIDTH - 14, lander.x)); lander.vx = 0f }
+        if ((FEET + listOf(TOP)).map { worldPoint(it) }.any { (x, y) -&gt; y &gt;= groundAt(x) }) touchDown()
+    }
+
+    private fun touchDown() {
+        val feet = FEET.map { worldPoint(it) }
+        val pad = pads.firstOrNull { p -&gt; feet.all { (x) -&gt; x &gt;= p.left &amp;&amp; x &lt;= p.right } }
+        val gentle = lander.vy &lt;= SAFE_DOWN &amp;&amp; abs(lander.vx) &lt;= SAFE_SIDE
+        val upright = abs(lander.angle) &lt;= SAFE_ANGLE
+        if (pad != null &amp;&amp; gentle &amp;&amp; upright) { land(pad); return }
+        val why = when {
+            pad == null -&gt; "You missed the pads!"
+            !upright -&gt; "Too far over: it tipped!"
+            lander.vy &gt; SAFE_DOWN -&gt; "Too fast: ${String.format("%.1f", lander.vy / 10)} m/s down!"
+            else -&gt; "Too fast to the side!"
+        }
+        crash(why)
+    }
+
+    private fun land(pad: Pad) {
+        screen = "landed"
+        lander.y = pad.y - 14
+        lander.angle = 0f
+        val points = ((50 + lander.fuel) * pad.times).roundToInt()
+        score += points
+        level++
+        Sound.play(Tone(880.0, 150, Wave.SINE, 0.2), Tone(1320.0, 300, Wave.SINE, 0.2, delayMs = 150))
+        message = "Landed on the ×${pad.times} pad! +$points points."
+        runOnUiThread { show() }
+    }
+
+    private fun crash(why: String) {
+        screen = "crashed"
+        landers--
+        repeat(12) {
+            val angle = Random.nextFloat() * PI.toFloat() * 2
+            val speed = 30 + Random.nextFloat() * 90
+            debris.add(Piece(lander.x, lander.y, cos(angle) * speed + lander.vx * 0.3f, sin(angle) * speed - 40,
+                Random.nextFloat() * 6, (Random.nextFloat() - 0.5f) * 12, 4 + Random.nextFloat() * 8))
+        }
+        Sound.play(Tone(120.0, 900, Wave.SAWTOOTH, 0.4, toFreq = 30.0))
+        vibrate(longArrayOf(0, 100, 50, 200))
+        if (landers &gt; 0) {
+            message = "$why $landers" + (if (landers == 1) " lander" else " landers") + " left."
+        } else {
+            screen = "over"
+            var text = "$why Game over, with $score points."
+            if (score &gt; best()) { prefs.edit().putInt("best", score).apply(); text += " A new best!" }
+            message = text
+        }
+        runOnUiThread { show() }
+    }
+
+    private fun vibrate(pattern: LongArray) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1)) else @Suppress("DEPRECATION") v.vibrate(pattern, -1)
+    }
+
+    private fun show() {
+        if (!::moon.isInitialized) return
+        messageText.text = message
+        startButton.text = when (screen) { "landed" -&gt; "Next landing"; "crashed" -&gt; "Try again"; "over" -&gt; "New game"; else -&gt; "Start" }
+        startButton.enabled(screen != "flying" || paused)
+        if (screen == "flying" &amp;&amp; paused) startButton.text = "Go on"
+    }
+
+    inner class MoonView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init {
+            contentDescription = "The Moon, and your lander"
+            grabTouch = true
+        }
+
+        override fun update(dt: Float) {
+            if (paused) return
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) { this@MainActivity.update(); leftover -= STEP }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    if (paused &amp;&amp; screen == "flying") { paused = false; straight = sensor; show() }
+                    thrusting = true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -&gt; thrusting = false
+            }
+        }
+
+        private fun glow(ctx: Ctx, color: String, blur: Int) {
+            ctx.strokeStyle = color
+            ctx.fillStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = blur
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "#000000"
+            ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            ctx.shadowBlur = 0
+            ctx.fillStyle = "#ffffff"
+            stars.forEachIndexed { i, star -&gt;
+                ctx.globalAlpha = 0.5f + 0.4f * sin(steps / 30f + i)
+                ctx.fillRect(star.x, star.y, star.size, star.size)
+            }
+            ctx.globalAlpha = 1
+            drawEarth(ctx)
+            if (screen != "menu") {
+                drawGround(ctx)
+                if (screen != "crashed" &amp;&amp; screen != "over") drawLander(ctx)
+                drawDebris(ctx)
+                drawHud(ctx)
+                if (paused &amp;&amp; screen == "flying") {
+                    ctx.fillStyle = "#ffffff"
+                    ctx.font = "bold 20px monospace"
+                    ctx.textAlign = "center"
+                    ctx.fillText("PAUSE: TAP TO GO ON", WIDTH / 2, HEIGHT / 2)
+                }
+            } else {
+                drawTitle(ctx)
+            }
+        }
+
+        private fun drawEarth(ctx: Ctx) {
+            val x = WIDTH - 40
+            val y = 120f
+            ctx.save()
+            ctx.beginPath()
+            ctx.arc(x, y, 16, 0, PI * 2)
+            ctx.fillStyle = "#2a6fd6"
+            ctx.fill()
+            ctx.clip()
+            ctx.fillStyle = "#3fa34d"
+            ctx.beginPath()
+            ctx.ellipse(x - 4, y - 3, 7, 5, 0.4, 0, PI * 2)
+            ctx.fill()
+            ctx.fillStyle = "rgba(0, 0, 0, 0.55)" // the night side
+            ctx.fillRect(x + 2, y - 16, 16, 32)
+            ctx.restore()
+        }
+
+        private fun drawGround(ctx: Ctx) {
+            ctx.beginPath()
+            ctx.moveTo(0, HEIGHT)
+            ground.forEachIndexed { i, y -&gt; ctx.lineTo(i * SEGMENT, y) }
+            ctx.lineTo(WIDTH, HEIGHT)
+            ctx.closePath()
+            ctx.fillStyle = "#1a1a1a"
+            ctx.shadowBlur = 0
+            ctx.fill()
+            glow(ctx, "#ffffff", 6)
+            ctx.lineWidth = 1.5
+            ctx.beginPath()
+            ground.forEachIndexed { i, y -&gt; if (i == 0) ctx.moveTo(0, y) else ctx.lineTo(i * SEGMENT, y) }
+            ctx.stroke()
+            for (pad in pads) {
+                glow(ctx, "#ffd23f", 10)
+                ctx.lineWidth = 4
+                ctx.beginPath()
+                ctx.moveTo(pad.left, pad.y)
+                ctx.lineTo(pad.right, pad.y)
+                ctx.stroke()
+                ctx.shadowBlur = 0
+                ctx.font = "bold 13px monospace"
+                ctx.textAlign = "center"
+                ctx.fillText("×${pad.times}", (pad.left + pad.right) / 2, pad.y + 18)
+            }
+            ctx.shadowBlur = 0
+        }
+
+        private fun drawLander(ctx: Ctx) {
+            ctx.save()
+            ctx.translate(lander.x, lander.y)
+            ctx.rotate(lander.angle)
+            glow(ctx, "#ffffff", 8)
+            ctx.lineWidth = 1.5
+            ctx.lineJoin = "round"
+            ctx.beginPath()
+            ctx.arc(0, -3, 8, PI * 0.85, PI * 2.15)
+            ctx.closePath()
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(0, -4, 3, 0, PI * 2)
+            ctx.stroke()
+            ctx.strokeRect(-9, 2, 18, 5)
+            ctx.beginPath()
+            ctx.moveTo(-7, 7); ctx.lineTo(-11, 14)
+            ctx.moveTo(-14, 14); ctx.lineTo(-8, 14)
+            ctx.moveTo(7, 7); ctx.lineTo(11, 14)
+            ctx.moveTo(8, 14); ctx.lineTo(14, 14)
+            ctx.moveTo(-3, 7); ctx.lineTo(-4, 11); ctx.lineTo(4, 11); ctx.lineTo(3, 7)
+            ctx.stroke()
+            if (burning()) {
+                val length = 10 + Random.nextFloat() * 10
+                glow(ctx, "#ff9a3c", 12)
+                ctx.beginPath()
+                ctx.moveTo(-3.5, 12)
+                ctx.lineTo(0, 12 + length)
+                ctx.lineTo(3.5, 12)
+                ctx.stroke()
+            }
+            ctx.restore()
+            ctx.shadowBlur = 0
+        }
+
+        private fun drawDebris(ctx: Ctx) {
+            glow(ctx, "#ffffff", 6)
+            ctx.lineWidth = 1.5
+            for (p in debris) {
+                val dx = cos(p.angle) * p.size / 2
+                val dy = sin(p.angle) * p.size / 2
+                ctx.beginPath()
+                ctx.moveTo(p.x - dx, p.y - dy)
+                ctx.lineTo(p.x + dx, p.y + dy)
+                ctx.stroke()
+            }
+            ctx.shadowBlur = 0
+        }
+
+        private fun drawHud(ctx: Ctx) {
+            ctx.font = "bold 14px monospace"
+            ctx.textAlign = "left"
+            ctx.fillStyle = "#ffffff"
+            ctx.fillText("SCORE $score", 10, 22)
+            ctx.fillText("LEVEL $level", 10, 40)
+            ctx.textAlign = "right"
+            ctx.fillText("LANDERS $landers", WIDTH - 10, 22)
+            if (wind != 0f) ctx.fillText("WIND " + if (wind &lt; 0) "←" else "→", WIDTH - 10, 40)
+            ctx.strokeStyle = "#ffffff"
+            ctx.lineWidth = 1
+            ctx.strokeRect(10, 50, 100, 8)
+            ctx.fillStyle = if (lander.fuel &gt; 25) "#ffd23f" else "#ff4b3e"
+            ctx.fillRect(10, 50, lander.fuel, 8)
+            // Green when safe to land, red when not.
+            val lean = (abs(lander.angle) * 180 / PI).roundToInt()
+            listOf(
+                "↓ ${String.format("%.1f", lander.vy / 10)} m/s" to (lander.vy &lt;= SAFE_DOWN),
+                "↔ ${String.format("%.1f", abs(lander.vx) / 10)} m/s" to (abs(lander.vx) &lt;= SAFE_SIDE),
+                "∠ $lean°" to (abs(lander.angle) &lt;= SAFE_ANGLE),
+            ).forEachIndexed { i, (text, safe) -&gt;
+                ctx.fillStyle = if (safe) "#5bff8a" else "#ff4b3e"
+                ctx.textAlign = "left"
+                ctx.fillText(text, 10 + i * 112, 78)
+            }
+        }
+
+        private fun drawTitle(ctx: Ctx) {
+            glow(ctx, "#ffffff", 12)
+            ctx.font = "bold 34px monospace"
+            ctx.textAlign = "center"
+            ctx.fillText("MOON LANDER", WIDTH / 2, HEIGHT / 2 - 40)
+            ctx.shadowBlur = 0
+            ctx.font = "15px monospace"
+            ctx.fillText("Tilt to turn", WIDTH / 2, HEIGHT / 2)
+            ctx.fillText("Hold the screen to fire", WIDTH / 2, HEIGHT / 2 + 22)
+            if (best() &gt; 0) ctx.fillText("Best: ${best()}", WIDTH / 2, HEIGHT / 2 + 60)
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val GRAVITY = 16f          // pixels a second, every second, on level 1
+        const val THRUST = 42f           // how hard the engine pushes
+        const val FUEL_USE = 6f          // fuel a second, of 100
+        const val TILT_TURN = 1.6f       // the lander turns this much more than the phone
+        const val MAX_ANGLE = 1.5707964f     // never further over than on its side: a quarter turn
+        const val SAFE_DOWN = 30f        // fastest safe landing speed, in pixels a second (3 m/s)
+        const val SAFE_SIDE = 15f        // fastest safe sideways speed (1.5 m/s)
+        const val SAFE_ANGLE = 0.21f     // how far from upright is still safe: 12 degrees
+        const val LANDERS = 3
+        const val SEGMENT = 18f          // the ground is made of pieces this wide
+        const val WIDTH = 360f
+        const val HEIGHT = 560f
+        val FEET = listOf(floatArrayOf(-11f, 14f), floatArrayOf(11f, 14f))
+        val TOP = floatArrayOf(0f, -11f)
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the screen follow the lander over a ground wider than the screen.</li>
+    <li>Add a fuel pod to pick up in the air.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/moon-lander/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
