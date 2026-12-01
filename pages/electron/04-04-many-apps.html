@@ -1,0 +1,80 @@
+---
+layout: default
+title: "Many apps at once"
+permalink: /electron/many-apps/
+chapter: "04"
+chapter_title: "Port your app"
+keywords: ["electron", "script", "generator", "make-apps.py", "Python", "pwa.yml", "npm workspaces", "template", "many apps", "automation"]
+---
+
+<div class="electron container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Many apps at once</h1>
+  <p>This site has 92 apps. Porting each by hand, and again after every change, would take forever, so a script does steps 2 to 6 of <a href="/electron/port/">Port your app</a> for all of them: <code>scripts/make-apps.py</code>, in the Electron apps' folder.</p>
+  <pre><code class="language-shell">$ python3 scripts/make-apps.py              # every app
+$ python3 scripts/make-apps.py coin-flip    # only some</code></pre>
+  <p>It reads the list of apps from the site's <code>_data/pwa.yml</code>, the same list as the PWAs, and for each one:</p>
+  <ol>
+    <li>reads the page and its front matter, and takes away the site round it, with the same code as the PWAs and the browser extensions,</li>
+    <li>copies the app's folder, its CSS and JavaScript, the site's stylesheet and fonts, and every file they point to,</li>
+    <li>copies Bootstrap into <code>app/vendor/</code>,</li>
+    <li>writes <code>index.html</code>, <code>app.json</code>, <code>package.json</code> and the icon, and copies <code>main.js</code> from <code>scripts/template/</code>.</li>
+  </ol>
+  <p>Finding every file is a loop: start with what the page names, and for every CSS, JavaScript or HTML file copied, look for more paths in it:</p>
+  <pre><code class="language-plaintext">def copy_site_files(slug, body, css, js, target):
+    """The app's folder, its css and js, the site stylesheet and fonts, and
+    everything they point to, with the same paths as on the site."""
+    app_folder = SITE / "assets" / slug
+    wanted = {
+        "/" + str(path.relative_to(SITE))
+        for path in app_folder.rglob("*")
+        if path.is_file() and path.name not in ext.PWA_FILES
+    } if app_folder.is_dir() else set()
+    wanted |= set(css) | set(js) | set(pwa.SITE_FILES) | ext.referenced_files(body)
+    copied = set()
+    while wanted:
+        href = wanted.pop()
+        if href in copied:
+            continue
+        source = SITE / href.lstrip("/")
+        if href.endswith("/") and source.is_dir():
+            copied.add(href)
+            wanted |= {"/" + str(path.relative_to(SITE)) for path in source.rglob("*")
+                       if path.is_file() and path.name not in ext.PWA_FILES} - copied
+            continue
+        if not source.is_file():
+            sys.exit(f"{slug}: {href} does not exist")
+        dest = target / href.lstrip("/")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+        copied.add(href)
+        if source.suffix in (".css", ".js", ".html", ".svg"):
+            wanted |= ext.referenced_files(source.read_text(encoding="utf-8", errors="replace")) - copied
+    return len(copied)</code></pre>
+  <p>So the site's page stays the one place to edit an app: change it, run the script, and the Electron app follows.</p>
+  <h2>One install for all</h2>
+  <p>Each app needs Electron, about 100 MB. Installed once per app, that would be 9 GB. An <strong>npm workspace</strong> installs it once, for every app in it:</p>
+  <p><strong>package.json</strong></p>
+  <pre><code class="language-json">{
+  "name": "anderswik-electron-apps",
+  "private": true,
+  "description": "The games and tools of anderswik.se as desktop apps, made with Electron.",
+  "workspaces": [
+    "games/*",
+    "tools/*"
+  ],
+  "scripts": {
+    "check": "node scripts/check.js"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1"
+  }
+}</code></pre>
+  <pre><code class="language-shell">$ npm install                       # once, in the folder of all the apps
+$ npm start -w games/coin-flip      # run one app</code></pre>
+  <p>Each app folder still works on its own: copy it anywhere, and <code>npm install</code> there.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
