@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "timezone-converter-f47b16a609";
+const CACHE = "timezone-converter-b2bf4d09d9";
 
 const FILES = [
     "/assets/timezone-converter/app.html",
