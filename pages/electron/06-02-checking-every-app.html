@@ -1,0 +1,59 @@
+---
+layout: default
+title: "Checking every app"
+permalink: /electron/checking-every-app/
+chapter: "06"
+chapter_title: "Testing"
+keywords: ["electron", "testing", "check.js", "screenshot", "capturePage", "xvfb", "automatic test", "console errors", "child_process", "spawn"]
+---
+
+<div class="electron container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Checking every app</h1>
+  <p>With 92 apps, starting each by hand after every change is too slow. <code>npm run check</code> starts every app, saves a picture of its window, lists any errors its page writes, and closes it:</p>
+  <pre><code class="language-shell">$ npm run check                  # every app, pictures in check/
+$ npm run check -- coin-flip     # only some
+$ xvfb-run -a npm run check      # on a computer without a screen</code></pre>
+  <p>The main process does the work when it is started with <code>APP_SCREENSHOT</code> set: when the page has loaded, it waits two seconds, takes a picture of the window with <code>capturePage</code>, writes it, and quits.</p>
+  <pre><code class="language-javascript">function takeScreenshot(window, file) {
+    window.webContents.on("console-message", function (details) {
+        if (details.level === "error" || details.level === "warning") {
+            console.error(`page ${details.level}: ${details.message} (${details.sourceId}:${details.lineNumber})`);
+        }
+    });
+    window.webContents.on("did-fail-load", function (event, code, description, url) {
+        console.error(`load failed: ${description} ${url}`);
+    });
+    window.webContents.once("did-finish-load", function () {
+        setTimeout(async function () {
+            const image = await window.webContents.capturePage();
+            fs.writeFileSync(file, image.toPNG());
+            app.quit();
+        }, 2000);
+    });
+}</code></pre>
+  <p><code>scripts/check.js</code> starts each app in turn with Node.js's <code>child_process</code>, with the variable set, and reads what it writes:</p>
+  <pre><code class="language-javascript">function run(app) {
+    return new Promise(function (resolve) {
+        const shot = path.join(OUT, `${app.group}-${app.name}.png`);
+        fs.rmSync(shot, { force: true });
+        const child = spawn(electron, [path.join(ROOT, app.group, app.name)], {
+            env: { ...process.env, APP_SCREENSHOT: shot },
+        });
+        let errors = "";
+        child.stderr.on("data", function (data) { errors += data; });
+        const timer = setTimeout(function () { child.kill(); }, 30000);
+        child.on("exit", function () {
+            clearTimeout(timer);
+            const problems = errors.split("\n").filter(function (line) {
+                return /^(page error|page warning|load failed)/.test(line);
+            });
+            resolve({ ok: fs.existsSync(shot), problems });
+        });
+    });
+}</code></pre>
+  <p>A look at the pictures, side by side, shows anything that doesn't look right. On a server, <code>xvfb-run</code> gives Electron a screen that isn't there.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
