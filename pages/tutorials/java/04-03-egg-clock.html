@@ -1,0 +1,402 @@
+---
+layout: default
+title: "Egg clock"
+permalink: /tutorials/java/egg-clock/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: ["java", "swing", "javax.swing.Timer", "countdown", "String.format", "sound", "Sound.java", "javax.sound.sampled", "Clip", "AudioFormat", "samples", "sine wave", "synthesizer", "record", "ExecutorService", "enum"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Egg clock</h1>
+<p>A kitchen timer: set the minutes and seconds, press Start, and it beeps when the time is up, until you press Stop. Two timers do the work, one that counts down and one that beeps. The beep is made by the kit's <code>Sound.java</code>, a tiny synthesizer that every app with sound uses, and this tutorial goes through how it works.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/egg-clock/app.webp" alt="Egg Clock" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>egg-clock</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/EggClock.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <code>Sound.java</code>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res EggClock</code></pre>
+
+  <h2>Step 2: The time</h2>
+<pre><code class="language-java">static final int MAX_SECONDS = 60 * 60; // one hour</code></pre>
+<pre><code class="language-java">// 125 seconds -&gt; "02" minutes and "05" seconds
+private void showTime() {
+    minutesText.setText(String.format("%02d", secondsLeft / 60));
+    secondsText.setText(String.format("%02d", secondsLeft % 60));
+}</code></pre>
+<pre><code class="language-java">// Add (positive) or remove (negative) time, but stay within 0 and one hour.
+private void changeTime(int seconds) {
+    secondsLeft = Math.max(0, Math.min(MAX_SECONDS, secondsLeft + seconds));
+    showTime();
+}</code></pre>
+  <p>The time is one number, the seconds left. Minutes are <code>secondsLeft / 60</code>, a division of two <code>int</code>s, which drops the remainder, and the seconds are the remainder, <code>% 60</code>. <code>String.format("%02d", ...)</code> writes a whole number with at least two digits, filled with 0: <code>05</code>. <code>Math.max</code> and <code>Math.min</code> keep the time between 0 and an hour.</p>
+
+  <h2>Step 3: Two timers</h2>
+<pre><code class="language-java">// A timer that ticks once a second while the clock runs, and one that beeps when it is done.
+private final Timer ticker = new Timer(1000, e -&gt; tick());
+private final Timer beeper = new Timer(1000, e -&gt; beep());</code></pre>
+  <p>A <code>javax.swing.Timer</code> calls its listener again and again, every second here, on Swing's thread, so it can change the labels. It does nothing until it is started. The beeper starts at once when it is started, thanks to <code>setInitialDelay(0)</code> in the constructor.</p>
+<pre><code class="language-java">// Called once every second while the clock runs.
+private void tick() {
+    if (secondsLeft &gt; 0) {
+        secondsLeft--;
+        showTime();
+    }
+    // Also true if the time was set to 0 with the buttons while running.
+    if (secondsLeft == 0) {
+        ticker.stop();
+        beeper.start();
+    }
+}</code></pre>
+<pre><code class="language-java">private void start() {
+    // Don't start twice, and there is nothing to count down from 0.
+    if (ticker.isRunning() || secondsLeft == 0) return;
+    // Stop a beep that is still going from the last time.
+    beeper.stop();
+    ticker.start();
+}</code></pre>
+<pre><code class="language-java">// Pause the countdown and stop any beeping.
+private void stop() {
+    ticker.stop();
+    beeper.stop();
+}</code></pre>
+
+  <h2>Step 4: The beep</h2>
+<pre><code class="language-java">// A short beep: a 880 Hz tone (a high A), 0.3 seconds long.
+private void beep() {
+    Sound.play(Sound.Tone.of(880, 300, Sound.Wave.SINE, 0.5).linear().attack(2));
+}</code></pre>
+  <p>One <code>Sound.Tone</code>: 880 Hz, a high A, for 300 milliseconds, as a sine wave, half as loud as it can be. <code>linear()</code> fades it out in a straight line, and <code>attack(2)</code> makes it start in 2 milliseconds instead of 5. Each method gives a new tone with one thing changed, so they chain.</p>
+
+  <h2>Step 5: How Sound.java makes sound</h2>
+<pre><code class="language-java">/**
+ * One sound: a frequency that can slide from freq to toFreq, with an attack
+ * and a decay. Make one with Tone.of(...), and change it with the methods:
+ * Tone.of(500, 60, Wave.TRIANGLE, 0.12).to(250).delay(100).
+ */
+public record Tone(double freq, int ms, Wave wave, double volume, double toFreq, int delayMs, int attackMs,
+                   boolean exponential) {
+    public static Tone of(double freq, int ms) {
+        return new Tone(freq, ms, Wave.SINE, 0.3, freq, 0, 5, true);
+    }
+
+    public static Tone of(double freq, int ms, Wave wave, double volume) {
+        return new Tone(freq, ms, wave, volume, freq, 0, 5, true);
+    }
+
+    /** Slide to this frequency. */
+    public Tone to(double f) { return new Tone(freq, ms, wave, volume, f, delayMs, attackMs, exponential); }
+
+    /** Start this many milliseconds later. */
+    public Tone delay(int d) { return new Tone(freq, ms, wave, volume, toFreq, d, attackMs, exponential); }
+
+    /** Rise to full loudness over this many milliseconds. */
+    public Tone attack(int a) { return new Tone(freq, ms, wave, volume, toFreq, delayMs, a, exponential); }
+
+    /** Fade out in a straight line instead of quickly at first. */
+    public Tone linear() { return new Tone(freq, ms, wave, volume, toFreq, delayMs, attackMs, false); }
+}</code></pre>
+  <p>A tone is a record: a frequency that can slide to another, a length, a wave, a volume, a delay, an attack, and whether it fades out quickly or in a straight line. The web apps make their sounds with the Web Audio API's oscillators; Java has no oscillators, so <code>Sound</code> works out the sound itself, as numbers.</p>
+<pre><code class="language-java">/** The samples of the tones, mixed, as 16-bit little-endian bytes. */
+private static byte[] render(List&lt;Tone&gt; tones) {
+    int total = 1;
+    for (Tone t : tones) total = Math.max(total, (t.delayMs() + t.ms()) * RATE / 1000 + 1);
+    double[] mix = new double[total];
+    Random random = new Random(1);
+    for (Tone t : tones) {
+        int start = t.delayMs() * RATE / 1000;
+        int n = t.ms() * RATE / 1000;
+        int attack = Math.max(1, t.attackMs() * RATE / 1000);
+        double phase = 0;
+        for (int i = 0; i &lt; n; i++) {
+            double p = (double) i / n;
+            double f = t.toFreq() == t.freq() ? t.freq() : t.freq() * Math.pow(t.toFreq() / t.freq(), p);
+            phase += f / RATE;
+            double x = phase - Math.floor(phase);
+            double v = switch (t.wave()) {
+                case SINE -&gt; Math.sin(2 * Math.PI * x);
+                case SQUARE -&gt; x &lt; 0.5 ? 0.6 : -0.6;
+                case TRIANGLE -&gt; 4 * Math.abs(x - 0.5) - 1;
+                case SAWTOOTH -&gt; (2 * x - 1) * 0.7;
+                case NOISE -&gt; random.nextDouble() * 2 - 1;
+            };
+            double env = Math.min(1.0, (double) i / attack) * (t.exponential() ? Math.exp(-5.0 * p) : 1 - p);
+            if (start + i &lt; total) mix[start + i] += v * env * t.volume();
+        }
+    }
+    byte[] out = new byte[total * 2];
+    for (int i = 0; i &lt; total; i++) {
+        int s = (int) (Math.max(-1, Math.min(1, mix[i])) * 32000);
+        out[2 * i] = (byte) s;
+        out[2 * i + 1] = (byte) (s &gt;&gt; 8);
+    }
+    return out;
+}</code></pre>
+  <p>Sound is the air pressing in and out many times a second. Digital sound is a list of <strong>samples</strong>, how far out the speaker is at each moment, 22 050 of them a second here. For each sample, <code>phase</code> moves on by the frequency, and the wave turns where we are in the cycle into a value from -1 to 1: a sine, a square, a triangle, a sawtooth, or random noise. The <em>envelope</em>, <code>env</code>, makes it rise quickly at the start and fade at the end, so it doesn't click. Several tones are added together into one <code>mix</code>, and then written as 16-bit numbers, two bytes each, the low byte first.</p>
+<pre><code class="language-java">/** Play tones at once (each with its own delay). Returns at once. */
+public static void play(Tone... tones) {
+    if (!enabled || tones.length == 0) return;
+    List&lt;Tone&gt; key = List.of(tones);
+    executor.execute(() -&gt; {
+        try {
+            byte[] data;
+            synchronized (cache) {
+                data = cache.computeIfAbsent(key, Sound::render);
+            }
+            Clip clip = AudioSystem.getClip();
+            clip.open(new AudioFormat(RATE, 16, 1, true, false), data, 0, data.length);
+            clip.addLineListener(e -&gt; {
+                if (e.getType() == LineEvent.Type.STOP) clip.close();
+            });
+            clip.start();
+        } catch (Exception | LinkageError e) {
+            // No sound on this computer: play nothing.
+        }
+    });
+}</code></pre>
+  <p><code>play</code> hands the work to a thread of its own, an <code>ExecutorService</code> with one thread, so the app never waits for a sound. A <code>Clip</code> from <code>javax.sound.sampled</code> plays the bytes, and closes itself when it is done. Sounds already made are kept in a map, so a click sound played a hundred times is worked out once. On a computer without sound, the exception is caught, and nothing is played.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Set 0:05 and press Start: it counts down and beeps every second at 0.</li>
+    <li>Press Stop: the beeping stops.</li>
+    <li>Press Start at 0:00: nothing happens.</li>
+    <li>Decrease Min at 0:30: it stays at 0:00, not -0:30.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/EggClock.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import javax.swing.*;
+
+/** A kitchen timer of up to an hour, that beeps when the time is up. */
+public class EggClock {
+    static final int MAX_SECONDS = 60 * 60; // one hour
+
+    private final JFrame frame = Ui.frame("Egg Clock");
+    private int secondsLeft = 0;
+    private final JLabel minutesText, secondsText;
+
+    // A timer that ticks once a second while the clock runs, and one that beeps when it is done.
+    private final Timer ticker = new Timer(1000, e -&gt; tick());
+    private final Timer beeper = new Timer(1000, e -&gt; beep());
+
+    public EggClock() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Egg Clock"));
+        Ui.BigNumber m = Ui.bigNumber("Minutes", 56), s = Ui.bigNumber("Seconds", 56);
+        minutesText = m.value();
+        secondsText = s.value();
+        card.add(Ui.grid(2, 8, m.view(), s.view()));
+        card.add(Ui.gap(16));
+        card.add(pair(Ui.button("Start", Ui.Style.SUCCESS, 18, this::start), Ui.button("Stop", Ui.Style.WARNING, 18, this::stop)));
+        card.add(pair(Ui.button("Increase Min", Ui.Style.SECONDARY, 18, () -&gt; changeTime(60)),
+            Ui.button("Decrease Min", Ui.Style.SECONDARY, 18, () -&gt; changeTime(-60))));
+        card.add(pair(Ui.button("Increase Sec", Ui.Style.SECONDARY, 18, () -&gt; changeTime(1)),
+            Ui.button("Decrease Sec", Ui.Style.SECONDARY, 18, () -&gt; changeTime(-1))));
+        beeper.setInitialDelay(0);
+        showTime();
+        Ui.show(frame, page.root());
+    }
+
+    /** Two big buttons side by side. */
+    private JComponent pair(Ui.Button a, Ui.Button b) {
+        for (Ui.Button x : new Ui.Button[]{a, b}) x.setPreferredSize(new Dimension(100, 70));
+        JPanel row = Ui.grid(2, 8, a, b);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
+        return row;
+    }
+
+    // 125 seconds -&gt; "02" minutes and "05" seconds
+    private void showTime() {
+        minutesText.setText(String.format("%02d", secondsLeft / 60));
+        secondsText.setText(String.format("%02d", secondsLeft % 60));
+    }
+
+    // A short beep: a 880 Hz tone (a high A), 0.3 seconds long.
+    private void beep() {
+        Sound.play(Sound.Tone.of(880, 300, Sound.Wave.SINE, 0.5).linear().attack(2));
+    }
+
+    // Add (positive) or remove (negative) time, but stay within 0 and one hour.
+    private void changeTime(int seconds) {
+        secondsLeft = Math.max(0, Math.min(MAX_SECONDS, secondsLeft + seconds));
+        showTime();
+    }
+
+    // Called once every second while the clock runs.
+    private void tick() {
+        if (secondsLeft &gt; 0) {
+            secondsLeft--;
+            showTime();
+        }
+        // Also true if the time was set to 0 with the buttons while running.
+        if (secondsLeft == 0) {
+            ticker.stop();
+            beeper.start();
+        }
+    }
+
+    private void start() {
+        // Don't start twice, and there is nothing to count down from 0.
+        if (ticker.isRunning() || secondsLeft == 0) return;
+        // Stop a beep that is still going from the last time.
+        beeper.stop();
+        ticker.start();
+    }
+
+    // Pause the countdown and stop any beeping.
+    private void stop() {
+        ticker.stop();
+        beeper.stop();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(EggClock::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>The sound kit</h2>
+<p><strong>Sound.java</strong></p>
+<pre><code class="language-java">import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
+import javax.sound.sampled.LineEvent;
+
+/**
+ * A tiny synthesizer for the sound effects. The web apps make their sounds
+ * with the Web Audio API (oscillators and envelopes); this makes the same kind
+ * of sounds by working out the samples and playing them with a Clip.
+ * On a computer without sound, it plays nothing.
+ * Shared by the apps with sound (scripts/kit/Sound.java).
+ */
+public final class Sound {
+    private Sound() {}
+
+    public enum Wave { SINE, SQUARE, TRIANGLE, SAWTOOTH, NOISE }
+
+    /**
+     * One sound: a frequency that can slide from freq to toFreq, with an attack
+     * and a decay. Make one with Tone.of(...), and change it with the methods:
+     * Tone.of(500, 60, Wave.TRIANGLE, 0.12).to(250).delay(100).
+     */
+    public record Tone(double freq, int ms, Wave wave, double volume, double toFreq, int delayMs, int attackMs,
+                       boolean exponential) {
+        public static Tone of(double freq, int ms) {
+            return new Tone(freq, ms, Wave.SINE, 0.3, freq, 0, 5, true);
+        }
+
+        public static Tone of(double freq, int ms, Wave wave, double volume) {
+            return new Tone(freq, ms, wave, volume, freq, 0, 5, true);
+        }
+
+        /** Slide to this frequency. */
+        public Tone to(double f) { return new Tone(freq, ms, wave, volume, f, delayMs, attackMs, exponential); }
+
+        /** Start this many milliseconds later. */
+        public Tone delay(int d) { return new Tone(freq, ms, wave, volume, toFreq, d, attackMs, exponential); }
+
+        /** Rise to full loudness over this many milliseconds. */
+        public Tone attack(int a) { return new Tone(freq, ms, wave, volume, toFreq, delayMs, a, exponential); }
+
+        /** Fade out in a straight line instead of quickly at first. */
+        public Tone linear() { return new Tone(freq, ms, wave, volume, toFreq, delayMs, attackMs, false); }
+    }
+
+    private static final int RATE = 22050;
+    private static final ExecutorService executor = Executors.newSingleThreadExecutor(r -&gt; {
+        Thread t = new Thread(r, "sound");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Map&lt;List&lt;Tone&gt;, byte[]&gt; cache = new HashMap&lt;&gt;();
+    public static volatile boolean enabled = true;
+
+    /** Play tones at once (each with its own delay). Returns at once. */
+    public static void play(Tone... tones) {
+        if (!enabled || tones.length == 0) return;
+        List&lt;Tone&gt; key = List.of(tones);
+        executor.execute(() -&gt; {
+            try {
+                byte[] data;
+                synchronized (cache) {
+                    data = cache.computeIfAbsent(key, Sound::render);
+                }
+                Clip clip = AudioSystem.getClip();
+                clip.open(new AudioFormat(RATE, 16, 1, true, false), data, 0, data.length);
+                clip.addLineListener(e -&gt; {
+                    if (e.getType() == LineEvent.Type.STOP) clip.close();
+                });
+                clip.start();
+            } catch (Exception | LinkageError e) {
+                // No sound on this computer: play nothing.
+            }
+        });
+    }
+
+    public static void beep(double freq, int ms, Wave wave, double volume) {
+        play(Tone.of(freq, ms, wave, volume));
+    }
+
+    /** Notes one after another. */
+    public static void melody(double[] freqs, int noteMs, Wave wave, double volume) {
+        Tone[] tones = new Tone[freqs.length];
+        for (int i = 0; i &lt; freqs.length; i++) tones[i] = Tone.of(freqs[i], noteMs, wave, volume).delay(i * noteMs);
+        play(tones);
+    }
+
+    /** The samples of the tones, mixed, as 16-bit little-endian bytes. */
+    private static byte[] render(List&lt;Tone&gt; tones) {
+        int total = 1;
+        for (Tone t : tones) total = Math.max(total, (t.delayMs() + t.ms()) * RATE / 1000 + 1);
+        double[] mix = new double[total];
+        Random random = new Random(1);
+        for (Tone t : tones) {
+            int start = t.delayMs() * RATE / 1000;
+            int n = t.ms() * RATE / 1000;
+            int attack = Math.max(1, t.attackMs() * RATE / 1000);
+            double phase = 0;
+            for (int i = 0; i &lt; n; i++) {
+                double p = (double) i / n;
+                double f = t.toFreq() == t.freq() ? t.freq() : t.freq() * Math.pow(t.toFreq() / t.freq(), p);
+                phase += f / RATE;
+                double x = phase - Math.floor(phase);
+                double v = switch (t.wave()) {
+                    case SINE -&gt; Math.sin(2 * Math.PI * x);
+                    case SQUARE -&gt; x &lt; 0.5 ? 0.6 : -0.6;
+                    case TRIANGLE -&gt; 4 * Math.abs(x - 0.5) - 1;
+                    case SAWTOOTH -&gt; (2 * x - 1) * 0.7;
+                    case NOISE -&gt; random.nextDouble() * 2 - 1;
+                };
+                double env = Math.min(1.0, (double) i / attack) * (t.exponential() ? Math.exp(-5.0 * p) : 1 - p);
+                if (start + i &lt; total) mix[start + i] += v * env * t.volume();
+            }
+        }
+        byte[] out = new byte[total * 2];
+        for (int i = 0; i &lt; total; i++) {
+            int s = (int) (Math.max(-1, Math.min(1, mix[i])) * 32000);
+            out[2 * i] = (byte) s;
+            out[2 * i + 1] = (byte) (s &gt;&gt; 8);
+        }
+        return out;
+    }
+}</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play a little tune at the end instead of beeps, with <code>Sound.melody</code>.</li>
+    <li>Show the time left in the window's title: <code>frame.setTitle(...)</code>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/egg-clock/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/egg-clock/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,1238 @@
+---
+layout: default
+title: "Slot machine"
+permalink: /tutorials/java/slot-machine/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "CanvasView", "Ctx.java", "canvas", "game loop", "update", "draw", "Graphics2D", "Path2D", "gradients", "shadows", "Timer", "Random", "reels", "JButton", "paintComponent", "sound"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Slot machine</h1>
+<p>A one-armed bandit with three reels of card suits: a coin for a spin, and three of a kind wins the jackpot. The reels stop one after the other, or at once when you press Stop. The machine itself, with its red cabinet, chasing lights and lever, is drawn in code. This is the first app with the canvas kit: <code>CanvasView</code>, a component with a game loop, and <code>Ctx</code>, which lets Java draw with the same calls as the web's <code>&lt;canvas&gt;</code>, so the drawing code reads like the web version's.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/slot-machine/menu.webp" alt="The menu of Slot Machine" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/slot-machine/game.webp" alt="Slot Machine running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>slot-machine</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/SlotMachine.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <code>Ctx.java</code>, <code>CanvasView.java</code>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res SlotMachine</code></pre>
+
+  <h2>Step 2: Spinning</h2>
+<pre><code class="language-java">static final int TICK = 60;        // ms between symbol changes while spinning
+static final int FIRST_STOP = 15;  // ticks before the first reel stops...
+static final int NEXT_STOP = 8;    // ...and between the next ones</code></pre>
+<pre><code class="language-java">private void spin() {
+    if (spinning || coins == 0) return;
+    coins--;
+    ticks = 0;
+    stopAt = new int[]{FIRST_STOP, FIRST_STOP + NEXT_STOP, FIRST_STOP + 2 * NEXT_STOP};
+    message = "Spinning...";
+    messageText.setText(message);
+    jackpotAt = -1;
+    spinning = true;
+    machine.pull();
+    showButtons();
+    ticker = Ui.every(TICK, this::tick);
+}</code></pre>
+<pre><code class="language-java">private void tick() {
+    ticks++;
+    int turning = 0;
+    for (int i = 0; i &lt; 3; i++) {
+        if (ticks &lt;= stopAt[i]) {
+            results[i] = randomSymbol();
+            turning++;
+        }
+    }
+    if (turning &gt; 0) {
+        click();
+    } else {
+        ticker.stop();
+        spinning = false;
+        checkWin();
+        showButtons();
+    }
+}</code></pre>
+  <p>A spin is a timer that ticks every 60 milliseconds. On each tick, every reel that hasn't reached its stop gets a new random symbol, with a click. The reels stop after 15, 23 and 31 ticks, and when none is turning, the timer stops and we look at the result.</p>
+<pre><code class="language-java">// Stop the next reel that is still turning, at once.
+private void stopNext() {
+    for (int i = 0; i &lt; 3; i++) {
+        if (stopAt[i] &gt; ticks) {
+            stopAt[i] = ticks;
+            return;
+        }
+    }
+}</code></pre>
+  <p>Stop doesn't stop anything itself: it moves the next reel's stop to now, and the next tick does the rest.</p>
+<pre><code class="language-java">private void checkWin() {
+    if (results[0].equals(results[1]) &amp;&amp; results[1].equals(results[2])) {
+        coins += JACKPOT;
+        jackpotAt = machine.time;
+        fanfare();
+        message = "Jackpot! +" + JACKPOT + " coins";
+    } else if (coins == 0) {
+        message = "No coins left!";
+    } else {
+        thunk();
+        message = "Try again!";
+    }
+    messageText.setText(message);
+}</code></pre>
+
+  <h2>Step 3: A view with a game loop</h2>
+<pre><code class="language-java">public abstract class CanvasView extends JPanel {
+    public static final int DOWN = 0, UP = 1, MOVE = 2, CANCEL = 3;
+
+    protected final Ctx ctx = new Ctx();
+    protected double w, h;
+    private double scale = 1, offsetX = 0, offsetY = 0;
+    private final Timer timer;
+    private long lastFrame = 0;
+    private boolean pressed = false;</code></pre>
+<pre><code class="language-java">private void frame() {
+    long now = System.nanoTime();
+    double dt = lastFrame == 0 ? 1 / 60.0 : Math.max(0, Math.min(0.05, (now - lastFrame) / 1e9));
+    lastFrame = now;
+    update(dt);
+    repaint();
+}</code></pre>
+  <p>A <code>CanvasView</code> has a logical size, 330 × 300 for this machine, the size of the web version's canvas. It draws at that size and is scaled to fit the window, and the mouse is given back in the same logical coordinates, so the game never thinks about the real size. Its loop is a Swing timer of 15 ms: every frame, <code>update</code> moves the game on by <code>dt</code>, the seconds since the last frame, and <code>repaint</code> asks for <code>draw</code>. A game extends it and overrides those two.</p>
+<pre><code class="language-java">@Override protected void paintComponent(Graphics g0) {
+    super.paintComponent(g0);
+    scale = Math.min(getWidth() / w, getHeight() / h);
+    offsetX = (getWidth() - w * scale) / 2;
+    offsetY = (getHeight() - h * scale) / 2;
+    Graphics2D g = (Graphics2D) g0.create();
+    g.translate(offsetX, offsetY);
+    g.scale(scale, scale);
+    g.clip(new java.awt.geom.Rectangle2D.Double(0, 0, w, h));
+    ctx.begin(g);
+    draw(ctx);
+    g.dispose();
+}</code></pre>
+  <p><code>translate</code> and <code>scale</code> on the <code>Graphics2D</code> do the fitting, so everything drawn after them is moved and grown at once.</p>
+
+  <h2>Step 4: The canvas API</h2>
+  <p>Java2D draws shapes with <code>g.fill(shape)</code>, while a web canvas draws with a path and a style: <code>beginPath</code>, <code>moveTo</code>, <code>arc</code>, then <code>fill</code> with the <code>fillStyle</code>. <code>Ctx</code> is a small class with the web's methods, which builds a Java2D <code>Path2D</code> and paints it. Colors can be CSS text, like <code>"#d42a2a"</code> or <code>"rgba(0,0,0,0.5)"</code>, and <code>save</code> and <code>restore</code> keep a stack of styles, as on the web.</p>
+<pre><code class="language-java">public void fill() {
+    setComposite();
+    shadow(path, true);
+    g.setPaint(paint(s.fill));
+    g.fill(path);
+}</code></pre>
+<pre><code class="language-java">public void arc(double x, double y, double r, double start, double end) { ellipse(x, y, r, r, 0, start, end, false); }</code></pre>
+  <p>Java2D has no shadows, so <code>Ctx</code> fakes them: a few soft, see-through copies of the shape, under it.</p>
+
+  <h2>Step 5: Drawing the machine</h2>
+<pre><code class="language-java">MachineView() {
+    super(330, 300);
+}</code></pre>
+<pre><code class="language-java">private Ctx.Gradient linear(Ctx ctx, double x0, double y0, double x1, double y1, double[] at, String... colors) {
+    Ctx.Gradient g = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (int i = 0; i &lt; at.length; i++) g.addColorStop(at[i], colors[i]);
+    return g;
+}</code></pre>
+<pre><code class="language-java">// The red body.
+ctx.save();
+ctx.shadowColor("rgba(0,0,0,0.5)");
+ctx.shadowBlur(20);
+ctx.shadowOffsetY(10);
+ctx.fillStyle(linear(ctx, 0, 30, 0, 290, new double[]{0, 0.55, 1}, "#d42a2a", "#a3121c", "#6e0a12"));
+ctx.beginPath();
+ctx.roundRect(x0, 30, bw, 258, 20);
+ctx.fill();
+ctx.restore();</code></pre>
+  <p>The cabinet is a rounded rectangle filled with a gradient from red to dark red, with a shadow under it. A small helper makes gradients with all their color stops in one call: <code>double[] at, String... colors</code>, a varargs list of colors.</p>
+<pre><code class="language-java">// The marquee, with lights that chase round (faster after a jackpot).
+ctx.fillStyle(linear(ctx, 0, 4, 0, 84, new double[]{0, 1}, "#5c0710", "#2b0306"));
+ctx.beginPath();
+ctx.roundRect(x0 - 4, 4, bw + 8, 80, 18);
+ctx.fill();
+ctx.strokeStyle(gold);
+ctx.lineWidth(4);
+ctx.stroke();
+int phase = (int) ((time / (won ? 0.24 : 1.2)) * 2) % 2;
+String on = won ? "#ffffff" : "#fff3b0", off = won ? "#c27a12" : "#8f5a14";
+int i = 0;
+for (double lx = x0 + 7; lx &lt; x0 + bw - 2; lx += 14, i++) {
+    boolean lit = (i + phase) % 2 == 0;
+    ctx.fillStyle(lit ? on : off);
+    ctx.beginPath();
+    ctx.arc(lx, 13, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle(lit ? off : on);
+    ctx.beginPath();
+    ctx.arc(lx, 75, 3, 0, Math.PI * 2);
+    ctx.fill();
+}</code></pre>
+  <p>The lights chase round because of <code>time</code>, which <code>update</code> adds to every frame: every 0.6 seconds, <code>phase</code> flips between 0 and 1, and the lit bulbs swap with the dark ones. After a jackpot they go five times as fast. Everything that moves is worked out from the time, in <code>draw</code>, so nothing needs a timer of its own.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Spin: a coin less, the reels stop left to right.</li>
+    <li>Spin and press Stop three times: they stop at once.</li>
+    <li>Win a jackpot (it can take a while: one spin in 16): ten coins, a fanfare, and fast lights.</li>
+    <li>Run out of coins: Restart.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/SlotMachine.java</strong></p>
+<pre><code class="language-java">// Slot Machine: three reels of card suits.
+//
+// A spin costs one coin. The reels change symbol every TICK ms, and stop
+// one after the other: the first after FIRST_STOP ticks, the next ones
+// NEXT_STOP ticks later. Stop makes the next reel stop at once. Three of
+// the same suit is the jackpot.
+//
+// The machine is drawn on a canvas, like the web version's CSS cabinet:
+// a red body, a marquee with chasing lights, the reels, a tray and a lever.
+
+import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class SlotMachine extends Game {
+    static final int START_COINS = 20;
+    static final int JACKPOT = 10;
+    static final int TICK = 60;        // ms between symbol changes while spinning
+    static final int FIRST_STOP = 15;  // ticks before the first reel stops...
+    static final int NEXT_STOP = 8;    // ...and between the next ones
+    static final Color GOLD_DARK = new Color(0xa8741c);
+
+    private final List&lt;String&gt; symbols = List.of("♣", "♦", "♥", "♠");
+    private final List&lt;String&gt; red = List.of("♦", "♥");
+    private final Random random = new Random();
+
+    private int coins = START_COINS;
+    private final String[] results = {"♠", "♥", "♦"};  // the symbol showing on each reel
+    private int[] stopAt = new int[3];
+    private int ticks = 0;
+    private boolean spinning = false;
+    private double jackpotAt = -1;  // when the jackpot was won, in machine time, or -1
+    private String message = "Try your luck!";
+    private Timer ticker;
+
+    private MachineView machine;
+    private JLabel coinsText;
+    private Ui.Text messageText;
+    private SlotButton spinButton, stopButton, restartButton;
+    private JPanel controls;
+
+    public SlotMachine() {
+        super("Slot Machine");
+    }
+
+    @Override protected boolean canContinue() { return coins != START_COINS || !message.equals("Try your luck!"); }
+
+    @Override protected void onNewGame() {
+        coins = START_COINS;
+        message = "Try your luck!";
+        jackpotAt = -1;
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Slot Machine"));
+        machine = new MachineView();
+        card.add(machine);
+        coinsText = new JLabel("", SwingConstants.CENTER) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                RoundRectangle2D pill = new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, getHeight(), getHeight());
+                g.setColor(new Color(0, 0, 0, 0x59));
+                g.fill(pill);
+                g.setColor(GOLD_DARK);
+                g.setStroke(new BasicStroke(2));
+                g.draw(pill);
+                g.dispose();
+                super.paintComponent(g0);
+            }
+        };
+        coinsText.setFont(Ui.font(20, true));
+        coinsText.setForeground(new Color(0xffe08a));
+        coinsText.setBorder(new EmptyBorder(4, 16, 4, 16));
+        coinsText.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(Ui.gap(18));
+        card.add(coinsText);
+
+        Color[] gold = {new Color(0xffe08a), Ui.GOLD, new Color(0xc98a2a)};
+        spinButton = new SlotButton("Spin", gold, new Color(0x2a1600), new Color(0x7a4e0e), this::spin);
+        stopButton = new SlotButton("Stop", new Color[]{new Color(0xff6b6b), new Color(0xd42a2a), new Color(0xa3121c)}, Color.WHITE,
+            new Color(0x5c0710), this::stopNext);
+        restartButton = new SlotButton("New game", gold, new Color(0x2a1600), new Color(0x7a4e0e), () -&gt; {
+            onNewGame();
+            showButtons();
+            messageText.setText(message);
+        });
+        card.add(Ui.gap(16));
+        controls = new JPanel(new GridLayout(1, 0, 10, 0));
+        controls.setOpaque(false);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
+        card.add(controls);
+
+        messageText = Ui.text(message, 22, new Color(0xffb340), true);
+        messageText.setFont(new Font(Font.MONOSPACED, Font.BOLD, 22));
+        JPanel screen = Ui.box(new Color(0x120606), 8);
+        screen.setBorder(BorderFactory.createCompoundBorder(new Ui.Rounded(new Color(0x4a1c1c), 8), new EmptyBorder(8, 8, 8, 8)));
+        screen.add(messageText);
+        card.add(Ui.gap(20));
+        card.add(screen);
+        showButtons();
+        machine.startLoop();
+        return page.root();
+    }
+
+    @Override protected void onLeaveGame() {
+        if (ticker != null) ticker.stop();
+        spinning = false;
+    }
+
+    /** A chunky button with a coloured edge under it, like a real machine's buttons. */
+    static final class SlotButton extends JButton {
+        final Color[] colors;
+        final Color edge;
+
+        SlotButton(String label, Color[] colors, Color ink, Color edge, Runnable onClick) {
+            super(label);
+            this.colors = colors;
+            this.edge = edge;
+            setFont(Ui.font(18, true));
+            setForeground(ink);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setBorder(new EmptyBorder(0, 6, 5, 6));
+            setPreferredSize(new Dimension(100, 58));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addActionListener(e -&gt; onClick.run());
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            if (!isEnabled()) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
+            int w = getWidth(), h = getHeight();
+            int down = getModel().isPressed() ? 3 : 0;
+            g.setColor(edge);
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 20, 20));
+            g.setPaint(new LinearGradientPaint(0, down, 0, h - 5, new float[]{0, 0.5f, 1}, colors));
+            g.fill(new RoundRectangle2D.Double(0, down, w, h - 5, 20, 20));
+            g.setFont(getFont());
+            g.setColor(isEnabled() ? getForeground() : getForeground());
+            Ui.centerText(g, getText(), w / 2.0, (h - 5) / 2.0 + down);
+            g.dispose();
+        }
+    }
+
+    private void showButtons() {
+        Ui.enabled(spinButton, !spinning &amp;&amp; coins &gt; 0);
+        Ui.enabled(stopButton, spinning);
+        // New game only when the coins are gone.
+        controls.removeAll();
+        controls.add(spinButton);
+        controls.add(stopButton);
+        if (!spinning &amp;&amp; coins == 0) controls.add(restartButton);
+        controls.revalidate();
+        coinsText.setText("Coins: " + coins);
+    }
+
+    private String randomSymbol() {
+        return symbols.get(random.nextInt(symbols.size()));
+    }
+
+    private void spin() {
+        if (spinning || coins == 0) return;
+        coins--;
+        ticks = 0;
+        stopAt = new int[]{FIRST_STOP, FIRST_STOP + NEXT_STOP, FIRST_STOP + 2 * NEXT_STOP};
+        message = "Spinning...";
+        messageText.setText(message);
+        jackpotAt = -1;
+        spinning = true;
+        machine.pull();
+        showButtons();
+        ticker = Ui.every(TICK, this::tick);
+    }
+
+    private void tick() {
+        ticks++;
+        int turning = 0;
+        for (int i = 0; i &lt; 3; i++) {
+            if (ticks &lt;= stopAt[i]) {
+                results[i] = randomSymbol();
+                turning++;
+            }
+        }
+        if (turning &gt; 0) {
+            click();
+        } else {
+            ticker.stop();
+            spinning = false;
+            checkWin();
+            showButtons();
+        }
+    }
+
+    // Stop the next reel that is still turning, at once.
+    private void stopNext() {
+        for (int i = 0; i &lt; 3; i++) {
+            if (stopAt[i] &gt; ticks) {
+                stopAt[i] = ticks;
+                return;
+            }
+        }
+    }
+
+    private void checkWin() {
+        if (results[0].equals(results[1]) &amp;&amp; results[1].equals(results[2])) {
+            coins += JACKPOT;
+            jackpotAt = machine.time;
+            fanfare();
+            message = "Jackpot! +" + JACKPOT + " coins";
+        } else if (coins == 0) {
+            message = "No coins left!";
+        } else {
+            thunk();
+            message = "Try again!";
+        }
+        messageText.setText(message);
+    }
+
+    // --- Sounds --------------------------------------------------------------------
+
+    private void click() {
+        Sound.play(Sound.Tone.of(900, 20, Sound.Wave.SQUARE, 0.04).to(600).attack(1));
+    }
+
+    private void thunk() {
+        Sound.play(Sound.Tone.of(220, 120, Sound.Wave.TRIANGLE, 0.2).to(110).attack(1));
+    }
+
+    private void fanfare() {
+        Sound.melody(new double[]{523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5}, 120, Sound.Wave.SQUARE, 0.12);
+    }
+
+    /** The machine, drawn on a 330 x 300 canvas. */
+    final class MachineView extends CanvasView {
+        double time = 0;
+        private double pulledAt = -10;
+
+        MachineView() {
+            super(330, 300);
+        }
+
+        void pull() { pulledAt = time; }
+
+        @Override protected void update(double dt) { time += dt; }
+
+        private Ctx.Gradient linear(Ctx ctx, double x0, double y0, double x1, double y1, double[] at, String... colors) {
+            Ctx.Gradient g = ctx.createLinearGradient(x0, y0, x1, y1);
+            for (int i = 0; i &lt; at.length; i++) g.addColorStop(at[i], colors[i]);
+            return g;
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            double x0 = 6, bw = 290;
+            String gold = "#e8b455";
+            boolean won = jackpotAt &gt;= 0 &amp;&amp; time - jackpotAt &lt; 4.0;
+
+            // The red body.
+            ctx.save();
+            ctx.shadowColor("rgba(0,0,0,0.5)");
+            ctx.shadowBlur(20);
+            ctx.shadowOffsetY(10);
+            ctx.fillStyle(linear(ctx, 0, 30, 0, 290, new double[]{0, 0.55, 1}, "#d42a2a", "#a3121c", "#6e0a12"));
+            ctx.beginPath();
+            ctx.roundRect(x0, 30, bw, 258, 20);
+            ctx.fill();
+            ctx.restore();
+            ctx.strokeStyle(gold);
+            ctx.lineWidth(4);
+            ctx.beginPath();
+            ctx.roundRect(x0, 30, bw, 258, 20);
+            ctx.stroke();
+
+            // The marquee, with lights that chase round (faster after a jackpot).
+            ctx.fillStyle(linear(ctx, 0, 4, 0, 84, new double[]{0, 1}, "#5c0710", "#2b0306"));
+            ctx.beginPath();
+            ctx.roundRect(x0 - 4, 4, bw + 8, 80, 18);
+            ctx.fill();
+            ctx.strokeStyle(gold);
+            ctx.lineWidth(4);
+            ctx.stroke();
+            int phase = (int) ((time / (won ? 0.24 : 1.2)) * 2) % 2;
+            String on = won ? "#ffffff" : "#fff3b0", off = won ? "#c27a12" : "#8f5a14";
+            int i = 0;
+            for (double lx = x0 + 7; lx &lt; x0 + bw - 2; lx += 14, i++) {
+                boolean lit = (i + phase) % 2 == 0;
+                ctx.fillStyle(lit ? on : off);
+                ctx.beginPath();
+                ctx.arc(lx, 13, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle(lit ? off : on);
+                ctx.beginPath();
+                ctx.arc(lx, 75, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // JACKPOT! in gold, with a dark outline. It pops and glows after a win.
+            ctx.save();
+            ctx.translate(x0 + bw / 2, 46);
+            if (won) {
+                double t = time - jackpotAt;
+                double pop = t &lt; 0.7 ? 0.4 + 0.6 * Math.min(1, t / 0.7) * (1 + 0.3 * Math.sin(t / 0.7 * Math.PI)) : 1;
+                ctx.scale(pop, pop);
+                ctx.rotate(t &lt; 0.7 ? (-8 * (1 - t / 0.7)) * Math.PI / 180 : 0);
+                ctx.shadowColor("rgba(255, 210, 80, 1)");
+                ctx.shadowBlur(8 + 8 * Math.sin(time * 7));
+            }
+            ctx.font("bold 42px Arial");
+            ctx.textAlign("center");
+            ctx.textBaseline("middle");
+            ctx.fillStyle("#2a0800");
+            ctx.fillText("JACKPOT!", 0, 3);
+            ctx.fillStyle(linear(ctx, 0, -22, 0, 22, new double[]{0, 0.42, 0.58, 1}, "#fffbe0", "#ffd84d", "#d98e0b", "#ffcf3f"));
+            ctx.fillText("JACKPOT!", 0, 0);
+            ctx.shadowBlur(0);
+            ctx.strokeStyle("#4a1400");
+            ctx.lineWidth(1.5);
+            ctx.strokeText("JACKPOT!", 0, 0);
+            ctx.restore();
+
+            // The reels behind glass.
+            double ry = 98;
+            ctx.fillStyle("#160707");
+            ctx.beginPath();
+            ctx.roundRect(x0 + 14, ry, bw - 28, 124, 12);
+            ctx.fill();
+            ctx.strokeStyle(gold);
+            ctx.lineWidth(4);
+            ctx.stroke();
+            double slotW = 72, gap = 6;
+            double startX = x0 + bw / 2 - (slotW * 3 + gap * 2) / 2;
+            for (int k = 0; k &lt; 3; k++) {
+                double sx = startX + k * (slotW + gap), sy = ry + 14;
+                double scale = won ? 1 + 0.06 * Math.abs(Math.sin((time - jackpotAt) * Math.PI / 0.45)) : 1;
+                ctx.save();
+                ctx.translate(sx + slotW / 2, sy + 48);
+                ctx.scale(scale, scale);
+                ctx.fillStyle(linear(ctx, 0, -48, 0, 48, new double[]{0, 0.22, 0.5, 0.78, 1},
+                    "#8d8d8d", "#f4f4f4", "#ffffff", "#f4f4f4", "#8d8d8d"));
+                ctx.beginPath();
+                ctx.roundRect(-slotW / 2, -48, slotW, 96, 6);
+                ctx.fill();
+                if (won) {
+                    ctx.strokeStyle(gold);
+                    ctx.lineWidth(3);
+                    ctx.stroke();
+                }
+                ctx.fillStyle(red.contains(results[k]) ? "#d0141e" : "#1d1d1d");
+                ctx.font("50px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("middle");
+                ctx.fillText(results[k], 0, 2);
+                ctx.restore();
+            }
+            // The glass shine and the win line.
+            ctx.fillStyle(linear(ctx, x0 + 14, ry, x0 + 120, ry + 124, new double[]{0, 0.38}, "rgba(255,255,255,0.28)", "rgba(255,255,255,0)"));
+            ctx.beginPath();
+            ctx.roundRect(x0 + 16, ry + 2, bw - 32, 120, 8);
+            ctx.fill();
+            ctx.fillStyle("rgba(230, 40, 40, 0.3)");
+            ctx.fillRect(x0 + 16, ry + 61, bw - 32, 2);
+
+            // The coin tray.
+            double tw = bw * 0.62;
+            ctx.fillStyle(linear(ctx, 0, 236, 0, 252, new double[]{0, 1}, "#2a0306", "#5a0a10"));
+            ctx.beginPath();
+            ctx.roundRect(x0 + (bw - tw) / 2, 236, tw, 18, 9);
+            ctx.fill();
+            ctx.strokeStyle(gold);
+            ctx.lineWidth(3);
+            ctx.stroke();
+
+            // The lever: the ball drops when it is pulled, and springs back.
+            double pull = (time - pulledAt) / 0.6;
+            double drop = pull &gt;= 0 &amp;&amp; pull &lt;= 1 ? (pull &lt; 0.4 ? pull / 0.4 : 1 - (pull - 0.4) / 0.6) : 0;
+            double lever = x0 + bw + 4;
+            double rodH = 92 - 78 * drop;
+            ctx.fillStyle(linear(ctx, lever, 0, lever + 26, 0, new double[]{0, 0.5, 1}, "#6e6e6e", "#d9d9d9", "#6e6e6e"));
+            ctx.beginPath();
+            ctx.roundRect(lever, 188, 26, 30, 6);
+            ctx.fill();
+            ctx.fillStyle(linear(ctx, lever + 9, 0, lever + 17, 0, new double[]{0, 0.5, 1}, "#8a8a8a", "#f2f2f2", "#8a8a8a"));
+            ctx.beginPath();
+            ctx.roundRect(lever + 9, 196 - rodH, 8, rodH, 4);
+            ctx.fill();
+            Ctx.Gradient ball = ctx.createRadialGradient(lever + 9, 196 - rodH - 11, 1, lever + 13, 196 - rodH - 7, 13);
+            ball.addColorStop(0, "#ffffff");
+            ball.addColorStop(0.3, "#ff4a4a");
+            ball.addColorStop(1, "#9e0000");
+            ctx.fillStyle(ball);
+            ctx.beginPath();
+            ctx.arc(lever + 13, 196 - rodH - 7, 13, 0, Math.PI * 2);
+            ctx.fill();
+
+            // The shower of coins after a jackpot.
+            if (won) {
+                int[] xs = {6, 18, 30, 42, 54, 66, 78, 88, 12, 36, 60, 82};
+                double[] delays = {0.0, 0.35, 0.1, 0.5, 0.2, 0.45, 0.05, 0.3, 0.7, 0.8, 0.65, 0.9};
+                double[] times = {1.3, 1.5, 1.2, 1.4, 1.6, 1.25, 1.45, 1.35, 1.5, 1.3, 1.55, 1.4};
+                for (int k = 0; k &lt; xs.length; k++) {
+                    double t = time - jackpotAt - delays[k];
+                    if (t &lt; 0 || t &gt; times[k] * 2) continue;
+                    double p = (t % times[k]) / times[k];
+                    double cy = 70 - 20 + 330 * p * p;
+                    double cx = x0 + bw * xs[k] / 100.0 + 11;
+                    double squeeze = Math.abs(Math.cos(p * 900 * Math.PI / 180));
+                    ctx.globalAlpha(p &gt; 0.85 ? Math.max(0, 1 - (p - 0.85) / 0.15) : 1);
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.scale(Math.max(0.1, squeeze), 1);
+                    Ctx.Gradient coin = ctx.createRadialGradient(-4, -4, 1, 0, 0, 11);
+                    coin.addColorStop(0, "#fff6c0");
+                    coin.addColorStop(0.45, "#ffcf3f");
+                    coin.addColorStop(1, "#b9780d");
+                    ctx.fillStyle(coin);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle("#d99a1c");
+                    ctx.lineWidth(2);
+                    ctx.stroke();
+                    ctx.restore();
+                    ctx.globalAlpha(1);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new SlotMachine().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>The canvas kit</h2>
+<p><strong>CanvasView.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.*;
+import java.awt.geom.AffineTransform;
+import javax.swing.*;
+
+/**
+ * A panel with a game loop. The game draws on a logical canvas of w x h (the
+ * size of the web game's &amp;lt;canvas&amp;gt;), scaled to fit the panel and centered.
+ * The mouse is given in the same logical coordinates.
+ * Shared by the canvas games (scripts/kit/CanvasView.java), with Ctx.
+ */
+public abstract class CanvasView extends JPanel {
+    public static final int DOWN = 0, UP = 1, MOVE = 2, CANCEL = 3;
+
+    protected final Ctx ctx = new Ctx();
+    protected double w, h;
+    private double scale = 1, offsetX = 0, offsetY = 0;
+    private final Timer timer;
+    private long lastFrame = 0;
+    private boolean pressed = false;
+
+    protected CanvasView(double w, double h) {
+        this.w = w;
+        this.h = h;
+        setOpaque(false);
+        setFocusable(true);
+        setAlignmentX(Component.CENTER_ALIGNMENT);
+        timer = new Timer(15, e -&gt; frame());
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                pressed = true;
+                onPointer(DOWN, lx(e), ly(e), 0);
+            }
+
+            @Override public void mouseReleased(MouseEvent e) {
+                pressed = false;
+                onPointer(UP, lx(e), ly(e), 0);
+            }
+
+            @Override public void mouseDragged(MouseEvent e) { onPointer(MOVE, lx(e), ly(e), 0); }
+
+            @Override public void mouseMoved(MouseEvent e) { onHover(lx(e), ly(e)); }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+        addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) { onKey(e.getKeyCode(), true); }
+            @Override public void keyReleased(KeyEvent e) { onKey(e.getKeyCode(), false); }
+        });
+    }
+
+    /** Called every frame while running, with the seconds since the last frame. */
+    protected void update(double dt) {}
+
+    protected abstract void draw(Ctx ctx);
+
+    /** A press, drag or release of the mouse, in logical coordinates. */
+    protected void onPointer(int action, double x, double y, int id) {}
+
+    /** The mouse moving without a button down. */
+    protected void onHover(double x, double y) {}
+
+    /** A key pressed (down true) or let go. */
+    protected void onKey(int keyCode, boolean down) {}
+
+    public boolean pointerDown() { return pressed; }
+
+    private double lx(MouseEvent e) { return (e.getX() - offsetX) / scale; }
+
+    private double ly(MouseEvent e) { return (e.getY() - offsetY) / scale; }
+
+    /** Start or stop the game loop. A view that only changes on clicks can call repaint() instead. */
+    public void startLoop() {
+        if (timer.isRunning()) return;
+        lastFrame = 0;
+        timer.start();
+    }
+
+    public void stopLoop() { timer.stop(); }
+
+    public boolean isRunning() { return timer.isRunning(); }
+
+    private void frame() {
+        long now = System.nanoTime();
+        double dt = lastFrame == 0 ? 1 / 60.0 : Math.max(0, Math.min(0.05, (now - lastFrame) / 1e9));
+        lastFrame = now;
+        update(dt);
+        repaint();
+    }
+
+    @Override public void removeNotify() {
+        super.removeNotify();
+        stopLoop();
+    }
+
+    /** As wide as the column, and tall to match the game's shape. */
+    @Override public Dimension getPreferredSize() {
+        if (isPreferredSizeSet()) return super.getPreferredSize();
+        int pw = getParent() != null ? getParent().getWidth() - getParent().getInsets().left - getParent().getInsets().right : 0;
+        if (pw &lt;= 0) pw = (int) w;
+        pw = Math.min(pw, (int) (w * 1.6));
+        return new Dimension(pw, (int) Math.round(pw * h / w));
+    }
+
+    @Override public Dimension getMaximumSize() {
+        return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+    }
+
+    // Never squeezed smaller than it wants to be: a game board that shrinks is hard to play.
+    @Override public Dimension getMinimumSize() {
+        return new Dimension(0, getPreferredSize().height);
+    }
+
+    private int laidOutWidth = -1;
+
+    @Override public void setBounds(int x, int y, int width, int height) {
+        super.setBounds(x, y, width, height);
+        // Its height follows its width: when the width changes, lay out again.
+        if (width != laidOutWidth) {
+            laidOutWidth = width;
+            SwingUtilities.invokeLater(() -&gt; {
+                if (!isPreferredSizeSet() &amp;&amp; getPreferredSize().height != getHeight()) revalidate();
+            });
+        }
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        super.paintComponent(g0);
+        scale = Math.min(getWidth() / w, getHeight() / h);
+        offsetX = (getWidth() - w * scale) / 2;
+        offsetY = (getHeight() - h * scale) / 2;
+        Graphics2D g = (Graphics2D) g0.create();
+        g.translate(offsetX, offsetY);
+        g.scale(scale, scale);
+        g.clip(new java.awt.geom.Rectangle2D.Double(0, 0, w, h));
+        ctx.begin(g);
+        draw(ctx);
+        g.dispose();
+    }
+
+    /** The scale from logical to screen pixels, for views that draw extra things. */
+    public double scale() { return scale; }
+
+    public AffineTransform toScreen() {
+        AffineTransform t = AffineTransform.getTranslateInstance(offsetX, offsetY);
+        t.scale(scale, scale);
+        return t;
+    }
+}</code></pre>
+<p><strong>Ctx.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.font.LineMetrics;
+import java.awt.geom.*;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A small copy of the web's canvas 2D API (CanvasRenderingContext2D) on top of
+ * Java2D, so the drawing code of the web games can be ported line by line:
+ * ctx.fillStyle("#e8b455"); ctx.beginPath(); ctx.arc(...); ctx.fill().
+ *
+ * Colors are CSS colors ("#e8b455", "rgba(0, 0, 0, 0.45)", "hsl(200, 50%, 40%)",
+ * "white"), or gradients made with createLinearGradient / createRadialGradient.
+ * Fonts are CSS fonts like "bold 15px Arial": the size and bold are used.
+ * Shared by the canvas games (scripts/kit/Ctx.java), with CanvasView.
+ */
+public class Ctx {
+    private Graphics2D g;
+
+    /** A canvas gradient: add the color stops, then use it as a fill or stroke style. */
+    public static final class Gradient {
+        private final boolean radial;
+        private final double[] v;
+        private final List&lt;double[]&gt; stops = new ArrayList&lt;&gt;();   // {offset, argb}
+
+        Gradient(boolean radial, double... v) {
+            this.radial = radial;
+            this.v = v;
+        }
+
+        public Gradient addColorStop(double offset, String color) {
+            stops.add(new double[]{offset, Css.color(color).getRGB()});
+            stops.sort((a, b) -&gt; Double.compare(a[0], b[0]));
+            return this;
+        }
+
+        Paint paint(double alpha) {
+            List&lt;double[]&gt; st = new ArrayList&lt;&gt;(stops);
+            if (st.isEmpty()) st.add(new double[]{0, 0});
+            if (st.size() == 1) st.add(new double[]{1, st.get(0)[1]});
+            int n = st.size();
+            float[] fr = new float[n];
+            Color[] cols = new Color[n];
+            for (int i = 0; i &lt; n; i++) {
+                double f = st.get(i)[0];
+                if (radial) {
+                    // Canvas radial gradients go from one circle to another. Java's go from
+                    // a point outwards: stretch the stops so they start at the first circle.
+                    double r0 = v[2], r1 = Math.max(v[5] + Math.hypot(v[3] - v[0], v[4] - v[1]), 0.01);
+                    f = (r0 + f * (r1 - r0)) / r1;
+                }
+                fr[i] = (float) Math.max(0, Math.min(1, f));
+                if (i &gt; 0 &amp;&amp; fr[i] &lt;= fr[i - 1]) fr[i] = Math.min(1f, fr[i - 1] + 0.0001f);
+                cols[i] = Css.withAlpha(new Color((int) (long) st.get(i)[1], true), alpha);
+            }
+            // Java wants the fractions to grow strictly; squeeze the last ones back under 1.
+            for (int i = n - 1; i &gt; 0; i--) if (fr[i] &lt;= fr[i - 1]) fr[i - 1] = fr[i] - 0.0001f;
+            if (fr[0] &lt; 0) fr[0] = 0;
+            if (!radial) {
+                if (v[0] == v[2] &amp;&amp; v[1] == v[3]) return cols[n - 1];
+                return new LinearGradientPaint(new Point2D.Double(v[0], v[1]), new Point2D.Double(v[2], v[3]), fr, cols);
+            }
+            double r1 = Math.max(v[5] + Math.hypot(v[3] - v[0], v[4] - v[1]), 0.01);
+            return new RadialGradientPaint(new Point2D.Double(v[0], v[1]), (float) r1, new Point2D.Double(v[0], v[1]),
+                fr, cols, MultipleGradientPaint.CycleMethod.NO_CYCLE);
+        }
+    }
+
+    /** Reading CSS colors and fonts. */
+    public static final class Css {
+        private static final Map&lt;String, Color&gt; cache = new HashMap&lt;&gt;();
+        private static final Map&lt;String, Integer&gt; NAMED = new HashMap&lt;&gt;();
+        static {
+            String[] names = {"white", "ffffff", "black", "000000", "red", "ff0000", "green", "008000", "blue", "0000ff",
+                "yellow", "ffff00", "orange", "ffa500", "gray", "808080", "grey", "808080", "gold", "ffd700",
+                "silver", "c0c0c0", "lime", "00ff00", "cyan", "00ffff", "magenta", "ff00ff", "purple", "800080",
+                "pink", "ffc0cb", "brown", "a52a2a", "navy", "000080", "teal", "008080", "darkred", "8b0000",
+                "darkgreen", "006400", "lightgray", "d3d3d3", "lightgrey", "d3d3d3", "darkgray", "a9a9a9",
+                "skyblue", "87ceeb", "crimson", "dc143c", "tomato", "ff6347", "coral", "ff7f50"};
+            for (int i = 0; i &lt; names.length; i += 2) NAMED.put(names[i], 0xff000000 | Integer.parseInt(names[i + 1], 16));
+            NAMED.put("transparent", 0);
+        }
+
+        public static Color color(String css) {
+            synchronized (cache) {
+                return cache.computeIfAbsent(css, k -&gt; parse(k.trim().toLowerCase()));
+            }
+        }
+
+        private static Color parse(String s) {
+            if (NAMED.containsKey(s)) return new Color(NAMED.get(s), true);
+            if (s.startsWith("#")) {
+                String h = s.substring(1);
+                switch (h.length()) {
+                    case 3: return new Color(hex(h, 0, 1) * 17, hex(h, 1, 2) * 17, hex(h, 2, 3) * 17);
+                    case 4: return new Color(hex(h, 0, 1) * 17, hex(h, 1, 2) * 17, hex(h, 2, 3) * 17, hex(h, 3, 4) * 17);
+                    case 6: return new Color(Integer.parseInt(h, 16));
+                    case 8: return new Color(hex(h, 0, 2), hex(h, 2, 4), hex(h, 4, 6), hex(h, 6, 8));
+                    default: return Color.BLACK;
+                }
+            }
+            String inside = s.substring(s.indexOf('(') + 1, s.lastIndexOf(')') &lt; 0 ? s.length() : s.lastIndexOf(')'));
+            String[] p = inside.replace("/", " ").trim().split("[ ,]+");
+            if (s.startsWith("rgb")) {
+                return new Color(clamp(num(p, 0, 255, 0)), clamp(num(p, 1, 255, 0)), clamp(num(p, 2, 255, 0)),
+                    clamp(num(p, 3, 1, 1) * 255));
+            }
+            if (s.startsWith("hsl")) {
+                double h = num(p, 0, 1, 0), sat = num(p, 1, 1, 0), l = num(p, 2, 1, 0), a = num(p, 3, 1, 1);
+                // CSS gives saturation and lightness in percent: num() made them 0..1.
+                double c = (1 - Math.abs(2 * l - 1)) * sat;
+                double hh = ((h % 360) + 360) % 360 / 60;
+                double x = c * (1 - Math.abs(hh % 2 - 1));
+                double r = 0, gg = 0, b = 0;
+                if (hh &lt; 1) { r = c; gg = x; } else if (hh &lt; 2) { r = x; gg = c; } else if (hh &lt; 3) { gg = c; b = x; }
+                else if (hh &lt; 4) { gg = x; b = c; } else if (hh &lt; 5) { r = x; b = c; } else { r = c; b = x; }
+                double m = l - c / 2;
+                return new Color(clamp((r + m) * 255), clamp((gg + m) * 255), clamp((b + m) * 255), clamp(a * 255));
+            }
+            return Color.BLACK;
+        }
+
+        private static int hex(String h, int from, int to) {
+            return Integer.parseInt(h.substring(from, to), 16);
+        }
+
+        private static double num(String[] p, int i, double scale, double fallback) {
+            if (i &gt;= p.length) return fallback;
+            String v = p[i];
+            if (v.endsWith("%")) return Double.parseDouble(v.substring(0, v.length() - 1)) / 100 * scale;
+            if (v.endsWith("deg")) return Double.parseDouble(v.substring(0, v.length() - 3));
+            return Double.parseDouble(v);
+        }
+
+        private static int clamp(double v) {
+            return (int) Math.max(0, Math.min(255, Math.round(v)));
+        }
+
+        public static Color withAlpha(Color c, double alpha) {
+            if (alpha &gt;= 1) return c;
+            return new Color(c.getRed(), c.getGreen(), c.getBlue(), (int) (c.getAlpha() * Math.max(0, alpha)));
+        }
+
+        private static final Map&lt;String, Font&gt; fonts = new HashMap&lt;&gt;();
+
+        /** "bold 15px Arial": size 15, bold. */
+        public static Font font(String css) {
+            return fonts.computeIfAbsent(css, k -&gt; {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9.]+)px").matcher(k);
+                float size = m.find() ? Float.parseFloat(m.group(1)) : 10f;
+                boolean bold = java.util.regex.Pattern.compile("\\b(bold|[6-9]00)\\b").matcher(k).find();
+                String family = k.contains("mono") ? Font.MONOSPACED : k.contains("serif") &amp;&amp; !k.contains("sans") ? Font.SERIF : Font.SANS_SERIF;
+                return new Font(family, bold ? Font.BOLD : Font.PLAIN, 12).deriveFont(size);
+            });
+        }
+    }
+
+    private static final class State {
+        Object fill = "#000000", stroke = "#000000";
+        double lineWidth = 1, alpha = 1;
+        String font = "10px sans-serif", textAlign = "start", textBaseline = "alphabetic";
+        String shadowColor = "rgba(0,0,0,0)";
+        double shadowBlur = 0, shadowOffsetX = 0, shadowOffsetY = 0;
+        String lineCap = "butt", lineJoin = "miter", composite = "source-over";
+        float[] dash = null;
+        AffineTransform transform;
+        Shape clip;
+
+        State copy() {
+            State s = new State();
+            s.fill = fill; s.stroke = stroke; s.lineWidth = lineWidth; s.alpha = alpha; s.font = font;
+            s.textAlign = textAlign; s.textBaseline = textBaseline; s.shadowColor = shadowColor;
+            s.shadowBlur = shadowBlur; s.shadowOffsetX = shadowOffsetX; s.shadowOffsetY = shadowOffsetY;
+            s.lineCap = lineCap; s.lineJoin = lineJoin; s.composite = composite; s.dash = dash;
+            return s;
+        }
+    }
+
+    private State s = new State();
+    private final List&lt;State&gt; stack = new ArrayList&lt;&gt;();
+    private Path2D path = new Path2D.Double();
+    private boolean hasPoint = false;
+
+    /** Start drawing on these graphics, with a fresh state. */
+    public void begin(Graphics2D graphics) {
+        g = graphics;
+        Ui.smooth(g);
+        s = new State();
+        stack.clear();
+        path = new Path2D.Double();
+        hasPoint = false;
+    }
+
+    /** The Java2D graphics underneath, for anything the canvas API can't do. */
+    public Graphics2D graphics() { return g; }
+
+    // --- Styles --------------------------------------------------------------------
+
+    public void fillStyle(Object v) { s.fill = v; }
+    public void strokeStyle(Object v) { s.stroke = v; }
+    public void lineWidth(double v) { s.lineWidth = v; }
+    public void globalAlpha(double v) { s.alpha = Math.max(0, Math.min(1, v)); }
+    public double globalAlpha() { return s.alpha; }
+    public void font(String v) { s.font = v; }
+    public void textAlign(String v) { s.textAlign = v; }
+    public void textBaseline(String v) { s.textBaseline = v; }
+    public void shadowColor(String v) { s.shadowColor = v; }
+    public void shadowBlur(double v) { s.shadowBlur = v; }
+    public void shadowOffsetX(double v) { s.shadowOffsetX = v; }
+    public void shadowOffsetY(double v) { s.shadowOffsetY = v; }
+    public void lineCap(String v) { s.lineCap = v; }
+    public void lineJoin(String v) { s.lineJoin = v; }
+    public void globalCompositeOperation(String v) { s.composite = v; }
+
+    public void setLineDash(double... segments) {
+        if (segments.length == 0) { s.dash = null; return; }
+        int n = segments.length % 2 == 1 ? segments.length * 2 : segments.length;
+        s.dash = new float[n];
+        for (int i = 0; i &lt; n; i++) s.dash[i] = (float) Math.max(0.01, segments[i % segments.length]);
+    }
+
+    public Gradient createLinearGradient(double x0, double y0, double x1, double y1) {
+        return new Gradient(false, x0, y0, x1, y1);
+    }
+
+    public Gradient createRadialGradient(double x0, double y0, double r0, double x1, double y1, double r1) {
+        return new Gradient(true, x0, y0, r0, x1, y1, r1);
+    }
+
+    private Paint paint(Object style) {
+        if (style instanceof Gradient gr) return gr.paint(s.alpha);
+        if (style instanceof Color c) return Css.withAlpha(c, s.alpha);
+        return Css.withAlpha(Css.color(style.toString()), s.alpha);
+    }
+
+    private Stroke lineStroke() {
+        int cap = switch (s.lineCap) { case "round" -&gt; BasicStroke.CAP_ROUND; case "square" -&gt; BasicStroke.CAP_SQUARE; default -&gt; BasicStroke.CAP_BUTT; };
+        int join = switch (s.lineJoin) { case "round" -&gt; BasicStroke.JOIN_ROUND; case "bevel" -&gt; BasicStroke.JOIN_BEVEL; default -&gt; BasicStroke.JOIN_MITER; };
+        return new BasicStroke((float) s.lineWidth, cap, join, 10f, s.dash, 0f);
+    }
+
+    private void setComposite() {
+        g.setComposite(s.composite.equals("lighter") ? AlphaComposite.SrcOver : AlphaComposite.SrcOver);
+    }
+
+    /** Java2D has no shadows: draw a soft copy of the shape under it instead. */
+    private void shadow(Shape shape, boolean fill) {
+        Color sc = Css.withAlpha(Css.color(s.shadowColor), s.alpha);
+        if (sc.getAlpha() == 0 || (s.shadowBlur &lt;= 0 &amp;&amp; s.shadowOffsetX == 0 &amp;&amp; s.shadowOffsetY == 0)) return;
+        AffineTransform t = g.getTransform();
+        g.translate(s.shadowOffsetX, s.shadowOffsetY);
+        int layers = s.shadowBlur &gt; 0 ? 4 : 1;
+        for (int i = layers; i &gt;= 1; i--) {
+            float w = (float) (s.shadowBlur * i / layers);
+            g.setColor(new Color(sc.getRed(), sc.getGreen(), sc.getBlue(), Math.max(1, sc.getAlpha() / (layers + 1))));
+            if (w &gt; 0) {
+                g.setStroke(new BasicStroke(w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.draw(shape);
+            }
+            if (fill) g.fill(shape);
+        }
+        g.setTransform(t);
+    }
+
+    // --- State and transforms ------------------------------------------------------
+
+    public void save() {
+        State c = s.copy();
+        c.transform = g.getTransform();
+        c.clip = g.getClip();
+        stack.add(c);
+    }
+
+    public void restore() {
+        if (stack.isEmpty()) return;
+        State c = stack.remove(stack.size() - 1);
+        g.setTransform(c.transform);
+        g.setClip(c.clip);
+        s = c;
+    }
+
+    public void translate(double x, double y) { g.translate(x, y); }
+    public void rotate(double radians) { g.rotate(radians); }
+    public void scale(double x, double y) { g.scale(x, y); }
+
+    // --- Rectangles ----------------------------------------------------------------
+
+    public void fillRect(double x, double y, double w, double h) {
+        Shape r = new Rectangle2D.Double(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h));
+        setComposite();
+        shadow(r, true);
+        g.setPaint(paint(s.fill));
+        g.fill(r);
+    }
+
+    public void strokeRect(double x, double y, double w, double h) {
+        Shape r = new Rectangle2D.Double(x, y, w, h);
+        shadow(r, false);
+        g.setPaint(paint(s.stroke));
+        g.setStroke(lineStroke());
+        g.draw(r);
+    }
+
+    public void clearRect(double x, double y, double w, double h) {
+        Composite c = g.getComposite();
+        g.setComposite(AlphaComposite.Clear);
+        g.fill(new Rectangle2D.Double(x, y, w, h));
+        g.setComposite(c);
+    }
+
+    // --- Paths -----------------------------------------------------------------------
+
+    public void beginPath() { path = new Path2D.Double(); hasPoint = false; }
+    public void closePath() { if (hasPoint) path.closePath(); }
+
+    public void moveTo(double x, double y) { path.moveTo(x, y); hasPoint = true; }
+
+    public void lineTo(double x, double y) {
+        if (hasPoint) path.lineTo(x, y); else path.moveTo(x, y);
+        hasPoint = true;
+    }
+
+    public void quadraticCurveTo(double cx, double cy, double x, double y) {
+        if (!hasPoint) moveTo(cx, cy);
+        path.quadTo(cx, cy, x, y);
+    }
+
+    public void bezierCurveTo(double c1x, double c1y, double c2x, double c2y, double x, double y) {
+        if (!hasPoint) moveTo(c1x, c1y);
+        path.curveTo(c1x, c1y, c2x, c2y, x, y);
+    }
+
+    private static double sweep(double start, double end, boolean ccw) {
+        double full = 2 * Math.PI;
+        if (!ccw) return end - start &gt;= full ? full : ((end - start) % full + full) % full;
+        return start - end &gt;= full ? -full : -(((start - end) % full + full) % full);
+    }
+
+    public void arc(double x, double y, double r, double start, double end) { ellipse(x, y, r, r, 0, start, end, false); }
+
+    public void arc(double x, double y, double r, double start, double end, boolean ccw) { ellipse(x, y, r, r, 0, start, end, ccw); }
+
+    public void ellipse(double x, double y, double rx, double ry, double rotation, double start, double end) {
+        ellipse(x, y, rx, ry, rotation, start, end, false);
+    }
+
+    public void ellipse(double x, double y, double rx, double ry, double rotation, double start, double end, boolean ccw) {
+        double sw = sweep(start, end, ccw);
+        // Java's arcs go counter-clockwise on the screen; the canvas's clockwise.
+        Arc2D a = new Arc2D.Double(x - rx, y - ry, 2 * rx, 2 * ry, -Math.toDegrees(start), -Math.toDegrees(sw), Arc2D.OPEN);
+        Shape shape = rotation == 0 ? a : AffineTransform.getRotateInstance(rotation, x, y).createTransformedShape(a);
+        path.append(shape, hasPoint);
+        hasPoint = true;
+    }
+
+    public void rect(double x, double y, double w, double h) {
+        path.append(new Rectangle2D.Double(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h)), false);
+        hasPoint = true;
+    }
+
+    public void roundRect(double x, double y, double w, double h, double r) {
+        double rr = Math.min(r, Math.min(Math.abs(w), Math.abs(h)) / 2);
+        path.append(new RoundRectangle2D.Double(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h), rr * 2, rr * 2), false);
+        hasPoint = true;
+    }
+
+    public void fill() {
+        setComposite();
+        shadow(path, true);
+        g.setPaint(paint(s.fill));
+        g.fill(path);
+    }
+
+    public void stroke() {
+        setComposite();
+        Stroke st = lineStroke();
+        shadow(st.createStrokedShape(path), true);
+        g.setPaint(paint(s.stroke));
+        g.setStroke(st);
+        g.draw(path);
+    }
+
+    public void clip() { g.clip(path); }
+
+    public boolean isPointInPath(double x, double y) { return path.contains(x, y); }
+
+    // --- Text --------------------------------------------------------------------------
+
+    /** The width of a text in the current font. */
+    public record TextMetrics(double width) {}
+
+    public TextMetrics measureText(Object text) {
+        return new TextMetrics(g.getFontMetrics(Css.font(s.font)).stringWidth(text.toString()));
+    }
+
+    private void drawText(String text, double x, double y, double maxWidth, boolean fill) {
+        Font f = Css.font(s.font);
+        g.setFont(f);
+        FontMetrics fm = g.getFontMetrics();
+        double w = fm.stringWidth(text);
+        LineMetrics lm = f.getLineMetrics(text, g.getFontRenderContext());
+        double dy = switch (s.textBaseline) {
+            case "middle" -&gt; (lm.getAscent() - lm.getDescent()) / 2;
+            case "top", "hanging" -&gt; lm.getAscent() * 0.8;
+            case "bottom", "ideographic" -&gt; -lm.getDescent();
+            default -&gt; 0;
+        };
+        double sx = maxWidth &gt; 0 &amp;&amp; w &gt; maxWidth ? maxWidth / w : 1;
+        double dx = switch (s.textAlign) {
+            case "center" -&gt; -w * sx / 2;
+            case "right", "end" -&gt; -w * sx;
+            default -&gt; 0;
+        };
+        AffineTransform t = g.getTransform();
+        g.translate(x + dx, y + dy);
+        if (sx != 1) g.scale(sx, 1);
+        Shape outline = f.createGlyphVector(g.getFontRenderContext(), text).getOutline();
+        setComposite();
+        shadow(outline, true);
+        if (fill) {
+            g.setPaint(paint(s.fill));
+            g.drawString(text, 0, 0);
+        } else {
+            g.setPaint(paint(s.stroke));
+            g.setStroke(lineStroke());
+            g.draw(outline);
+        }
+        g.setTransform(t);
+    }
+
+    public void fillText(Object text, double x, double y) { drawText(text.toString(), x, y, 0, true); }
+    public void fillText(Object text, double x, double y, double maxWidth) { drawText(text.toString(), x, y, maxWidth, true); }
+    public void strokeText(Object text, double x, double y) { drawText(text.toString(), x, y, 0, false); }
+
+    // --- Images ------------------------------------------------------------------------
+
+    public void drawImage(Image image, double x, double y, double w, double h) {
+        Composite c = g.getComposite();
+        if (s.alpha &lt; 1) g.setComposite(AlphaComposite.SrcOver.derive((float) s.alpha));
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        AffineTransform t = g.getTransform();
+        g.translate(x, y);
+        g.scale(w / image.getWidth(null), h / image.getHeight(null));
+        g.drawImage(image, 0, 0, null);
+        g.setTransform(t);
+        g.setComposite(c);
+    }
+
+    public void drawImage(BufferedImage image, double x, double y) {
+        drawImage(image, x, y, image.getWidth(), image.getHeight());
+    }
+}</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Pay 2 coins for two of a kind on the first two reels.</li>
+    <li>Pull the lever with the mouse to spin: in <code>onPointer</code>, check if the press is on the lever's knob.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/slot-machine/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/slot-machine/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,373 @@
+---
+layout: default
+title: "Pomodoro timer"
+permalink: /tutorials/java/pomodoro-timer/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: ["java", "swing", "pomodoro", "Timer", "System.nanoTime", "Long", "null", "LinkedHashMap", "paintComponent", "Graphics2D", "Arc2D", "BasicStroke", "Path2D", "translate", "scale", "MouseListener", "sound"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pomodoro timer</h1>
+<p>The Pomodoro technique: work for 25 minutes, then take a 5 minute break, and again. This timer counts down with a ring that fills up as the time goes, and beeps three times when it is up, then turns to the break, or back to work. The ring and its play button are painted by the app itself.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/pomodoro-timer/app.webp" alt="Pomodoro Timer" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>pomodoro-timer</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/PomodoroTimer.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res PomodoroTimer</code></pre>
+
+  <h2>Step 2: The state</h2>
+<pre><code class="language-java">private final Map&lt;String, Integer&gt; minutes = new LinkedHashMap&lt;&gt;(Map.of("focus", 25, "break", 5));
+private String mode = "focus";
+private long remainingMs = 25 * 60 * 1000L;
+private Long endTime = null; // set while running</code></pre>
+  <p>Two modes, focus and break, each with its minutes. While it runs, the timer knows when it will end, <code>endTime</code>; while it is paused, how much was left, <code>remainingMs</code>. <code>endTime</code> is a <code>Long</code>, an object, which is <code>null</code> when the timer isn't running.</p>
+<pre><code class="language-java">/** A clock that only goes forward, in milliseconds. */
+private static long now() { return System.nanoTime() / 1_000_000; }</code></pre>
+  <p><code>System.currentTimeMillis()</code> follows the computer's clock, which can be changed, or jump when the clock is set over the internet. <code>System.nanoTime()</code> only ever goes forward, which is what a timer needs.</p>
+
+  <h2>Step 3: Start, pause and tick</h2>
+<pre><code class="language-java">private void start() {
+    endTime = now() + remainingMs;
+    ticker.start();
+    render();
+}</code></pre>
+<pre><code class="language-java">private void pause() {
+    remainingMs = Math.max(0, endTime - now());
+    endTime = null;
+    ticker.stop();
+    render();
+}</code></pre>
+<pre><code class="language-java">private void tick() {
+    if (endTime == null) return;
+    remainingMs = Math.max(0, endTime - now());
+    if (remainingMs == 0) {
+        endTime = null;
+        ticker.stop();
+        beep();
+        setMode(mode.equals("focus") ? "break" : "focus");
+        return;
+    }
+    render();
+}</code></pre>
+  <p>The ticker runs four times a second, so the display never lags a second behind. When the time is up, it beeps and switches modes.</p>
+<pre><code class="language-java">// Three short beeps at 880 Hz.
+private void beep() {
+    Sound.play(Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1),
+        Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1).delay(350),
+        Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1).delay(700));
+}</code></pre>
+
+  <h2>Step 4: Modes and minutes</h2>
+<pre><code class="language-java">private void setMode(String newMode) {
+    if (isRunning()) pause();
+    mode = newMode;
+    remainingMs = totalMs();
+    render();
+}</code></pre>
+<pre><code class="language-java">private void adjust(int delta) {
+    if (isRunning()) return;
+    minutes.put(mode, Math.max(1, Math.min(99, minutes.get(mode) + delta)));
+    remainingMs = totalMs();
+    render();
+}</code></pre>
+
+  <h2>Step 5: The ring</h2>
+<pre><code class="language-java">@Override protected void paintComponent(Graphics g0) {
+    Graphics2D g = Ui.smooth(g0.create());
+    double size = Math.min(getWidth(), getHeight());
+    float stroke = (float) (size * 18 / 120);
+    double r = size * 50 / 120;
+    double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
+    g.setStroke(new BasicStroke(stroke));
+    g.setColor(TRACK);
+    g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+    // Progress starts at 12 o'clock and goes clockwise. Hide the round cap when nothing has elapsed yet.
+    if (done &gt; 0) {
+        g.setColor(GREEN);
+        g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 90, -360 * done, Arc2D.OPEN));
+    }
+    // The button, with a soft shadow.
+    double br = size * 26 / 120;
+    g.setColor(new Color(0, 0, 0, 40));
+    g.fill(new Ellipse2D.Double(cx - br, cy - br + size * 0.015, 2 * br, 2 * br));
+    g.setColor(GREEN);
+    g.fill(new Ellipse2D.Double(cx - br, cy - br, 2 * br, 2 * br));
+    g.setColor(Color.WHITE);
+    double s = size * 22 / 120 / 24; // the icons are drawn on a 24 x 24 grid
+    g.translate(cx - 12 * s, cy - 12 * s);
+    g.scale(s, s);
+    if (running) {
+        g.fill(new Rectangle2D.Double(6, 4, 4.5, 16));
+        g.fill(new Rectangle2D.Double(13.5, 4, 4.5, 16));
+    } else {
+        Path2D play = new Path2D.Double();
+        play.moveTo(7, 4.5);
+        play.lineTo(7, 19.5);
+        play.lineTo(20, 12);
+        play.closePath();
+        g.fill(play);
+    }
+    g.dispose();
+}</code></pre>
+  <p>Any Swing component can paint itself: override <code>paintComponent</code>, and draw on the <code>Graphics2D</code> it is given. The track is a thick grey circle, a <code>BasicStroke</code> of a width, round an <code>Ellipse2D</code>. The progress is an <code>Arc2D</code> that starts at 90 degrees, 12 o'clock, and goes clockwise, which is a negative angle, by <code>360 * done</code> degrees.</p>
+  <p>The play and pause icons are drawn on a grid of 24 × 24, the way icons are made. <code>translate</code> and <code>scale</code> move and grow the grid to fit the button, so the numbers can stay small and simple. A <code>Path2D</code> is a shape of lines: the play triangle.</p>
+<pre><code class="language-java">RingView() {
+    setPreferredSize(new Dimension(220, 220));
+    setMaximumSize(new Dimension(220, 220));
+    setAlignmentX(Component.CENTER_ALIGNMENT);
+    addMouseListener(new MouseAdapter() {
+        @Override public void mouseClicked(MouseEvent e) {
+            double size = Math.min(getWidth(), getHeight());
+            boolean inside = Math.hypot(e.getX() - getWidth() / 2.0, e.getY() - getHeight() / 2.0) &lt; size * 26 / 120 * 1.3;
+            if (inside) {
+                if (isRunning()) pause(); else start();
+            }
+        }
+    });
+}</code></pre>
+  <p>A click inside the button starts or pauses: <code>Math.hypot</code> gives the distance from the middle.</p>
+
+  <h2>Step 6: Showing it</h2>
+<pre><code class="language-java">private void render() {
+    timeText.setText(format(remainingMs));
+    ring.done = 1f - (float) remainingMs / totalMs();
+    ring.running = isRunning();
+    ring.repaint();
+    minus.setEnabled(!isRunning() &amp;&amp; minutes.get(mode) &gt; 1);
+    plus.setEnabled(!isRunning() &amp;&amp; minutes.get(mode) &lt; 99);
+    modeButtons.forEach((key, b) -&gt; {
+        boolean active = key.equals(mode);
+        b.colors(active ? GREEN : Color.WHITE, active ? Color.WHITE : TEXT);
+    });
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Set focus to 1 minute and press play: the ring fills, and at 00:00 it beeps and turns to Break.</li>
+    <li>Pause halfway, wait, and play again: it goes on from where it was.</li>
+    <li>The − and + are off while it runs.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/PomodoroTimer.java</strong></p>
+{% raw %}<pre><code class="language-java">import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/** A pomodoro timer: 25 minutes of focus, 5 of break, with a ring that fills up. */
+public class PomodoroTimer {
+    static final Color GREEN = new Color(0x2e9e5b), TRACK = new Color(0xd8d7dc), TEXT = new Color(0x1f1a2e);
+
+    private final JFrame frame = Ui.frame("Pomodoro Timer");
+    private final Map&lt;String, Integer&gt; minutes = new LinkedHashMap&lt;&gt;(Map.of("focus", 25, "break", 5));
+    private String mode = "focus";
+    private long remainingMs = 25 * 60 * 1000L;
+    private Long endTime = null; // set while running
+
+    private final Timer ticker = new Timer(250, e -&gt; tick());
+    private final RingView ring;
+    private final JLabel timeText;
+    private final Ui.Button minus, plus;
+    private final Map&lt;String, Ui.Button&gt; modeButtons = new LinkedHashMap&lt;&gt;();
+
+    public PomodoroTimer() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Pomodoro Timer"));
+
+        JPanel box = Ui.box(Color.WHITE, 14);
+        box.setBorder(new EmptyBorder(28, 24, 24, 24));
+        box.setMaximumSize(new Dimension(340, 600));
+        ring = new RingView();
+        box.add(ring);
+
+        minus = stepButton("−", () -&gt; adjust(-1));
+        plus = stepButton("+", () -&gt; adjust(1));
+        timeText = Ui.label("25:00", 40, TEXT, false);
+        box.add(Ui.gap(22));
+        box.add(Ui.row(minus, Box.createHorizontalStrut(12), timeText, Box.createHorizontalStrut(12), plus));
+
+        JPanel modes = Ui.row();
+        for (String[] m : new String[][]{{"focus", "Focus"}, {"break", "Break"}}) {
+            Ui.Button b = Ui.button(m[1], Ui.Style.LIGHT, 16, () -&gt; setMode(m[0])).compact();
+            b.setFont(Ui.font(16, true));
+            b.radius(20);
+            modeButtons.put(m[0], b);
+            modes.add(b);
+        }
+        box.add(Ui.gap(14));
+        box.add(modes);
+        card.add(Ui.gap(16));
+        card.add(box);
+        render();
+        Ui.show(frame, page.root());
+    }
+
+    private Ui.Button stepButton(String label, Runnable onClick) {
+        Ui.Button b = Ui.button(label, Ui.Style.LIGHT, 26, onClick).size(48, 48);
+        b.colors(Color.WHITE, TEXT);
+        return b;
+    }
+
+    // --- Helpers -------------------------------------------------------------------
+
+    private long totalMs() { return minutes.get(mode) * 60 * 1000L; }
+
+    private boolean isRunning() { return endTime != null; }
+
+    /** A clock that only goes forward, in milliseconds. */
+    private static long now() { return System.nanoTime() / 1_000_000; }
+
+    private static String format(long ms) {
+        long secs = (long) Math.ceil(ms / 1000.0);
+        return String.format("%02d:%02d", secs / 60, secs % 60);
+    }
+
+    // Three short beeps at 880 Hz.
+    private void beep() {
+        Sound.play(Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1),
+            Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1).delay(350),
+            Sound.Tone.of(880, 250, Sound.Wave.SINE, 0.3).attack(1).delay(700));
+    }
+
+    // --- Drawing -------------------------------------------------------------------
+
+    private void render() {
+        timeText.setText(format(remainingMs));
+        ring.done = 1f - (float) remainingMs / totalMs();
+        ring.running = isRunning();
+        ring.repaint();
+        minus.setEnabled(!isRunning() &amp;&amp; minutes.get(mode) &gt; 1);
+        plus.setEnabled(!isRunning() &amp;&amp; minutes.get(mode) &lt; 99);
+        modeButtons.forEach((key, b) -&gt; {
+            boolean active = key.equals(mode);
+            b.colors(active ? GREEN : Color.WHITE, active ? Color.WHITE : TEXT);
+        });
+    }
+
+    // --- Actions -------------------------------------------------------------------
+
+    private void start() {
+        endTime = now() + remainingMs;
+        ticker.start();
+        render();
+    }
+
+    private void pause() {
+        remainingMs = Math.max(0, endTime - now());
+        endTime = null;
+        ticker.stop();
+        render();
+    }
+
+    private void tick() {
+        if (endTime == null) return;
+        remainingMs = Math.max(0, endTime - now());
+        if (remainingMs == 0) {
+            endTime = null;
+            ticker.stop();
+            beep();
+            setMode(mode.equals("focus") ? "break" : "focus");
+            return;
+        }
+        render();
+    }
+
+    private void setMode(String newMode) {
+        if (isRunning()) pause();
+        mode = newMode;
+        remainingMs = totalMs();
+        render();
+    }
+
+    private void adjust(int delta) {
+        if (isRunning()) return;
+        minutes.put(mode, Math.max(1, Math.min(99, minutes.get(mode) + delta)));
+        remainingMs = totalMs();
+        render();
+    }
+
+    /** The ring that fills up, with the play/pause button in the middle. */
+    class RingView extends JComponent {
+        float done = 0;
+        boolean running = false;
+
+        RingView() {
+            setPreferredSize(new Dimension(220, 220));
+            setMaximumSize(new Dimension(220, 220));
+            setAlignmentX(Component.CENTER_ALIGNMENT);
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    double size = Math.min(getWidth(), getHeight());
+                    boolean inside = Math.hypot(e.getX() - getWidth() / 2.0, e.getY() - getHeight() / 2.0) &lt; size * 26 / 120 * 1.3;
+                    if (inside) {
+                        if (isRunning()) pause(); else start();
+                    }
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double size = Math.min(getWidth(), getHeight());
+            float stroke = (float) (size * 18 / 120);
+            double r = size * 50 / 120;
+            double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
+            g.setStroke(new BasicStroke(stroke));
+            g.setColor(TRACK);
+            g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            // Progress starts at 12 o'clock and goes clockwise. Hide the round cap when nothing has elapsed yet.
+            if (done &gt; 0) {
+                g.setColor(GREEN);
+                g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.draw(new Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 90, -360 * done, Arc2D.OPEN));
+            }
+            // The button, with a soft shadow.
+            double br = size * 26 / 120;
+            g.setColor(new Color(0, 0, 0, 40));
+            g.fill(new Ellipse2D.Double(cx - br, cy - br + size * 0.015, 2 * br, 2 * br));
+            g.setColor(GREEN);
+            g.fill(new Ellipse2D.Double(cx - br, cy - br, 2 * br, 2 * br));
+            g.setColor(Color.WHITE);
+            double s = size * 22 / 120 / 24; // the icons are drawn on a 24 x 24 grid
+            g.translate(cx - 12 * s, cy - 12 * s);
+            g.scale(s, s);
+            if (running) {
+                g.fill(new Rectangle2D.Double(6, 4, 4.5, 16));
+                g.fill(new Rectangle2D.Double(13.5, 4, 4.5, 16));
+            } else {
+                Path2D play = new Path2D.Double();
+                play.moveTo(7, 4.5);
+                play.lineTo(7, 19.5);
+                play.lineTo(20, 12);
+                play.closePath();
+                g.fill(play);
+            }
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(PomodoroTimer::new);
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Count the pomodoros, and make every fourth break 15 minutes long.</li>
+    <li>Show the time left in the window's title, so you see it when the window is hidden.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/pomodoro-timer/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/pomodoro-timer/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

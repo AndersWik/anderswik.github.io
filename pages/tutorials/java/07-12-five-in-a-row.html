@@ -1,0 +1,436 @@
+---
+layout: default
+title: "Five in a Row"
+permalink: /tutorials/java/five-in-a-row/
+chapter: "07"
+chapter_title: "Board games"
+keywords: ["java", "swing", "gomoku", "five in a row", "luffarschack", "2D array", "directions", "evaluation", "open ends", "heuristic", "candidates", "CanvasView", "Graphics2D"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Five in a Row</h1>
+<p>Gomoku, or luffarschack: place black and white stones on a 15 × 15 board and be the first to get five in a row. A board this big has too many moves for minimax to look far ahead, so the hard computer scores every free point instead: how long a line a stone there would make, how long a line it would stop, and whether the ends of that line are open.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/five-in-a-row/menu.webp" alt="The menu of Five in a Row" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/five-in-a-row/game.webp" alt="Five in a Row running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>five-in-a-row</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/FiveInARow.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res FiveInARow</code></pre>
+
+  <h2>Step 2: Five in a row?</h2>
+<pre><code class="language-java">private List&lt;int[]&gt; lineFrom(int row, int col, int dr, int dc, int who) {
+    List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+    int r = row + dr, c = col + dc;
+    while (isInside(r, c) &amp;&amp; grid[r][c] == who) {
+        line.add(new int[]{r, c});
+        r += dr;
+        c += dc;
+    }
+    return line;
+}</code></pre>
+<pre><code class="language-java">private List&lt;int[]&gt; findWin(int row, int col, int who) {
+    for (int[] d : directions) {
+        List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+        line.add(new int[]{row, col});
+        line.addAll(lineFrom(row, col, d[0], d[1], who));
+        line.addAll(lineFrom(row, col, -d[0], -d[1], who));
+        if (line.size() &gt;= WIN) return line;
+    }
+    return null;
+}</code></pre>
+  <p>The same way as <a href="/tutorials/java/four-in-a-row/">Four in a Row</a>: from the new stone, count along the four directions, both ways. <code>findWin</code> takes the player too, so the computer can ask "would a stone of mine here win?" on an empty point.</p>
+<pre><code class="language-java">private void play(int row, int col) {
+    if (over || grid[row][col] != 0) return;
+    grid[row][col] = player;
+    moves++;
+    lastMove = new int[]{row, col};
+    Sound.play(Sound.Tone.of(player == 1 ? 520 : 620, 60, Sound.Wave.TRIANGLE, 0.2).to(300).attack(1));
+    List&lt;int[]&gt; line = findWin(row, col, player);
+    if (line != null) {
+        winning = line;
+        over = true;
+        status = names.get(player) + " wins!";
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else if (moves == SIZE * SIZE) {
+        over = true;
+        status = "The board is full. It's a draw!";
+    } else {
+        player = player == 1 ? 2 : 1;
+        showTurn();
+        if (isComputersTurn()) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+    }
+    show();
+}</code></pre>
+
+  <h2>Step 3: Where to look</h2>
+<pre><code class="language-java">// The free points within "distance" of a stone: the only places worth thinking about.
+private List&lt;int[]&gt; candidates(int distance) {
+    List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+    for (int r = 0; r &lt; SIZE; r++) for (int c = 0; c &lt; SIZE; c++) if (grid[r][c] == 0 &amp;&amp; hasNeighbor(r, c, distance)) list.add(new int[]{r, c});
+    if (list.isEmpty()) list.add(new int[]{7, 7});
+    return list;
+}</code></pre>
+<pre><code class="language-java">private boolean hasNeighbor(int row, int col, int distance) {
+    for (int r = row - distance; r &lt;= row + distance; r++) {
+        for (int c = col - distance; c &lt;= col + distance; c++) if (isInside(r, c) &amp;&amp; grid[r][c] != 0) return true;
+    }
+    return false;
+}</code></pre>
+  <p>Of the 225 points, only those near stones are worth thinking about: within 1 for the easy computer, within 2 for the hard one. On an empty board, it starts in the middle.</p>
+<pre><code class="language-java">private int[] easyMove() {
+    List&lt;int[]&gt; choices = candidates(1);
+    for (int[] p : choices) if (findWin(p[0], p[1], COMPUTER) != null) return p;
+    for (int[] p : choices) if (findWin(p[0], p[1], HUMAN) != null) return p;
+    return choices.get(random.nextInt(choices.size()));
+}</code></pre>
+
+  <h2>Step 4: Scoring a point</h2>
+<pre><code class="language-java">private double scorePoint(int row, int col, int who) {
+    double score = 0;
+    for (int[] d : directions) {
+        int forward = lineFrom(row, col, d[0], d[1], who).size(), back = lineFrom(row, col, -d[0], -d[1], who).size();
+        int length = 1 + forward + back;
+        int openEnds = isOpen(row + (forward + 1) * d[0], col + (forward + 1) * d[1]) + isOpen(row - (back + 1) * d[0], col - (back + 1) * d[1]);
+        score += lineScore(length, openEnds);
+    }
+    return score;
+}</code></pre>
+<pre><code class="language-java">private int isOpen(int r, int c) {
+    return isInside(r, c) &amp;&amp; grid[r][c] == 0 ? 1 : 0;
+}</code></pre>
+{% raw %}<pre><code class="language-java">private static double lineScore(int length, int openEnds) {
+    if (length &gt;= WIN) return 100000;
+    if (openEnds == 0) return 0;  // blocked at both ends, it can never be five
+    int[][] scores = {{0, 0}, {1, 10}, {10, 100}, {100, 1000}, {1000, 10000}};
+    return scores[length][openEnds - 1];
+}</code></pre>{% endraw %}
+  <p>For each direction, how long would the line through this point be, and how many of its two ends are free? A line blocked at both ends can never become five, so it is worth nothing. Each stone more is worth ten times as much, and an open end ten times more: an open four, with both ends free, can't be stopped.</p>
+<pre><code class="language-java">private int[] hardMove() {
+    List&lt;int[]&gt; best = new ArrayList&lt;&gt;();
+    double bestScore = Double.NEGATIVE_INFINITY;
+    for (int[] p : candidates(2)) {
+        double score = scorePoint(p[0], p[1], COMPUTER) + 0.9 * scorePoint(p[0], p[1], HUMAN);
+        if (score &gt; bestScore) {
+            bestScore = score;
+            best = new ArrayList&lt;&gt;(List.of(p));
+        } else if (score == bestScore) {
+            best.add(p);
+        }
+    }
+    return best.get(random.nextInt(best.size()));
+}</code></pre>
+  <p>The computer scores each point for itself, and for you: a point that would give you a long line is a point to block. Its own lines count a little more, so it attacks rather than defends when the two are equal. Of equal points, it picks one at random.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Make an open three against Hard: it blocks one end.</li>
+    <li>Make two open threes at once: it can only block one.</li>
+    <li>Against Easy, get four with one end open: it blocks only when you can win at once.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/FiveInARow.java</strong></p>
+{% raw %}<pre><code class="language-java">// Five in a Row (Gomoku): be the first with five stones in a line.
+//
+// The hard computer scores every free point near the stones: how long a
+// line a stone there would make for itself, and how long a line it would
+// stop you from making, and whether the ends of that line are open.
+// An open four can't be stopped, so it is worth a lot.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class FiveInARow extends Game {
+    static final int SIZE = 15;             // the board is 15 by 15 points
+    static final int WIN = 5;               // stones in a row to win
+    static final int HUMAN = 1, COMPUTER = 2;
+    static final int COMPUTER_DELAY = 500;  // ms before the computer moves
+    static final double BOARD = 400, PAD = 8, CELL = (BOARD - 2 * PAD) / SIZE;
+
+    private final Map&lt;Integer, String&gt; names = Map.of(1, "Black", 2, "White");
+    private final int[][] directions = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
+    private final int[][] stars = {{3, 3}, {3, 11}, {7, 7}, {11, 3}, {11, 11}};
+    private final List&lt;String&gt; modes = List.of("pvp", "easy", "hard");
+    private final Random random = new Random();
+
+    private String mode = "easy";
+    private int[][] grid = new int[SIZE][SIZE];
+    private int player = 1, moves = 0;
+    private int[] lastMove = null;
+    private boolean over = false;
+    private List&lt;int[]&gt; winning = new ArrayList&lt;&gt;();
+    private String status = "";
+    private Timer computer;
+
+    private BoardView board;
+    private Ui.Text statusText;
+
+    public FiveInARow() {
+        super("Five in a Row");
+    }
+
+    @Override protected boolean canContinue() { return moves &gt; 0 &amp;&amp; !over; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        menu.add(choice("Play against", List.of("A friend", "Computer (easy)", "Computer (hard)"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+            mode = modes.get(i);
+            prefs.put("mode", mode);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        grid = new int[SIZE][SIZE];
+        player = 1;
+        moves = 0;
+        lastMove = null;
+        over = false;
+        winning = new ArrayList&lt;&gt;();
+        showTurn();
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Five in a Row"));
+        board = new BoardView();
+        card.add(board);
+        statusText = Ui.text(status, 18, Ui.TEXT);
+        card.add(Ui.gap(16));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Two players, black and white, take turns placing a stone on any free point where the lines cross. Black starts.",
+            "Stones are never moved or taken away.",
+            "Winning: the first to get five or more stones in a row wins: across, down or diagonally.",
+            "Blocking: four in a row with both ends free can't be stopped, so block a row of three before it gets there.",
+            "If the board fills up with no five in a row, it's a draw.",
+            "The game is also called Gomoku, and in Sweden luffarschack.")));
+        show();
+        if (isComputersTurn() &amp;&amp; !over) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+        return page.root();
+    }
+
+    private static boolean isInside(int r, int c) {
+        return r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE;
+    }
+
+    private boolean isComputersTurn() {
+        return !mode.equals("pvp") &amp;&amp; player == COMPUTER;
+    }
+
+    private void showTurn() {
+        status = isComputersTurn() ? names.get(player) + " is thinking..." : names.get(player) + "'s turn.";
+    }
+
+    private void show() {
+        if (board == null) return;
+        statusText.setText(status);
+        board.repaint();
+    }
+
+    private List&lt;int[]&gt; lineFrom(int row, int col, int dr, int dc, int who) {
+        List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+        int r = row + dr, c = col + dc;
+        while (isInside(r, c) &amp;&amp; grid[r][c] == who) {
+            line.add(new int[]{r, c});
+            r += dr;
+            c += dc;
+        }
+        return line;
+    }
+
+    private List&lt;int[]&gt; findWin(int row, int col, int who) {
+        for (int[] d : directions) {
+            List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+            line.add(new int[]{row, col});
+            line.addAll(lineFrom(row, col, d[0], d[1], who));
+            line.addAll(lineFrom(row, col, -d[0], -d[1], who));
+            if (line.size() &gt;= WIN) return line;
+        }
+        return null;
+    }
+
+    private void play(int row, int col) {
+        if (over || grid[row][col] != 0) return;
+        grid[row][col] = player;
+        moves++;
+        lastMove = new int[]{row, col};
+        Sound.play(Sound.Tone.of(player == 1 ? 520 : 620, 60, Sound.Wave.TRIANGLE, 0.2).to(300).attack(1));
+        List&lt;int[]&gt; line = findWin(row, col, player);
+        if (line != null) {
+            winning = line;
+            over = true;
+            status = names.get(player) + " wins!";
+            Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else if (moves == SIZE * SIZE) {
+            over = true;
+            status = "The board is full. It's a draw!";
+        } else {
+            player = player == 1 ? 2 : 1;
+            showTurn();
+            if (isComputersTurn()) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+        }
+        show();
+    }
+
+    private void computerMove() {
+        if (over || !isComputersTurn()) return;
+        int[] m = mode.equals("easy") ? easyMove() : hardMove();
+        play(m[0], m[1]);
+    }
+
+    // The free points within "distance" of a stone: the only places worth thinking about.
+    private List&lt;int[]&gt; candidates(int distance) {
+        List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+        for (int r = 0; r &lt; SIZE; r++) for (int c = 0; c &lt; SIZE; c++) if (grid[r][c] == 0 &amp;&amp; hasNeighbor(r, c, distance)) list.add(new int[]{r, c});
+        if (list.isEmpty()) list.add(new int[]{7, 7});
+        return list;
+    }
+
+    private boolean hasNeighbor(int row, int col, int distance) {
+        for (int r = row - distance; r &lt;= row + distance; r++) {
+            for (int c = col - distance; c &lt;= col + distance; c++) if (isInside(r, c) &amp;&amp; grid[r][c] != 0) return true;
+        }
+        return false;
+    }
+
+    private int[] easyMove() {
+        List&lt;int[]&gt; choices = candidates(1);
+        for (int[] p : choices) if (findWin(p[0], p[1], COMPUTER) != null) return p;
+        for (int[] p : choices) if (findWin(p[0], p[1], HUMAN) != null) return p;
+        return choices.get(random.nextInt(choices.size()));
+    }
+
+    private int[] hardMove() {
+        List&lt;int[]&gt; best = new ArrayList&lt;&gt;();
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int[] p : candidates(2)) {
+            double score = scorePoint(p[0], p[1], COMPUTER) + 0.9 * scorePoint(p[0], p[1], HUMAN);
+            if (score &gt; bestScore) {
+                bestScore = score;
+                best = new ArrayList&lt;&gt;(List.of(p));
+            } else if (score == bestScore) {
+                best.add(p);
+            }
+        }
+        return best.get(random.nextInt(best.size()));
+    }
+
+    private double scorePoint(int row, int col, int who) {
+        double score = 0;
+        for (int[] d : directions) {
+            int forward = lineFrom(row, col, d[0], d[1], who).size(), back = lineFrom(row, col, -d[0], -d[1], who).size();
+            int length = 1 + forward + back;
+            int openEnds = isOpen(row + (forward + 1) * d[0], col + (forward + 1) * d[1]) + isOpen(row - (back + 1) * d[0], col - (back + 1) * d[1]);
+            score += lineScore(length, openEnds);
+        }
+        return score;
+    }
+
+    private int isOpen(int r, int c) {
+        return isInside(r, c) &amp;&amp; grid[r][c] == 0 ? 1 : 0;
+    }
+
+    private static double lineScore(int length, int openEnds) {
+        if (length &gt;= WIN) return 100000;
+        if (openEnds == 0) return 0;  // blocked at both ends, it can never be five
+        int[][] scores = {{0, 0}, {1, 10}, {10, 100}, {100, 1000}, {1000, 10000}};
+        return scores[length][openEnds - 1];
+    }
+
+    /** The wooden board with its lines, and the stones on the points. */
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(BOARD, BOARD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        private double at(int i) {
+            return PAD + (i + 0.5) * CELL;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != UP) return;
+            int c = (int) Math.round((x - PAD) / CELL - 0.5), r = (int) Math.round((y - PAD) / CELL - 0.5);
+            if (isInside(r, c) &amp;&amp; !isComputersTurn()) play(r, c);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            g.setColor(new Color(0xdcb675));
+            g.fill(new RoundRectangle2D.Double(0, 0, BOARD, BOARD, 16, 16));
+            g.setColor(new Color(0xb8924f));
+            g.draw(new RoundRectangle2D.Double(0.5, 0.5, BOARD - 1, BOARD - 1, 16, 16));
+            g.setColor(new Color(0x5a4320));
+            g.setStroke(new BasicStroke(1));
+            for (int i = 0; i &lt; SIZE; i++) {
+                g.draw(new Line2D.Double(at(0), at(i), at(SIZE - 1), at(i)));
+                g.draw(new Line2D.Double(at(i), at(0), at(i), at(SIZE - 1)));
+            }
+            for (int[] s : stars) g.fill(new Ellipse2D.Double(at(s[1]) - 2.5, at(s[0]) - 2.5, 5, 5));
+            double rad = CELL * 0.44;
+            for (int r = 0; r &lt; SIZE; r++) {
+                for (int c = 0; c &lt; SIZE; c++) {
+                    int who = grid[r][c];
+                    if (who == 0) continue;
+                    double x = at(c), y = at(r);
+                    boolean win = false;
+                    for (int[] w : winning) win |= w[0] == r &amp;&amp; w[1] == c;
+                    if (win) {
+                        g.setColor(new Color(0xd93a3a));
+                        g.fill(new Ellipse2D.Double(x - rad - 3, y - rad - 3, 2 * rad + 6, 2 * rad + 6));
+                    }
+                    g.setColor(new Color(0, 0, 0, 0x50));
+                    g.fill(new Ellipse2D.Double(x - rad + 1, y - rad + 2, 2 * rad, 2 * rad));
+                    g.setPaint(who == 1
+                        ? new RadialGradientPaint(new Point2D.Double(x - rad * 0.3, y - rad * 0.4), (float) (rad * 1.1), new float[]{0, 1},
+                            new Color[]{new Color(0x666666), new Color(0x111111)})
+                        : new RadialGradientPaint(new Point2D.Double(x - rad * 0.3, y - rad * 0.4), (float) (rad * 1.4), new float[]{0, 1},
+                            new Color[]{Color.WHITE, new Color(0xd6d6d6)}));
+                    g.fill(new Ellipse2D.Double(x - rad, y - rad, 2 * rad, 2 * rad));
+                    if (lastMove != null &amp;&amp; lastMove[0] == r &amp;&amp; lastMove[1] == c) {
+                        g.setColor(new Color(0xd93a3a));
+                        double d = rad * 0.25;
+                        g.fill(new Ellipse2D.Double(x - d, y - d, 2 * d, 2 * d));
+                    }
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new FiveInARow().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the rule of Renju: black may not make two open threes with one stone.</li>
+    <li>Look one move ahead: score the best answer to each candidate, and take the move whose best answer is worst for you.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/five-in-a-row/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/five-in-a-row/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

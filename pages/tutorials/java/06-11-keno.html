@@ -1,0 +1,519 @@
+---
+layout: default
+title: "Keno"
+permalink: /tutorials/java/keno/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "keno", "lottery", "Collections.shuffle", "subList", "Map of maps", "getOrDefault", "stream", "filter", "count", "method reference", "Timer", "paintComponent", "MouseListener", "grid", "RadialGradientPaint", "JSON", "Preferences"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Keno</h1>
+<p>Keno, the lottery game of the casinos: pick 1 to 10 of the numbers 1 to 80, and watch 20 numbers being drawn, one at a time. Every number you picked that is drawn is a hit, and the pay table says what your hits are worth. The board of 80 numbers is one component that paints itself and works out which number you clicked.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/keno/menu.webp" alt="The menu of Keno" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/keno/game.webp" alt="Keno running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>keno</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Keno.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Keno</code></pre>
+
+  <h2>Step 2: Drawing numbers</h2>
+<pre><code class="language-java">private static List&lt;Integer&gt; randomNumbers(int count) {
+    List&lt;Integer&gt; all = new ArrayList&lt;&gt;();
+    for (int n = 1; n &lt;= NUMBERS; n++) all.add(n);
+    Collections.shuffle(all);
+    return new ArrayList&lt;&gt;(all.subList(0, count));
+}</code></pre>
+  <p>Twenty different numbers out of 80: put them all in a list, shuffle it, and take the first twenty. The same trick gives the Quick pick. Picking twenty random numbers one by one would need a check that none comes twice.</p>
+<pre><code class="language-java">private int hits() {
+    return (int) picks.stream().filter(drawn::contains).count();
+}</code></pre>
+  <p><code>filter(drawn::contains)</code> keeps the picks that were drawn: a method reference used as the test.</p>
+
+  <h2>Step 3: The pay table</h2>
+<pre><code class="language-java">private final Map&lt;Integer, Map&lt;Integer, Integer&gt;&gt; paytable = Map.of(
+    1, Map.of(1, 3), 2, Map.of(2, 15), 3, Map.of(2, 2, 3, 46), 4, Map.of(2, 1, 3, 8, 4, 120),
+    5, Map.of(3, 3, 4, 22, 5, 600), 6, Map.of(3, 1, 4, 8, 5, 100, 6, 1800),
+    7, Map.of(3, 1, 4, 4, 5, 20, 6, 300, 7, 5000), 8, Map.of(4, 2, 5, 12, 6, 100, 7, 1500, 8, 10000),
+    9, Map.of(4, 1, 5, 6, 6, 50, 7, 350, 8, 4000, 9, 10000),
+    10, Map.of(0, 3, 5, 3, 6, 20, 7, 140, 8, 1000, 9, 5000, 10, 10000));</code></pre>
+<pre><code class="language-java">private int pays(int hitCount) {
+    Map&lt;Integer, Integer&gt; row = paytable.get(picks.size());
+    return row == null ? 0 : row.getOrDefault(hitCount, 0);
+}</code></pre>
+  <p>A map of maps: for each count of picked numbers, a map from the hits to what they pay. Picking 10 and hitting none pays too. <code>getOrDefault</code> gives 0 for a count of hits not in the row.</p>
+
+  <h2>Step 4: Picking</h2>
+<pre><code class="language-java">private void togglePick(int n) {
+    if (drawing) return;
+    drawn.clear();
+    lastHits = null;
+    if (picks.contains(n)) {
+        picks.remove(Integer.valueOf(n));
+    } else if (picks.size() &lt; MAX_PICKS) {
+        picks.add(n);
+    } else {
+        status = "You can pick at most " + MAX_PICKS + " numbers.";
+        showNumbers();
+        return;
+    }
+    status = picks.isEmpty() ? "Pick 1 to 10 numbers, and press Play."
+        : picks.size() + (picks.size() == 1 ? " number" : " numbers") + " picked. Press Play!";
+    save();
+    showNumbers();
+}</code></pre>
+  <p><code>picks.remove(Integer.valueOf(n))</code>: on a <code>List&lt;Integer&gt;</code>, <code>remove(n)</code> with an <code>int</code> would remove the item at <em>place</em> n, not the number n. <code>Integer.valueOf</code> makes it an object, so the number itself is removed.</p>
+
+  <h2>Step 5: The draw</h2>
+<pre><code class="language-java">private void play() {
+    if (coins == 0) {
+        coins = START_COINS;
+        bet = 1;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    if (picks.isEmpty()) {
+        status = "Pick at least one number first.";
+        showNumbers();
+        return;
+    }
+    bet = Math.min(bet, coins);
+    coins -= bet;
+    drawing = true;
+    drawn.clear();
+    lastHits = null;
+    showNumbers();
+    List&lt;Integer&gt; result = randomNumbers(DRAWS);
+    // Draw one number at a time.
+    drawTimer = Ui.every(DRAW_TIME, () -&gt; {
+        int n = result.get(drawn.size());
+        drawn.add(n);
+        boolean hit = picks.contains(n);
+        Sound.play(Sound.Tone.of(hit ? 1320 : 660, 60, Sound.Wave.SINE, hit ? 0.15 : 0.06).attack(2));
+        status = "Drawn " + drawn.size() + " of " + DRAWS + ". Hits: " + hits();
+        statusText.setText(status);
+        board.repaint();
+        if (drawn.size() == DRAWS) {
+            drawTimer.stop();
+            finishDraw();
+        }
+    });
+}</code></pre>
+<pre><code class="language-java">private void finishDraw() {
+    drawing = false;
+    int h = hits();
+    lastHits = h;
+    int win = pays(h) * bet;
+    coins += win;
+    status = "You hit " + h + " of " + picks.size() + ". " + (win &gt; 0 ? "You get " + win + (win == 1 ? " coin!" : " coins!")
+        : "No win this time." + (coins == 0 ? " You are out of coins." : ""));
+    if (win &gt; 0) Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    save();
+    showNumbers();
+}</code></pre>
+  <p>All twenty numbers are picked at once, and a timer shows them one every 120 ms, with a high ping for a hit and a low one for a miss.</p>
+
+  <h2>Step 6: The board</h2>
+<pre><code class="language-java">Board() {
+    setPreferredSize(new Dimension(300, 8 * CELL_H));
+    setMaximumSize(new Dimension(Integer.MAX_VALUE, 8 * CELL_H));
+    addMouseListener(new MouseAdapter() {
+        @Override public void mousePressed(MouseEvent e) {
+            int col = e.getX() * 10 / getWidth(), row = e.getY() / CELL_H;
+            if (col &gt;= 0 &amp;&amp; col &lt; 10 &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; 8) togglePick(row * 10 + col + 1);
+        }
+    });
+}</code></pre>
+<pre><code class="language-java">@Override protected void paintComponent(Graphics g0) {
+    Graphics2D g = Ui.smooth(g0.create());
+    double cw = getWidth() / 10.0;
+    for (int n = 1; n &lt;= NUMBERS; n++) {
+        double x = ((n - 1) % 10) * cw + 2, y = ((n - 1) / 10) * CELL_H + 2, w = cw - 4, h = CELL_H - 4;
+        boolean picked = picks.contains(n), isDrawn = drawn.contains(n);
+        if (isDrawn) {
+            double d = Math.min(w, h) + 2, cx = x + w / 2, cy = y + h / 2;
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - d * 0.15, cy - d * 0.2), (float) (d * 0.7), new float[]{0, 1},
+                picked ? new Color[]{new Color(0xff7a7a), new Color(0xb3202a)} : new Color[]{Color.WHITE, new Color(0xc9c9c9)}));
+            g.fill(new Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+            if (picked) {
+                g.setColor(GOLD);
+                g.setStroke(new BasicStroke(3));
+                g.draw(new Ellipse2D.Double(cx - d / 2 + 1.5, cy - d / 2 + 1.5, d - 3, d - 3));
+            }
+        } else {
+            RoundRectangle2D r = new RoundRectangle2D.Double(x, y, w, h, 12, 12);
+            g.setColor(picked ? GOLD : new Color(0, 0, 0, 0x26));
+            g.fill(r);
+            g.setStroke(new BasicStroke(1));
+            g.setColor(picked ? GOLD : new Color(255, 255, 255, 0x73));
+            g.draw(r);
+        }
+        g.setColor(picked &amp;&amp; isDrawn ? Color.WHITE : picked || isDrawn ? new Color(0x222222) : Color.WHITE);
+        g.setFont(Ui.font(13, true));
+        Ui.centerText(g, String.valueOf(n), x + w / 2, y + h / 2);
+    }
+    g.dispose();
+}</code></pre>
+  <p>One component for 80 numbers, instead of 80 buttons. A click's place, divided by the size of a cell, gives the column and the row, and the number is <code>row * 10 + col + 1</code>. Drawn numbers are balls, painted with a <code>RadialGradientPaint</code> that is light at the top left, so they look round.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Pick 5 numbers and play: 20 balls come, and the hits are red with a gold ring.</li>
+    <li>Try to pick an 11th number: not allowed.</li>
+    <li>Pick 1 number many times: it hits about a quarter of the time, paying 3.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Keno.java</strong></p>
+<pre><code class="language-java">// Keno: pick 1 to 10 of 80 numbers, and 20 numbers are drawn.
+//
+// Every picked number that is drawn is a hit. The pay table has a row for
+// each count of picked numbers; it says what each count of hits pays,
+// times the bet.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Keno extends Game {
+    static final int NUMBERS = 80;
+    static final int DRAWS = 20;
+    static final int MAX_PICKS = 10;
+    static final int START_COINS = 100;
+    static final int MAX_BET = 10;
+    static final int DRAW_TIME = 120;  // ms between two drawn numbers
+    static final Color GOLD = new Color(0xf6d77a);
+
+    private final Map&lt;Integer, Map&lt;Integer, Integer&gt;&gt; paytable = Map.of(
+        1, Map.of(1, 3), 2, Map.of(2, 15), 3, Map.of(2, 2, 3, 46), 4, Map.of(2, 1, 3, 8, 4, 120),
+        5, Map.of(3, 3, 4, 22, 5, 600), 6, Map.of(3, 1, 4, 8, 5, 100, 6, 1800),
+        7, Map.of(3, 1, 4, 4, 5, 20, 6, 300, 7, 5000), 8, Map.of(4, 2, 5, 12, 6, 100, 7, 1500, 8, 10000),
+        9, Map.of(4, 1, 5, 6, 6, 50, 7, 350, 8, 4000, 9, 10000),
+        10, Map.of(0, 3, 5, 3, 6, 20, 7, 140, 8, 1000, 9, 5000, 10, 10000));
+
+    private int coins = START_COINS, bet = 1;
+    private List&lt;Integer&gt; picks = new ArrayList&lt;&gt;();
+    private final List&lt;Integer&gt; drawn = new ArrayList&lt;&gt;();
+    private boolean drawing = false;
+    private Integer lastHits = null;
+    private String status = "Pick 1 to 10 numbers, and press Play.";
+    private Timer drawTimer;
+
+    private Board board;
+    private Ui.Text statusText;
+    private JLabel betText, coinsText;
+    private Ui.Button betMinus, betPlus, quickButton, clearButton, playButton;
+    private JPanel paytableBox;
+
+    public Keno() {
+        super("Keno");
+    }
+
+    @Override protected boolean canContinue() { return true; }
+
+    @Override protected void onNewGame() {
+        try {
+            Map&lt;String, Object&gt; saved = Json.object(prefs.get("game", "{}"));
+            coins = Json.i(saved, "coins", START_COINS);
+            bet = Json.i(saved, "bet", 1);
+            picks = new ArrayList&lt;&gt;();
+            if (saved.get("picks") instanceof List&lt;?&gt; l) for (Object o : l) picks.add(Json.i(o));
+        } catch (Exception e) {
+            // A new game.
+        }
+        drawn.clear();
+        lastHits = null;
+        status = !picks.isEmpty() ? "Your numbers from last time. Press Play!" : "Pick 1 to 10 numbers, and press Play.";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (drawTimer != null) drawTimer.stop();
+        if (drawing) {
+            drawing = false;
+            drawn.clear();
+        }
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Keno"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 14, 16, 14));
+        board = new Board();
+        felt.add(board);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-1)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(1)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(36, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        quickButton = Ui.button("Quick pick", Ui.Style.BLACK, 16, this::quickPick);
+        clearButton = Ui.button("Clear", Ui.Style.BLACK, 16, this::clearPicks);
+        card.add(Ui.grid(2, 10, quickButton, clearButton));
+        card.add(Ui.gap(6));
+        playButton = Ui.mainButton("Play", this::play);
+        card.add(playButton);
+        paytableBox = Ui.column();
+        card.add(Ui.gap(16));
+        card.add(paytableBox);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Click 1 to 10 numbers on the board, or press Quick pick to let the game choose. Click a number again to take it away.",
+            "Press Play. The game draws 20 of the 80 numbers.",
+            "Every number you picked that is drawn is a hit. The pay table shows what you get for your hits, times your bet. It changes with how many numbers you picked.",
+            "Your numbers stay picked, so you can press Play again with the same numbers.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        showNumbers();
+        return page.root();
+    }
+
+    /** The 80 numbers, ten to a row. Picked numbers are gold, drawn ones are balls, and a hit is a red ball. */
+    final class Board extends JComponent {
+        static final int CELL_H = 34;
+
+        Board() {
+            setPreferredSize(new Dimension(300, 8 * CELL_H));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 8 * CELL_H));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    int col = e.getX() * 10 / getWidth(), row = e.getY() / CELL_H;
+                    if (col &gt;= 0 &amp;&amp; col &lt; 10 &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; 8) togglePick(row * 10 + col + 1);
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double cw = getWidth() / 10.0;
+            for (int n = 1; n &lt;= NUMBERS; n++) {
+                double x = ((n - 1) % 10) * cw + 2, y = ((n - 1) / 10) * CELL_H + 2, w = cw - 4, h = CELL_H - 4;
+                boolean picked = picks.contains(n), isDrawn = drawn.contains(n);
+                if (isDrawn) {
+                    double d = Math.min(w, h) + 2, cx = x + w / 2, cy = y + h / 2;
+                    g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - d * 0.15, cy - d * 0.2), (float) (d * 0.7), new float[]{0, 1},
+                        picked ? new Color[]{new Color(0xff7a7a), new Color(0xb3202a)} : new Color[]{Color.WHITE, new Color(0xc9c9c9)}));
+                    g.fill(new Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+                    if (picked) {
+                        g.setColor(GOLD);
+                        g.setStroke(new BasicStroke(3));
+                        g.draw(new Ellipse2D.Double(cx - d / 2 + 1.5, cy - d / 2 + 1.5, d - 3, d - 3));
+                    }
+                } else {
+                    RoundRectangle2D r = new RoundRectangle2D.Double(x, y, w, h, 12, 12);
+                    g.setColor(picked ? GOLD : new Color(0, 0, 0, 0x26));
+                    g.fill(r);
+                    g.setStroke(new BasicStroke(1));
+                    g.setColor(picked ? GOLD : new Color(255, 255, 255, 0x73));
+                    g.draw(r);
+                }
+                g.setColor(picked &amp;&amp; isDrawn ? Color.WHITE : picked || isDrawn ? new Color(0x222222) : Color.WHITE);
+                g.setFont(Ui.font(13, true));
+                Ui.centerText(g, String.valueOf(n), x + w / 2, y + h / 2);
+            }
+            g.dispose();
+        }
+    }
+
+    private void save() {
+        Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+        o.put("coins", coins);
+        o.put("bet", bet);
+        o.put("picks", picks);
+        prefs.put("game", Json.write(o));
+    }
+
+    private static List&lt;Integer&gt; randomNumbers(int count) {
+        List&lt;Integer&gt; all = new ArrayList&lt;&gt;();
+        for (int n = 1; n &lt;= NUMBERS; n++) all.add(n);
+        Collections.shuffle(all);
+        return new ArrayList&lt;&gt;(all.subList(0, count));
+    }
+
+    private int hits() {
+        return (int) picks.stream().filter(drawn::contains).count();
+    }
+
+    private int pays(int hitCount) {
+        Map&lt;Integer, Integer&gt; row = paytable.get(picks.size());
+        return row == null ? 0 : row.getOrDefault(hitCount, 0);
+    }
+
+    private void showPaytable() {
+        paytableBox.removeAll();
+        Map&lt;Integer, Integer&gt; row = paytable.get(picks.size());
+        if (row != null) {
+            double[] weights = {1, 1};
+            JPanel head = Ui.tableRow(List.of("Hits (of " + picks.size() + ")", "You get"), true, false, weights, 15);
+            ((Ui.Text) head.getComponent(1)).align(javax.swing.text.StyleConstants.ALIGN_RIGHT);
+            paytableBox.add(head);
+            for (int h : new TreeMap&lt;&gt;(row).descendingKeySet()) {
+                JPanel r = Ui.tableRow(List.of(String.valueOf(h), String.valueOf(row.get(h) * bet)), false, false, weights, 15);
+                Ui.Text pay = (Ui.Text) r.getComponent(1);
+                pay.align(javax.swing.text.StyleConstants.ALIGN_RIGHT);
+                pay.setFont(Ui.font(15, true));
+                if (lastHits != null &amp;&amp; h == lastHits) {
+                    r.setOpaque(true);
+                    r.setBackground(GOLD);
+                }
+                r.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xe3e3e3)));
+                paytableBox.add(r);
+            }
+        }
+        paytableBox.revalidate();
+        paytableBox.repaint();
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, !drawing &amp;&amp; bet &gt; 1);
+        Ui.enabled(betPlus, !drawing &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(coins, 1)));
+        Ui.enabled(quickButton, !drawing);
+        Ui.enabled(clearButton, !drawing &amp;&amp; !picks.isEmpty());
+        Ui.enabled(playButton, !drawing);
+        playButton.setText(coins == 0 ? "Start over" : "Play");
+        statusText.setText(status);
+        board.repaint();
+        showPaytable();
+    }
+
+    private void togglePick(int n) {
+        if (drawing) return;
+        drawn.clear();
+        lastHits = null;
+        if (picks.contains(n)) {
+            picks.remove(Integer.valueOf(n));
+        } else if (picks.size() &lt; MAX_PICKS) {
+            picks.add(n);
+        } else {
+            status = "You can pick at most " + MAX_PICKS + " numbers.";
+            showNumbers();
+            return;
+        }
+        status = picks.isEmpty() ? "Pick 1 to 10 numbers, and press Play."
+            : picks.size() + (picks.size() == 1 ? " number" : " numbers") + " picked. Press Play!";
+        save();
+        showNumbers();
+    }
+
+    private void quickPick() {
+        drawn.clear();
+        lastHits = null;
+        picks = randomNumbers(MAX_PICKS);
+        status = "10 numbers picked for you. Press Play!";
+        save();
+        showNumbers();
+    }
+
+    private void clearPicks() {
+        drawn.clear();
+        lastHits = null;
+        picks.clear();
+        status = "Pick 1 to 10 numbers, and press Play.";
+        save();
+        showNumbers();
+    }
+
+    private void play() {
+        if (coins == 0) {
+            coins = START_COINS;
+            bet = 1;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (picks.isEmpty()) {
+            status = "Pick at least one number first.";
+            showNumbers();
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        drawing = true;
+        drawn.clear();
+        lastHits = null;
+        showNumbers();
+        List&lt;Integer&gt; result = randomNumbers(DRAWS);
+        // Draw one number at a time.
+        drawTimer = Ui.every(DRAW_TIME, () -&gt; {
+            int n = result.get(drawn.size());
+            drawn.add(n);
+            boolean hit = picks.contains(n);
+            Sound.play(Sound.Tone.of(hit ? 1320 : 660, 60, Sound.Wave.SINE, hit ? 0.15 : 0.06).attack(2));
+            status = "Drawn " + drawn.size() + " of " + DRAWS + ". Hits: " + hits();
+            statusText.setText(status);
+            board.repaint();
+            if (drawn.size() == DRAWS) {
+                drawTimer.stop();
+                finishDraw();
+            }
+        });
+    }
+
+    private void finishDraw() {
+        drawing = false;
+        int h = hits();
+        lastHits = h;
+        int win = pays(h) * bet;
+        coins += win;
+        status = "You hit " + h + " of " + picks.size() + ". " + (win &gt; 0 ? "You get " + win + (win == 1 ? " coin!" : " coins!")
+            : "No win this time." + (coins == 0 ? " You are out of coins." : ""));
+        if (win &gt; 0) Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        save();
+        showNumbers();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(1, Math.min(Math.min(MAX_BET, Math.max(coins, 1)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Keno().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add "Play 5 times" with the same picks.</li>
+    <li>Show the chance of each line of the pay table next to it.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/keno/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/keno/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

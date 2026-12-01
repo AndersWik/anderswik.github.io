@@ -1,0 +1,441 @@
+---
+layout: default
+title: "Coin Flip"
+permalink: /tutorials/java/coin-flip/
+chapter: "12"
+chapter_title: "Novelty games"
+keywords: ["java", "swing", "coin flip", "Random", "3D rotation", "cos", "scale", "animation", "Ui.animate", "cubic bezier", "easing", "pictures", "history", "streak", "sound", "noise", "custom buttons", "MouseListener", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Coin Flip</h1>
+<p>Call heads or tails, and the coin flies up, turns over and over in the air, and lands. The side is picked first, and then the coin is turned so that it lands with that side up. It turns in 3D, so you see both faces as it does, and your calls, streak and the last twelve flips are counted.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/coin-flip/menu.webp" alt="The menu of Coin Flip" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/coin-flip/game.webp" alt="Coin Flip running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>coin-flip</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/CoinFlip.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>coin_heads.png</code>, <code>coin_tails.png</code> from <code>res/</code>, a folder next to <code>src</code> that is on the class path when the app runs.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res CoinFlip</code></pre>
+
+  <h2>Step 2: Deciding first</h2>
+<pre><code class="language-java">private void flip(String call) {
+    if (flipping) return;
+    flipping = true;
+    setButtons(false);
+    statusText.setText(call != null ? "You call " + call + "…" : "Up it goes…");
+    String side = random.nextBoolean() ? "heads" : "tails";
+
+    // Whole turns, and half a turn more for tails, counted from where the coin is now.
+    double now = ((turned % 360) + 360) % 360;
+    double from = turned;
+    turned += TURNS * 360 + (side.equals("tails") ? 180 : 0) - now;
+    double to = turned;
+
+    Ui.animate(FLIP_TIME, t -&gt; {
+        stage.angle = from + (to - from) * Ui.bezier(0.2, 0.6, 0.35, 1, t);
+        // Up and down, and bigger at the top, as if closer.
+        double half = t &lt; 0.5 ? t * 2 : (1 - t) * 2;
+        stage.up = Ui.bezier(0.3, 0, 0.7, 1, half);
+        stage.repaint();
+    }, () -&gt; land(side, call));
+    whoosh();
+}</code></pre>
+  <p>The side is picked at random first, and the coin turns five whole turns, plus half a turn more for tails. <code>turned</code> keeps growing from flip to flip, so the coin starts each flip where the last one left it. The toss lifts the coin up and down: <code>half</code> goes from 0 up to 1 and back to 0. <code>Ui.bezier</code> gives the web version's CSS timing curves, so the coin turns fast at first and slows down as it lands.</p>
+
+  <h2>Step 3: Turning in 3D</h2>
+<pre><code class="language-java">@Override protected void paintComponent(Graphics g0) {
+    Graphics2D g = Ui.smooth(g0.create());
+    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+    double cx = getWidth() / 2.0;
+    // The shadow gets smaller and lighter as the coin goes up.
+    double sw = 150 * (1 - 0.5 * up);
+    g.setColor(new Color(0, 0, 0, (int) (0x59 * (1 - 0.6 * up))));
+    g.fill(new Ellipse2D.Double(cx - sw / 2, 250 - 22 - 22, sw, 22));
+
+    // Turning over the side-to-side axis: the coin looks flatter, and we see the other face.
+    double cos = Math.cos(Math.toRadians(angle));
+    BufferedImage face = cos &gt;= 0 ? headsImage : tailsImage;
+    double size = 180, scaleX = 1 + 0.15 * up;
+    double cy = 250 - 40 - size / 2 - 120 * up;
+    g.translate(cx, cy);
+    g.scale(scaleX, Math.abs(cos));
+    if (face != null &amp;&amp; Math.abs(cos) &gt; 0.01) g.drawImage(face, (int) (-size / 2), (int) (-size / 2), (int) size, (int) size, null);
+    g.dispose();
+}</code></pre>
+  <p>Java2D draws flat, but a coin turning round its horizontal axis can be faked: squash it up and down by the cosine of the angle. At 0 degrees it is round, at 90 it is a line, and past that the other side shows. When the cosine is below 0, the back of the coin faces us, so the tails picture is drawn. Its shadow on the table shrinks and fades as the coin rises.</p>
+
+  <h2>Step 4: Landing</h2>
+<pre><code class="language-java">private void land(String side, String call) {
+    flipping = false;
+    setButtons(true);
+    ring();
+    if (side.equals("heads")) heads++; else tails++;
+    history.add(0, side);
+    if (history.size() &gt; HISTORY) history = new ArrayList&lt;&gt;(history.subList(0, HISTORY));
+    String text = side.equals("heads") ? "Heads!" : "Tails!";
+    if (call != null) {
+        calls++;
+        if (call.equals(side)) {
+            right++;
+            streak++;
+            text += streak &gt;= 3 ? " You called it, " + streak + " in a row!" : " You called it right.";
+        } else {
+            streak = 0;
+            text += " Not this time.";
+        }
+    }
+    status = text;
+    statusText.setText(text);
+    show();
+}</code></pre>
+<pre><code class="language-java">// A ring like a coin on a table: three high, fading tones.
+private void ring() {
+    double[] f = {2637, 3520, 4186};
+    Sound.Tone[] tones = new Sound.Tone[f.length];
+    for (int k = 0; k &lt; f.length; k++) tones[k] = Sound.Tone.of(f[k], 900, Sound.Wave.SINE, 0.08 / (k + 1)).attack(1);
+    Sound.play(tones);
+}</code></pre>
+<pre><code class="language-java">// The swoosh of the coin going up: a short burst of noise.
+private void whoosh() {
+    Sound.play(Sound.Tone.of(0, 250, Sound.Wave.NOISE, 0.12).attack(120).linear());
+}</code></pre>
+  <p>A coin ringing on a table is three high notes that fade, each softer than the last. The whoosh is noise that fades in slowly, with a long attack.</p>
+
+  <h2>Step 5: Round buttons</h2>
+<pre><code class="language-java">/** A round button like a casino chip, with a dashed white ring. */
+static final class CallButton extends JComponent {
+    final String label;
+    final Color inner, outer, rim;
+    boolean pressed = false;
+
+    CallButton(String label, Color inner, Color outer, Color rim, Runnable onTap) {
+        this.label = label;
+        this.inner = inner;
+        this.outer = outer;
+        this.rim = rim;
+        setPreferredSize(new Dimension(98, 102));
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                if (!isEnabled()) return;
+                pressed = true;
+                repaint();
+            }
+
+            @Override public void mouseReleased(MouseEvent e) {
+                if (!pressed) return;
+                pressed = false;
+                repaint();
+                if (isEnabled() &amp;&amp; contains(e.getPoint())) onTap.run();
+            }
+        });
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        Graphics2D g = Ui.smooth(g0.create());
+        if (!isEnabled()) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.5f));
+        double r = Math.min(getWidth(), getHeight() - 10) / 2.0 - 1;
+        double cx = getWidth() / 2.0, cy = r + 1 + (pressed ? 2 : 0);
+        g.setColor(rim);
+        g.fill(new Ellipse2D.Double(cx - r, cy + 4 - r, 2 * r, 2 * r));
+        g.setPaint(new RadialGradientPaint(new Point.Double(cx, cy), (float) r, new float[]{0, 0.55f, 0.56f, 1},
+            new Color[]{inner, inner, outer, outer}));
+        g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+        g.setColor(new Color(255, 255, 255, 0xd9));
+        g.setStroke(new BasicStroke(6, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{12, 8}, 0));
+        double rr = r - 3;
+        g.draw(new Ellipse2D.Double(cx - rr, cy - rr, 2 * rr, 2 * rr));
+        g.setColor(Color.WHITE);
+        g.setFont(Ui.font(17, true));
+        Ui.centerText(g, label, cx, cy);
+        g.dispose();
+    }
+}</code></pre>
+  <p>The Heads and Tails buttons are components of their own: a round button with a rim that moves down a little while pressed. A <code>MouseAdapter</code> tracks the press, and a release inside the button counts as a click.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Call heads ten times: you win about half.</li>
+    <li>Watch closely: both faces turn past.</li>
+    <li>Click a call while the coin is in the air: the buttons are off.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/CoinFlip.java</strong></p>
+<pre><code class="language-java">// Coin Flip: call heads or tails, and the coin flies.
+//
+// The side is picked at random first. Then the coin turns over a few times
+// in the air and lands with that side up: it turns TURNS whole turns, plus
+// half a turn more for tails.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+
+public class CoinFlip extends Game {
+    static final int FLIP_TIME = 1600;  // ms
+    static final int TURNS = 5;         // whole turns in the air
+    static final int HISTORY = 12;      // how many of the last flips are shown
+
+    private final Random random = new Random();
+    private double turned = 0;          // degrees the coin is turned, growing with every flip
+    private boolean flipping = false;
+    private int heads = 0, tails = 0, calls = 0, right = 0, streak = 0;
+    private List&lt;String&gt; history = new ArrayList&lt;&gt;();
+    private String status = "Call heads or tails, and the coin flies.";
+
+    private Stage stage;
+    private Ui.Text statusText, stats;
+    private JPanel historyBox;
+    private List&lt;JComponent&gt; buttons;
+
+    public CoinFlip() {
+        super("Coin Flip");
+    }
+
+    @Override protected boolean canContinue() { return heads + tails &gt; 0; }
+
+    @Override protected void onNewGame() {
+        turned = 0;
+        heads = tails = calls = right = streak = 0;
+        history.clear();
+        status = "Call heads or tails, and the coin flies.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Coin Flip"));
+        Ui.Felt table = new Ui.Felt();
+
+        // The stage is the air above the table: the coin goes up and down in it.
+        stage = new Stage();
+        stage.angle = turned;
+        table.add(stage);
+
+        table.add(Ui.text("C A L L   I T :", 14, new Color(255, 255, 255, 204)));
+        table.add(Ui.gap(6));
+        CallButton headsButton = new CallButton("Heads", new Color(0xe0484f), new Color(0xb3202a), new Color(0x7a1418), () -&gt; flip("heads"));
+        CallButton tailsButton = new CallButton("Tails", new Color(0x3b6fd8), new Color(0x1d4fa8), new Color(0x12306a), () -&gt; flip("tails"));
+        table.add(Ui.flow(14, true, headsButton, tailsButton));
+        table.add(Ui.gap(14));
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        table.add(statusText);
+        table.add(Ui.gap(10));
+        historyBox = Ui.flow(4, true);
+        historyBox.setPreferredSize(new Dimension(100, 30));
+        table.add(historyBox);
+        card.add(table);
+
+        card.add(Ui.gap(16));
+        stats = Ui.text("", 15, Ui.TEXT);
+        card.add(stats);
+        card.add(Ui.gap(12));
+        Ui.Button plain = Ui.button("Just flip", Ui.Style.DARK, 16, () -&gt; flip(null)).colors(new Color(0x222222), Color.WHITE).compact();
+        card.add(plain);
+        buttons = List.of(headsButton, tailsButton, plain);
+        show();
+        return page.root();
+    }
+
+    private void flip(String call) {
+        if (flipping) return;
+        flipping = true;
+        setButtons(false);
+        statusText.setText(call != null ? "You call " + call + "…" : "Up it goes…");
+        String side = random.nextBoolean() ? "heads" : "tails";
+
+        // Whole turns, and half a turn more for tails, counted from where the coin is now.
+        double now = ((turned % 360) + 360) % 360;
+        double from = turned;
+        turned += TURNS * 360 + (side.equals("tails") ? 180 : 0) - now;
+        double to = turned;
+
+        Ui.animate(FLIP_TIME, t -&gt; {
+            stage.angle = from + (to - from) * Ui.bezier(0.2, 0.6, 0.35, 1, t);
+            // Up and down, and bigger at the top, as if closer.
+            double half = t &lt; 0.5 ? t * 2 : (1 - t) * 2;
+            stage.up = Ui.bezier(0.3, 0, 0.7, 1, half);
+            stage.repaint();
+        }, () -&gt; land(side, call));
+        whoosh();
+    }
+
+    private void land(String side, String call) {
+        flipping = false;
+        setButtons(true);
+        ring();
+        if (side.equals("heads")) heads++; else tails++;
+        history.add(0, side);
+        if (history.size() &gt; HISTORY) history = new ArrayList&lt;&gt;(history.subList(0, HISTORY));
+        String text = side.equals("heads") ? "Heads!" : "Tails!";
+        if (call != null) {
+            calls++;
+            if (call.equals(side)) {
+                right++;
+                streak++;
+                text += streak &gt;= 3 ? " You called it, " + streak + " in a row!" : " You called it right.";
+            } else {
+                streak = 0;
+                text += " Not this time.";
+            }
+        }
+        status = text;
+        statusText.setText(text);
+        show();
+    }
+
+    private void setButtons(boolean on) {
+        for (JComponent b : buttons) Ui.enabled(b, on);
+    }
+
+    private void show() {
+        stats.setText("Heads " + heads + "   Tails " + tails + "   Right calls " + right + " of " + calls + "   Streak " + streak);
+        historyBox.removeAll();
+        for (String side : history) historyBox.add(new SmallCoin(side.equals("heads")));
+        historyBox.revalidate();
+        historyBox.repaint();
+    }
+
+    // A ring like a coin on a table: three high, fading tones.
+    private void ring() {
+        double[] f = {2637, 3520, 4186};
+        Sound.Tone[] tones = new Sound.Tone[f.length];
+        for (int k = 0; k &lt; f.length; k++) tones[k] = Sound.Tone.of(f[k], 900, Sound.Wave.SINE, 0.08 / (k + 1)).attack(1);
+        Sound.play(tones);
+    }
+
+    // The swoosh of the coin going up: a short burst of noise.
+    private void whoosh() {
+        Sound.play(Sound.Tone.of(0, 250, Sound.Wave.NOISE, 0.12).attack(120).linear());
+    }
+
+    /** The air above the table, with the coin and its shadow. */
+    static final class Stage extends JComponent {
+        final BufferedImage headsImage = Ui.image("coin_heads.png"), tailsImage = Ui.image("coin_tails.png");
+        double angle = 0;  // degrees the coin has turned over
+        double up = 0;     // 0 on the table, 1 at the top of the toss
+
+        Stage() {
+            setPreferredSize(new Dimension(300, 250));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 250));
+            setAlignmentX(CENTER_ALIGNMENT);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            double cx = getWidth() / 2.0;
+            // The shadow gets smaller and lighter as the coin goes up.
+            double sw = 150 * (1 - 0.5 * up);
+            g.setColor(new Color(0, 0, 0, (int) (0x59 * (1 - 0.6 * up))));
+            g.fill(new Ellipse2D.Double(cx - sw / 2, 250 - 22 - 22, sw, 22));
+
+            // Turning over the side-to-side axis: the coin looks flatter, and we see the other face.
+            double cos = Math.cos(Math.toRadians(angle));
+            BufferedImage face = cos &gt;= 0 ? headsImage : tailsImage;
+            double size = 180, scaleX = 1 + 0.15 * up;
+            double cy = 250 - 40 - size / 2 - 120 * up;
+            g.translate(cx, cy);
+            g.scale(scaleX, Math.abs(cos));
+            if (face != null &amp;&amp; Math.abs(cos) &gt; 0.01) g.drawImage(face, (int) (-size / 2), (int) (-size / 2), (int) size, (int) size, null);
+            g.dispose();
+        }
+    }
+
+    /** One of the last flips under the table: a small coin with H or T. */
+    static final class SmallCoin extends JComponent {
+        final boolean heads;
+
+        SmallCoin(boolean heads) {
+            this.heads = heads;
+            setPreferredSize(new Dimension(24, 24));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            Color[] colors = heads ? new Color[]{new Color(0xfff4c2), new Color(0xe8b455), new Color(0xa8701a)}
+                : new Color[]{new Color(0xf4dca0), new Color(0xc99a3d), new Color(0x7a5214)};
+            g.setPaint(new RadialGradientPaint(new Point(8, 7), 16, new float[]{0, 0.5f, 1}, colors));
+            g.fill(new Ellipse2D.Double(0, 0, 24, 24));
+            g.setColor(new Color(0x6b4410));
+            g.setFont(Ui.font(12, true));
+            Ui.centerText(g, heads ? "H" : "T", 12, 12);
+            g.dispose();
+        }
+    }
+
+    /** A round button like a casino chip, with a dashed white ring. */
+    static final class CallButton extends JComponent {
+        final String label;
+        final Color inner, outer, rim;
+        boolean pressed = false;
+
+        CallButton(String label, Color inner, Color outer, Color rim, Runnable onTap) {
+            this.label = label;
+            this.inner = inner;
+            this.outer = outer;
+            this.rim = rim;
+            setPreferredSize(new Dimension(98, 102));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    if (!isEnabled()) return;
+                    pressed = true;
+                    repaint();
+                }
+
+                @Override public void mouseReleased(MouseEvent e) {
+                    if (!pressed) return;
+                    pressed = false;
+                    repaint();
+                    if (isEnabled() &amp;&amp; contains(e.getPoint())) onTap.run();
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            if (!isEnabled()) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.5f));
+            double r = Math.min(getWidth(), getHeight() - 10) / 2.0 - 1;
+            double cx = getWidth() / 2.0, cy = r + 1 + (pressed ? 2 : 0);
+            g.setColor(rim);
+            g.fill(new Ellipse2D.Double(cx - r, cy + 4 - r, 2 * r, 2 * r));
+            g.setPaint(new RadialGradientPaint(new Point.Double(cx, cy), (float) r, new float[]{0, 0.55f, 0.56f, 1},
+                new Color[]{inner, inner, outer, outer}));
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            g.setColor(new Color(255, 255, 255, 0xd9));
+            g.setStroke(new BasicStroke(6, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{12, 8}, 0));
+            double rr = r - 3;
+            g.draw(new Ellipse2D.Double(cx - rr, cy - rr, 2 * rr, 2 * rr));
+            g.setColor(Color.WHITE);
+            g.setFont(Ui.font(17, true));
+            Ui.centerText(g, label, cx, cy);
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new CoinFlip().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Flip by dragging the coin upwards: a faster drag, more turns.</li>
+    <li>Let the coin land on its edge, once in a thousand flips.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/coin-flip/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/coin-flip/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

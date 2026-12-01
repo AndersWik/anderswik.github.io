@@ -1,0 +1,686 @@
+---
+layout: default
+title: "Sic bo"
+permalink: /tutorials/java/sic-bo/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "dice", "Dice.java", "DieView", "ToIntFunction", "lambda", "record", "Map.ofEntries", "instance initializer", "Random", "Timer", "CanvasView", "Path2D", "SVG"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sic bo</h1>
+<p>Sic Bo, the old Chinese dice game: three dice are shaken under a glass dome, and you bet on what they show. Small or Big, any triple, an exact total, or a number that will show on the dice. Every kind of bet is one small function from the three dice to what it pays, which keeps the game short. It is the first game with dice, so it brings in the dice kit too.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/sic-bo/menu.webp" alt="The menu of Sic Bo" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/sic-bo/game.webp" alt="Sic Bo running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>sic-bo</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/SicBo.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <code>Dice.java</code>, <code>DieView.java</code>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res SicBo</code></pre>
+
+  <h2>Step 2: Bets as functions</h2>
+<pre><code class="language-java">private record Bet(String label, String small, int number, boolean wide, ToIntFunction&lt;int[]&gt; wins) {}</code></pre>
+<pre><code class="language-java">private static boolean isTriple(int[] d) {
+    return d[0] == d[1] &amp;&amp; d[1] == d[2];
+}</code></pre>
+<pre><code class="language-java">private static int sum(int[] d) {
+    return d[0] + d[1] + d[2];
+}</code></pre>
+<pre><code class="language-java">private final List&lt;Bet&gt; wide = List.of(
+    new Bet("Small", "4 to 10, pays 1", 0, true, d -&gt; sum(d) &lt;= 10 &amp;&amp; !isTriple(d) ? 1 : 0),
+    new Bet("Any triple", "pays 30", 0, true, d -&gt; isTriple(d) ? 30 : 0),
+    new Bet("Big", "11 to 17, pays 1", 0, true, d -&gt; sum(d) &gt;= 11 &amp;&amp; !isTriple(d) ? 1 : 0));</code></pre>
+  <p>A bet's <code>wins</code> is a <code>ToIntFunction&lt;int[]&gt;</code>: a function that takes the three dice and gives a whole number, how many times the bet it pays, or 0 when it loses. Small pays 1 on a total of 4 to 10, but not on a triple: that is the house's edge.</p>
+<pre><code class="language-java">private static final Map&lt;Integer, Integer&gt; TOTAL_PAYS = Map.ofEntries(Map.entry(4, 60), Map.entry(5, 30), Map.entry(6, 17),
+    Map.entry(7, 12), Map.entry(8, 8), Map.entry(9, 6), Map.entry(10, 6), Map.entry(11, 6), Map.entry(12, 6), Map.entry(13, 8),
+    Map.entry(14, 12), Map.entry(15, 17), Map.entry(16, 30), Map.entry(17, 60));</code></pre>
+<pre><code class="language-java">private final List&lt;Bet&gt; totals = new ArrayList&lt;&gt;();
+private final List&lt;Bet&gt; numbers = new ArrayList&lt;&gt;();
+{
+    for (int t = 4; t &lt;= 17; t++) {
+        int total = t;
+        totals.add(new Bet(String.valueOf(t), "pays " + TOTAL_PAYS.get(t), 0, false, d -&gt; sum(d) == total ? TOTAL_PAYS.get(total) : 0));
+    }
+    for (int n = 1; n &lt;= 6; n++) {
+        int number = n;
+        numbers.add(new Bet("Number " + n, "", n, false, d -&gt; (d[0] == number ? 1 : 0) + (d[1] == number ? 1 : 0) + (d[2] == number ? 1 : 0)));
+    }
+}</code></pre>
+  <p>The 14 totals and 6 numbers are made in loops, in an <strong>instance initializer</strong>: a block <code>{ ... }</code> in the class, which runs when the game is made, before the constructor's own code. Each lambda needs its own copy of the loop variable, <code>total</code> and <code>number</code>, because a lambda can only use variables that don't change. A number bet pays once for each die that shows it: <code>(d[0] == number ? 1 : 0) + ...</code>.</p>
+
+  <h2>Step 3: Rolling</h2>
+<pre><code class="language-java">private void roll() {
+    if (coins == 0) {
+        coins = START_COINS;
+        bet = 10;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    if (choice == null) {
+        status = "Click a box on the table first, to put your chip on it.";
+        showNumbers();
+        return;
+    }
+    bet = Math.min(bet, coins);
+    coins -= bet;
+    rolling = true;
+    status = "Shaking...";
+    showNumbers();
+    dome.shaking = true;
+    dome.startLoop();
+    shakeTimer = Ui.every(80, () -&gt; {
+        dice = new int[]{rollDie(), rollDie(), rollDie()};
+        Sound.play(Sound.Tone.of(500 + random.nextDouble() * 700, 30, Sound.Wave.SQUARE, 0.04).to(250).attack(1));
+    });
+    stopTimer = Ui.later(ROLL_TIME, () -&gt; {
+        shakeTimer.stop();
+        dice = new int[]{rollDie(), rollDie(), rollDie()};
+        rolling = false;
+        finishRoll();
+    });
+}</code></pre>
+  <p>While the dome shakes, the dice change every 80 ms with a little rattle, and after <code>ROLL_TIME</code> the last change is the result.</p>
+<pre><code class="language-java">private void finishRoll() {
+    dome.shaking = false;
+    dome.stopLoop();
+    rolled = true;
+    Bet c = choice;
+    if (c == null) return;
+    String text = dice[0] + " + " + dice[1] + " + " + dice[2] + " = " + sum(dice) + (isTriple(dice) ? ", a triple!" : ".") + " ";
+    int times = c.wins().applyAsInt(dice);
+    if (times &gt; 0) {
+        int win = bet * times;
+        coins += bet + win;  // the bet back, and the win
+        text += "You win " + win + " coins!";
+        Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else {
+        text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+    }
+    status = text;
+    save();
+    showNumbers();
+}</code></pre>
+  <p><code>applyAsInt</code> calls the bet's function. That is all the rules there are.</p>
+
+  <h2>Step 4: The dice kit</h2>
+<pre><code class="language-java">/** "50,8 94,88 6,88 M50,62 50,96" to a path; M starts a new line. */
+static Path2D path(String points, boolean close) {
+    Path2D p = new Path2D.Double();
+    for (String part : points.split("M")) {
+        if (part.isBlank()) continue;
+        String[] xy = part.trim().split(" ");
+        for (int i = 0; i &lt; xy.length; i++) {
+            String[] v = xy[i].split(",");
+            double x = Double.parseDouble(v[0]), y = Double.parseDouble(v[1]);
+            if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+        }
+        if (close) p.closePath();
+    }
+    return p;
+}</code></pre>
+<pre><code class="language-java">/** The same, with other colors: pips, and the light and dark of the gradient (null for the usual). */
+public static void draw(Graphics2D g0, int sides, int value, double left, double top, double size, double tilt,
+                        boolean shadow, Color pipColor, Color light, Color dark) {
+    Kind kind = KINDS.getOrDefault(sides, KINDS.get(6));
+    Graphics2D g = Ui.smooth(g0.create());
+    g.translate(left, top);
+    g.rotate(Math.toRadians(tilt), size / 2, size / 2);
+    g.scale(size / 100, size / 100);
+    Shape body = sides == 6 ? new RoundRectangle2D.Double(6, 6, 88, 88, 32, 32) : path(kind.shape(), true);
+    if (shadow) {
+        g.setColor(new Color(0, 0, 0, 60));
+        g.translate(0, 5);
+        g.fill(body);
+        g.translate(0, -5);
+    }
+    g.setPaint(new GradientPaint(0, 0, light != null ? light : kind.light(), 100, 100, dark != null ? dark : kind.dark()));
+    g.fill(body);
+    g.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+    g.setColor(new Color(0, 0, 0, sides == 6 ? 64 : 77));
+    g.draw(body);
+    if (!kind.lines().isEmpty()) {
+        g.setColor(new Color(255, 255, 255, 89));
+        g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(path(kind.lines(), false));
+    }
+    if (value &gt; 0) {
+        if (sides == 6) {
+            g.setColor(pipColor != null ? pipColor : value == 1 ? new Color(0xc0392b) : new Color(0x1c1c1c));
+            for (int[] p : SPOTS.getOrDefault(value, new int[0][])) g.fill(new Ellipse2D.Double(p[0] - 8, p[1] - 8, 16, 16));
+        } else {
+            g.setColor(kind.ink());
+            String s = Integer.toString(value);
+            g.setFont(Ui.font(sides == 4 || s.length() &gt; 1 ? 26 : 32, true));
+            Ui.centerText(g, s, 50, kind.y());
+            // 6 and 9 get a line under them, so you can tell them apart.
+            if ((value == 6 || value == 9) &amp;&amp; sides &gt; 6) {
+                g.setStroke(new BasicStroke(2));
+                g.draw(new Line2D.Double(44, kind.y() + 16, 56, kind.y() + 16));
+            }
+        }
+    }
+    g.dispose();
+}</code></pre>
+  <p><code>Dice.draw</code> paints a die of any kind: the six-sided one with pips, and the D4, D8, D10, D12 and D20 as flat shapes with the number on them, the same shapes as the web version's SVG dice. Each shape is a list of points on a 100 × 100 grid, like an SVG polygon, and <code>path</code> turns it into a <code>Path2D</code>. <code>translate</code>, <code>rotate</code> and <code>scale</code> put the grid where the die goes, at its size, tilted. A <code>DieView</code> is a component that shows one die.</p>
+
+  <h2>Step 5: The dome</h2>
+<pre><code class="language-java">@Override protected void draw(Ctx ctx) {
+    Graphics2D g = ctx.graphics();
+    Ellipse2D oval = new Ellipse2D.Double(5, 3, 230, 117);
+    // The dome: a glass oval with a shine at the top left.
+    g.setPaint(new RadialGradientPaint(new Point2D.Double(120, 63), 120, new float[]{0, 0.55f, 1},
+        new Color[]{new Color(255, 255, 255, 0x0d), new Color(255, 255, 255, 0x0d), new Color(255, 255, 255, 0x4d)}));
+    g.fill(oval);
+    g.setPaint(new RadialGradientPaint(new Point2D.Double(72, 32), 60, new float[]{0, 1},
+        new Color[]{new Color(255, 255, 255, 0x73), new Color(255, 255, 255, 0)}));
+    g.fill(oval);
+    g.setStroke(new BasicStroke(2));
+    g.setColor(new Color(255, 255, 255, 0x80));
+    g.draw(oval);
+    // The dice: red pips on the 1 and the 4, as on Chinese dice.
+    for (int i = 0; i &lt; 3; i++) {
+        double x = 120 - 30 - 60 + i * 60;
+        double tilt = shaking ? (time * 1200 + i * 120) % 360 : 0;
+        double dy = shaking ? Math.sin(time * 20 + i) * 6 : 0;
+        int v = dice[i];
+        Dice.draw(g, 6, v, x, 38 + dy, 50, tilt, true, v == 1 || v == 4 ? new Color(0xc8102e) : new Color(0x1d1d1d),
+            Color.WHITE, new Color(0xdcdcdc));
+    }
+}</code></pre>
+  <p>The dome is a <code>CanvasView</code>: while it shakes, its loop runs, and the dice jiggle with <code>Math.sin</code> of the time.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Bet on Small and roll: totals of 10 or less win, unless all three dice are the same.</li>
+    <li>Bet on Number 3: one 3 pays 1, two pay 2, three pay 3.</li>
+    <li>Bet on the total 4: it hardly ever comes, and pays 60.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/SicBo.java</strong></p>
+<pre><code class="language-java">// Sic Bo: three dice under a glass dome.
+//
+// Every bet is a function from the three dice to how many times the bet
+// it pays: 0 when it loses. Small pays 1 on 4-10, Big 1 on 11-17 (both
+// lose on a triple), a total pays more the rarer it is, and a number pays
+// once for every die that shows it.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.function.ToIntFunction;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class SicBo extends Game {
+    static final int START_COINS = 100;
+    static final int BET_STEP = 5;
+    static final int MAX_BET = 50;
+    static final int ROLL_TIME = 1200;  // ms the dome is shaken
+
+    private record Bet(String label, String small, int number, boolean wide, ToIntFunction&lt;int[]&gt; wins) {}
+
+    private static final Map&lt;Integer, Integer&gt; TOTAL_PAYS = Map.ofEntries(Map.entry(4, 60), Map.entry(5, 30), Map.entry(6, 17),
+        Map.entry(7, 12), Map.entry(8, 8), Map.entry(9, 6), Map.entry(10, 6), Map.entry(11, 6), Map.entry(12, 6), Map.entry(13, 8),
+        Map.entry(14, 12), Map.entry(15, 17), Map.entry(16, 30), Map.entry(17, 60));
+
+    private static boolean isTriple(int[] d) {
+        return d[0] == d[1] &amp;&amp; d[1] == d[2];
+    }
+
+    private static int sum(int[] d) {
+        return d[0] + d[1] + d[2];
+    }
+
+    private final List&lt;Bet&gt; wide = List.of(
+        new Bet("Small", "4 to 10, pays 1", 0, true, d -&gt; sum(d) &lt;= 10 &amp;&amp; !isTriple(d) ? 1 : 0),
+        new Bet("Any triple", "pays 30", 0, true, d -&gt; isTriple(d) ? 30 : 0),
+        new Bet("Big", "11 to 17, pays 1", 0, true, d -&gt; sum(d) &gt;= 11 &amp;&amp; !isTriple(d) ? 1 : 0));
+    private final List&lt;Bet&gt; totals = new ArrayList&lt;&gt;();
+    private final List&lt;Bet&gt; numbers = new ArrayList&lt;&gt;();
+    {
+        for (int t = 4; t &lt;= 17; t++) {
+            int total = t;
+            totals.add(new Bet(String.valueOf(t), "pays " + TOTAL_PAYS.get(t), 0, false, d -&gt; sum(d) == total ? TOTAL_PAYS.get(total) : 0));
+        }
+        for (int n = 1; n &lt;= 6; n++) {
+            int number = n;
+            numbers.add(new Bet("Number " + n, "", n, false, d -&gt; (d[0] == number ? 1 : 0) + (d[1] == number ? 1 : 0) + (d[2] == number ? 1 : 0)));
+        }
+    }
+    private final Random random = new Random();
+
+    private int coins = START_COINS, bet = 10;
+    private Bet choice = null;
+    private boolean rolling = false, rolled = false;
+    private int[] dice = {1, 2, 3};
+    private String status = "Put your chip on the table, and press Roll.";
+    private Timer shakeTimer, stopTimer;
+
+    private DomeView dome;
+    private final List&lt;BetBox&gt; boxes = new ArrayList&lt;&gt;();
+    private Ui.Text statusText;
+    private JLabel betText, coinsText;
+    private Ui.Button betMinus, betPlus, rollButton;
+
+    public SicBo() {
+        super("Sic Bo");
+    }
+
+    @Override protected boolean canContinue() { return rolled; }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        bet = prefs.getInt("bet", 10);
+        choice = null;
+        rolled = false;
+        status = "Put your chip on the table, and press Roll.";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (shakeTimer != null) shakeTimer.stop();
+        if (stopTimer != null) stopTimer.stop();
+        if (rolling) {
+            rolling = false;
+            dice = new int[]{rollDie(), rollDie(), rollDie()};
+            finishRoll();
+        }
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Sic Bo"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 14, 16, 14));
+        dome = new DomeView();
+        dome.setPreferredSize(new Dimension(240, 126));
+        felt.add(dome);
+        boxes.clear();
+        JPanel board = Ui.column();
+        board.add(line(wide, 60));
+        board.add(line(totals.subList(0, 7), 54));
+        board.add(line(totals.subList(7, 14), 54));
+        board.add(line(numbers, 50));
+        felt.add(Ui.gap(12));
+        felt.add(board);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(40, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        rollButton = Ui.mainButton("Roll", this::roll);
+        card.add(rollButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Three dice are shaken under a glass dome. Click a box on the table to put your chip on it, and press Roll.",
+            "Small wins if the dice add up to 4 to 10, and Big if they add up to 11 to 17. Both pay as much as you bet, but both lose on three of the same.",
+            "Any triple wins on three of the same, and pays 30 times your bet.",
+            "A total, 4 to 17, wins if the dice add up to exactly that. The rarer the total, the more it pays: up to 60 times your bet.",
+            "A number, 1 to 6, wins once for every die that shows it: as much as you bet for one die, twice for two, three times for three.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        showNumbers();
+        return page.root();
+    }
+
+    private JPanel line(List&lt;Bet&gt; bets, int height) {
+        JPanel r = new JPanel(new GridLayout(1, bets.size(), 4, 0));
+        r.setOpaque(false);
+        r.setBorder(new EmptyBorder(2, 0, 2, 0));
+        for (Bet b : bets) {
+            BetBox box = new BetBox(b);
+            boxes.add(box);
+            r.add(box);
+        }
+        r.setPreferredSize(new Dimension(300, height + 4));
+        r.setMaximumSize(new Dimension(Integer.MAX_VALUE, height + 4));
+        return r;
+    }
+
+    /** One box on the table to bet on: a name and what it pays, or a die for a number. */
+    final class BetBox extends JComponent {
+        final Bet b;
+
+        BetBox(Bet b) {
+            this.b = b;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(b.label());
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { choose(b); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            boolean won = rolled &amp;&amp; !rolling &amp;&amp; b.wins().applyAsInt(dice) &gt; 0;
+            g.setColor(won ? new Color(0xf6d77a) : new Color(255, 255, 255, 0xb3));
+            g.setStroke(new BasicStroke(won ? 3 : 2));
+            g.draw(new RoundRectangle2D.Double(1.5, 1.5, w - 3, h - 3, 16, 16));
+            if (b.number() &gt; 0) {
+                Dice.draw(g, 6, b.number(), w / 2.0 - 16, h / 2.0 - 16, 32, 0);
+            } else {
+                g.setColor(Color.WHITE);
+                g.setFont(Ui.font(b.wide() ? 18 : 16, true));
+                boolean twoLines = !b.small().isEmpty();
+                Ui.centerText(g, b.label(), w / 2.0, h / 2.0 - (twoLines ? 8 : 0));
+                if (twoLines) {
+                    g.setFont(Ui.font(b.wide() ? 11 : 9, true));
+                    Ui.centerText(g, b.small(), w / 2.0, h / 2.0 + 11);
+                }
+            }
+            if (b == choice) Ui.paintChip(g, String.valueOf(bet), w - 2 - 13, h - 2 - 13, 26);
+            g.dispose();
+        }
+    }
+
+    private void save() {
+        prefs.putInt("coins", coins);
+        prefs.putInt("bet", bet);
+    }
+
+    private int rollDie() {
+        return 1 + random.nextInt(6);
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, !rolling &amp;&amp; bet &gt; BET_STEP);
+        Ui.enabled(betPlus, !rolling &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(coins, BET_STEP)));
+        Ui.enabled(rollButton, !rolling);
+        rollButton.setText(coins == 0 ? "Start over" : "Roll");
+        statusText.setText(status);
+        for (BetBox b : boxes) b.repaint();
+        dome.repaint();
+    }
+
+    private void roll() {
+        if (coins == 0) {
+            coins = START_COINS;
+            bet = 10;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (choice == null) {
+            status = "Click a box on the table first, to put your chip on it.";
+            showNumbers();
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        rolling = true;
+        status = "Shaking...";
+        showNumbers();
+        dome.shaking = true;
+        dome.startLoop();
+        shakeTimer = Ui.every(80, () -&gt; {
+            dice = new int[]{rollDie(), rollDie(), rollDie()};
+            Sound.play(Sound.Tone.of(500 + random.nextDouble() * 700, 30, Sound.Wave.SQUARE, 0.04).to(250).attack(1));
+        });
+        stopTimer = Ui.later(ROLL_TIME, () -&gt; {
+            shakeTimer.stop();
+            dice = new int[]{rollDie(), rollDie(), rollDie()};
+            rolling = false;
+            finishRoll();
+        });
+    }
+
+    private void finishRoll() {
+        dome.shaking = false;
+        dome.stopLoop();
+        rolled = true;
+        Bet c = choice;
+        if (c == null) return;
+        String text = dice[0] + " + " + dice[1] + " + " + dice[2] + " = " + sum(dice) + (isTriple(dice) ? ", a triple!" : ".") + " ";
+        int times = c.wins().applyAsInt(dice);
+        if (times &gt; 0) {
+            int win = bet * times;
+            coins += bet + win;  // the bet back, and the win
+            text += "You win " + win + " coins!";
+            Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else {
+            text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+        }
+        status = text;
+        save();
+        showNumbers();
+    }
+
+    private static String betName(Bet b) {
+        if (b.number() &gt; 0) return "the number " + b.number();
+        if (b.label().chars().allMatch(Character::isDigit)) return "a total of " + b.label();
+        return b.label();
+    }
+
+    private void choose(Bet b) {
+        if (rolling) return;
+        choice = b;
+        status = "Your bet: " + betName(b) + ". Press Roll!";
+        showNumbers();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(Math.min(MAX_BET, Math.max(coins, BET_STEP)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    /** The glass dome with the three dice under it. They tumble while it is shaken. */
+    final class DomeView extends CanvasView {
+        boolean shaking = false;
+        private double time = 0;
+
+        DomeView() {
+            super(240, 126);
+        }
+
+        @Override protected void update(double dt) { time += dt; }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            Ellipse2D oval = new Ellipse2D.Double(5, 3, 230, 117);
+            // The dome: a glass oval with a shine at the top left.
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(120, 63), 120, new float[]{0, 0.55f, 1},
+                new Color[]{new Color(255, 255, 255, 0x0d), new Color(255, 255, 255, 0x0d), new Color(255, 255, 255, 0x4d)}));
+            g.fill(oval);
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(72, 32), 60, new float[]{0, 1},
+                new Color[]{new Color(255, 255, 255, 0x73), new Color(255, 255, 255, 0)}));
+            g.fill(oval);
+            g.setStroke(new BasicStroke(2));
+            g.setColor(new Color(255, 255, 255, 0x80));
+            g.draw(oval);
+            // The dice: red pips on the 1 and the 4, as on Chinese dice.
+            for (int i = 0; i &lt; 3; i++) {
+                double x = 120 - 30 - 60 + i * 60;
+                double tilt = shaking ? (time * 1200 + i * 120) % 360 : 0;
+                double dy = shaking ? Math.sin(time * 20 + i) * 6 : 0;
+                int v = dice[i];
+                Dice.draw(g, 6, v, x, 38 + dy, 50, tilt, true, v == 1 || v == 4 ? new Color(0xc8102e) : new Color(0x1d1d1d),
+                    Color.WHITE, new Color(0xdcdcdc));
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new SicBo().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>The dice kit</h2>
+<p><strong>Dice.java</strong></p>
+{% raw %}<pre><code class="language-java">import java.awt.*;
+import java.awt.geom.*;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Dice: the six-sided die with pips, and the D4, D8, D10, D12 and D20 as flat
+ * shapes with the number on top. The shapes are the same as the SVG dice of
+ * the web versions, on a 100 x 100 grid. DieView shows one die.
+ * Shared by the dice games (scripts/kit/Dice.java).
+ */
+public final class Dice {
+    private Dice() {}
+
+    record Kind(String shape, String lines, Color light, Color dark, Color ink, double y) {}
+
+    static final Map&lt;Integer, Kind&gt; KINDS = Map.of(
+        4, new Kind("50,8 94,88 6,88", "", new Color(0xff7a6b), new Color(0xc0392b), Color.WHITE, 62),
+        6, new Kind("", "", Color.WHITE, new Color(0xe6e1d6), new Color(0x1c1c1c), 50),
+        8, new Kind("50,4 92,50 50,96 8,50", "8,50 92,50", new Color(0x7cb3ff), new Color(0x1d4fa8), Color.WHITE, 50),
+        10, new Kind("50,4 92,42 50,96 8,42", "8,42 50,62 92,42 M50,62 50,96", new Color(0x6ee7a8), new Color(0x15803d), Color.WHITE, 40),
+        12, new Kind("50,4 94,36 77,92 23,92 6,36", "", new Color(0xc4a5ff), new Color(0x6d28d9), Color.WHITE, 54),
+        20, new Kind("50,3 92,27 92,73 50,97 8,73 8,27",
+            "50,22 82,74 18,74 50,22 M50,3 50,22 M92,27 82,74 M92,73 82,74 M8,27 18,74 M8,73 18,74 M50,97 50,74",
+            new Color(0xffc46b), new Color(0xd97706), new Color(0x3b2300), 56));
+
+    /** Where the pips go on a six-sided die. */
+    static final Map&lt;Integer, int[][]&gt; SPOTS = Map.of(
+        1, new int[][]{{50, 50}},
+        2, new int[][]{{28, 28}, {72, 72}},
+        3, new int[][]{{28, 28}, {50, 50}, {72, 72}},
+        4, new int[][]{{28, 28}, {72, 28}, {28, 72}, {72, 72}},
+        5, new int[][]{{28, 28}, {72, 28}, {50, 50}, {28, 72}, {72, 72}},
+        6, new int[][]{{28, 26}, {72, 26}, {28, 50}, {72, 50}, {28, 74}, {72, 74}});
+
+    /** "50,8 94,88 6,88 M50,62 50,96" to a path; M starts a new line. */
+    static Path2D path(String points, boolean close) {
+        Path2D p = new Path2D.Double();
+        for (String part : points.split("M")) {
+            if (part.isBlank()) continue;
+            String[] xy = part.trim().split(" ");
+            for (int i = 0; i &lt; xy.length; i++) {
+                String[] v = xy[i].split(",");
+                double x = Double.parseDouble(v[0]), y = Double.parseDouble(v[1]);
+                if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+            }
+            if (close) p.closePath();
+        }
+        return p;
+    }
+
+    /** Draw a die with [sides] showing [value] (0: no number) in the square at left, top of size pixels, turned tilt degrees. */
+    public static void draw(Graphics2D g0, int sides, int value, double left, double top, double size, double tilt) {
+        draw(g0, sides, value, left, top, size, tilt, true, null, null, null);
+    }
+
+    /** The same, with other colors: pips, and the light and dark of the gradient (null for the usual). */
+    public static void draw(Graphics2D g0, int sides, int value, double left, double top, double size, double tilt,
+                            boolean shadow, Color pipColor, Color light, Color dark) {
+        Kind kind = KINDS.getOrDefault(sides, KINDS.get(6));
+        Graphics2D g = Ui.smooth(g0.create());
+        g.translate(left, top);
+        g.rotate(Math.toRadians(tilt), size / 2, size / 2);
+        g.scale(size / 100, size / 100);
+        Shape body = sides == 6 ? new RoundRectangle2D.Double(6, 6, 88, 88, 32, 32) : path(kind.shape(), true);
+        if (shadow) {
+            g.setColor(new Color(0, 0, 0, 60));
+            g.translate(0, 5);
+            g.fill(body);
+            g.translate(0, -5);
+        }
+        g.setPaint(new GradientPaint(0, 0, light != null ? light : kind.light(), 100, 100, dark != null ? dark : kind.dark()));
+        g.fill(body);
+        g.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(0, 0, 0, sides == 6 ? 64 : 77));
+        g.draw(body);
+        if (!kind.lines().isEmpty()) {
+            g.setColor(new Color(255, 255, 255, 89));
+            g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(path(kind.lines(), false));
+        }
+        if (value &gt; 0) {
+            if (sides == 6) {
+                g.setColor(pipColor != null ? pipColor : value == 1 ? new Color(0xc0392b) : new Color(0x1c1c1c));
+                for (int[] p : SPOTS.getOrDefault(value, new int[0][])) g.fill(new Ellipse2D.Double(p[0] - 8, p[1] - 8, 16, 16));
+            } else {
+                g.setColor(kind.ink());
+                String s = Integer.toString(value);
+                g.setFont(Ui.font(sides == 4 || s.length() &gt; 1 ? 26 : 32, true));
+                Ui.centerText(g, s, 50, kind.y());
+                // 6 and 9 get a line under them, so you can tell them apart.
+                if ((value == 6 || value == 9) &amp;&amp; sides &gt; 6) {
+                    g.setStroke(new BasicStroke(2));
+                    g.draw(new Line2D.Double(44, kind.y() + 16, 56, kind.y() + 16));
+                }
+            }
+        }
+        g.dispose();
+    }
+
+    /** All the kinds of dice there are. */
+    public static final List&lt;Integer&gt; SIDES = List.of(4, 6, 8, 10, 12, 20);
+}</code></pre>{% endraw %}
+<p><strong>DieView.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import javax.swing.*;
+
+/** A view that shows one die. */
+public class DieView extends JComponent {
+    public int sides;
+    public int value;
+    public double tilt = 0;
+    public Color pipColor, light, dark;   // null for the usual white die
+    public double dx = 0, dy = 0, zoom = 1; // moved and scaled, for animations
+
+    public DieView(int sides, int value, int size) {
+        this.sides = sides;
+        this.value = value;
+        Dimension d = new Dimension(size, size);
+        setPreferredSize(d);
+        setMinimumSize(d);
+        setMaximumSize(d);
+    }
+
+    public void show(int value) {
+        this.value = value;
+        repaint();
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        Graphics2D g = (Graphics2D) g0;
+        double s = Math.min(getWidth(), getHeight()) * 0.86 * zoom;
+        Dice.draw(g, sides, value, (getWidth() - s) / 2 + dx, (getHeight() - s) / 2 - s * 0.03 + dy, s, tilt, true, pipColor, light, dark);
+    }
+}</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the "specific triple" bet: three of one number you pick, paying 180.</li>
+    <li>Allow chips on several boxes at once, and pay each of them.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/sic-bo/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/sic-bo/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

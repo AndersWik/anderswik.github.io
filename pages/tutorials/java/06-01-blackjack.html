@@ -1,0 +1,1228 @@
+---
+layout: default
+title: "Blackjack"
+permalink: /tutorials/java/blackjack/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "Game.java", "abstract class", "extends", "override", "protected", "menu", "playing cards", "PlayingCard", "record", "Cards.java", "CardView", "ChipView", "shuffle", "Collections.shuffle", "ArrayList", "state", "render", "animation", "Timer"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Blackjack</h1>
+<p>Blackjack against the dealer: get closer to 21 than the dealer, without going over. Bet with chips, then hit, stand, double down, split a pair, or take insurance when the dealer shows an ace. It is the first game in these tutorials, so it brings in the two kits most games use: <code>Game.java</code>, the menu and game screens every game shares, and the card kit, with the cards, their pictures and the chips.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/blackjack/menu.webp" alt="The menu of Blackjack" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/blackjack/game.webp" alt="Blackjack running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>blackjack</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Blackjack.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <code>Game.java</code>, <code>PlayingCard.java</code>, <code>Cards.java</code>, <code>CardView.java</code>, <code>ChipView.java</code>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Blackjack</code></pre>
+
+  <h2>Step 2: A game</h2>
+<pre><code class="language-java">public abstract class Game {
+    protected final JFrame frame;
+    protected final Preferences prefs;
+    private final String name;
+    private boolean inGame = false;
+
+    protected Game(String name) {
+        this.name = name;
+        frame = Ui.frame(name);
+        prefs = Ui.prefs(getClass());
+    }
+
+    /** The game screen. Called every time the game is shown, so it is built from the state. */
+    protected abstract JComponent buildGame();
+
+    /** Options on the menu, under Play: levels, number of players. */
+    protected void menuOptions(JPanel menu) {}
+
+    protected String playLabel() { return "Play"; }
+
+    /** A line under the name on the menu, or null. */
+    protected String subtitle() { return null; }
+
+    /** True when there is a game to continue. */
+    protected boolean canContinue() { return false; }
+
+    /** Start a new game: set up the state. */
+    protected void onNewGame() {}
+
+    /** Called when the game is left for the menu: stop timers and loops. */
+    protected void onLeaveGame() {}</code></pre>
+  <p><code>Game</code> is an <strong>abstract class</strong>: a class with some methods left for others to write, that can't be made on its own. A game <code>extends</code> it, and gets the window, the saved <code>prefs</code>, the menu with its Play and Continue buttons, and the "← Menu" bar over the game. It must write <code>buildGame</code>, which is <code>abstract</code>, and may <strong>override</strong> the others, which do nothing unless they are overridden. <code>protected</code> means that only <code>Game</code> and the classes that extend it see them.</p>
+<pre><code class="language-java">public Blackjack() {
+    super("Blackjack");
+}</code></pre>
+<pre><code class="language-java">@Override protected boolean canContinue() { return !dealer.isEmpty() || balance != START_BALANCE; }</code></pre>
+<pre><code class="language-java">@Override protected void onNewGame() {
+    balance = START_BALANCE;
+    bet = 0;
+    playing = false;
+    dealer.clear();
+    hands.clear();
+    active = 0;
+    message = "Click the chips to place a bet.";
+}</code></pre>
+  <p>The constructor calls <code>super("Blackjack")</code>, the constructor of <code>Game</code>, with the name for the window and the menu. Continue shows on the menu when <code>canContinue</code> says there is a game going, and Play calls <code>onNewGame</code> first and then <code>buildGame</code>. <code>@Override</code> asks the compiler to check that the method really overrides one: a typo in the name would be an error, instead of a new method nobody calls.</p>
+<pre><code class="language-java">public void showGame() {
+    inGame = true;
+    JPanel screen = new JPanel(new BorderLayout());
+    screen.setBackground(Ui.BG);
+    JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+    bar.setBackground(Ui.BG);
+    Ui.Button back = Ui.button("← Menu", Ui.Style.LIGHT, 14, this::showMenu).compact();
+    back.setBorder(new EmptyBorder(4, 12, 4, 12));
+    bar.add(back);
+    screen.add(bar, BorderLayout.NORTH);
+    screen.add(buildGame(), BorderLayout.CENTER);
+    screen.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "menu");
+    screen.getActionMap().put("menu", new AbstractAction() {
+        @Override public void actionPerformed(ActionEvent e) { showMenu(); }
+    });
+    Ui.show(frame, screen);
+}</code></pre>
+  <p>Every time the game is shown, it is built again from the state with <code>buildGame</code>. That is why the game keeps all it needs to know in fields, and draws the screen from them.</p>
+
+  <h2>Step 3: The cards</h2>
+<p><strong>PlayingCard.java</strong></p>
+<pre><code class="language-java">/** A card: rank 1 (ace) to 13 (king), and suit "♠", "♥", "♦" or "♣". */
+public record PlayingCard(int rank, String suit) {
+    public boolean red() { return suit.equals("♥") || suit.equals("♦"); }
+
+    public String label() { return Cards.rankLabel(rank); }
+
+    @Override public String toString() { return label() + suit; }
+}</code></pre>
+<pre><code class="language-java">/** A new deck of 52 cards, shuffled. */
+public static List&lt;PlayingCard&gt; deck() {
+    List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    for (String s : SUITS) for (int r = 1; r &lt;= 13; r++) deck.add(new PlayingCard(r, s));
+    Collections.shuffle(deck);
+    return deck;
+}</code></pre>
+  <p>A card is a record: a rank from 1, the ace, to 13, the king, and a suit. A deck is the 52, one of each, and <code>Collections.shuffle</code> mixes them. <code>Cards.draw</code> paints a card, face up or down, and a <code>CardView</code> is a component that shows one, and can slide it in and turn it over.</p>
+<pre><code class="language-java">private static final class Card {
+    final PlayingCard card;
+    final int number;
+    String state = null;  // null when new, then "down" or "up"
+
+    Card(PlayingCard card, int number) {
+        this.card = card;
+        this.number = number;
+    }
+}</code></pre>
+<pre><code class="language-java">private static final class Hand {
+    final List&lt;Card&gt; cards;
+    int bet;
+
+    Hand(List&lt;Card&gt; cards, int bet) {
+        this.cards = cards;
+        this.bet = bet;
+    }
+}</code></pre>
+  <p>The game wraps each card in a <code>Card</code> of its own, with a number for the order it was dealt and whether it has been shown yet, for the animations. A hand is its cards and its bet: after a split there are two.</p>
+<pre><code class="language-java">private Card drawCard() {
+    drawn++;
+    return new Card(deck.remove(deck.size() - 1), drawn);
+}</code></pre>
+  <p>Cards are drawn from the end of the list: <code>remove(size() - 1)</code> is quick, while taking the first would move all the others along.</p>
+
+  <h2>Step 4: Counting</h2>
+<pre><code class="language-java">private static int cardValue(Card c) {
+    int r = c.card.rank();
+    return r == 1 ? 11 : r &gt;= 11 ? 10 : r;
+}</code></pre>
+<pre><code class="language-java">// Aces count 11, or 1 when 11 would go over 21.
+private static int score(List&lt;Card&gt; cards) {
+    int total = 0, aces = 0;
+    for (Card c : cards) {
+        total += cardValue(c);
+        if (c.card.rank() == 1) aces++;
+    }
+    while (total &gt; 21 &amp;&amp; aces &gt; 0) {
+        total -= 10;
+        aces--;
+    }
+    return total;
+}</code></pre>
+  <p>Picture cards count 10, and an ace 11, or 1 if 11 would go over 21. The trick: count every ace as 11, then take 10 away for each ace while the total is over 21.</p>
+<pre><code class="language-java">// Blackjack is 21 with the first two cards, and not after a split.
+private boolean isBlackjack(List&lt;Card&gt; cards) {
+    return cards.size() == 2 &amp;&amp; score(cards) == 21 &amp;&amp; hands.size() == 1;
+}</code></pre>
+
+  <h2>Step 5: Playing a round</h2>
+<pre><code class="language-java">private void deal() {
+    if (bet == 0 &amp;&amp; balance &lt; chips[0]) {
+        balance = START_BALANCE;
+        message = "New game! Click the chips to place a bet.";
+        render();
+        return;
+    }
+    if (playing || bet == 0) return;
+    deck = Cards.deck();
+    drawn = 0;
+    // Dealt in turn: you, the dealer (face down), you, the dealer.
+    Card first = drawCard(), hidden = drawCard(), second = drawCard(), up = drawCard();
+    hands = new ArrayList&lt;&gt;(List.of(new Hand(new ArrayList&lt;&gt;(List.of(first, second)), bet)));
+    dealer = new ArrayList&lt;&gt;(List.of(hidden, up));
+    bet = 0;
+    active = 0;
+    insurance = 0;
+    peeked = false;
+    playing = true;
+    message = "";
+    if (isBlackjack(hand().cards)) finishRound();  // nothing to decide; the dealer shows the cards
+    else if (cardValue(dealer.get(1)) == 10) peek();
+    else if (dealer.get(1).card.rank() == 1) message = "The dealer shows an ace. Insurance?";
+    render();
+}</code></pre>
+  <p>The cards are dealt in the casino's order: you, the dealer face down, you, the dealer face up. With a 10 or an ace showing, the dealer peeks at the hidden card, and a blackjack ends the round at once.</p>
+<pre><code class="language-java">private void hit() {
+    if (peek()) {
+        render();
+        return;
+    }
+    hand().cards.add(drawCard());
+    if (score(hand().cards) &gt;= 21) nextHand();  // bust, or 21: nothing more to do
+    render();
+}</code></pre>
+<pre><code class="language-java">private void split() {
+    if (peek()) {
+        render();
+        return;
+    }
+    Card first = hand().cards.get(0), second = hand().cards.get(1);
+    balance -= hand().bet;
+    int b = hand().bet;
+    hands = new ArrayList&lt;&gt;(List.of(new Hand(new ArrayList&lt;&gt;(List.of(first, drawCard())), b),
+        new Hand(new ArrayList&lt;&gt;(List.of(second, drawCard())), b)));
+    message = "Playing hand 1.";
+    render();
+}</code></pre>
+<pre><code class="language-java">private void nextHand() {
+    active++;
+    if (active &lt; hands.size()) message = "Playing hand " + (active + 1) + ".";
+    else dealerPlays();
+}</code></pre>
+<pre><code class="language-java">// The dealer has no choice: draw to 17. Not needed if every hand is bust.
+private void dealerPlays() {
+    boolean allBust = hands.stream().allMatch(h -&gt; score(h.cards) &gt; 21);
+    if (!allBust) while (score(dealer) &lt; 17) dealer.add(drawCard());
+    finishRound();
+}</code></pre>
+  <p>The dealer has no choices: draw to 17, then stop.</p>
+<pre><code class="language-java">private void finishRound() {
+    playing = false;
+    int dealerScore = score(dealer);
+    List&lt;String&gt; lines = new ArrayList&lt;&gt;();
+    if (insurance &gt; 0 &amp;&amp; dealerHasBlackjack()) {
+        balance += (int) (insurance * 3);
+        lines.add("Insurance pays " + (int) (insurance * 2) + "!");
+    }
+    for (int index = 0; index &lt; hands.size(); index++) {
+        Hand h = hands.get(index);
+        int playerScore = score(h.cards);
+        double payout = 0;
+        String result;
+        if (playerScore &gt; 21) result = "Bust";
+        else if (isBlackjack(h.cards) &amp;&amp; dealerHasBlackjack()) { payout = h.bet; result = "Push"; }
+        else if (isBlackjack(h.cards)) { payout = h.bet * 2.5; result = "Blackjack!"; }  // the bet back, plus 3 to 2
+        else if (dealerHasBlackjack()) result = "Dealer has blackjack";
+        else if (dealerScore &gt; 21 || playerScore &gt; dealerScore) { payout = h.bet * 2.0; result = "Win"; }
+        else if (playerScore &lt; dealerScore) result = "Lose";
+        else { payout = h.bet; result = "Push"; }
+        balance += (int) payout;
+        lines.add((hands.size() &gt; 1 ? "Hand " + (index + 1) + ": " : "") + result);
+    }
+    if (balance &lt; chips[0]) lines.add("You are out of money. Press Deal to start again.");
+    message = String.join("\n", lines);
+}</code></pre>
+  <p>A blackjack pays 3 to 2, and a win 1 to 1: the payout includes the bet back. A tie, a <em>push</em>, gives the bet back.</p>
+
+  <h2>Step 6: Drawing the table</h2>
+<pre><code class="language-java">private void render() {
+    List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+    dealerCards.removeAll();
+    for (int i = 0; i &lt; dealer.size(); i++) dealerCards.add(cardView(dealer.get(i), i == 0 &amp;&amp; playing, moves));
+    dealerCards.revalidate();
+    String dealerLabel = dealer.isEmpty() ? "DEALER" : playing ? "DEALER (" + cardValue(dealer.get(1)) + " + ?)"
+        : "DEALER (" + score(dealer) + ")";
+    playerHands.removeAll();
+    for (int index = 0; index &lt; hands.size(); index++) {
+        Hand h = hands.get(index);
+        JPanel box = Ui.column();
+        box.setBorder(playing &amp;&amp; index == active &amp;&amp; hands.size() &gt; 1
+            ? BorderFactory.createCompoundBorder(new Ui.Rounded(Ui.GOLD, 10), new EmptyBorder(4, 8, 10, 8))
+            : new EmptyBorder(4, 8, 10, 8));
+        JLabel scoreLine = Ui.label("Score " + score(h.cards) + ", bet $" + h.bet, 14, Color.WHITE, false);
+        scoreLine.setAlignmentX(Component.CENTER_ALIGNMENT);
+        box.add(scoreLine);
+        box.add(Ui.gap(8));
+        JPanel cards = CardView.fan(30);
+        for (Card c : h.cards) cards.add(cardView(c, false, moves));
+        box.add(cards);
+        playerHands.add(box);
+    }
+    playerHands.revalidate();
+    playerHands.repaint();
+    int done = stagger(moves);
+
+    // The message and the dealer's score appear when the cards have stopped moving.
+    if (revealTimer != null) revealTimer.stop();
+    boolean newMessage = !message.equals(shownMessage);
+    if (newMessage) resultText.setText(" ");
+    if (!playing &amp;&amp; !dealer.isEmpty() &amp;&amp; done &gt; 0) dealerScoreText.setText("DEALER");
+    else dealerScoreText.setText(dealerLabel);
+    String msg = message;
+    revealTimer = Ui.later(done, () -&gt; {
+        if (newMessage) resultText.setText(msg.isEmpty() ? " " : msg);
+        dealerScoreText.setText(dealerLabel);
+    });
+    shownMessage = message;
+
+    bankText.setText("Balance: $" + balance + " · Bet: $" + bet);
+    Hand current = active &lt; hands.size() ? hands.get(active) : null;
+    boolean twoCards = playing &amp;&amp; current != null &amp;&amp; current.cards.size() == 2;
+    for (int i = 0; i &lt; chipViews.size(); i++) chipViews.get(i).setEnabled(!playing &amp;&amp; balance &gt;= chips[i]);
+    Ui.enabled(clearButton, !playing &amp;&amp; bet &gt; 0);
+    Ui.enabled(dealButton, !playing &amp;&amp; !(bet == 0 &amp;&amp; balance &gt;= chips[0]));
+    Ui.enabled(hitButton, playing);
+    Ui.enabled(standButton, playing);
+    Ui.enabled(doubleButton, twoCards &amp;&amp; balance &gt;= current.bet);
+    Ui.enabled(splitButton, twoCards &amp;&amp; hands.size() == 1 &amp;&amp; cardValue(current.cards.get(0)) == cardValue(current.cards.get(1))
+        &amp;&amp; balance &gt;= current.bet);
+    Ui.enabled(insuranceButton, playing &amp;&amp; !peeked &amp;&amp; dealer.get(1).card.rank() == 1 &amp;&amp; current != null &amp;&amp; current.cards.size() == 2
+        &amp;&amp; hands.size() == 1 &amp;&amp; balance &gt;= current.bet / 2);
+}</code></pre>
+  <p>Every action changes the state and calls <code>render</code>, which builds the dealer's cards and the hands again, and turns each button on or off from the state. <code>CardView.fan(30)</code> makes a row of cards that overlap.</p>
+<pre><code class="language-java">private CardView cardView(Card c, boolean faceDown, List&lt;Move&gt; moves) {
+    boolean isNew = c.state == null;
+    boolean turns = !faceDown &amp;&amp; !"up".equals(c.state);
+    // A card that is about to turn starts face down.
+    CardView v = new CardView(c.card, !turns &amp;&amp; !faceDown).size(68, 96);
+    if (isNew || turns) moves.add(new Move(v, "down".equals(c.state) &amp;&amp; !faceDown ? 0 : c.number, isNew, turns));
+    c.state = faceDown ? "down" : "up";
+    return v;
+}</code></pre>
+<pre><code class="language-java">// Deal the moving cards one after the other, in the order they were dealt.
+private int stagger(List&lt;Move&gt; moves) {
+    int done = 0;
+    moves.sort(Comparator.comparingInt(Move::number));
+    for (int i = 0; i &lt; moves.size(); i++) {
+        Move m = moves.get(i);
+        int start = i * DEAL_GAP;
+        if (m.slides()) m.view().deal(start);
+        int end = start + (m.slides() ? SLIDE_TIME : 0);
+        if (m.turns()) {
+            m.view().turn(true, end, null);
+            end += TURN_TIME;
+        }
+        done = Math.max(done, end);
+    }
+    return done;
+}</code></pre>
+  <p>New cards slide in one after another: each <code>Move</code> is a card that slides in, turns over, or both, sorted by the order they were dealt and started <code>DEAL_GAP</code> milliseconds apart. The message waits until the last card has landed, with <code>Ui.later</code>.</p>
+<pre><code class="language-java">/** Turn the card over to faceUp, then call done. */
+public void turn(boolean faceUp, int delay, Runnable done) {
+    this.faceUp = faceUp;
+    Ui.later(delay, () -&gt; anim = Ui.animate(450, t -&gt; {
+        squeeze = Math.abs(1 - 2 * t);
+        if (t &gt;= 0.5) showFront = this.faceUp;
+        repaint();
+    }, done));
+}</code></pre>
+  <p>Turning over is a trick: the card is squeezed to nothing across, and grows back with the other side showing. <code>Ui.animate</code> calls the step with the time from 0 to 1, and <code>Math.abs(1 - 2 * t)</code> goes 1, 0, 1.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Bet 10 and Deal: two cards each, the dealer's first face down.</li>
+    <li>Hit until you go over 21: "Bust", and the bet is gone.</li>
+    <li>With two cards of the same value, Split: two hands, played one after the other.</li>
+    <li>Spend all the money: Deal starts a new game with $1000.</li>
+    <li>Go to the menu and back with Continue: the table is as you left it.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Blackjack.java</strong></p>
+<pre><code class="language-java">// Blackjack: get closer to 21 than the dealer, without going over.
+//
+// The state is the deck, the dealer's cards (the first one face down) and
+// the player's hands, each with its own cards and bet (two hands after a
+// split). Every action changes the state, and render() draws the table
+// from it. New cards slide in one after the other, and the dealer's hidden
+// card turns over at the end.
+
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Blackjack extends Game {
+    static final int START_BALANCE = 1000;
+    static final int DEAL_GAP = 350;    // ms between two cards being dealt
+    static final int SLIDE_TIME = 300;  // ms for a card to slide onto the table
+    static final int TURN_TIME = 450;   // ms for a card to turn over
+
+    private static final class Card {
+        final PlayingCard card;
+        final int number;
+        String state = null;  // null when new, then "down" or "up"
+
+        Card(PlayingCard card, int number) {
+            this.card = card;
+            this.number = number;
+        }
+    }
+
+    private static final class Hand {
+        final List&lt;Card&gt; cards;
+        int bet;
+
+        Hand(List&lt;Card&gt; cards, int bet) {
+            this.cards = cards;
+            this.bet = bet;
+        }
+    }
+
+    private final int[] chips = {10, 50, 100};
+    private final Color[] chipColors = {new Color(0x2f6fd6), new Color(0xc8102e), new Color(0x222222)};
+
+    private int balance = START_BALANCE;
+    private int bet = 0;              // the bet being placed before Deal
+    private boolean playing = false;  // true while the player is playing a hand
+    private List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    private List&lt;Card&gt; dealer = new ArrayList&lt;&gt;();  // dealer[0] is face down
+    private List&lt;Hand&gt; hands = new ArrayList&lt;&gt;();
+    private int active = 0;           // which hand the player is playing
+    private double insurance = 0;
+    private boolean peeked = false;   // has the dealer looked for blackjack?
+    private int drawn = 0;            // cards dealt this round, to number them
+    private String message = "Click the chips to place a bet.";
+    private String shownMessage = "";
+    private Timer revealTimer;
+
+    private JLabel dealerScoreText, bankText;
+    private JPanel dealerCards, playerHands;
+    private Ui.Text resultText;
+    private final List&lt;ChipView&gt; chipViews = new ArrayList&lt;&gt;();
+    private Ui.Button clearButton, dealButton, hitButton, standButton, doubleButton, splitButton, insuranceButton;
+
+    public Blackjack() {
+        super("Blackjack");
+    }
+
+    @Override protected boolean canContinue() { return !dealer.isEmpty() || balance != START_BALANCE; }
+
+    @Override protected void onNewGame() {
+        balance = START_BALANCE;
+        bet = 0;
+        playing = false;
+        dealer.clear();
+        hands.clear();
+        active = 0;
+        message = "Click the chips to place a bet.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Blackjack"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 18, 18, 18));
+        dealerScoreText = label("DEALER");
+        felt.add(dealerScoreText);
+        felt.add(Ui.gap(8));
+        dealerCards = CardView.fan(30);
+        dealerCards.setPreferredSize(null);
+        felt.add(fixedHeight(dealerCards, 100));
+        felt.add(Ui.gap(14));
+        resultText = Ui.text(" ", 20, new Color(0xf6d77a), true);
+        resultText.setPreferredSize(null);
+        felt.add(resultText);
+        felt.add(Ui.gap(6));
+        felt.add(label("YOU"));
+        felt.add(Ui.gap(8));
+        playerHands = Ui.flow(8, true);
+        felt.add(playerHands);
+        card.add(Ui.gap(8));
+        card.add(felt);
+
+        bankText = Ui.label("", 18, Ui.TEXT, false);
+        card.add(Ui.gap(16));
+        card.add(bankText);
+        card.add(Ui.gap(6));
+        chipViews.clear();
+        JPanel chipRow = Ui.flow(8, true);
+        for (int i = 0; i &lt; chips.length; i++) {
+            int chip = chips[i];
+            ChipView v = new ChipView("$" + chip, chipColors[i], 68, () -&gt; addChip(chip));
+            chipViews.add(v);
+            chipRow.add(v);
+        }
+        clearButton = Ui.button("Clear", Ui.Style.OUTLINE, 15, this::clearBet).compact().edge(new Color(0x222222), 2).radius(5);
+        clearButton.colors(Color.WHITE, new Color(0x222222));
+        chipRow.add(clearButton);
+        card.add(chipRow);
+
+        dealButton = Ui.button("Deal", Ui.Style.BLACK, 16, this::deal);
+        hitButton = Ui.button("Hit", Ui.Style.BLACK, 16, this::hit);
+        standButton = Ui.button("Stand", Ui.Style.BLACK, 16, this::stand);
+        doubleButton = Ui.button("Double", Ui.Style.BLACK, 16, this::doubleDown);
+        splitButton = Ui.button("Split", Ui.Style.BLACK, 16, this::split);
+        insuranceButton = Ui.button("Insurance", Ui.Style.BLACK, 16, this::takeInsurance);
+        card.add(Ui.gap(6));
+        card.add(Ui.grid(3, 6, dealButton, hitButton, standButton));
+        card.add(Ui.gap(6));
+        card.add(Ui.grid(3, 6, doubleButton, splitButton, insuranceButton));
+
+        card.add(Ui.gap(20));
+        card.add(Ui.rules(List.of(
+            "Get closer to 21 than the dealer, without going over. Number cards count their number, J, Q and K count 10, and an ace counts 11 or 1.",
+            "Betting: click the chips to place a bet, then Deal. You get two cards, and the dealer gets one face up and one face down.",
+            "Hit takes another card, Stand keeps what you have. Over 21 is bust, and you lose the bet.",
+            "The dealer turns the hidden card, and draws until 17 or more.",
+            "Blackjack, 21 with your first two cards, pays 3 to 2. Other wins pay 1 to 1, and a tie gives your bet back.",
+            "Double down: double your bet on your first two cards, and get exactly one more card.",
+            "Split: two cards of the same value become two hands, each with the same bet. Once per round.",
+            "Insurance: when the dealer shows an ace, bet half your bet that the dealer has blackjack. It pays 2 to 1."), "How to play"));
+        // Everything already on the table is shown without animation.
+        for (Card c : dealer) if (c.state == null) c.state = "up";
+        for (Hand h : hands) for (Card c : h.cards) c.state = "up";
+        shownMessage = "";
+        render();
+        return page.root();
+    }
+
+    private static JComponent fixedHeight(JComponent c, int h) {
+        JPanel holder = new JPanel(new BorderLayout()) {
+            @Override public Dimension getPreferredSize() { return new Dimension(super.getPreferredSize().width, h); }
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, h); }
+        };
+        holder.setOpaque(false);
+        holder.add(c);
+        return holder;
+    }
+
+    private JLabel label(String s) {
+        JLabel l = Ui.label(s, 14, new Color(255, 255, 255, 0xd9), false);
+        l.setAlignmentX(Component.CENTER_ALIGNMENT);
+        return l;
+    }
+
+    // --- Rules ---------------------------------------------------------------------
+
+    private Card drawCard() {
+        drawn++;
+        return new Card(deck.remove(deck.size() - 1), drawn);
+    }
+
+    private static int cardValue(Card c) {
+        int r = c.card.rank();
+        return r == 1 ? 11 : r &gt;= 11 ? 10 : r;
+    }
+
+    // Aces count 11, or 1 when 11 would go over 21.
+    private static int score(List&lt;Card&gt; cards) {
+        int total = 0, aces = 0;
+        for (Card c : cards) {
+            total += cardValue(c);
+            if (c.card.rank() == 1) aces++;
+        }
+        while (total &gt; 21 &amp;&amp; aces &gt; 0) {
+            total -= 10;
+            aces--;
+        }
+        return total;
+    }
+
+    // Blackjack is 21 with the first two cards, and not after a split.
+    private boolean isBlackjack(List&lt;Card&gt; cards) {
+        return cards.size() == 2 &amp;&amp; score(cards) == 21 &amp;&amp; hands.size() == 1;
+    }
+
+    private boolean dealerHasBlackjack() {
+        return dealer.size() == 2 &amp;&amp; score(dealer) == 21;
+    }
+
+    private Hand hand() {
+        return hands.get(active);
+    }
+
+    // --- Actions -------------------------------------------------------------------
+
+    private void addChip(int chip) {
+        if (playing || balance &lt; chip) return;
+        balance -= chip;
+        bet += chip;
+        message = "";
+        render();
+    }
+
+    private void clearBet() {
+        balance += bet;
+        bet = 0;
+        render();
+    }
+
+    private void deal() {
+        if (bet == 0 &amp;&amp; balance &lt; chips[0]) {
+            balance = START_BALANCE;
+            message = "New game! Click the chips to place a bet.";
+            render();
+            return;
+        }
+        if (playing || bet == 0) return;
+        deck = Cards.deck();
+        drawn = 0;
+        // Dealt in turn: you, the dealer (face down), you, the dealer.
+        Card first = drawCard(), hidden = drawCard(), second = drawCard(), up = drawCard();
+        hands = new ArrayList&lt;&gt;(List.of(new Hand(new ArrayList&lt;&gt;(List.of(first, second)), bet)));
+        dealer = new ArrayList&lt;&gt;(List.of(hidden, up));
+        bet = 0;
+        active = 0;
+        insurance = 0;
+        peeked = false;
+        playing = true;
+        message = "";
+        if (isBlackjack(hand().cards)) finishRound();  // nothing to decide; the dealer shows the cards
+        else if (cardValue(dealer.get(1)) == 10) peek();
+        else if (dealer.get(1).card.rank() == 1) message = "The dealer shows an ace. Insurance?";
+        render();
+    }
+
+    // With a 10 or an ace showing, the dealer looks at the hidden card for blackjack.
+    private boolean peek() {
+        if (peeked) return false;
+        peeked = true;
+        if (dealerHasBlackjack()) {
+            finishRound();
+            return true;
+        }
+        return false;
+    }
+
+    private void takeInsurance() {
+        insurance = hand().bet / 2.0;
+        balance -= (int) insurance;
+        message = "";
+        if (!peek()) message = "No dealer blackjack. Insurance lost.";
+        render();
+    }
+
+    private void hit() {
+        if (peek()) {
+            render();
+            return;
+        }
+        hand().cards.add(drawCard());
+        if (score(hand().cards) &gt;= 21) nextHand();  // bust, or 21: nothing more to do
+        render();
+    }
+
+    private void stand() {
+        if (!peek()) nextHand();
+        render();
+    }
+
+    private void doubleDown() {
+        if (peek()) {
+            render();
+            return;
+        }
+        balance -= hand().bet;
+        hand().bet *= 2;
+        hand().cards.add(drawCard());
+        nextHand();
+        render();
+    }
+
+    private void split() {
+        if (peek()) {
+            render();
+            return;
+        }
+        Card first = hand().cards.get(0), second = hand().cards.get(1);
+        balance -= hand().bet;
+        int b = hand().bet;
+        hands = new ArrayList&lt;&gt;(List.of(new Hand(new ArrayList&lt;&gt;(List.of(first, drawCard())), b),
+            new Hand(new ArrayList&lt;&gt;(List.of(second, drawCard())), b)));
+        message = "Playing hand 1.";
+        render();
+    }
+
+    private void nextHand() {
+        active++;
+        if (active &lt; hands.size()) message = "Playing hand " + (active + 1) + ".";
+        else dealerPlays();
+    }
+
+    // The dealer has no choice: draw to 17. Not needed if every hand is bust.
+    private void dealerPlays() {
+        boolean allBust = hands.stream().allMatch(h -&gt; score(h.cards) &gt; 21);
+        if (!allBust) while (score(dealer) &lt; 17) dealer.add(drawCard());
+        finishRound();
+    }
+
+    private void finishRound() {
+        playing = false;
+        int dealerScore = score(dealer);
+        List&lt;String&gt; lines = new ArrayList&lt;&gt;();
+        if (insurance &gt; 0 &amp;&amp; dealerHasBlackjack()) {
+            balance += (int) (insurance * 3);
+            lines.add("Insurance pays " + (int) (insurance * 2) + "!");
+        }
+        for (int index = 0; index &lt; hands.size(); index++) {
+            Hand h = hands.get(index);
+            int playerScore = score(h.cards);
+            double payout = 0;
+            String result;
+            if (playerScore &gt; 21) result = "Bust";
+            else if (isBlackjack(h.cards) &amp;&amp; dealerHasBlackjack()) { payout = h.bet; result = "Push"; }
+            else if (isBlackjack(h.cards)) { payout = h.bet * 2.5; result = "Blackjack!"; }  // the bet back, plus 3 to 2
+            else if (dealerHasBlackjack()) result = "Dealer has blackjack";
+            else if (dealerScore &gt; 21 || playerScore &gt; dealerScore) { payout = h.bet * 2.0; result = "Win"; }
+            else if (playerScore &lt; dealerScore) result = "Lose";
+            else { payout = h.bet; result = "Push"; }
+            balance += (int) payout;
+            lines.add((hands.size() &gt; 1 ? "Hand " + (index + 1) + ": " : "") + result);
+        }
+        if (balance &lt; chips[0]) lines.add("You are out of money. Press Deal to start again.");
+        message = String.join("\n", lines);
+    }
+
+    // --- Drawing -------------------------------------------------------------------
+
+    private record Move(CardView view, int number, boolean slides, boolean turns) {}
+
+    private CardView cardView(Card c, boolean faceDown, List&lt;Move&gt; moves) {
+        boolean isNew = c.state == null;
+        boolean turns = !faceDown &amp;&amp; !"up".equals(c.state);
+        // A card that is about to turn starts face down.
+        CardView v = new CardView(c.card, !turns &amp;&amp; !faceDown).size(68, 96);
+        if (isNew || turns) moves.add(new Move(v, "down".equals(c.state) &amp;&amp; !faceDown ? 0 : c.number, isNew, turns));
+        c.state = faceDown ? "down" : "up";
+        return v;
+    }
+
+    // Deal the moving cards one after the other, in the order they were dealt.
+    private int stagger(List&lt;Move&gt; moves) {
+        int done = 0;
+        moves.sort(Comparator.comparingInt(Move::number));
+        for (int i = 0; i &lt; moves.size(); i++) {
+            Move m = moves.get(i);
+            int start = i * DEAL_GAP;
+            if (m.slides()) m.view().deal(start);
+            int end = start + (m.slides() ? SLIDE_TIME : 0);
+            if (m.turns()) {
+                m.view().turn(true, end, null);
+                end += TURN_TIME;
+            }
+            done = Math.max(done, end);
+        }
+        return done;
+    }
+
+    private void render() {
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+        dealerCards.removeAll();
+        for (int i = 0; i &lt; dealer.size(); i++) dealerCards.add(cardView(dealer.get(i), i == 0 &amp;&amp; playing, moves));
+        dealerCards.revalidate();
+        String dealerLabel = dealer.isEmpty() ? "DEALER" : playing ? "DEALER (" + cardValue(dealer.get(1)) + " + ?)"
+            : "DEALER (" + score(dealer) + ")";
+        playerHands.removeAll();
+        for (int index = 0; index &lt; hands.size(); index++) {
+            Hand h = hands.get(index);
+            JPanel box = Ui.column();
+            box.setBorder(playing &amp;&amp; index == active &amp;&amp; hands.size() &gt; 1
+                ? BorderFactory.createCompoundBorder(new Ui.Rounded(Ui.GOLD, 10), new EmptyBorder(4, 8, 10, 8))
+                : new EmptyBorder(4, 8, 10, 8));
+            JLabel scoreLine = Ui.label("Score " + score(h.cards) + ", bet $" + h.bet, 14, Color.WHITE, false);
+            scoreLine.setAlignmentX(Component.CENTER_ALIGNMENT);
+            box.add(scoreLine);
+            box.add(Ui.gap(8));
+            JPanel cards = CardView.fan(30);
+            for (Card c : h.cards) cards.add(cardView(c, false, moves));
+            box.add(cards);
+            playerHands.add(box);
+        }
+        playerHands.revalidate();
+        playerHands.repaint();
+        int done = stagger(moves);
+
+        // The message and the dealer's score appear when the cards have stopped moving.
+        if (revealTimer != null) revealTimer.stop();
+        boolean newMessage = !message.equals(shownMessage);
+        if (newMessage) resultText.setText(" ");
+        if (!playing &amp;&amp; !dealer.isEmpty() &amp;&amp; done &gt; 0) dealerScoreText.setText("DEALER");
+        else dealerScoreText.setText(dealerLabel);
+        String msg = message;
+        revealTimer = Ui.later(done, () -&gt; {
+            if (newMessage) resultText.setText(msg.isEmpty() ? " " : msg);
+            dealerScoreText.setText(dealerLabel);
+        });
+        shownMessage = message;
+
+        bankText.setText("Balance: $" + balance + " · Bet: $" + bet);
+        Hand current = active &lt; hands.size() ? hands.get(active) : null;
+        boolean twoCards = playing &amp;&amp; current != null &amp;&amp; current.cards.size() == 2;
+        for (int i = 0; i &lt; chipViews.size(); i++) chipViews.get(i).setEnabled(!playing &amp;&amp; balance &gt;= chips[i]);
+        Ui.enabled(clearButton, !playing &amp;&amp; bet &gt; 0);
+        Ui.enabled(dealButton, !playing &amp;&amp; !(bet == 0 &amp;&amp; balance &gt;= chips[0]));
+        Ui.enabled(hitButton, playing);
+        Ui.enabled(standButton, playing);
+        Ui.enabled(doubleButton, twoCards &amp;&amp; balance &gt;= current.bet);
+        Ui.enabled(splitButton, twoCards &amp;&amp; hands.size() == 1 &amp;&amp; cardValue(current.cards.get(0)) == cardValue(current.cards.get(1))
+            &amp;&amp; balance &gt;= current.bet);
+        Ui.enabled(insuranceButton, playing &amp;&amp; !peeked &amp;&amp; dealer.get(1).card.rank() == 1 &amp;&amp; current != null &amp;&amp; current.cards.size() == 2
+            &amp;&amp; hands.size() == 1 &amp;&amp; balance &gt;= current.bet / 2);
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Blackjack().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>The game kit</h2>
+<p><strong>Game.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.IntConsumer;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/**
+ * A game: a menu screen first, and the game itself after Play. The Menu
+ * button, or Escape, goes back to the menu from the game.
+ * Shared by all the games (scripts/kit/Game.java).
+ */
+public abstract class Game {
+    protected final JFrame frame;
+    protected final Preferences prefs;
+    private final String name;
+    private boolean inGame = false;
+
+    protected Game(String name) {
+        this.name = name;
+        frame = Ui.frame(name);
+        prefs = Ui.prefs(getClass());
+    }
+
+    /** The game screen. Called every time the game is shown, so it is built from the state. */
+    protected abstract JComponent buildGame();
+
+    /** Options on the menu, under Play: levels, number of players. */
+    protected void menuOptions(JPanel menu) {}
+
+    protected String playLabel() { return "Play"; }
+
+    /** A line under the name on the menu, or null. */
+    protected String subtitle() { return null; }
+
+    /** True when there is a game to continue. */
+    protected boolean canContinue() { return false; }
+
+    /** Start a new game: set up the state. */
+    protected void onNewGame() {}
+
+    /** Called when the game is left for the menu: stop timers and loops. */
+    protected void onLeaveGame() {}
+
+    public boolean inGame() { return inGame; }
+
+    public void showMenu() {
+        if (inGame) onLeaveGame();
+        inGame = false;
+        Ui.Page p = Ui.centered();
+        p.card().add(Ui.picture("icon.png", 96));
+        p.card().add(Ui.gap(12));
+        p.card().add(Ui.title(name));
+        String sub = subtitle();
+        if (sub != null) {
+            p.card().add(Ui.text(sub, 15, Ui.MUTED));
+            p.card().add(Ui.gap(16));
+        }
+        if (canContinue()) {
+            p.card().add(Ui.button("Continue", Ui.Style.SUCCESS, this::showGame));
+            p.card().add(Ui.gap(8));
+        }
+        p.card().add(Ui.button(playLabel(), Ui.Style.PRIMARY, () -&gt; {
+            onNewGame();
+            showGame();
+        }));
+        menuOptions(p.card());
+        Ui.show(frame, p.root());
+    }
+
+    public void showGame() {
+        inGame = true;
+        JPanel screen = new JPanel(new BorderLayout());
+        screen.setBackground(Ui.BG);
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        bar.setBackground(Ui.BG);
+        Ui.Button back = Ui.button("← Menu", Ui.Style.LIGHT, 14, this::showMenu).compact();
+        back.setBorder(new EmptyBorder(4, 12, 4, 12));
+        bar.add(back);
+        screen.add(bar, BorderLayout.NORTH);
+        screen.add(buildGame(), BorderLayout.CENTER);
+        screen.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "menu");
+        screen.getActionMap().put("menu", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { showMenu(); }
+        });
+        Ui.show(frame, screen);
+    }
+
+    /** A row of choices for the menu, like 1 player / 2 players. */
+    protected JComponent choice(String label, List&lt;String&gt; options, int selected, IntConsumer onPick) {
+        JPanel box = Ui.column();
+        box.add(Ui.gap(12));
+        box.add(Ui.label(label, 14, Ui.MUTED, true));
+        box.add(Ui.gap(4));
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        JPanel row = Ui.grid(Math.min(options.size(), 4), 4);
+        for (int i = 0; i &lt; options.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(options.get(i), i == selected ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.setBorder(new EmptyBorder(8, 6, 8, 6));
+            b.addActionListener(e -&gt; {
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+                onPick.accept(index);
+            });
+            buttons.add(b);
+            row.add(b);
+        }
+        box.add(row);
+        return box;
+    }
+}</code></pre>
+  <h2>The card kit</h2>
+<p><strong>Cards.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.geom.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Playing cards: the deck, and a card drawn like the web versions' CSS cards.
+ * A white face with the value and suit in two corners (the bottom one upside
+ * down) and a big suit in the middle; a red back with a white edge and a fine
+ * diamond pattern. CardView is one card, ChipView a casino chip.
+ * Shared by the card games (scripts/kit/Cards.java).
+ */
+public final class Cards {
+    private Cards() {}
+
+    public static final List&lt;String&gt; SUITS = List.of("♠", "♥", "♦", "♣");
+    public static final Color RED = new Color(0xc8102e);
+    public static final Color BLACK = new Color(0x1a1a1a);
+    public static final Color BACK = new Color(0xb3202a);
+
+    public static String rankLabel(int rank) {
+        return switch (rank) {
+            case 1, 14 -&gt; "A";
+            case 11 -&gt; "J";
+            case 12 -&gt; "Q";
+            case 13 -&gt; "K";
+            default -&gt; Integer.toString(rank);
+        };
+    }
+
+    public static String suitName(String suit) {
+        return switch (suit) {
+            case "♠" -&gt; "spades";
+            case "♥" -&gt; "hearts";
+            case "♦" -&gt; "diamonds";
+            case "♣" -&gt; "clubs";
+            default -&gt; suit;
+        };
+    }
+
+    public static String rankName(int rank) {
+        return switch (rank) {
+            case 1, 14 -&gt; "ace";
+            case 11 -&gt; "jack";
+            case 12 -&gt; "queen";
+            case 13 -&gt; "king";
+            default -&gt; Integer.toString(rank);
+        };
+    }
+
+    /** "the queen of hearts" */
+    public static String name(PlayingCard card) {
+        return "the " + rankName(card.rank()) + " of " + suitName(card.suit());
+    }
+
+    /** A new deck of 52 cards, shuffled. */
+    public static List&lt;PlayingCard&gt; deck() {
+        List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+        for (String s : SUITS) for (int r = 1; r &lt;= 13; r++) deck.add(new PlayingCard(r, s));
+        Collections.shuffle(deck);
+        return deck;
+    }
+
+    /**
+     * Draw a card in the rectangle r. With card null, or faceUp false, the back
+     * is drawn. The sizes follow the web cards: 64 x 92 with 15px corners and a
+     * 34px pip. highlight is an edge color, or null.
+     */
+    public static void draw(Graphics2D g0, Rectangle2D r, PlayingCard card, boolean faceUp, boolean shadow,
+                            Color highlight, Color back) {
+        Graphics2D g = (Graphics2D) g0.create();
+        Ui.smooth(g);
+        double s = r.getWidth() / 64.0;
+        double radius = 6 * s;
+        RoundRectangle2D shape = new RoundRectangle2D.Double(r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius * 2, radius * 2);
+        if (shadow) {
+            g.setColor(new Color(0, 0, 0, 50));
+            g.fill(new RoundRectangle2D.Double(r.getX() - s, r.getY() + s * 1.5, r.getWidth(), r.getHeight(), radius * 2, radius * 2));
+        }
+        g.setColor(Color.WHITE);
+        g.fill(shape);
+        if (card == null || !faceUp) {
+            Rectangle2D inner = new Rectangle2D.Double(r.getX() + 4 * s, r.getY() + 4 * s, r.getWidth() - 8 * s, r.getHeight() - 8 * s);
+            g.setColor(back == null ? BACK : back);
+            g.fill(new RoundRectangle2D.Double(inner.getX(), inner.getY(), inner.getWidth(), inner.getHeight(), 4 * s, 4 * s));
+            // The fine diamond pattern: white lines both ways at 45 degrees.
+            Shape clip = g.getClip();
+            g.clip(inner);
+            g.setColor(new Color(255, 255, 255, 56));
+            g.setStroke(new BasicStroke((float) Math.max(1, s)));
+            double step = 6 * s;
+            for (double k = -inner.getHeight(); k &lt; inner.getWidth() + inner.getHeight(); k += step) {
+                g.draw(new Line2D.Double(inner.getX() + k, inner.getMaxY(), inner.getX() + k + inner.getHeight(), inner.getY()));
+                g.draw(new Line2D.Double(inner.getX() + k, inner.getY(), inner.getX() + k + inner.getHeight(), inner.getMaxY()));
+            }
+            g.setClip(clip);
+            g.setColor(new Color(0xc9c9c9));
+            g.draw(shape);
+        } else {
+            g.setColor(highlight != null ? highlight : new Color(0xc9c9c9));
+            g.setStroke(new BasicStroke((float) (highlight != null ? 3 * s : Math.max(1, s))));
+            g.draw(shape);
+            g.setColor(card.red() ? RED : BLACK);
+            // The corners: value over suit, and the same upside down.
+            g.setFont(new Font(Font.SERIF, Font.BOLD, 12).deriveFont((float) (15 * s)));
+            FontMetrics fm = g.getFontMetrics();
+            double cx = r.getX() + 4 * s + fm.stringWidth(card.label().equals("10") ? "10" : "W") / 2.0;
+            for (int turn = 0; turn &lt; 2; turn++) {
+                if (turn == 1) g.rotate(Math.PI, r.getCenterX(), r.getCenterY());
+                g.drawString(card.label(), (float) (cx - fm.stringWidth(card.label()) / 2.0), (float) (r.getY() + 17 * s));
+                g.drawString(card.suit(), (float) (cx - fm.stringWidth(card.suit()) / 2.0), (float) (r.getY() + 32 * s));
+            }
+            g.rotate(-Math.PI, r.getCenterX(), r.getCenterY());
+            // The big suit in the middle.
+            g.setFont(new Font(Font.SERIF, Font.PLAIN, 12).deriveFont((float) (34 * s)));
+            Ui.centerText(g, card.suit(), r.getCenterX(), r.getCenterY());
+        }
+        g.dispose();
+    }
+
+    public static void draw(Graphics2D g, Rectangle2D r, PlayingCard card, boolean faceUp) {
+        draw(g, r, card, faceUp, true, null, BACK);
+    }
+}</code></pre>
+<p><strong>CardView.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.geom.Rectangle2D;
+import javax.swing.*;
+
+/** One playing card. Set the card with set(), or deal() it in and turn() it over. */
+public class CardView extends JComponent {
+    private PlayingCard card;
+    private boolean faceUp;
+    private boolean showFront;
+    private Color highlight;
+    private double squeeze = 1;   // 1: flat, 0: edge on, while turning
+    private double drop = 0;      // pixels above its place, while dealt
+    private double fade = 1;
+    private Timer anim;
+
+    public CardView(PlayingCard card, boolean faceUp) {
+        this.card = card;
+        this.faceUp = faceUp;
+        this.showFront = faceUp;
+        size(64, 92);
+    }
+
+    /** Set the size the card is drawn at. */
+    public CardView size(int w, int h) {
+        Dimension d = new Dimension(w + 4, h + 4);
+        setPreferredSize(d);
+        setMinimumSize(d);
+        setMaximumSize(d);
+        return this;
+    }
+
+    public PlayingCard card() { return card; }
+
+    public boolean faceUp() { return faceUp; }
+
+    /** Show the card at once, without animation. */
+    public void set(PlayingCard card, boolean faceUp) {
+        if (anim != null) anim.stop();
+        this.card = card;
+        this.faceUp = faceUp;
+        showFront = faceUp;
+        squeeze = 1;
+        drop = 0;
+        fade = 1;
+        repaint();
+    }
+
+    /** An edge in this color, or null for none. */
+    public void highlight(Color c) {
+        highlight = c;
+        repaint();
+    }
+
+    /** Slide in from above, as when dealt. */
+    public void deal(int delay) {
+        drop = 40;
+        fade = 0;
+        repaint();
+        Ui.later(delay, () -&gt; anim = Ui.animate(300, t -&gt; {
+            double e = Ui.easeOut(t);
+            drop = 40 * (1 - e);
+            fade = e;
+            repaint();
+        }, null));
+    }
+
+    /** Turn the card over to faceUp, then call done. */
+    public void turn(boolean faceUp, int delay, Runnable done) {
+        this.faceUp = faceUp;
+        Ui.later(delay, () -&gt; anim = Ui.animate(450, t -&gt; {
+            squeeze = Math.abs(1 - 2 * t);
+            if (t &gt;= 0.5) showFront = this.faceUp;
+            repaint();
+        }, done));
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        Graphics2D g = Ui.smooth(g0.create());
+        if (fade &lt; 1) g.setComposite(AlphaComposite.SrcOver.derive((float) fade));
+        double w = getWidth() - 4, h = getHeight() - 4;
+        g.translate(getWidth() / 2.0, 2 - drop);
+        g.scale(Math.max(0.01, squeeze), 1);
+        Cards.draw(g, new Rectangle2D.Double(-w / 2, 0, w, h), card, showFront, true, highlight, Cards.BACK);
+        g.dispose();
+    }
+
+    /**
+     * A row of cards that overlap, each one [overlap] pixels over the one
+     * before it, centered. Add the cards in order: the last one is on top.
+     */
+    public static JPanel fan(int overlap) {
+        JPanel p = new JPanel(null) {
+            @Override protected void addImpl(Component c, Object constraints, int index) {
+                // Swing paints the first child on top: put each new card first.
+                super.addImpl(c, constraints, 0);
+            }
+        };
+        p.setOpaque(false);
+        p.setAlignmentX(Component.CENTER_ALIGNMENT);
+        p.setLayout(new LayoutManager() {
+            @Override public void addLayoutComponent(String name, Component c) {}
+            @Override public void removeLayoutComponent(Component c) {}
+
+            @Override public Dimension preferredLayoutSize(Container parent) {
+                int w = 0, h = 0, n = parent.getComponentCount();
+                for (Component c : parent.getComponents()) {
+                    w += c.getPreferredSize().width;
+                    h = Math.max(h, c.getPreferredSize().height);
+                }
+                Insets in = parent.getInsets();
+                return new Dimension(Math.max(0, w - overlap * Math.max(0, n - 1)) + in.left + in.right, h + in.top + in.bottom);
+            }
+
+            @Override public Dimension minimumLayoutSize(Container parent) { return preferredLayoutSize(parent); }
+
+            @Override public void layoutContainer(Container parent) {
+                Insets in = parent.getInsets();
+                int x = in.left + (parent.getWidth() - preferredLayoutSize(parent).width) / 2;
+                Component[] cs = parent.getComponents();
+                for (int i = cs.length - 1; i &gt;= 0; i--) {  // the first card added is the last child
+                    Dimension d = cs[i].getPreferredSize();
+                    cs[i].setBounds(x, in.top, d.width, d.height);
+                    x += d.width - overlap;
+                }
+            }
+        });
+        return p;
+    }
+}</code></pre>
+<p><strong>ChipView.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import javax.swing.*;
+
+/** A casino chip button: a colored disc with a dashed white ring and the value on it. */
+public class ChipView extends JComponent {
+    private String label;
+    private Color color;
+
+    public ChipView(String label, Color color, int size, Runnable onTap) {
+        this.label = label;
+        this.color = color;
+        Dimension d = new Dimension(size, size);
+        setPreferredSize(d);
+        setMaximumSize(d);
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        setToolTipText(label);
+        addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (isEnabled() &amp;&amp; onTap != null) onTap.run();
+            }
+        });
+    }
+
+    public void label(String label) {
+        this.label = label;
+        repaint();
+    }
+
+    @Override public void setEnabled(boolean on) {
+        super.setEnabled(on);
+        repaint();
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        Graphics2D g = Ui.smooth(g0.create());
+        if (!isEnabled()) g.setComposite(AlphaComposite.SrcOver.derive(0.35f));
+        double r = Math.min(getWidth(), getHeight()) / 2.0 - 4;
+        double cx = getWidth() / 2.0, cy = getHeight() / 2.0 - 1;
+        g.setColor(new Color(0, 0, 0, 70));
+        g.fill(new Ellipse2D.Double(cx - r - 3, cy - r, 2 * r + 6, 2 * r + 6));
+        g.setColor(color);
+        g.fill(new Ellipse2D.Double(cx - r - 3, cy - r - 3, 2 * r + 6, 2 * r + 6));
+        g.setColor(Ui.argb(0xe6ffffff));
+        g.setStroke(new BasicStroke(5, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{10, 6}, 0));
+        g.draw(new Ellipse2D.Double(cx - r + 2.5, cy - r + 2.5, 2 * r - 5, 2 * r - 5));
+        g.setColor(Color.WHITE);
+        g.setFont(Ui.font((float) (r * 0.5), true));
+        Ui.centerText(g, label, cx, cy);
+        g.dispose();
+    }
+}</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play with six decks shuffled together, as casinos do, and only shuffle when a quarter is left.</li>
+    <li>Show the basic strategy's advice for the hand: hit, stand, double or split.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/blackjack/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/blackjack/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,568 @@
+---
+layout: default
+title: "Money wheel"
+permalink: /tutorials/java/money-wheel/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "Big Six", "money wheel", "record", "local record", "Comparator", "stream", "map", "toList", "probability", "CanvasView", "Ctx", "easing", "sound", "angles"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Money wheel</h1>
+<p>The Big Six money wheel of the casinos: 54 places, mostly 1s and 2s, a few 5s, 10s and 20s, and one Joker and one Star. Put your chip on a symbol and spin: the rarer the symbol, the more it pays. The pegs click as the wheel slows down.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/money-wheel/menu.webp" alt="The menu of Money Wheel" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/money-wheel/game.webp" alt="Money Wheel running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>money-wheel</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/MoneyWheel.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res MoneyWheel</code></pre>
+
+  <h2>Step 2: The symbols</h2>
+<pre><code class="language-java">private record Symbol(String id, String label, int pays, int count, double start, String color, String text) {}</code></pre>
+<pre><code class="language-java">private final List&lt;Symbol&gt; symbols = List.of(
+    new Symbol("1", "1", 1, 24, 0.5, "#e8b830", "#3a2a00"), new Symbol("2", "2", 2, 15, 0.2, "#3d7bd9", "#ffffff"),
+    new Symbol("5", "5", 5, 7, 0.4, "#8e4fd0", "#ffffff"), new Symbol("10", "10", 10, 4, 0.7, "#2a9d62", "#ffffff"),
+    new Symbol("20", "20", 20, 2, 0.1, "#d23c3c", "#ffffff"), new Symbol("joker", "JOKER", 40, 1, 0.25, "#1d1d1d", "#f6d77a"),
+    new Symbol("star", "★", 40, 1, 0.75, "#f6d77a", "#1d1d1d"));</code></pre>
+  <p>Each symbol knows what it pays, how many places it has, and its colors. 24 places of 1 pay 1 to 1, the single Joker 40 to 1.</p>
+
+  <h2>Step 3: Spreading them out</h2>
+<pre><code class="language-java">private List&lt;Symbol&gt; makeWheel() {
+    record Place(Symbol s, double at) {}
+    List&lt;Place&gt; places = new ArrayList&lt;&gt;();
+    for (Symbol s : symbols) for (int k = 0; k &lt; s.count(); k++) places.add(new Place(s, (k + s.start()) / s.count()));
+    places.sort(Comparator.comparingDouble(Place::at));
+    return places.stream().map(Place::s).toList();
+}</code></pre>
+  <p>The places of each symbol should be spread evenly round the wheel, not bunched together. Each symbol's places are put at <code>(k + start) / count</code> of the way round, and all the places are sorted by that. A record can be declared inside a method, as here: <code>Place</code> is only needed for the sort. <code>Comparator.comparingDouble(Place::at)</code> compares places by their <code>at</code>, and <code>stream().map(Place::s).toList()</code> keeps just the symbols, in the sorted order.</p>
+
+  <h2>Step 4: Spinning</h2>
+<pre><code class="language-java">private void spin() {
+    if (coins == 0) {
+        coins = START_COINS;
+        bet = 10;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    if (choice == null) {
+        status = "Click a symbol first, to put your chip on it.";
+        showNumbers();
+        return;
+    }
+    bet = Math.min(bet, coins);
+    coins -= bet;
+    spinning = true;
+    winner = null;
+    status = "Round and round it goes...";
+    showNumbers();
+    int index = random.nextInt(wheel.size());
+    // Stop somewhere inside the place, not always in the middle.
+    double inside = 0.15 + random.nextDouble() * 0.7;
+    double startAngle = wheelAngle;
+    double target = -Math.PI / 2 - (index + inside) * slice;
+    while (target &lt; startAngle) target += Math.PI * 2;
+    target += Math.PI * 2 * 4;
+    double end = target;
+    int[] lastPeg = {(int) Math.floor((-Math.PI / 2 - startAngle) / slice)};
+    wheelView.run = elapsed -&gt; {
+        double t = Math.min(1, elapsed / SPIN_TIME);
+        wheelAngle = startAngle + (end - startAngle) * easeOut(t);
+        lights = (int) (elapsed / 0.12);
+        int peg = (int) Math.floor((-Math.PI / 2 - wheelAngle) / slice);
+        if (peg != lastPeg[0]) {
+            lastPeg[0] = peg;
+            Sound.play(Sound.Tone.of(1800, 25, Sound.Wave.SQUARE, 0.04).to(900).attack(1));
+        }
+        if (t &gt;= 1) finish(wheel.get(index));
+    };
+    wheelView.restart();
+}</code></pre>
+  <p>The same as the <a href="/tutorials/java/roulette/">roulette</a> wheel: pick the place first, then turn the wheel there, plus four whole turns, slowing down. This time it stops somewhere inside the place, not always in the middle. Each time a new peg passes the pointer, a short click plays. The last peg is kept in an array of one, <code>lastPeg</code>, so the lambda can change it.</p>
+<pre><code class="language-java">private void finish(Symbol s) {
+    wheelView.run = null;
+    wheelView.stopLoop();
+    spinning = false;
+    winner = s.id();
+    String name = s.id().equals("joker") ? "the Joker" : s.id().equals("star") ? "the Star" : "a " + s.label();
+    String text = "It stopped on " + name + ". ";
+    if (s.id().equals(choice)) {
+        int win = bet * s.pays();
+        coins += bet + win;  // the bet back, and the win
+        text += "You win " + win + " coins!";
+        Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else {
+        text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+    }
+    status = text;
+    save();
+    showNumbers();
+}</code></pre>
+
+  <h2>Step 5: Drawing the wheel</h2>
+<pre><code class="language-java">@Override protected void draw(Ctx ctx) {
+    double c = C0;
+    Ctx.Gradient wood = ctx.createRadialGradient(c, c, R * 0.85, c, c, R);
+    wood.addColorStop(0, "#4a2a12");
+    wood.addColorStop(0.5, "#9a6434");
+    wood.addColorStop(1, "#4a2a12");
+    circle(ctx, c, c, R, wood);
+    for (int index = 0; index &lt; wheel.size(); index++) {
+        Symbol s = wheel.get(index);
+        double start = wheelAngle + index * slice;
+        ctx.beginPath();
+        ctx.moveTo(c, c);
+        ctx.arc(c, c, R * RIM, start, start + slice);
+        ctx.closePath();
+        ctx.fillStyle(s.color());
+        ctx.fill();
+        ctx.strokeStyle("rgba(255, 255, 255, 0.85)");
+        ctx.lineWidth(1.5);
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(c, c);
+        ctx.rotate(start + slice / 2);
+        ctx.fillStyle(s.text());
+        ctx.font("bold " + (s.label().length() &gt; 2 ? 12 : 17) + "px Arial");
+        ctx.textAlign("center");
+        ctx.textBaseline("middle");
+        ctx.fillText(s.label(), R * LABELS, 0);
+        ctx.restore();
+    }
+    Ctx.Gradient shine = ctx.createLinearGradient(0, c - R, 0, c + R);
+    shine.addColorStop(0, "rgba(255, 255, 255, 0.25)");
+    shine.addColorStop(0.5, "rgba(255, 255, 255, 0)");
+    shine.addColorStop(1, "rgba(0, 0, 0, 0.15)");
+    circle(ctx, c, c, R * RIM, shine);
+    for (int i = 0; i &lt; wheel.size(); i++) {
+        double a = wheelAngle + i * slice;
+        circle(ctx, c + Math.cos(a) * R * PEGS, c + Math.sin(a) * R * PEGS, 3, "#f6d77a");
+    }
+    for (int i = 0; i &lt; 36; i++) {
+        double a = i * Math.PI * 2 / 36;
+        boolean on = !spinning || (i + lights) % 3 == 0;
+        circle(ctx, c + Math.cos(a) * R * 0.95, c + Math.sin(a) * R * 0.95, 4, on ? "#fff3c0" : "#7a5a2a");
+    }
+    Ctx.Gradient hub = ctx.createRadialGradient(c - 15, c - 15, 4, c, c, R * HUB);
+    hub.addColorStop(0, "#fff3c0");
+    hub.addColorStop(0.6, "#e8b455");
+    hub.addColorStop(1, "#9a6a1c");
+    circle(ctx, c, c, R * HUB, hub);
+    ctx.fillStyle("#6b4423");
+    ctx.font("bold 40px Arial");
+    ctx.textAlign("center");
+    ctx.textBaseline("middle");
+    ctx.fillText("$", c, c + 2);
+    // The pointer at the top: the pegs push it as they pass.
+    double between = (((-Math.PI / 2 - wheelAngle) % slice) + slice) % slice / slice;
+    double push = spinning ? Math.max(0, 1 - between / 0.35) * 0.4 : 0;
+    ctx.save();
+    ctx.translate(c, 6);
+    ctx.rotate(push);
+    ctx.beginPath();
+    ctx.moveTo(-12, 0);
+    ctx.lineTo(12, 0);
+    ctx.lineTo(0, 40);
+    ctx.closePath();
+    ctx.fillStyle("#b3202a");
+    ctx.fill();
+    ctx.strokeStyle("#f6d77a");
+    ctx.lineWidth(2);
+    ctx.stroke();
+    ctx.restore();
+    circle(ctx, c, 6, 6, "#f6d77a");
+}</code></pre>
+  <p>Slices, labels turned to face out, pegs on the edges, and lights round the rim that chase while it spins.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Bet on 1 and spin: you win almost half the time, and get 1 to 1.</li>
+    <li>Bet on the Joker: rarely, but 40 times the bet.</li>
+    <li>Listen: the clicks slow down with the wheel.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/MoneyWheel.java</strong></p>
+<pre><code class="language-java">// Money Wheel (Big Six): 54 places, and the rarer a symbol, the more it pays.
+//
+// The places of each symbol are spread round the wheel evenly: each symbol
+// gets places at (k + start) / count of the way round, and the wheel is all
+// the places sorted by that.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class MoneyWheel extends Game {
+    static final int START_COINS = 100;
+    static final int BET_STEP = 5;
+    static final int MAX_BET = 50;
+    static final double SPIN_TIME = 5.5;  // seconds
+    static final double C0 = 200, R = 196;
+    static final double RIM = 0.9;        // the wooden rim with its lights is outside this
+    static final double PEGS = 0.86;      // the pegs between the places
+    static final double LABELS = 0.7;     // the middle of the labels
+    static final double HUB = 0.32;       // the gold hub in the middle
+
+    private record Symbol(String id, String label, int pays, int count, double start, String color, String text) {}
+
+    private final List&lt;Symbol&gt; symbols = List.of(
+        new Symbol("1", "1", 1, 24, 0.5, "#e8b830", "#3a2a00"), new Symbol("2", "2", 2, 15, 0.2, "#3d7bd9", "#ffffff"),
+        new Symbol("5", "5", 5, 7, 0.4, "#8e4fd0", "#ffffff"), new Symbol("10", "10", 10, 4, 0.7, "#2a9d62", "#ffffff"),
+        new Symbol("20", "20", 20, 2, 0.1, "#d23c3c", "#ffffff"), new Symbol("joker", "JOKER", 40, 1, 0.25, "#1d1d1d", "#f6d77a"),
+        new Symbol("star", "★", 40, 1, 0.75, "#f6d77a", "#1d1d1d"));
+    private final List&lt;Symbol&gt; wheel = makeWheel();
+    private final double slice = Math.PI * 2 / wheel.size();
+    private final Random random = new Random();
+
+    private int coins = START_COINS, bet = 10;
+    private String choice = null;
+    private boolean spinning = false;
+    private String winner = null;
+    private String status = "Put your chip on a symbol, and press Spin.";
+    private double wheelAngle = 0;
+    private int lights = 0;
+
+    private WheelView wheelView;
+    private final Map&lt;String, Spot&gt; spots = new LinkedHashMap&lt;&gt;();
+    private Ui.Text statusText;
+    private JLabel betText, coinsText;
+    private Ui.Button betMinus, betPlus, spinButton;
+
+    public MoneyWheel() {
+        super("Money Wheel");
+    }
+
+    private List&lt;Symbol&gt; makeWheel() {
+        record Place(Symbol s, double at) {}
+        List&lt;Place&gt; places = new ArrayList&lt;&gt;();
+        for (Symbol s : symbols) for (int k = 0; k &lt; s.count(); k++) places.add(new Place(s, (k + s.start()) / s.count()));
+        places.sort(Comparator.comparingDouble(Place::at));
+        return places.stream().map(Place::s).toList();
+    }
+
+    @Override protected boolean canContinue() { return winner != null; }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        bet = prefs.getInt("bet", 10);
+        choice = null;
+        winner = null;
+        status = "Put your chip on a symbol, and press Spin.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Money Wheel"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 16, 16, 16));
+        wheelView = new WheelView();
+        wheelView.setPreferredSize(new Dimension(300, 300));
+        felt.add(wheelView);
+        // The spots to bet on, four and three to a row.
+        spots.clear();
+        JPanel grid = new JPanel(new GridLayout(2, 4, 6, 6));
+        grid.setOpaque(false);
+        for (Symbol s : symbols) {
+            Spot spot = new Spot(s);
+            spots.put(s.id(), spot);
+            grid.add(spot);
+        }
+        grid.add(new JLabel());
+        grid.setPreferredSize(new Dimension(300, 206));
+        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 206));
+        felt.add(Ui.gap(12));
+        felt.add(grid);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(40, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        spinButton = Ui.mainButton("Spin", this::spin);
+        card.add(spinButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Click a symbol under the wheel to put your chip on it, and press Spin.",
+            "If the wheel stops with your symbol under the pointer, you win. A 1 pays as much as you bet, a 2 twice as much, a 5 five times, and so on. The Joker and the Star pay 40 times your bet.",
+            "The wheel has 54 places: 24 ones, 15 twos, 7 fives, 4 tens, 2 twenties, one Joker and one Star. The bigger the win, the fewer places it has.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        showNumbers();
+        return page.root();
+    }
+
+    /** A box to bet on, in the symbol's color, with the chip on it when chosen. */
+    final class Spot extends JComponent {
+        final Symbol s;
+
+        Spot(Symbol s) {
+            this.s = s;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            String name = s.id().equals("joker") ? "Joker" : s.id().equals("star") ? "Star" : s.label();
+            setToolTipText(name + ", pays " + s.pays() + " to 1");
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { choose(s.id()); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            boolean won = s.id().equals(winner);
+            RoundRectangle2D r = new RoundRectangle2D.Double(1.5, 1.5, w - 3, h - 3, 20, 20);
+            g.setColor(Ctx.Css.color(s.color()));
+            g.fill(r);
+            g.setColor(won ? new Color(0xf6d77a) : new Color(255, 255, 255, 0xcc));
+            g.setStroke(new BasicStroke(won ? 3 : 2));
+            g.draw(r);
+            g.setColor(Ctx.Css.color(s.text()));
+            g.setFont(Ui.font(20, true));
+            Ui.centerText(g, s.id().equals("joker") ? "J" : s.label(), w / 2.0, 22);
+            g.setFont(Ui.font(11, true));
+            Ui.centerText(g, "pays " + s.pays(), w / 2.0, 42);
+            if (s.id().equals(choice)) Ui.paintChip(g, String.valueOf(bet), w / 2.0, h - 4 - 17, 34);
+            g.dispose();
+        }
+    }
+
+    private void save() {
+        prefs.putInt("coins", coins);
+        prefs.putInt("bet", bet);
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, !spinning &amp;&amp; bet &gt; BET_STEP);
+        Ui.enabled(betPlus, !spinning &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(coins, BET_STEP)));
+        Ui.enabled(spinButton, !spinning);
+        spinButton.setText(coins == 0 ? "Start over" : "Spin");
+        statusText.setText(status);
+        for (Spot s : spots.values()) s.repaint();
+        wheelView.repaint();
+    }
+
+    private static double easeOut(double t) {
+        return 1 - Math.pow(1 - t, 4);
+    }
+
+    private void spin() {
+        if (coins == 0) {
+            coins = START_COINS;
+            bet = 10;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (choice == null) {
+            status = "Click a symbol first, to put your chip on it.";
+            showNumbers();
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        spinning = true;
+        winner = null;
+        status = "Round and round it goes...";
+        showNumbers();
+        int index = random.nextInt(wheel.size());
+        // Stop somewhere inside the place, not always in the middle.
+        double inside = 0.15 + random.nextDouble() * 0.7;
+        double startAngle = wheelAngle;
+        double target = -Math.PI / 2 - (index + inside) * slice;
+        while (target &lt; startAngle) target += Math.PI * 2;
+        target += Math.PI * 2 * 4;
+        double end = target;
+        int[] lastPeg = {(int) Math.floor((-Math.PI / 2 - startAngle) / slice)};
+        wheelView.run = elapsed -&gt; {
+            double t = Math.min(1, elapsed / SPIN_TIME);
+            wheelAngle = startAngle + (end - startAngle) * easeOut(t);
+            lights = (int) (elapsed / 0.12);
+            int peg = (int) Math.floor((-Math.PI / 2 - wheelAngle) / slice);
+            if (peg != lastPeg[0]) {
+                lastPeg[0] = peg;
+                Sound.play(Sound.Tone.of(1800, 25, Sound.Wave.SQUARE, 0.04).to(900).attack(1));
+            }
+            if (t &gt;= 1) finish(wheel.get(index));
+        };
+        wheelView.restart();
+    }
+
+    private void finish(Symbol s) {
+        wheelView.run = null;
+        wheelView.stopLoop();
+        spinning = false;
+        winner = s.id();
+        String name = s.id().equals("joker") ? "the Joker" : s.id().equals("star") ? "the Star" : "a " + s.label();
+        String text = "It stopped on " + name + ". ";
+        if (s.id().equals(choice)) {
+            int win = bet * s.pays();
+            coins += bet + win;  // the bet back, and the win
+            text += "You win " + win + " coins!";
+            Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else {
+            text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+        }
+        status = text;
+        save();
+        showNumbers();
+    }
+
+    private void choose(String id) {
+        if (spinning) return;
+        choice = id;
+        status = "Press Spin!";
+        showNumbers();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(Math.min(MAX_BET, Math.max(coins, BET_STEP)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    /** The wheel, drawn like the web version's 400 x 400 canvas. */
+    final class WheelView extends CanvasView {
+        java.util.function.DoubleConsumer run = null;
+        private double elapsed = 0;
+
+        WheelView() {
+            super(400, 400);
+        }
+
+        void restart() {
+            elapsed = 0;
+            startLoop();
+        }
+
+        @Override protected void update(double dt) {
+            elapsed += dt;
+            if (run != null) run.accept(elapsed);
+        }
+
+        private void circle(Ctx ctx, double x, double y, double r, Object fill) {
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle(fill);
+            ctx.fill();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            double c = C0;
+            Ctx.Gradient wood = ctx.createRadialGradient(c, c, R * 0.85, c, c, R);
+            wood.addColorStop(0, "#4a2a12");
+            wood.addColorStop(0.5, "#9a6434");
+            wood.addColorStop(1, "#4a2a12");
+            circle(ctx, c, c, R, wood);
+            for (int index = 0; index &lt; wheel.size(); index++) {
+                Symbol s = wheel.get(index);
+                double start = wheelAngle + index * slice;
+                ctx.beginPath();
+                ctx.moveTo(c, c);
+                ctx.arc(c, c, R * RIM, start, start + slice);
+                ctx.closePath();
+                ctx.fillStyle(s.color());
+                ctx.fill();
+                ctx.strokeStyle("rgba(255, 255, 255, 0.85)");
+                ctx.lineWidth(1.5);
+                ctx.stroke();
+                ctx.save();
+                ctx.translate(c, c);
+                ctx.rotate(start + slice / 2);
+                ctx.fillStyle(s.text());
+                ctx.font("bold " + (s.label().length() &gt; 2 ? 12 : 17) + "px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("middle");
+                ctx.fillText(s.label(), R * LABELS, 0);
+                ctx.restore();
+            }
+            Ctx.Gradient shine = ctx.createLinearGradient(0, c - R, 0, c + R);
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.25)");
+            shine.addColorStop(0.5, "rgba(255, 255, 255, 0)");
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.15)");
+            circle(ctx, c, c, R * RIM, shine);
+            for (int i = 0; i &lt; wheel.size(); i++) {
+                double a = wheelAngle + i * slice;
+                circle(ctx, c + Math.cos(a) * R * PEGS, c + Math.sin(a) * R * PEGS, 3, "#f6d77a");
+            }
+            for (int i = 0; i &lt; 36; i++) {
+                double a = i * Math.PI * 2 / 36;
+                boolean on = !spinning || (i + lights) % 3 == 0;
+                circle(ctx, c + Math.cos(a) * R * 0.95, c + Math.sin(a) * R * 0.95, 4, on ? "#fff3c0" : "#7a5a2a");
+            }
+            Ctx.Gradient hub = ctx.createRadialGradient(c - 15, c - 15, 4, c, c, R * HUB);
+            hub.addColorStop(0, "#fff3c0");
+            hub.addColorStop(0.6, "#e8b455");
+            hub.addColorStop(1, "#9a6a1c");
+            circle(ctx, c, c, R * HUB, hub);
+            ctx.fillStyle("#6b4423");
+            ctx.font("bold 40px Arial");
+            ctx.textAlign("center");
+            ctx.textBaseline("middle");
+            ctx.fillText("$", c, c + 2);
+            // The pointer at the top: the pegs push it as they pass.
+            double between = (((-Math.PI / 2 - wheelAngle) % slice) + slice) % slice / slice;
+            double push = spinning ? Math.max(0, 1 - between / 0.35) * 0.4 : 0;
+            ctx.save();
+            ctx.translate(c, 6);
+            ctx.rotate(push);
+            ctx.beginPath();
+            ctx.moveTo(-12, 0);
+            ctx.lineTo(12, 0);
+            ctx.lineTo(0, 40);
+            ctx.closePath();
+            ctx.fillStyle("#b3202a");
+            ctx.fill();
+            ctx.strokeStyle("#f6d77a");
+            ctx.lineWidth(2);
+            ctx.stroke();
+            ctx.restore();
+            circle(ctx, c, 6, 6, "#f6d77a");
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new MoneyWheel().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Work out the house's edge on each symbol: (places × (pays + 1) − 54) / 54.</li>
+    <li>Let the player bet on several symbols at once.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/money-wheel/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/money-wheel/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,602 @@
+---
+layout: default
+title: "Guitar tuner"
+permalink: /tutorials/java/guitar-tuner/
+chapter: "05"
+chapter_title: "The microphone"
+keywords: ["java", "swing", "microphone", "javax.sound.sampled", "TargetDataLine", "AudioFormat", "samples", "bytes", "short", "pitch detection", "autocorrelation", "frequency", "MIDI", "cents", "logarithm", "median", "Thread", "volatile", "paintComponent", "gauge"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Guitar tuner</h1>
+<p>A guitar tuner: play a string, and it shows the note and how many cents it is off, with a needle, and which string it is. It listens through the microphone with <code>javax.sound.sampled</code>, and finds the pitch itself, with a little math called autocorrelation. Click a string's button to hear the note it should have.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/guitar-tuner/app.webp" alt="Guitar Tuner" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>guitar-tuner</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/GuitarTuner.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res GuitarTuner</code></pre>
+
+  <h2>Step 2: Notes and numbers</h2>
+<pre><code class="language-java">static double midiFromFrequency(double f) {
+    return 69 + 12 * Math.log(f / A4) / Math.log(2);
+}</code></pre>
+<pre><code class="language-java">static double frequencyFromMidi(int midi) {
+    return A4 * Math.pow(2, (midi - 69) / 12.0);
+}</code></pre>
+<pre><code class="language-java">static String noteName(int midi) {
+    return NOTE_NAMES[midi % 12] + (Math.floorDiv(midi, 12) - 1);
+}</code></pre>
+  <p>Music counts notes in half steps, and MIDI numbers them: 69 is the A above middle C, 440 Hz, and each half step up is one more. Every 12 half steps, an octave, the frequency doubles, so the frequency is 440 × 2<sup>(n − 69) / 12</sup>, and the other way round is a logarithm in base 2: <code>Math.log(x) / Math.log(2)</code>. The part after the point is how far off the note is: 0.2 is 20 <strong>cents</strong>, a fifth of a half step. The guitar's six strings are the MIDI notes 40, 45, 50, 55, 59 and 64.</p>
+
+  <h2>Step 3: Listening</h2>
+<pre><code class="language-java">// 16-bit mono sound, little-endian, from the computer's default microphone.
+AudioFormat format = new AudioFormat(RATE, 16, 1, true, false);
+TargetDataLine line;
+try {
+    line = (TargetDataLine) AudioSystem.getLine(new DataLine.Info(TargetDataLine.class, format));
+    line.open(format, SIZE * 4);
+} catch (Exception e) {
+    message.setText("Could not open the microphone. Check that one is plugged in, and that Java may use it.");
+    return;
+}
+line.start();</code></pre>
+  <p>The microphone is a <code>TargetDataLine</code>: a line that sound comes in on. We ask for 44 100 samples a second, 16 bits each, one channel, little-endian: the low byte first. <code>getLine</code> throws if there is no microphone, or if Java may not use it.</p>
+<pre><code class="language-java">Thread reader = new Thread(() -&gt; {
+    byte[] bytes = new byte[SIZE * 2];
+    float[] samples = new float[SIZE];
+    while (listening) {
+        int read = 0;
+        while (read &lt; bytes.length &amp;&amp; listening) {
+            int n = line.read(bytes, read, bytes.length - read);
+            if (n &lt;= 0) break;
+            read += n;
+        }
+        if (read &lt; bytes.length) continue;
+        for (int i = 0; i &lt; SIZE; i++) {
+            samples[i] = (short) ((bytes[2 * i] &amp; 0xff) | (bytes[2 * i + 1] &lt;&lt; 8)) / 32768f;
+        }
+        Double frequency = detectPitch(samples, RATE);
+        SwingUtilities.invokeLater(() -&gt; {
+            if (!listening) return;
+            if (frequency != null) {
+                lastHeard = System.currentTimeMillis();
+                showPitch(steady(frequency));
+            } else if (System.currentTimeMillis() - lastHeard &gt; HOLD) {
+                recent.clear();
+                showSilence();
+            }
+        });
+    }
+    line.stop();
+    line.close();
+});</code></pre>
+  <p><code>line.read</code> waits until there is sound to read, so it runs on a thread of its own. It reads 4096 samples at a time, a little less than a tenth of a second, enough for two waves of the low E. Every sample is two bytes, put together into a <code>short</code>, a 16-bit number from -32 768 to 32 767, and divided down to -1 to 1. The pitch is found on the reading thread, and shown on Swing's. <code>listening</code> is <code>volatile</code>, so the thread sees it when the Stop button sets it to false.</p>
+
+  <h2>Step 4: Finding the pitch</h2>
+<pre><code class="language-java">/** The frequency of the sound in Hz, or null if it is too quiet or not a clear note. */
+static Double detectPitch(float[] buffer, int sampleRate) {
+    double sum = 0;
+    for (float s : buffer) sum += s * s;
+    if (Math.sqrt(sum / buffer.length) &lt; QUIET) return null;
+
+    // How well the sound matches itself "lag" samples later, -1..1.
+    int minLag = sampleRate / HIGHEST;
+    int maxLag = Math.min(sampleRate / LOWEST, buffer.length / 2);
+    int size = buffer.length - maxLag;
+    double[] match = new double[maxLag + 2];
+    for (int lag = minLag; lag &lt;= maxLag; lag++) {
+        double together = 0, energy = 0;
+        for (int i = 0; i &lt; size; i++) {
+            together += buffer[i] * buffer[i + lag];
+            energy += buffer[i] * buffer[i] + buffer[i + lag] * buffer[i + lag];
+        }
+        match[lag] = energy &gt; 0 ? 2 * together / energy : 0;
+    }
+
+    // The best lag in each hump above 0.
+    List&lt;Integer&gt; peaks = new ArrayList&lt;&gt;();
+    int lag = minLag;
+    while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) lag++;  // start after the first dip below 0
+    while (lag &lt; maxLag) {
+        while (lag &lt; maxLag &amp;&amp; match[lag] &lt;= 0) lag++;
+        int best = lag;
+        while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) {
+            if (match[lag] &gt; match[best]) best = lag;
+            lag++;
+        }
+        if (match[best] &gt; 0) peaks.add(best);
+    }
+    if (peaks.isEmpty()) return null;
+    double highest = 0;
+    for (int p : peaks) highest = Math.max(highest, match[p]);
+    if (highest &lt; CLARITY) return null;  // noise, or many strings at once
+
+    // The first peak almost as good as the best: later ones are two or three waves.
+    int period = peaks.get(0);
+    for (int p : peaks) {
+        if (match[p] &gt;= highest * 0.9) { period = p; break; }
+    }
+    // Fit a curve through the peak and its neighbours, for a pitch between two samples.
+    double a = match[period - 1], b = match[period], c = match[period + 1];
+    double shift = (a - c) / (2 * (a - 2 * b + c));
+    if (Double.isNaN(shift) || Double.isInfinite(shift)) shift = 0;
+    return sampleRate / (period + shift);
+}</code></pre>
+  <p>First, is there any sound? The <em>root mean square</em> of the samples says how loud it is, and below <code>QUIET</code> we give up.</p>
+  <p>A note is a wave that repeats. If we lay the sound over itself shifted by a <em>lag</em>, and the lag is exactly one wave, the two match. For every lag that fits a guitar, the method measures how well they match, from -1 to 1: that is <strong>autocorrelation</strong>. The best lags are the peaks. Two and three waves match too, so we take the first peak that is nearly as good as the best. A curve through the peak and its neighbours finds the top between two samples, which makes the pitch much more exact. The frequency is the samples per second divided by the lag.</p>
+<pre><code class="language-java">/** The median of the last few pitches, and the mean of those close to it. */
+private double steady(double frequency) {
+    recent.add(frequency);
+    if (recent.size() &gt; 8) recent.remove(0);
+    List&lt;Double&gt; sorted = new ArrayList&lt;&gt;(recent);
+    sorted.sort(null);
+    double middle = sorted.get(sorted.size() / 2);
+    double total = 0;
+    int n = 0;
+    for (double f : recent) {
+        if (Math.abs(1200 * Math.log(f / middle) / Math.log(2)) &lt; 30) { total += f; n++; }
+    }
+    return total / n;
+}</code></pre>
+  <p>The readings jump a little. The needle takes the <strong>median</strong> of the last eight, the middle one when they are sorted, which ignores a wild one, and then the mean of those close to it.</p>
+
+  <h2>Step 5: Showing it</h2>
+<pre><code class="language-java">void showPitch(double frequency) {
+    double midi = midiFromFrequency(frequency);
+    int nearest = (int) Math.round(midi);
+    int cents = (int) Math.round((midi - nearest) * 100);
+    boolean inTune = Math.abs(cents) &lt;= IN_TUNE;
+    noteText.setText(noteName(nearest));
+    frequencyText.setText(String.format("%.1f Hz (%s is %.1f Hz)", frequency, noteName(nearest), frequencyFromMidi(nearest)));
+    gauge.angle = cents / 50.0 * 60;
+    gauge.good = inTune;
+    gauge.repaint();
+    centsText.setText(inTune ? "In tune" : cents &lt; 0 ? cents + " cents: tune up" : "+" + cents + " cents: tune down");
+    noteText.setForeground(inTune ? GREEN : Ui.INK);
+    centsText.setForeground(inTune ? GREEN : GOLD);
+    int closest = 0;
+    for (int i = 0; i &lt; STRING_MIDI.length; i++) {
+        if (Math.abs(midi - STRING_MIDI[i]) &lt; Math.abs(midi - STRING_MIDI[closest])) closest = i;
+    }
+    showStrings(closest, Math.abs(midi - STRING_MIDI[closest]) * 100 &lt;= IN_TUNE);
+}</code></pre>
+  <p>The nearest note is the rounded MIDI number, and the cents are what is left over, times 100. The needle swings 60 degrees for 50 cents. Within 5 cents the string is in tune, and everything turns green.</p>
+<pre><code class="language-java">static final class Gauge extends JComponent {
+    double angle = 0;
+    boolean good = false;
+
+    Gauge() {
+        setPreferredSize(new Dimension(320, 175));
+        setMaximumSize(new Dimension(Integer.MAX_VALUE, 175));
+        setAlignmentX(CENTER_ALIGNMENT);
+    }
+
+    @Override protected void paintComponent(Graphics g0) {
+        Graphics2D g = Ui.smooth(g0.create());
+        double s = Math.min(getWidth() / 220.0, getHeight() / 120.0);
+        g.translate(getWidth() / 2.0, 105 * s + (getHeight() - 120 * s) / 2);
+        g.scale(s, s);
+        g.setStroke(new BasicStroke(10, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(Ui.LINE);
+        g.draw(new Arc2D.Double(-90, -90, 180, 180, 0, 180, Arc2D.OPEN));
+        // The green part: in tune, within 5 cents.
+        g.setStroke(new BasicStroke(10));
+        g.setColor(new Color(0x9be6a8));
+        g.draw(new Arc2D.Double(-90, -90, 180, 180, 84, 12, Arc2D.OPEN));
+        // A tick every 10 cents, a longer one in the middle.
+        g.setStroke(new BasicStroke(2));
+        g.setColor(Ui.MUTED);
+        for (int cents = -50; cents &lt;= 50; cents += 10) {
+            double a = Math.toRadians(cents / 50.0 * 60 - 90);
+            double inner = cents == 0 ? 70 : 78;
+            g.draw(new Line2D.Double(Math.cos(a) * inner, Math.sin(a) * inner, Math.cos(a) * 90, Math.sin(a) * 90));
+        }
+        Graphics2D needle = (Graphics2D) g.create();
+        needle.rotate(Math.toRadians(angle));
+        needle.setStroke(new BasicStroke(4, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        needle.setColor(good ? GREEN : RED);
+        needle.draw(new Line2D.Double(0, 0, 0, -82));
+        needle.dispose();
+        g.setColor(Ui.INK);
+        g.fill(new Ellipse2D.Double(-5, -5, 10, 10));
+        g.dispose();
+    }
+}</code></pre>
+  <p>The gauge is a component that paints itself: an arc, a scale of ticks with <code>rotate</code>, and the needle at its angle.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Run <code>java -cp out:res GuitarTuner 108</code>: the needle shows a slightly sharp A string, without a guitar.</li>
+    <li>Click the A button and hold the computer near the speaker: the tuner hears A2, in tune.</li>
+    <li>Play a string a little flat: the needle is left of the middle, and it says "tune up".</li>
+    <li>Run it on a computer with no microphone: a message, no crash.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/GuitarTuner.java</strong></p>
+<pre><code class="language-java">// Guitar tuner: listen to a string, find its note, and show how far off it is.
+//
+// A note is a sound wave that repeats. To find how often it repeats, we
+// compare the sound with itself a little later (autocorrelation): when the
+// delay is exactly one wave, the two match. The frequency is then
+// sampleRate / delay.
+//
+// Notes are counted in MIDI numbers: 69 is A4 (440 Hz), and every half
+// step up is one more. One half step is 100 cents, so a string 20 cents
+// flat is a fifth of a half step too low.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Arc2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.util.ArrayList;
+import java.util.List;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.TargetDataLine;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class GuitarTuner {
+    static final double A4 = 440.0;       // the A above middle C, in Hz
+    static final int LOWEST = 60;         // Hz: below the low E (82 Hz), with room to spare
+    static final int HIGHEST = 1200;      // Hz: above the high E at the 12th fret
+    static final double QUIET = 0.01;     // softer than this is no sound
+    static final double CLARITY = 0.9;    // how clearly the wave must repeat
+    static final int IN_TUNE = 5;         // cents
+    static final long HOLD = 1500;        // ms the last note stays on the screen after the sound stops
+    static final int SIZE = 4096;         // samples per reading
+    static final int RATE = 44100;        // samples per second
+    static final Color GOLD = new Color(0xc98a00);
+    static final Color GOLD_TEXT = new Color(0xfdbc40);
+    static final Color GREEN = new Color(0x198754);
+    static final Color RED = new Color(0xd63a2f);
+
+    static final String[] NOTE_NAMES = {"C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"};
+    static final String[] STRING_NAMES = {"E", "A", "D", "G", "B", "E"};  // low to high
+    static final int[] STRING_MIDI = {40, 45, 50, 55, 59, 64};
+
+    private final JFrame frame = Ui.frame("Guitar Tuner");
+    private volatile boolean listening = false;
+    private final List&lt;Double&gt; recent = new ArrayList&lt;&gt;();  // the last few pitches found, to calm the needle
+    private long lastHeard = 0;
+
+    private final Ui.Text message, noteText, centsText, frequencyText;
+    private final Gauge gauge = new Gauge();
+    private final List&lt;StringButton&gt; stringButtons = new ArrayList&lt;&gt;();
+    private final Ui.Button startButton;
+
+    public GuitarTuner() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Guitar Tuner"));
+        message = Ui.text("Click Start to listen through the microphone.", 16, Ui.TEXT);
+        card.add(message);
+
+        JPanel dial = Ui.box();
+        dial.setBorder(new EmptyBorder(16, 10, 14, 10));
+        dial.add(gauge);
+        noteText = Ui.text("–", 64, Ui.INK, true);
+        centsText = Ui.text(" ", 20, GOLD);
+        frequencyText = Ui.text(" ", 14, Ui.MUTED);
+        dial.add(noteText);
+        dial.add(centsText);
+        dial.add(frequencyText);
+        card.add(Ui.gap(12));
+        card.add(dial);
+
+        card.add(Ui.gap(16));
+        card.add(Ui.text("Strings: click one to hear it", 18, GOLD_TEXT));
+        card.add(Ui.gap(8));
+        JPanel row = Ui.flow(8, true);
+        for (int i = 0; i &lt; STRING_MIDI.length; i++) {
+            StringButton b = new StringButton(STRING_NAMES[i], STRING_MIDI[i]);
+            stringButtons.add(b);
+            row.add(b);
+        }
+        card.add(row);
+
+        startButton = Ui.button("Start", Ui.Style.SUCCESS, 18, () -&gt; { if (listening) stop(); else start(); });
+        card.add(Ui.gap(16));
+        card.add(startButton);
+        card.add(Ui.gap(24));
+        card.add(Ui.text("Play one string at a time, and let it ring. Standard tuning, with A at 440 Hz.", 13, Ui.MUTED));
+        Ui.show(frame, page.root());
+    }
+
+    // --- Notes ---------------------------------------------------------------------
+
+    static double midiFromFrequency(double f) {
+        return 69 + 12 * Math.log(f / A4) / Math.log(2);
+    }
+
+    static double frequencyFromMidi(int midi) {
+        return A4 * Math.pow(2, (midi - 69) / 12.0);
+    }
+
+    static String noteName(int midi) {
+        return NOTE_NAMES[midi % 12] + (Math.floorDiv(midi, 12) - 1);
+    }
+
+    // --- Finding the pitch ------------------------------------------------------------
+
+    /** The frequency of the sound in Hz, or null if it is too quiet or not a clear note. */
+    static Double detectPitch(float[] buffer, int sampleRate) {
+        double sum = 0;
+        for (float s : buffer) sum += s * s;
+        if (Math.sqrt(sum / buffer.length) &lt; QUIET) return null;
+
+        // How well the sound matches itself "lag" samples later, -1..1.
+        int minLag = sampleRate / HIGHEST;
+        int maxLag = Math.min(sampleRate / LOWEST, buffer.length / 2);
+        int size = buffer.length - maxLag;
+        double[] match = new double[maxLag + 2];
+        for (int lag = minLag; lag &lt;= maxLag; lag++) {
+            double together = 0, energy = 0;
+            for (int i = 0; i &lt; size; i++) {
+                together += buffer[i] * buffer[i + lag];
+                energy += buffer[i] * buffer[i] + buffer[i + lag] * buffer[i + lag];
+            }
+            match[lag] = energy &gt; 0 ? 2 * together / energy : 0;
+        }
+
+        // The best lag in each hump above 0.
+        List&lt;Integer&gt; peaks = new ArrayList&lt;&gt;();
+        int lag = minLag;
+        while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) lag++;  // start after the first dip below 0
+        while (lag &lt; maxLag) {
+            while (lag &lt; maxLag &amp;&amp; match[lag] &lt;= 0) lag++;
+            int best = lag;
+            while (lag &lt; maxLag &amp;&amp; match[lag] &gt; 0) {
+                if (match[lag] &gt; match[best]) best = lag;
+                lag++;
+            }
+            if (match[best] &gt; 0) peaks.add(best);
+        }
+        if (peaks.isEmpty()) return null;
+        double highest = 0;
+        for (int p : peaks) highest = Math.max(highest, match[p]);
+        if (highest &lt; CLARITY) return null;  // noise, or many strings at once
+
+        // The first peak almost as good as the best: later ones are two or three waves.
+        int period = peaks.get(0);
+        for (int p : peaks) {
+            if (match[p] &gt;= highest * 0.9) { period = p; break; }
+        }
+        // Fit a curve through the peak and its neighbours, for a pitch between two samples.
+        double a = match[period - 1], b = match[period], c = match[period + 1];
+        double shift = (a - c) / (2 * (a - 2 * b + c));
+        if (Double.isNaN(shift) || Double.isInfinite(shift)) shift = 0;
+        return sampleRate / (period + shift);
+    }
+
+    /** The median of the last few pitches, and the mean of those close to it. */
+    private double steady(double frequency) {
+        recent.add(frequency);
+        if (recent.size() &gt; 8) recent.remove(0);
+        List&lt;Double&gt; sorted = new ArrayList&lt;&gt;(recent);
+        sorted.sort(null);
+        double middle = sorted.get(sorted.size() / 2);
+        double total = 0;
+        int n = 0;
+        for (double f : recent) {
+            if (Math.abs(1200 * Math.log(f / middle) / Math.log(2)) &lt; 30) { total += f; n++; }
+        }
+        return total / n;
+    }
+
+    // --- Showing it ------------------------------------------------------------------
+
+    void showPitch(double frequency) {
+        double midi = midiFromFrequency(frequency);
+        int nearest = (int) Math.round(midi);
+        int cents = (int) Math.round((midi - nearest) * 100);
+        boolean inTune = Math.abs(cents) &lt;= IN_TUNE;
+        noteText.setText(noteName(nearest));
+        frequencyText.setText(String.format("%.1f Hz (%s is %.1f Hz)", frequency, noteName(nearest), frequencyFromMidi(nearest)));
+        gauge.angle = cents / 50.0 * 60;
+        gauge.good = inTune;
+        gauge.repaint();
+        centsText.setText(inTune ? "In tune" : cents &lt; 0 ? cents + " cents: tune up" : "+" + cents + " cents: tune down");
+        noteText.setForeground(inTune ? GREEN : Ui.INK);
+        centsText.setForeground(inTune ? GREEN : GOLD);
+        int closest = 0;
+        for (int i = 0; i &lt; STRING_MIDI.length; i++) {
+            if (Math.abs(midi - STRING_MIDI[i]) &lt; Math.abs(midi - STRING_MIDI[closest])) closest = i;
+        }
+        showStrings(closest, Math.abs(midi - STRING_MIDI[closest]) * 100 &lt;= IN_TUNE);
+    }
+
+    private void showSilence() {
+        noteText.setText("–");
+        centsText.setText(" ");
+        frequencyText.setText(" ");
+        noteText.setForeground(Ui.INK);
+        gauge.angle = 0;
+        gauge.good = false;
+        gauge.repaint();
+        showStrings(-1, false);
+    }
+
+    private void showStrings(int near, boolean good) {
+        for (int i = 0; i &lt; stringButtons.size(); i++) {
+            StringButton b = stringButtons.get(i);
+            b.ring = i == near ? (good ? GREEN : Ui.GOLD) : Ui.LINE;
+            b.fill = i == near &amp;&amp; good ? new Color(0xe9f7ec) : Color.WHITE;
+            b.repaint();
+        }
+    }
+
+    // --- The microphone ----------------------------------------------------------------
+
+    private void start() {
+        // 16-bit mono sound, little-endian, from the computer's default microphone.
+        AudioFormat format = new AudioFormat(RATE, 16, 1, true, false);
+        TargetDataLine line;
+        try {
+            line = (TargetDataLine) AudioSystem.getLine(new DataLine.Info(TargetDataLine.class, format));
+            line.open(format, SIZE * 4);
+        } catch (Exception e) {
+            message.setText("Could not open the microphone. Check that one is plugged in, and that Java may use it.");
+            return;
+        }
+        line.start();
+        listening = true;
+        recent.clear();
+        startButton.setText("Stop");
+        startButton.style(Ui.Style.WARNING);
+        message.setText("Listening. Play one string.");
+
+        // Read about 0.09 seconds of sound at a time (more than two waves of the low E),
+        // and find its pitch, on a thread of its own.
+        Thread reader = new Thread(() -&gt; {
+            byte[] bytes = new byte[SIZE * 2];
+            float[] samples = new float[SIZE];
+            while (listening) {
+                int read = 0;
+                while (read &lt; bytes.length &amp;&amp; listening) {
+                    int n = line.read(bytes, read, bytes.length - read);
+                    if (n &lt;= 0) break;
+                    read += n;
+                }
+                if (read &lt; bytes.length) continue;
+                for (int i = 0; i &lt; SIZE; i++) {
+                    samples[i] = (short) ((bytes[2 * i] &amp; 0xff) | (bytes[2 * i + 1] &lt;&lt; 8)) / 32768f;
+                }
+                Double frequency = detectPitch(samples, RATE);
+                SwingUtilities.invokeLater(() -&gt; {
+                    if (!listening) return;
+                    if (frequency != null) {
+                        lastHeard = System.currentTimeMillis();
+                        showPitch(steady(frequency));
+                    } else if (System.currentTimeMillis() - lastHeard &gt; HOLD) {
+                        recent.clear();
+                        showSilence();
+                    }
+                });
+            }
+            line.stop();
+            line.close();
+        });
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private void stop() {
+        listening = false;
+        startButton.setText("Start");
+        startButton.style(Ui.Style.SUCCESS);
+        message.setText("Click Start to tune.");
+        showSilence();
+    }
+
+    /** The note a string should have, for 2 seconds. */
+    private static void playNote(int midi) {
+        Sound.play(Sound.Tone.of(frequencyFromMidi(midi), 2000, Sound.Wave.TRIANGLE, 0.4));
+    }
+
+    /** A round button with the string's name, and its octave small and grey. */
+    static final class StringButton extends JComponent {
+        final String name;
+        final int midi;
+        Color ring = Ui.LINE, fill = Color.WHITE;
+
+        StringButton(String name, int midi) {
+            this.name = name;
+            this.midi = midi;
+            setPreferredSize(new Dimension(52, 52));
+            setToolTipText("Play " + noteName(midi));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { playNote(midi); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.setColor(fill);
+            g.fill(new Ellipse2D.Double(2, 2, 48, 48));
+            g.setColor(ring);
+            g.setStroke(new BasicStroke(3));
+            g.draw(new Ellipse2D.Double(2, 2, 48, 48));
+            String octave = String.valueOf(midi / 12 - 1);
+            Font big = Ui.font(22, true), small = Ui.font(12, true);
+            int w = g.getFontMetrics(big).stringWidth(name) + g.getFontMetrics(small).stringWidth(octave);
+            int x = 26 - w / 2, y = 26 + g.getFontMetrics(big).getAscent() / 2 - 3;
+            g.setFont(big);
+            g.setColor(Ui.INK);
+            g.drawString(name, x, y);
+            g.setFont(small);
+            g.setColor(Ui.MUTED);
+            g.drawString(octave, x + g.getFontMetrics(big).stringWidth(name), y);
+            g.dispose();
+        }
+    }
+
+    /** The half-round gauge, drawn on the web version's grid (-110..110 x -105..15). */
+    static final class Gauge extends JComponent {
+        double angle = 0;
+        boolean good = false;
+
+        Gauge() {
+            setPreferredSize(new Dimension(320, 175));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 175));
+            setAlignmentX(CENTER_ALIGNMENT);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double s = Math.min(getWidth() / 220.0, getHeight() / 120.0);
+            g.translate(getWidth() / 2.0, 105 * s + (getHeight() - 120 * s) / 2);
+            g.scale(s, s);
+            g.setStroke(new BasicStroke(10, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(Ui.LINE);
+            g.draw(new Arc2D.Double(-90, -90, 180, 180, 0, 180, Arc2D.OPEN));
+            // The green part: in tune, within 5 cents.
+            g.setStroke(new BasicStroke(10));
+            g.setColor(new Color(0x9be6a8));
+            g.draw(new Arc2D.Double(-90, -90, 180, 180, 84, 12, Arc2D.OPEN));
+            // A tick every 10 cents, a longer one in the middle.
+            g.setStroke(new BasicStroke(2));
+            g.setColor(Ui.MUTED);
+            for (int cents = -50; cents &lt;= 50; cents += 10) {
+                double a = Math.toRadians(cents / 50.0 * 60 - 90);
+                double inner = cents == 0 ? 70 : 78;
+                g.draw(new Line2D.Double(Math.cos(a) * inner, Math.sin(a) * inner, Math.cos(a) * 90, Math.sin(a) * 90));
+            }
+            Graphics2D needle = (Graphics2D) g.create();
+            needle.rotate(Math.toRadians(angle));
+            needle.setStroke(new BasicStroke(4, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            needle.setColor(good ? GREEN : RED);
+            needle.draw(new Line2D.Double(0, 0, 0, -82));
+            needle.dispose();
+            g.setColor(Ui.INK);
+            g.fill(new Ellipse2D.Double(-5, -5, 10, 10));
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; {
+            GuitarTuner tuner = new GuitarTuner();
+            // java GuitarTuner 108: show that pitch, to try the needle without a guitar.
+            if (args.length &gt; 0) tuner.showPitch(Double.parseDouble(args[0]));
+        });
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add other tunings: drop D, DADGAD, a ukulele.</li>
+    <li>Draw the wave itself, the samples of the last reading, under the gauge.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/guitar-tuner/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/guitar-tuner/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

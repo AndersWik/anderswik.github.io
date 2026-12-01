@@ -1,0 +1,448 @@
+---
+layout: default
+title: "Video poker"
+permalink: /tutorials/java/video-poker/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "poker", "Jacks or Better", "hand evaluation", "TreeMap", "merge", "counting", "sort", "reverseOrder", "record", "stream", "allMatch", "Preferences", "CardView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Video poker</h1>
+<p>Video poker, Jacks or Better: bet 1 to 5 credits, get five cards, keep the ones you want, and draw new ones for the rest. The final hand pays what the table says, from a pair of jacks to a royal flush. The heart of it is one method that tells which poker hand five cards are.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/video-poker/menu.webp" alt="The menu of Video Poker" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/video-poker/game.webp" alt="Video Poker running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>video-poker</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/VideoPoker.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res VideoPoker</code></pre>
+
+  <h2>Step 2: The pay table</h2>
+<pre><code class="language-java">private record Pay(String id, String name, int pay) {}</code></pre>
+<pre><code class="language-java">private final List&lt;Pay&gt; paytable = List.of(
+    new Pay("royal", "Royal flush", 250), new Pay("straightFlush", "Straight flush", 50), new Pay("four", "Four of a kind", 25),
+    new Pay("fullHouse", "Full house", 9), new Pay("flush", "Flush", 6), new Pay("straight", "Straight", 4),
+    new Pay("three", "Three of a kind", 3), new Pay("twoPair", "Two pair", 2), new Pay("jacks", "Jacks or better", 1));</code></pre>
+  <p>The table is a list of records, best hand first, as on a real machine.</p>
+
+  <h2>Step 3: Which hand is it?</h2>
+<pre><code class="language-java">// Ace is high (14), except in the straight A-2-3-4-5.
+private static int rank(PlayingCard c) {
+    return c.rank() == 1 ? 14 : c.rank();
+}</code></pre>
+<pre><code class="language-java">private static Map&lt;Integer, Integer&gt; counts(List&lt;PlayingCard&gt; cards) {
+    Map&lt;Integer, Integer&gt; counts = new TreeMap&lt;&gt;();
+    for (PlayingCard c : cards) counts.merge(rank(c), 1, Integer::sum);
+    return counts;
+}</code></pre>
+  <p>The trick is to count how many cards there are of each rank: <code>merge</code> adds 1 for every card. A <code>TreeMap</code> keeps its keys sorted.</p>
+<pre><code class="language-java">private Pay evaluate(List&lt;PlayingCard&gt; cards) {
+    List&lt;Integer&gt; ranks = new ArrayList&lt;&gt;();
+    for (PlayingCard c : cards) ranks.add(rank(c));
+    ranks.sort(null);
+    Map&lt;Integer, Integer&gt; counts = counts(cards);
+    List&lt;Integer&gt; groups = new ArrayList&lt;&gt;(counts.values());
+    groups.sort(java.util.Collections.reverseOrder());
+    boolean flush = cards.stream().allMatch(c -&gt; c.suit().equals(cards.get(0).suit()));
+    boolean lowAce = ranks.equals(List.of(2, 3, 4, 5, 14));
+    boolean straight = groups.size() == 5 &amp;&amp; (ranks.get(4) - ranks.get(0) == 4 || lowAce);
+    String id;
+    if (straight &amp;&amp; flush) id = ranks.get(0) == 10 ? "royal" : "straightFlush";
+    else if (groups.get(0) == 4) id = "four";
+    else if (groups.get(0) == 3 &amp;&amp; groups.get(1) == 2) id = "fullHouse";
+    else if (flush) id = "flush";
+    else if (straight) id = "straight";
+    else if (groups.get(0) == 3) id = "three";
+    else if (groups.get(0) == 2 &amp;&amp; groups.get(1) == 2) id = "twoPair";
+    else if (groups.get(0) == 2 &amp;&amp; pairRank(counts) &gt;= 11) id = "jacks";
+    else return null;
+    for (Pay p : paytable) if (p.id().equals(id)) return p;
+    return null;
+}</code></pre>
+  <p>Sort the group sizes biggest first, and most hands can be read from the first two: 4 is four of a kind, 3 and 2 a full house, 2 and 2 two pair. A flush is five cards of one suit: <code>allMatch</code> checks that every card's suit is the first card's. A straight is five different ranks with the highest 4 above the lowest, or the low straight A-2-3-4-5, where the ace counts as 1. The order of the <code>if</code>s matters: a straight flush must be found before the flush.</p>
+<pre><code class="language-java">private static int pairRank(Map&lt;Integer, Integer&gt; counts) {
+    for (Map.Entry&lt;Integer, Integer&gt; e : counts.entrySet()) if (e.getValue() == 2) return e.getKey();
+    return 0;
+}</code></pre>
+
+  <h2>Step 4: Deal and draw</h2>
+<pre><code class="language-java">private void deal() {
+    if (credits == 0) {
+        credits = START_CREDITS;
+        bet = 1;
+        save();
+        status = "You have " + START_CREDITS + " new credits. Good luck!";
+        showNumbers();
+        return;
+    }
+    bet = Math.min(bet, credits);
+    credits -= bet;
+    deck = Cards.deck();
+    hand = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; 5; i++) hand.add(deck.remove(0));
+    held = new boolean[5];
+    lastWin = null;
+    phase = "draw";
+    save();
+    Pay now = evaluate(hand);
+    status = (now != null ? "You have " + now.name().toLowerCase() + ". " : "") + "Click the cards you want to keep, then Draw.";
+    showHand(List.of(0, 1, 2, 3, 4));
+    showNumbers();
+}</code></pre>
+<pre><code class="language-java">private void toggleHold(int i) {
+    if (!phase.equals("draw")) return;
+    held[i] = !held[i];
+    showHeld(i);
+}</code></pre>
+<pre><code class="language-java">private void draw() {
+    List&lt;Integer&gt; fresh = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; 5; i++) {
+        if (!held[i]) {
+            hand.set(i, deck.remove(0));
+            fresh.add(i);
+        }
+    }
+    phase = "deal";
+    Pay result = evaluate(hand);
+    if (result != null) {
+        int win = result.pay() * bet;
+        credits += win;
+        lastWin = result.id();
+        status = result.name() + "! You win " + win + (win == 1 ? " credit." : " credits.");
+    } else {
+        lastWin = null;
+        status = noWinText() + (credits == 0 ? " You are out of credits." : "");
+    }
+    save();
+    showHand(fresh);
+    showNumbers();
+}</code></pre>
+  <p>Cards not held are swapped for new ones from the deck. Their places go in <code>fresh</code>, so only they are dealt in with an animation. The credits and the bet are saved after every hand.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Deal, hold a pair of kings, draw: at least "Jacks or better".</li>
+    <li>A pair of 7s: "A pair of 7s doesn't pay".</li>
+    <li>Raise the bet to 5 and win: five times the table's pay.</li>
+    <li>Close and start the app: the credits are still there.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/VideoPoker.java</strong></p>
+<pre><code class="language-java">// Video Poker, Jacks or Better.
+//
+// Deal five cards, hold the ones you want, draw new ones for the rest.
+// The final hand is checked against the pay table, from the best hand down:
+// the pay is the table's number times the bet.
+//
+// To find the hand we count how many cards there are of each rank. The
+// biggest groups tell most hands: 4 is four of a kind, 3 + 2 a full house,
+// 2 + 2 two pair. Flush and straight are checked on their own.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class VideoPoker extends Game {
+    static final int START_CREDITS = 100;
+    static final int MAX_BET = 5;
+    static final Color HELD = new Color(0xf6d77a);
+
+    private record Pay(String id, String name, int pay) {}
+
+    private final List&lt;Pay&gt; paytable = List.of(
+        new Pay("royal", "Royal flush", 250), new Pay("straightFlush", "Straight flush", 50), new Pay("four", "Four of a kind", 25),
+        new Pay("fullHouse", "Full house", 9), new Pay("flush", "Flush", 6), new Pay("straight", "Straight", 4),
+        new Pay("three", "Three of a kind", 3), new Pay("twoPair", "Two pair", 2), new Pay("jacks", "Jacks or better", 1));
+
+    private int credits = START_CREDITS, bet = 1;
+    private List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    private List&lt;PlayingCard&gt; hand = new ArrayList&lt;&gt;();  // the five cards
+    private boolean[] held = new boolean[5];
+    private String phase = "deal";  // "deal": waiting for Deal, "draw": choosing cards to hold
+    private String lastWin = null;
+    private String status = "Choose your bet and press Deal.";
+
+    private JPanel handBox, paytableBox;
+    private Ui.Text statusText;
+    private JLabel betText, creditsText;
+    private Ui.Button betMinus, betPlus, dealButton;
+    private final JLabel[] tags = new JLabel[5];
+    private final CardView[] views = new CardView[5];
+
+    public VideoPoker() {
+        super("Video Poker");
+    }
+
+    @Override protected boolean canContinue() { return !hand.isEmpty(); }
+
+    @Override protected void onNewGame() {
+        credits = prefs.getInt("credits", START_CREDITS);
+        bet = prefs.getInt("bet", 1);
+        hand.clear();
+        phase = "deal";
+        lastWin = null;
+        status = "Choose your bet and press Deal.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Video Poker"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(16, 14, 16, 14));
+        felt.add(Ui.text("JACKS OR BETTER", 14, new Color(255, 255, 255, 0xd9)));
+        felt.add(Ui.gap(4));
+        handBox = new JPanel(new GridLayout(1, 5, 4, 0));
+        handBox.setOpaque(false);
+        felt.add(handBox);
+        felt.add(Ui.gap(8));
+        statusText = Ui.text(status, 16, Color.WHITE);
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-1)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(1)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("1", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(36, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        creditsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(creditsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+
+        dealButton = Ui.mainButton("Deal", () -&gt; {
+            if (phase.equals("deal")) deal(); else draw();
+        });
+        card.add(dealButton);
+        paytableBox = Ui.column();
+        card.add(Ui.gap(16));
+        card.add(paytableBox);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Choose how many credits to bet, 1 to 5, and press Deal. You get five cards.",
+            "Click the cards you want to keep. They are marked HELD.",
+            "Press Draw. The cards you didn't keep are swapped for new ones.",
+            "Your final hand pays as the table says, times your bet. The lowest win is a pair of jacks or better: a pair of 2s to 10s pays nothing.",
+            "Your credits are saved. If they run out, you can start over with 100.")));
+        showHand(List.of());
+        showNumbers();
+        return page.root();
+    }
+
+    private void save() {
+        prefs.putInt("credits", credits);
+        prefs.putInt("bet", bet);
+    }
+
+    // Ace is high (14), except in the straight A-2-3-4-5.
+    private static int rank(PlayingCard c) {
+        return c.rank() == 1 ? 14 : c.rank();
+    }
+
+    private static Map&lt;Integer, Integer&gt; counts(List&lt;PlayingCard&gt; cards) {
+        Map&lt;Integer, Integer&gt; counts = new TreeMap&lt;&gt;();
+        for (PlayingCard c : cards) counts.merge(rank(c), 1, Integer::sum);
+        return counts;
+    }
+
+    private Pay evaluate(List&lt;PlayingCard&gt; cards) {
+        List&lt;Integer&gt; ranks = new ArrayList&lt;&gt;();
+        for (PlayingCard c : cards) ranks.add(rank(c));
+        ranks.sort(null);
+        Map&lt;Integer, Integer&gt; counts = counts(cards);
+        List&lt;Integer&gt; groups = new ArrayList&lt;&gt;(counts.values());
+        groups.sort(java.util.Collections.reverseOrder());
+        boolean flush = cards.stream().allMatch(c -&gt; c.suit().equals(cards.get(0).suit()));
+        boolean lowAce = ranks.equals(List.of(2, 3, 4, 5, 14));
+        boolean straight = groups.size() == 5 &amp;&amp; (ranks.get(4) - ranks.get(0) == 4 || lowAce);
+        String id;
+        if (straight &amp;&amp; flush) id = ranks.get(0) == 10 ? "royal" : "straightFlush";
+        else if (groups.get(0) == 4) id = "four";
+        else if (groups.get(0) == 3 &amp;&amp; groups.get(1) == 2) id = "fullHouse";
+        else if (flush) id = "flush";
+        else if (straight) id = "straight";
+        else if (groups.get(0) == 3) id = "three";
+        else if (groups.get(0) == 2 &amp;&amp; groups.get(1) == 2) id = "twoPair";
+        else if (groups.get(0) == 2 &amp;&amp; pairRank(counts) &gt;= 11) id = "jacks";
+        else return null;
+        for (Pay p : paytable) if (p.id().equals(id)) return p;
+        return null;
+    }
+
+    private static int pairRank(Map&lt;Integer, Integer&gt; counts) {
+        for (Map.Entry&lt;Integer, Integer&gt; e : counts.entrySet()) if (e.getValue() == 2) return e.getKey();
+        return 0;
+    }
+
+    private void showHand(List&lt;Integer&gt; fresh) {
+        handBox.removeAll();
+        for (int k = 0; k &lt; 5; k++) {
+            int i = k;
+            JPanel box = Ui.column();
+            JLabel tag = new JLabel("HELD", SwingConstants.CENTER);
+            tag.setFont(Ui.font(11, true));
+            tag.setOpaque(true);
+            tag.setBackground(HELD);
+            tag.setForeground(new Color(0x222222));
+            tag.setBorder(new EmptyBorder(1, 4, 1, 4));
+            tag.setAlignmentX(Component.CENTER_ALIGNMENT);
+            tags[i] = tag;
+            box.add(tag);
+            box.add(Ui.gap(4));
+            CardView v = new CardView(i &lt; hand.size() ? hand.get(i) : null, !hand.isEmpty()).size(62, 86);
+            v.setAlignmentX(Component.CENTER_ALIGNMENT);
+            views[i] = v;
+            box.add(v);
+            box.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            box.addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { toggleHold(i); }
+            });
+            handBox.add(box);
+            showHeld(i);
+            // New cards slide in and turn over, one after the other.
+            if (fresh.contains(i)) {
+                int delay = fresh.indexOf(i) * 100;
+                v.set(hand.get(i), false);
+                v.deal(delay);
+                v.turn(true, delay + 300, null);
+            }
+        }
+        handBox.revalidate();
+        handBox.repaint();
+    }
+
+    // A held card has its tag, a gold edge, and sits a little higher.
+    private void showHeld(int i) {
+        tags[i].setVisible(true);
+        tags[i].setForeground(held[i] ? new Color(0x222222) : new Color(0, 0, 0, 0));
+        tags[i].setBackground(held[i] ? HELD : new Color(0, 0, 0, 0));
+        tags[i].setOpaque(held[i]);
+        views[i].highlight(held[i] ? HELD : null);
+        ((JComponent) views[i].getParent()).setBorder(new EmptyBorder(held[i] ? 0 : 5, 0, held[i] ? 5 : 0, 0));
+        views[i].getParent().revalidate();
+        handBox.repaint();
+    }
+
+    private void showPaytable() {
+        paytableBox.removeAll();
+        for (Pay row : paytable) {
+            JPanel r = new JPanel(new BorderLayout());
+            r.setOpaque(row.id().equals(lastWin));
+            r.setBackground(HELD);
+            r.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xe3e3e3)),
+                new EmptyBorder(5, 10, 5, 10)));
+            r.add(Ui.label(row.name(), 15, Ui.TEXT, false), BorderLayout.WEST);
+            r.add(Ui.label(String.valueOf(row.pay() * bet), 15, Ui.TEXT, true), BorderLayout.EAST);
+            r.setMaximumSize(new Dimension(Integer.MAX_VALUE, r.getPreferredSize().height));
+            paytableBox.add(r);
+        }
+        paytableBox.revalidate();
+        paytableBox.repaint();
+    }
+
+    private void showNumbers() {
+        betText.setText(String.valueOf(bet));
+        creditsText.setText("Credits " + credits);
+        Ui.enabled(betMinus, phase.equals("deal") &amp;&amp; bet &gt; 1);
+        Ui.enabled(betPlus, phase.equals("deal") &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(credits, 1)));
+        dealButton.setText(phase.equals("draw") ? "Draw" : credits == 0 ? "Start over" : "Deal");
+        statusText.setText(status);
+        showPaytable();
+    }
+
+    private void deal() {
+        if (credits == 0) {
+            credits = START_CREDITS;
+            bet = 1;
+            save();
+            status = "You have " + START_CREDITS + " new credits. Good luck!";
+            showNumbers();
+            return;
+        }
+        bet = Math.min(bet, credits);
+        credits -= bet;
+        deck = Cards.deck();
+        hand = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 5; i++) hand.add(deck.remove(0));
+        held = new boolean[5];
+        lastWin = null;
+        phase = "draw";
+        save();
+        Pay now = evaluate(hand);
+        status = (now != null ? "You have " + now.name().toLowerCase() + ". " : "") + "Click the cards you want to keep, then Draw.";
+        showHand(List.of(0, 1, 2, 3, 4));
+        showNumbers();
+    }
+
+    private void draw() {
+        List&lt;Integer&gt; fresh = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 5; i++) {
+            if (!held[i]) {
+                hand.set(i, deck.remove(0));
+                fresh.add(i);
+            }
+        }
+        phase = "deal";
+        Pay result = evaluate(hand);
+        if (result != null) {
+            int win = result.pay() * bet;
+            credits += win;
+            lastWin = result.id();
+            status = result.name() + "! You win " + win + (win == 1 ? " credit." : " credits.");
+        } else {
+            lastWin = null;
+            status = noWinText() + (credits == 0 ? " You are out of credits." : "");
+        }
+        save();
+        showHand(fresh);
+        showNumbers();
+    }
+
+    private String noWinText() {
+        int pair = pairRank(counts(hand));
+        return pair &gt;= 1 &amp;&amp; pair &lt;= 10 ? "A pair of " + Cards.rankLabel(pair) + "s doesn't pay: it has to be jacks or better." : "No win this time.";
+    }
+
+    private void toggleHold(int i) {
+        if (!phase.equals("draw")) return;
+        held[i] = !held[i];
+        showHeld(i);
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(1, Math.min(Math.max(1, Math.min(MAX_BET, credits)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new VideoPoker().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Hold the right cards for the player, the way a strategy card says, and show it as a hint.</li>
+    <li>Add Deuces Wild: every 2 is any card you like.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/video-poker/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/video-poker/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

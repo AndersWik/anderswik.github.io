@@ -1,0 +1,521 @@
+---
+layout: default
+title: "Plinko"
+permalink: /tutorials/java/plinko/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "physics", "gravity", "collision", "bounce", "vectors", "normal", "fixed time step", "Iterator", "CanvasView", "Ctx", "game loop", "instance initializer", "record", "HSL"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Plinko</h1>
+<p>Drop gold balls through twelve rows of pegs, and watch them bounce into the slots at the bottom. The slots at the edges pay ten times the bet, the ones in the middle less than the bet. This is the first game with physics: gravity, and balls bouncing off round pegs.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/plinko/menu.webp" alt="The menu of Plinko" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/plinko/game.webp" alt="Plinko running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>plinko</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Plinko.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Plinko</code></pre>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-java">private final double[] slots = {10, 3, 1.5, 1, 0.8, 0.6, 0.3, 0.6, 0.8, 1, 1.5, 3, 10};</code></pre>
+<pre><code class="language-java">private final List&lt;double[]&gt; pegs = new ArrayList&lt;&gt;();
+{
+    for (int row = 0; row &lt; ROWS; row++) {
+        int count = row + 3;
+        for (int i = 0; i &lt; count; i++) pegs.add(new double[]{CENTER + (i - (count - 1) / 2.0) * SPACING, TOP + row * SPACING});
+    }
+}</code></pre>
+  <p>The pegs make a triangle: three in the top row, one more in every row below. Each is a <code>double[]</code> of x and y, made in an instance initializer, a <code>{ }</code> block that runs when the game is made.</p>
+<pre><code class="language-java">private static final class Ball {
+    double x, y, vx, vy;
+    final int bet;
+
+    Ball(double x, double y, int bet) {
+        this.x = x;
+        this.y = y;
+        this.bet = bet;
+    }
+}</code></pre>
+
+  <h2>Step 3: Falling and bouncing</h2>
+<pre><code class="language-java">// One step for a ball. Returns the slot it landed in, or -1 while it is falling.
+private int moveBall(Ball b) {
+    b.vy += GRAVITY;
+    b.vx *= AIR;
+    b.x += b.vx;
+    b.y += b.vy;
+    for (double[] peg : pegs) {
+        double dx = b.x - peg[0], dy = b.y - peg[1];
+        double distance = Math.sqrt(dx * dx + dy * dy);
+        double touch = BALL_RADIUS + PEG_RADIUS;
+        if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+            double nx = dx / distance, ny = dy / distance;
+            b.x = peg[0] + nx * touch;
+            b.y = peg[1] + ny * touch;
+            double towards = b.vx * nx + b.vy * ny;
+            if (towards &lt; 0) {
+                b.vx -= (1 + BOUNCE) * towards * nx;
+                b.vy -= (1 + BOUNCE) * towards * ny;
+                b.vx += (random.nextDouble() - 0.5) * 0.3;
+                if (random.nextInt(3) == 0) Sound.play(Sound.Tone.of(1800 + random.nextDouble() * 600, 20, Sound.Wave.SINE, 0.03).attack(1));
+            }
+        }
+    }
+    // The sides of the triangle are walls.
+    double limit = halfWidth(b.y) - BALL_RADIUS;
+    if (b.x &lt; CENTER - limit) {
+        b.x = CENTER - limit;
+        b.vx = Math.abs(b.vx) * BOUNCE;
+    } else if (b.x &gt; CENTER + limit) {
+        b.x = CENTER + limit;
+        b.vx = -Math.abs(b.vx) * BOUNCE;
+    }
+    return b.y &gt;= SLOT_TOP + 6 ? slotFor(b.x) : -1;
+}</code></pre>
+  <p>Every step, gravity adds to the speed down, the air takes a little of the speed sideways, and the ball moves by its speed. Then each peg is checked: if the ball is closer to it than the two radii, they touch.</p>
+  <p>The <strong>normal</strong>, <code>(nx, ny)</code>, is the direction from the peg to the ball, made one long by dividing by the distance. The ball is pushed out along it, so it no longer overlaps. The speed <em>towards</em> the peg is the dot product of the speed and the normal: if it is negative, the ball is moving into the peg, and that part of the speed is turned round and made smaller by <code>BOUNCE</code>. The other part, along the peg's edge, is kept: that is what makes the ball roll off sideways. A tiny random nudge stops balls from all following the same path.</p>
+
+  <h2>Step 4: Fixed steps</h2>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    leftover += dt * 1000;
+    while (leftover &gt;= STEP) {
+        step();
+        leftover -= STEP;
+    }
+}</code></pre>
+<pre><code class="language-java">private void step() {
+    time += STEP;
+    for (Iterator&lt;Ball&gt; it = balls.iterator(); it.hasNext(); ) {
+        Ball b = it.next();
+        int s = moveBall(b);
+        if (s &gt;= 0) {
+            it.remove();
+            land(b, s);
+        }
+    }
+    flashes.removeIf(f -&gt; time - f.time() &gt;= 400);
+}</code></pre>
+  <p>Frames don't come at exact times, but physics should run the same on a fast or slow computer. So the time is collected in <code>leftover</code>, and the physics is stepped in fixed steps of 1/60 second, as many as fit. Balls that have landed are removed while the list is being looped over, which only an <code>Iterator</code> can do safely: <code>it.remove()</code>.</p>
+<pre><code class="language-java">private void land(Ball b, int slot) {
+    int win = (int) Math.round(b.bet * slots[slot]);
+    coins += win;
+    flashes.add(new Flash(slot, time));
+    status = Ui.jsNumber(slots[slot]) + "x: you get " + win + " coins." + (coins == 0 &amp;&amp; balls.size() &lt;= 1 ? " You are out of coins." : "");
+    Sound.play(Sound.Tone.of(slots[slot] &gt;= 1 ? 880 : 440, 120, Sound.Wave.TRIANGLE, 0.12).attack(2));
+    save();
+    showNumbers();
+}</code></pre>
+
+  <h2>Step 5: Drawing</h2>
+<pre><code class="language-java">@Override protected void draw(Ctx ctx) {
+    // The funnel at the top.
+    ctx.fillStyle("#e8b455");
+    ctx.beginPath();
+    ctx.moveTo(CENTER - 16, 0);
+    ctx.lineTo(CENTER + 16, 0);
+    ctx.lineTo(CENTER + 6, 16);
+    ctx.lineTo(CENTER - 6, 16);
+    ctx.closePath();
+    ctx.fill();
+    // The pegs glow a little.
+    ctx.fillStyle("#ffffff");
+    ctx.shadowColor("rgba(255, 255, 255, 0.8)");
+    ctx.shadowBlur(6);
+    for (double[] peg : pegs) {
+        ctx.beginPath();
+        ctx.arc(peg[0], peg[1], PEG_RADIUS, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.shadowBlur(0);
+    // The slots; a slot that was just hit jumps.
+    for (int index = 0; index &lt; slots.length; index++) {
+        double jump = 0;
+        for (Flash f : flashes) if (f.slot() == index) jump = Math.sin((time - f.time()) / 400 * Math.PI) * 6;
+        double x = slotX(index) - SPACING / 2 + 1.5;
+        ctx.fillStyle(slotColor(index));
+        ctx.beginPath();
+        ctx.roundRect(x, SLOT_TOP + jump, SPACING - 3, SLOT_HEIGHT, 5);
+        ctx.fill();
+        ctx.fillStyle("#3a1a00");
+        String label = Ui.jsNumber(slots[index]);
+        ctx.font("bold " + (label.length() &gt; 2 ? 10 : 12) + "px Arial");
+        ctx.textAlign("center");
+        ctx.textBaseline("middle");
+        ctx.fillText(label + "x", slotX(index), SLOT_TOP + jump + SLOT_HEIGHT / 2);
+    }
+    // The balls.
+    for (Ball b : balls) {
+        Ctx.Gradient shine = ctx.createRadialGradient(b.x - 2, b.y - 3, 1, b.x, b.y, BALL_RADIUS);
+        shine.addColorStop(0, "#fff6c8");
+        shine.addColorStop(0.5, "#ffcc33");
+        shine.addColorStop(1, "#c98a00");
+        ctx.fillStyle(shine);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}</code></pre>
+<pre><code class="language-java">// The slots go from yellow in the middle to red at the edges.
+private Color slotColor(int index) {
+    double fromMiddle = Math.abs(index - (slots.length - 1) / 2.0) / ((slots.length - 1) / 2.0);
+    return hsl(50 - fromMiddle * 50, 0.9, 0.55);
+}</code></pre>
+<pre><code class="language-java">private static Color hsl(double h, double s, double l) {
+    double c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+    double r = h &lt; 60 ? c : x, g = h &lt; 60 ? x : c;  // the hues here are red to yellow, 0 to 60
+    return new Color((float) (r + m), (float) (g + m), (float) m);
+}</code></pre>
+  <p>The slots are colored from red at the edges to yellow in the middle, with HSL colors, like CSS's <code>hsl()</code>: the hue goes round the color wheel, 0 is red and 60 yellow. Java only has HSB, which is not quite the same, so <code>hsl</code> does the CSS formula for the hues it needs.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Drop a ball: it bounces down and lands, and the slot flashes.</li>
+    <li>Click many times quickly: many balls fall at once.</li>
+    <li>Drop 50 balls: most land in the middle, a few at the edges.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Plinko.java</strong></p>
+<pre><code class="language-java">// Plinko: balls bounce down through rows of pegs into the slots.
+//
+// Every ball falls with gravity. When it touches a peg it is pushed out of
+// the peg, and the part of its speed towards the peg is turned round and
+// made smaller (BOUNCE). A tiny random nudge keeps balls from repeating.
+// The physics runs in fixed steps of 1/60 second, as in the web version.
+
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Plinko extends Game {
+    static final int START_COINS = 100;
+    static final int BET_STEP = 10;
+    static final int MAX_BET = 100;
+    static final int ROWS = 12;            // rows of pegs
+    static final double SPACING = 28;      // pixels between two pegs, across and down
+    static final double TOP = 52;          // the first row of pegs
+    static final double PEG_RADIUS = 4;
+    static final double BALL_RADIUS = 7;
+    static final double GRAVITY = 0.2;     // added to the speed down, every step
+    static final double BOUNCE = 0.35;     // how much speed a bounce keeps
+    static final double AIR = 0.985;       // the speed sideways that is kept every step
+    static final double STEP = 1000 / 60.0;  // one update, in milliseconds
+    static final double CENTER = 200;
+    static final double SLOT_TOP = TOP + (ROWS - 1) * SPACING + 18;  // where the slots start
+    static final double SLOT_HEIGHT = 34;
+
+    private static final class Ball {
+        double x, y, vx, vy;
+        final int bet;
+
+        Ball(double x, double y, int bet) {
+            this.x = x;
+            this.y = y;
+            this.bet = bet;
+        }
+    }
+
+    private record Flash(int slot, double time) {}
+
+    private final double[] slots = {10, 3, 1.5, 1, 0.8, 0.6, 0.3, 0.6, 0.8, 1, 1.5, 3, 10};
+    private final List&lt;double[]&gt; pegs = new ArrayList&lt;&gt;();
+    {
+        for (int row = 0; row &lt; ROWS; row++) {
+            int count = row + 3;
+            for (int i = 0; i &lt; count; i++) pegs.add(new double[]{CENTER + (i - (count - 1) / 2.0) * SPACING, TOP + row * SPACING});
+        }
+    }
+    private final Random random = new Random();
+
+    private int coins = START_COINS, bet = 10;
+    private final List&lt;Ball&gt; balls = new ArrayList&lt;&gt;();
+    private final List&lt;Flash&gt; flashes = new ArrayList&lt;&gt;();
+    private double time = 0;
+    private String status = "Press Drop, or click the board, to drop a ball.";
+
+    private BoardView board;
+    private Ui.Text statusText;
+    private JLabel betText, coinsText;
+    private Ui.Button betMinus, betPlus, dropButton;
+
+    public Plinko() {
+        super("Plinko");
+    }
+
+    @Override protected boolean canContinue() { return coins != START_COINS; }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        bet = prefs.getInt("bet", 10);
+        balls.clear();
+        flashes.clear();
+        status = "Press Drop, or click the board, to drop a ball.";
+    }
+
+    @Override protected void onLeaveGame() {
+        // Balls still falling land at once.
+        for (Ball b : new ArrayList&lt;&gt;(balls)) land(b, slotFor(b.x));
+        balls.clear();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Plinko"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 14, 16, 14));
+        board = new BoardView();
+        felt.add(board);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(48, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        dropButton = Ui.mainButton("Drop", this::drop);
+        card.add(dropButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Press Drop, or click the board. Each ball costs your bet.",
+            "The ball bounces down through the pegs, and lands in a slot at the bottom. The number on the slot is how many times your bet you get back: 0.5 gives you half, 10 gives you ten times as much.",
+            "Most balls end up near the middle, where the numbers are small. The big numbers are at the edges, where few balls go.",
+            "You can drop many balls at once.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        showNumbers();
+        board.startLoop();
+        return page.root();
+    }
+
+    private void save() {
+        prefs.putInt("coins", coins);
+        prefs.putInt("bet", bet);
+    }
+
+    // How far out from the middle the board reaches at a height: the pegs make a triangle.
+    private static double halfWidth(double y) {
+        return (Math.max(0, (y - TOP) / SPACING) + 2) / 2 * SPACING;
+    }
+
+    private double slotX(int index) {
+        return CENTER + (index - (slots.length - 1) / 2.0) * SPACING;
+    }
+
+    private int slotFor(double x) {
+        int s = (int) Math.round((x - CENTER) / SPACING + (slots.length - 1) / 2.0);
+        return Math.max(0, Math.min(slots.length - 1, s));
+    }
+
+    private void drop() {
+        if (coins == 0 &amp;&amp; balls.isEmpty()) {
+            coins = START_COINS;
+            bet = 10;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (coins &lt; bet) {
+            status = coins == 0 ? "Wait for your balls to land." : "Not enough coins: make your bet smaller.";
+            showNumbers();
+            return;
+        }
+        coins -= bet;
+        balls.add(new Ball(CENTER + (random.nextDouble() - 0.5) * 4, 12, bet));
+        save();
+        showNumbers();
+    }
+
+    // One step for a ball. Returns the slot it landed in, or -1 while it is falling.
+    private int moveBall(Ball b) {
+        b.vy += GRAVITY;
+        b.vx *= AIR;
+        b.x += b.vx;
+        b.y += b.vy;
+        for (double[] peg : pegs) {
+            double dx = b.x - peg[0], dy = b.y - peg[1];
+            double distance = Math.sqrt(dx * dx + dy * dy);
+            double touch = BALL_RADIUS + PEG_RADIUS;
+            if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+                double nx = dx / distance, ny = dy / distance;
+                b.x = peg[0] + nx * touch;
+                b.y = peg[1] + ny * touch;
+                double towards = b.vx * nx + b.vy * ny;
+                if (towards &lt; 0) {
+                    b.vx -= (1 + BOUNCE) * towards * nx;
+                    b.vy -= (1 + BOUNCE) * towards * ny;
+                    b.vx += (random.nextDouble() - 0.5) * 0.3;
+                    if (random.nextInt(3) == 0) Sound.play(Sound.Tone.of(1800 + random.nextDouble() * 600, 20, Sound.Wave.SINE, 0.03).attack(1));
+                }
+            }
+        }
+        // The sides of the triangle are walls.
+        double limit = halfWidth(b.y) - BALL_RADIUS;
+        if (b.x &lt; CENTER - limit) {
+            b.x = CENTER - limit;
+            b.vx = Math.abs(b.vx) * BOUNCE;
+        } else if (b.x &gt; CENTER + limit) {
+            b.x = CENTER + limit;
+            b.vx = -Math.abs(b.vx) * BOUNCE;
+        }
+        return b.y &gt;= SLOT_TOP + 6 ? slotFor(b.x) : -1;
+    }
+
+    private void step() {
+        time += STEP;
+        for (Iterator&lt;Ball&gt; it = balls.iterator(); it.hasNext(); ) {
+            Ball b = it.next();
+            int s = moveBall(b);
+            if (s &gt;= 0) {
+                it.remove();
+                land(b, s);
+            }
+        }
+        flashes.removeIf(f -&gt; time - f.time() &gt;= 400);
+    }
+
+    private void land(Ball b, int slot) {
+        int win = (int) Math.round(b.bet * slots[slot]);
+        coins += win;
+        flashes.add(new Flash(slot, time));
+        status = Ui.jsNumber(slots[slot]) + "x: you get " + win + " coins." + (coins == 0 &amp;&amp; balls.size() &lt;= 1 ? " You are out of coins." : "");
+        Sound.play(Sound.Tone.of(slots[slot] &gt;= 1 ? 880 : 440, 120, Sound.Wave.TRIANGLE, 0.12).attack(2));
+        save();
+        showNumbers();
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, bet &gt; BET_STEP);
+        Ui.enabled(betPlus, bet &lt; MAX_BET);
+        dropButton.setText(coins == 0 &amp;&amp; balls.isEmpty() ? "Start over" : "Drop");
+        statusText.setText(status);
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(MAX_BET, bet + change));
+        save();
+        showNumbers();
+    }
+
+    // The slots go from yellow in the middle to red at the edges.
+    private Color slotColor(int index) {
+        double fromMiddle = Math.abs(index - (slots.length - 1) / 2.0) / ((slots.length - 1) / 2.0);
+        return hsl(50 - fromMiddle * 50, 0.9, 0.55);
+    }
+
+    private static Color hsl(double h, double s, double l) {
+        double c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+        double r = h &lt; 60 ? c : x, g = h &lt; 60 ? x : c;  // the hues here are red to yellow, 0 to 60
+        return new Color((float) (r + m), (float) (g + m), (float) m);
+    }
+
+    /** The board, the web version's 400 x 440 canvas. */
+    final class BoardView extends CanvasView {
+        private double leftover = 0;
+
+        BoardView() {
+            super(400, 440);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void update(double dt) {
+            leftover += dt * 1000;
+            while (leftover &gt;= STEP) {
+                step();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == DOWN) drop();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            // The funnel at the top.
+            ctx.fillStyle("#e8b455");
+            ctx.beginPath();
+            ctx.moveTo(CENTER - 16, 0);
+            ctx.lineTo(CENTER + 16, 0);
+            ctx.lineTo(CENTER + 6, 16);
+            ctx.lineTo(CENTER - 6, 16);
+            ctx.closePath();
+            ctx.fill();
+            // The pegs glow a little.
+            ctx.fillStyle("#ffffff");
+            ctx.shadowColor("rgba(255, 255, 255, 0.8)");
+            ctx.shadowBlur(6);
+            for (double[] peg : pegs) {
+                ctx.beginPath();
+                ctx.arc(peg[0], peg[1], PEG_RADIUS, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.shadowBlur(0);
+            // The slots; a slot that was just hit jumps.
+            for (int index = 0; index &lt; slots.length; index++) {
+                double jump = 0;
+                for (Flash f : flashes) if (f.slot() == index) jump = Math.sin((time - f.time()) / 400 * Math.PI) * 6;
+                double x = slotX(index) - SPACING / 2 + 1.5;
+                ctx.fillStyle(slotColor(index));
+                ctx.beginPath();
+                ctx.roundRect(x, SLOT_TOP + jump, SPACING - 3, SLOT_HEIGHT, 5);
+                ctx.fill();
+                ctx.fillStyle("#3a1a00");
+                String label = Ui.jsNumber(slots[index]);
+                ctx.font("bold " + (label.length() &gt; 2 ? 10 : 12) + "px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("middle");
+                ctx.fillText(label + "x", slotX(index), SLOT_TOP + jump + SLOT_HEIGHT / 2);
+            }
+            // The balls.
+            for (Ball b : balls) {
+                Ctx.Gradient shine = ctx.createRadialGradient(b.x - 2, b.y - 3, 1, b.x, b.y, BALL_RADIUS);
+                shine.addColorStop(0, "#fff6c8");
+                shine.addColorStop(0.5, "#ffcc33");
+                shine.addColorStop(1, "#c98a00");
+                ctx.fillStyle(shine);
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, BALL_RADIUS, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Plinko().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the player choose where to drop the ball, by clicking above the pegs.</li>
+    <li>Count where the balls land, and draw the counts as bars under the slots: a bell curve.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/plinko/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/plinko/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

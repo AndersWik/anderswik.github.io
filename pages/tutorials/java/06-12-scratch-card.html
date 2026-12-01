@@ -1,0 +1,487 @@
+---
+layout: default
+title: "Scratch card"
+permalink: /tutorials/java/scratch-card/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "scratch card", "BufferedImage", "AlphaComposite", "Clear", "Graphics2D", "BasicStroke", "mouse drag", "MouseMotionListener", "getRGB", "alpha", "probability", "record", "Collections.shuffle"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Scratch card</h1>
+<p>Lucky Three, a scratch lottery ticket: buy a card, scratch off the silver with the mouse, and find three of the same symbol to win its prize, from 10 coins for hearts to 500 for a seven. The silver is a picture of its own, and scratching rubs holes in it.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/scratch-card/menu.webp" alt="The menu of Scratch Card" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/scratch-card/game.webp" alt="Scratch Card running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>scratch-card</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ScratchCard.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ScratchCard</code></pre>
+
+  <h2>Step 2: Deciding the winner</h2>
+<pre><code class="language-java">// The symbols are drawn with the font, so they are signs rather than pictures.
+private record Prize(String symbol, String name, Color color, int pays, double chance) {}</code></pre>
+<pre><code class="language-java">private final List&lt;Prize&gt; prizes = List.of(
+    new Prize("♥", "hearts", new Color(0xd0142c), 10, 0.2), new Prize("●", "suns", new Color(0xe0a800), 20, 0.06),
+    new Prize("♪", "notes", new Color(0x2a7ad0), 50, 0.016), new Prize("♦", "diamonds", new Color(0x7a3cc8), 100, 0.004),
+    new Prize("7", "sevens", new Color(0xb3202a), 500, 0.0004));</code></pre>
+<pre><code class="language-java">private Prize pickWinner() {
+    double roll = random.nextDouble();
+    for (Prize p : prizes) {
+        if (roll &lt; p.chance()) return p;
+        roll -= p.chance();
+    }
+    return null;
+}</code></pre>
+  <p>The winner is decided when the card is bought, not when it is scratched. One random number from 0 to 1 is compared with each prize's chance in turn, taking the chance away each time: hearts win 20 % of the cards, sevens 0.04 %. If it gets through them all, the card wins nothing.</p>
+<pre><code class="language-java">private List&lt;Prize&gt; makeCard() {
+    winner = pickWinner();
+    List&lt;Prize&gt; c = new ArrayList&lt;&gt;(), others = new ArrayList&lt;&gt;();
+    for (Prize p : prizes) {
+        if (p == winner) c.addAll(List.of(p, p, p));
+        else others.addAll(List.of(p, p));  // at most two of every other symbol
+    }
+    Collections.shuffle(others);
+    while (c.size() &lt; 9) c.add(others.remove(others.size() - 1));
+    Collections.shuffle(c);
+    return c;
+}</code></pre>
+  <p>A winning card has its symbol three times, and every other symbol is put in a pile at most twice, so there can never be two winners or a winner that wasn't picked. Nine symbols are taken, and shuffled.</p>
+
+  <h2>Step 3: The silver</h2>
+<pre><code class="language-java">void reset() {
+    foil = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB);
+    Graphics2D c = Ui.smooth(foil.createGraphics());
+    double size = SIZE;
+    c.setPaint(new LinearGradientPaint(0, 0, SIZE, SIZE, new float[]{0, 0.5f, 1},
+        new Color[]{new Color(0xe9e9ee), new Color(0xa9abb3), new Color(0xd7d8de)}));
+    c.fill(new RoundRectangle2D.Double(0, 0, size, size, 16, 16));
+    c.setColor(new Color(255, 255, 255, 0x59));
+    for (double i = -size; i &lt; size; i += size / 50) c.draw(new Line2D.Double(i, 0, i + size, size));
+    c.setColor(new Color(0x6b6d78));
+    c.setFont(Ui.font((float) (size * 22 / 300), true));
+    Ui.centerText(c, state.equals("empty") ? "BUY A CARD" : "SCRATCH HERE", size / 2, size / 2);
+    c.setFont(Ui.font((float) (size * 40 / 300), true));
+    Ui.centerText(c, "★", size / 2, size / 2 - size * 44 / 300);
+    Ui.centerText(c, "★", size / 2, size / 2 + size * 46 / 300);
+    c.dispose();
+    moves = 0;
+    repaint();
+}</code></pre>
+  <p>The silver is a <code>BufferedImage</code>, a picture in memory, with an alpha channel: <code>TYPE_INT_ARGB</code>. We paint it once with a gradient, thin shiny lines and "SCRATCH HERE", using the image's own <code>Graphics2D</code>.</p>
+
+  <h2>Step 4: Scratching</h2>
+<pre><code class="language-java">private void scratch(double x, double y) {
+    Graphics2D c = Ui.smooth(foil.createGraphics());
+    c.setComposite(AlphaComposite.Clear);
+    c.setStroke(new BasicStroke((float) (SIZE * BRUSH / 300), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+    c.draw(new Line2D.Double(lastX, lastY, x, y));
+    c.dispose();
+    lastX = x;
+    lastY = y;
+    moves++;
+    if (moves % 6 == 0) Sound.play(Sound.Tone.of(3000, 40, Sound.Wave.NOISE, 0.05).attack(2));
+    repaint();
+    // When most of the silver is gone, take the rest away too.
+    if (moves % 10 == 0 &amp;&amp; scratchedPart() &gt;= DONE_AT) reveal();
+}</code></pre>
+  <p>Scratching draws a thick round line from where the mouse was to where it is, with the composite <code>AlphaComposite.Clear</code>: instead of painting color, it wipes the pixels to see-through. <code>paintComponent</code> draws the symbols first and the silver on top, so the symbols show through the holes.</p>
+<pre><code class="language-java">private double scratchedPart() {
+    int clear = 0, total = 0;
+    for (int y = 0; y &lt; SIZE; y += 8) {
+        for (int x = 0; x &lt; SIZE; x += 8) {
+            total++;
+            if ((foil.getRGB(x, y) &gt;&gt;&gt; 24) &lt; 50) clear++;
+        }
+    }
+    return clear / (double) total;
+}</code></pre>
+  <p>Every 10 moves we check how much is gone, looking at every 8th pixel across and down. <code>getRGB</code> gives a pixel as one <code>int</code> with alpha, red, green and blue in its four bytes, and <code>&gt;&gt;&gt; 24</code> shifts the alpha down to the bottom. When 60 % is see-through, the rest fades away by itself.</p>
+
+  <h2>Step 5: Buying and revealing</h2>
+<pre><code class="language-java">private void buy() {
+    if (coins &lt; PRICE) {
+        coins = START_COINS;
+        prefs.putInt("coins", coins);
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    coins -= PRICE;
+    card = makeCard();
+    state = "scratching";
+    area.foilAlpha = 1;
+    area.reset();
+    status = "Scratch off the silver!";
+    prefs.putInt("coins", coins);
+    showNumbers();
+}</code></pre>
+<pre><code class="language-java">private void reveal() {
+    if (!state.equals("scratching")) return;
+    state = "done";
+    Ui.animate(600, t -&gt; {
+        area.foilAlpha = 1 - t;
+        area.repaint();
+    }, null);
+    if (winner != null) {
+        coins += winner.pays();
+        status = "Three " + winner.name() + "! You win " + winner.pays() + " coins!";
+        Sound.melody(new double[]{659, 784, 1046, 1318}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else {
+        status = "No three of the same. Better luck next time!" + (coins &lt; PRICE ? " You are out of coins." : "");
+    }
+    prefs.putInt("coins", coins);
+    showNumbers();
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Buy a card: 5 coins less, and the silver says SCRATCH HERE.</li>
+    <li>Scratch with the mouse: holes follow it, with a scratchy sound.</li>
+    <li>Scratch most of it: the rest goes, and a win is marked in gold.</li>
+    <li>Scratch all: everything at once.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ScratchCard.java</strong></p>
+<pre><code class="language-java">// Scratch Card: scratch off the silver and find three of the same.
+//
+// The winner is decided when the card is bought: each prize has a chance,
+// and the rarer it is the more it pays. A winning card has that symbol
+// three times; every other symbol at most twice, so there is never more
+// than one winner.
+//
+// The silver is a picture of its own. Scratching erases a thick line in it
+// where the mouse goes; when most of it is gone, the rest goes too.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Line2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class ScratchCard extends Game {
+    static final int START_COINS = 100;
+    static final int PRICE = 5;
+    static final double BRUSH = 34;     // how wide a scratch is, on the 300 wide card
+    static final double DONE_AT = 0.6;  // when 60 percent of the silver is gone, show the rest
+    static final Color INK = new Color(0x3a1a52);
+    static final int SIZE = 290;        // the scratch area, in pixels
+
+    // The symbols are drawn with the font, so they are signs rather than pictures.
+    private record Prize(String symbol, String name, Color color, int pays, double chance) {}
+
+    private final List&lt;Prize&gt; prizes = List.of(
+        new Prize("♥", "hearts", new Color(0xd0142c), 10, 0.2), new Prize("●", "suns", new Color(0xe0a800), 20, 0.06),
+        new Prize("♪", "notes", new Color(0x2a7ad0), 50, 0.016), new Prize("♦", "diamonds", new Color(0x7a3cc8), 100, 0.004),
+        new Prize("7", "sevens", new Color(0xb3202a), 500, 0.0004));
+    private final Random random = new Random();
+
+    private int coins = START_COINS;
+    private List&lt;Prize&gt; card = new ArrayList&lt;&gt;();
+    private Prize winner = null;
+    private String state = "empty";  // "empty": no card yet, "scratching", "done"
+    private String status = "Buy a card, then scratch off the silver.";
+
+    private ScratchArea area;
+    private Ui.Text statusText;
+    private JLabel coinsText;
+    private Ui.Button buyButton, revealButton;
+
+    public ScratchCard() {
+        super("Scratch Card");
+    }
+
+    @Override protected boolean canContinue() { return !state.equals("empty"); }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        state = "empty";
+        card = new ArrayList&lt;&gt;();
+        status = "Buy a card, then scratch off the silver.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel root = page.card();
+        root.add(Ui.title("Scratch Card"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 16, 16, 16));
+        JPanel ticket = new JPanel() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                int w = getWidth(), h = getHeight();
+                g.setColor(new Color(0, 0, 0, 0x40));
+                g.fill(new RoundRectangle2D.Double(0, 4, w, h - 4, 28, 28));
+                g.setPaint(new LinearGradientPaint(0, 0, w, h, new float[]{0, 0.5f, 1},
+                    new Color[]{new Color(0xffe27a), new Color(0xff9ec7), new Color(0xa98bff)}));
+                g.fill(new RoundRectangle2D.Double(0, 0, w, h - 4, 28, 28));
+                g.setColor(Color.WHITE);
+                g.setStroke(new BasicStroke(3, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{8, 5}, 0));
+                g.draw(new RoundRectangle2D.Double(1.5, 1.5, w - 3, h - 7, 26, 26));
+                g.dispose();
+            }
+
+            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
+        };
+        ticket.setLayout(new BoxLayout(ticket, BoxLayout.Y_AXIS));
+        ticket.setOpaque(false);
+        ticket.setBorder(new EmptyBorder(12, 10, 14, 10));
+        ticket.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JLabel name = new JLabel("Lucky Three") {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setFont(getFont());
+                FontMetrics fm = g.getFontMetrics();
+                int x = (getWidth() - fm.stringWidth(getText())) / 2, y = fm.getAscent();
+                g.setColor(new Color(0xb3202a));
+                g.drawString(getText(), x, y + 2);
+                g.setColor(Color.WHITE);
+                g.drawString(getText(), x, y);
+                g.dispose();
+            }
+        };
+        name.setFont(Ui.font(26, true));
+        name.setAlignmentX(Component.CENTER_ALIGNMENT);
+        ticket.add(name);
+        JLabel line = Ui.label("Find 3 of the same, and win that prize!", 13, INK, true);
+        line.setAlignmentX(Component.CENTER_ALIGNMENT);
+        ticket.add(line);
+        ticket.add(Ui.gap(8));
+        area = new ScratchArea();
+        ticket.add(area);
+        ticket.add(Ui.gap(10));
+        JPanel list = Ui.flow(12, true);
+        for (Prize p : prizes) {
+            JLabel l = new JLabel("&lt;html&gt;&lt;font color='" + String.format("#%06x", p.color().getRGB() &amp; 0xffffff) + "'&gt;" + p.symbol()
+                + "&lt;/font&gt; " + p.pays() + "&lt;/html&gt;");
+            l.setFont(Ui.font(13, true));
+            l.setForeground(INK);
+            list.add(l);
+        }
+        list.setMaximumSize(new Dimension(SIZE, 60));
+        ticket.add(list);
+        felt.add(ticket);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(12));
+        felt.add(statusText);
+        root.add(felt);
+
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.label("A card costs " + PRICE, 18, Ui.TEXT, true), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        root.add(Ui.gap(16));
+        root.add(controls);
+        root.add(Ui.gap(12));
+        buyButton = Ui.mainButton("Buy a card", this::buy);
+        revealButton = Ui.button("Scratch all", Ui.Style.BLACK, 18, this::reveal);
+        root.add(Ui.grid(2, 10, buyButton, revealButton));
+        root.add(Ui.gap(16));
+        root.add(Ui.rules(List.of(
+            "Press Buy a card. It costs 5 coins.",
+            "Scratch off the silver with the mouse: hold the button down and rub. Under it are nine symbols.",
+            "If three of them are the same, you win the prize for that symbol. There is never more than one winning symbol on a card.",
+            "In a hurry? Scratch all takes all the silver off at once.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        area.reset();
+        if (state.equals("done")) area.foilAlpha = 0;
+        showNumbers();
+        return page.root();
+    }
+
+    private Prize pickWinner() {
+        double roll = random.nextDouble();
+        for (Prize p : prizes) {
+            if (roll &lt; p.chance()) return p;
+            roll -= p.chance();
+        }
+        return null;
+    }
+
+    private List&lt;Prize&gt; makeCard() {
+        winner = pickWinner();
+        List&lt;Prize&gt; c = new ArrayList&lt;&gt;(), others = new ArrayList&lt;&gt;();
+        for (Prize p : prizes) {
+            if (p == winner) c.addAll(List.of(p, p, p));
+            else others.addAll(List.of(p, p));  // at most two of every other symbol
+        }
+        Collections.shuffle(others);
+        while (c.size() &lt; 9) c.add(others.remove(others.size() - 1));
+        Collections.shuffle(c);
+        return c;
+    }
+
+    private void showNumbers() {
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(buyButton, !state.equals("scratching"));
+        buyButton.setText(coins &lt; PRICE ? "Start over" : "Buy a card");
+        Ui.enabled(revealButton, state.equals("scratching"));
+        statusText.setText(status);
+        area.repaint();
+    }
+
+    private void buy() {
+        if (coins &lt; PRICE) {
+            coins = START_COINS;
+            prefs.putInt("coins", coins);
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        coins -= PRICE;
+        card = makeCard();
+        state = "scratching";
+        area.foilAlpha = 1;
+        area.reset();
+        status = "Scratch off the silver!";
+        prefs.putInt("coins", coins);
+        showNumbers();
+    }
+
+    private void reveal() {
+        if (!state.equals("scratching")) return;
+        state = "done";
+        Ui.animate(600, t -&gt; {
+            area.foilAlpha = 1 - t;
+            area.repaint();
+        }, null);
+        if (winner != null) {
+            coins += winner.pays();
+            status = "Three " + winner.name() + "! You win " + winner.pays() + " coins!";
+            Sound.melody(new double[]{659, 784, 1046, 1318}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else {
+            status = "No three of the same. Better luck next time!" + (coins &lt; PRICE ? " You are out of coins." : "");
+        }
+        prefs.putInt("coins", coins);
+        showNumbers();
+    }
+
+    /** The nine symbols, and over them the silver to scratch off: a picture that is erased where the mouse goes. */
+    final class ScratchArea extends JComponent {
+        private BufferedImage foil;
+        private double lastX = -1, lastY = -1;
+        private int moves = 0;
+        double foilAlpha = 1;
+
+        ScratchArea() {
+            Dimension d = new Dimension(SIZE, SIZE);
+            setPreferredSize(d);
+            setMaximumSize(d);
+            setAlignmentX(CENTER_ALIGNMENT);
+            setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    if (!state.equals("scratching")) return;
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    scratch(e.getX(), e.getY());
+                }
+
+                @Override public void mouseDragged(MouseEvent e) {
+                    if (state.equals("scratching") &amp;&amp; lastX &gt;= 0) scratch(e.getX(), e.getY());
+                }
+
+                @Override public void mouseReleased(MouseEvent e) { lastX = -1; }
+            };
+            addMouseListener(mouse);
+            addMouseMotionListener(mouse);
+        }
+
+        void reset() {
+            foil = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D c = Ui.smooth(foil.createGraphics());
+            double size = SIZE;
+            c.setPaint(new LinearGradientPaint(0, 0, SIZE, SIZE, new float[]{0, 0.5f, 1},
+                new Color[]{new Color(0xe9e9ee), new Color(0xa9abb3), new Color(0xd7d8de)}));
+            c.fill(new RoundRectangle2D.Double(0, 0, size, size, 16, 16));
+            c.setColor(new Color(255, 255, 255, 0x59));
+            for (double i = -size; i &lt; size; i += size / 50) c.draw(new Line2D.Double(i, 0, i + size, size));
+            c.setColor(new Color(0x6b6d78));
+            c.setFont(Ui.font((float) (size * 22 / 300), true));
+            Ui.centerText(c, state.equals("empty") ? "BUY A CARD" : "SCRATCH HERE", size / 2, size / 2);
+            c.setFont(Ui.font((float) (size * 40 / 300), true));
+            Ui.centerText(c, "★", size / 2, size / 2 - size * 44 / 300);
+            Ui.centerText(c, "★", size / 2, size / 2 + size * 46 / 300);
+            c.dispose();
+            moves = 0;
+            repaint();
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double cell = (SIZE - 4) / 3.0;
+            for (int i = 0; i &lt; 9; i++) {
+                double x = (i % 3) * cell + 2, y = (i / 3) * cell + 2;
+                Prize p = i &lt; card.size() ? card.get(i) : null;
+                boolean win = state.equals("done") &amp;&amp; p != null &amp;&amp; p == winner;
+                g.setColor(win ? new Color(0xf6d77a) : new Color(0xfffaf0));
+                g.fill(new RoundRectangle2D.Double(x + 2, y + 2, cell - 4, cell - 4, 16, 16));
+                if (p != null) {
+                    g.setColor(p.color());
+                    g.setFont(Ui.font(40, true));
+                    Ui.centerText(g, p.symbol(), x + cell / 2, y + cell / 2 - 8);
+                    g.setColor(INK);
+                    g.setFont(Ui.font(12, true));
+                    Ui.centerText(g, String.valueOf(p.pays()), x + cell / 2, y + cell / 2 + 26);
+                }
+            }
+            if (foilAlpha &gt; 0 &amp;&amp; foil != null) {
+                g.setComposite(AlphaComposite.SrcOver.derive((float) foilAlpha));
+                g.drawImage(foil, 0, 0, null);
+            }
+            g.dispose();
+        }
+
+        private void scratch(double x, double y) {
+            Graphics2D c = Ui.smooth(foil.createGraphics());
+            c.setComposite(AlphaComposite.Clear);
+            c.setStroke(new BasicStroke((float) (SIZE * BRUSH / 300), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            c.draw(new Line2D.Double(lastX, lastY, x, y));
+            c.dispose();
+            lastX = x;
+            lastY = y;
+            moves++;
+            if (moves % 6 == 0) Sound.play(Sound.Tone.of(3000, 40, Sound.Wave.NOISE, 0.05).attack(2));
+            repaint();
+            // When most of the silver is gone, take the rest away too.
+            if (moves % 10 == 0 &amp;&amp; scratchedPart() &gt;= DONE_AT) reveal();
+        }
+
+        private double scratchedPart() {
+            int clear = 0, total = 0;
+            for (int y = 0; y &lt; SIZE; y += 8) {
+                for (int x = 0; x &lt; SIZE; x += 8) {
+                    total++;
+                    if ((foil.getRGB(x, y) &gt;&gt;&gt; 24) &lt; 50) clear++;
+                }
+            }
+            return clear / (double) total;
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ScratchCard().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Work out what a card is worth on average: the sum of chance × prize. Is 5 coins a fair price?</li>
+    <li>Add a bonus box that doubles the prize.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/scratch-card/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/scratch-card/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

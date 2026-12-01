@@ -1,0 +1,396 @@
+---
+layout: default
+title: "Color picker"
+permalink: /tutorials/java/color-hex/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "color", "RGB", "hex", "alpha", "record", "JSlider", "BasicSliderUI", "GradientPaint", "ChangeListener", "String.format", "Integer.parseInt", "regex", "MouseListener", "JLabel", "setOpaque"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Color picker</h1>
+<p>Pick a color with four sliders, red, green, blue and alpha, and see it written as CSS: <code>rgb</code>, <code>rgba</code> and hex. Under it, ten lighter and ten darker shades, and a few favorites: click any of them to load it. It is all about turning colors into numbers and back.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/color-hex/app.webp" alt="Color Hex" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>color-hex</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ColorHex.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ColorHex</code></pre>
+
+  <h2>Step 2: A color as a record</h2>
+<pre><code class="language-java">private record Rgb(int red, int green, int blue) {
+    Color color() { return new Color(red, green, blue); }
+}</code></pre>
+  <p>A <strong>record</strong> is a small class that only holds values. Java writes the constructor, the methods <code>red()</code>, <code>green()</code> and <code>blue()</code>, and <code>equals</code>: two <code>Rgb</code>s with the same numbers are equal. A record can have methods of its own too: <code>color()</code> gives the Swing <code>Color</code> to paint with.</p>
+
+  <h2>Step 3: Hex and back</h2>
+<pre><code class="language-java">// Rgb(255, 136, 0) -&gt; "#ff8800"
+private static String toHex(Rgb c) {
+    return String.format("#%02x%02x%02x", c.red(), c.green(), c.blue());
+}</code></pre>
+<pre><code class="language-java">// "#ff8800" -&gt; Rgb(255, 136, 0), or null if not valid.
+private static Rgb fromHex(String text) {
+    String hex = text.trim().replaceFirst("#", "");
+    if (!hex.matches("^[0-9a-fA-F]{6}$")) return null;
+    return new Rgb(Integer.parseInt(hex.substring(0, 2), 16), Integer.parseInt(hex.substring(2, 4), 16),
+        Integer.parseInt(hex.substring(4, 6), 16));
+}</code></pre>
+  <p><code>%02x</code> writes a number as two hex digits, small letters: 255 is <code>ff</code>, 8 is <code>08</code>. The other way, <code>Integer.parseInt(text, 16)</code> reads hex. A regular expression checks first that there are exactly six hex digits, and if not the method gives <code>null</code>.</p>
+
+  <h2>Step 4: Mixing colors</h2>
+<pre><code class="language-java">// Keep a value inside 0-255 and make it a whole number.
+private static int clamp(double value) {
+    return (int) Math.max(0, Math.min(255, Math.round(value)));
+}</code></pre>
+<pre><code class="language-java">// A see-through color on a white page looks like a lighter solid color.
+// Mix each part with white (255) depending on alpha.
+private static Rgb onWhite(Rgb c, double alpha) {
+    return new Rgb(clamp(alpha * c.red() + (1 - alpha) * 255), clamp(alpha * c.green() + (1 - alpha) * 255),
+        clamp(alpha * c.blue() + (1 - alpha) * 255));
+}</code></pre>
+<pre><code class="language-java">// The opposite color: black &lt;-&gt; white, red &lt;-&gt; cyan...
+private static Rgb invert(Rgb c) {
+    return new Rgb(255 - c.red(), 255 - c.green(), 255 - c.blue());
+}</code></pre>
+<pre><code class="language-java">// Add the same amount to every part. Positive = lighter, negative = darker.
+private static Rgb shade(Rgb c, int amount) {
+    return new Rgb(clamp(c.red() + amount), clamp(c.green() + amount), clamp(c.blue() + amount));
+}</code></pre>
+  <p>A see-through color on a white page looks the same as a lighter solid color: each part is mixed with 255 by the alpha. The opposite color is 255 minus each part, which is always easy to read on top of the color. A shade adds the same amount to all three parts. <code>clamp</code> keeps every part a whole number from 0 to 255, since a <code>Color</code> throws an exception for anything else.</p>
+
+  <h2>Step 5: The sliders</h2>
+<pre><code class="language-java">/** A slider on a white box, its track a gradient between two colors. */
+private JSlider slider(String name, int max, int value, Color from, Color to, JPanel parent) {
+    JSlider bar = new JSlider(0, max, value);
+    bar.setOpaque(false);
+    bar.setUI(new BasicSliderUI(bar) {
+        @Override public void paintTrack(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            Rectangle t = trackRect;
+            g.setPaint(new GradientPaint(t.x, 0, from, t.x + t.width, 0, to));
+            g.fill(new RoundRectangle2D.Double(t.x, t.y + t.height / 2.0 - 6, t.width, 12, 12, 12));
+            g.dispose();
+        }
+
+        @Override public void paintThumb(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            Rectangle r = thumbRect;
+            int d = Math.min(r.width, r.height) + 4;
+            g.setColor(Color.WHITE);
+            g.fillOval(r.x + r.width / 2 - d / 2, r.y + r.height / 2 - d / 2, d, d);
+            g.setColor(Ui.SECONDARY);
+            g.drawOval(r.x + r.width / 2 - d / 2, r.y + r.height / 2 - d / 2, d, d);
+            g.dispose();
+        }
+
+        @Override public void paintFocus(Graphics g) {}
+    });
+    bar.addChangeListener(e -&gt; { if (!rendering) render(); });
+    JPanel row = Ui.box();
+    row.setBorder(new EmptyBorder(10, 12, 10, 12));
+    row.add(Ui.weighted(new Component[]{Ui.label(name, 16, Ui.TEXT, false), bar}, new double[]{1, 4}, 8));
+    parent.add(Ui.gap(12));
+    parent.add(row);
+    return bar;
+}</code></pre>
+  <p>A <code>JSlider</code> picks a whole number between a smallest and a largest. Its look comes from a <em>UI delegate</em>, and we give it our own: a <code>BasicSliderUI</code> with <code>paintTrack</code> and <code>paintThumb</code> overridden, in an anonymous class. The track is a rounded bar filled with a <code>GradientPaint</code>, from black to the slider's color, and the thumb a white circle. A <code>ChangeListener</code> hears every move, and draws everything again.</p>
+
+  <h2>Step 6: Drawing it all</h2>
+<pre><code class="language-java">// Read the sliders and redraw the whole page from them.
+private void render() {
+    Rgb color = new Rgb(red.getValue(), green.getValue(), blue.getValue());
+    double a = alpha.getValue() / 100.0;
+    Rgb solid = onWhite(color, a);
+    Rgb inverted = invert(solid);
+    paintPanel(0, "rgb(" + solid.red() + ", " + solid.green() + ", " + solid.blue() + ")", solid, inverted);
+    paintPanel(1, "rgba(" + color.red() + ", " + color.green() + ", " + color.blue() + ", " + Ui.jsNumber(a) + ")", solid, inverted);
+    paintPanel(2, toHex(solid), solid, inverted);
+    paintPanel(3, toHex(inverted), inverted, solid);
+    rendering = true;
+    if (!color.equals(fromHex(hexInput.getText()))) hexInput.setText(toHex(color));
+    rendering = false;
+    // 10 lighter and 10 darker versions, 5 steps apart.
+    List&lt;String&gt; lighter = new ArrayList&lt;&gt;(), darker = new ArrayList&lt;&gt;();
+    for (int step = 0; step &lt; 50; step += 5) {
+        lighter.add(toHex(shade(color, step)));
+        darker.add(toHex(shade(color, -step)));
+    }
+    showSwatches(lighterList, lighter);
+    showSwatches(darkerList, darker);
+}</code></pre>
+<pre><code class="language-java">private void paintPanel(int i, String css, Rgb background, Rgb textColor) {
+    JLabel panel = panels.get(i);
+    panel.setBackground(background.color());
+    panel.setForeground(textColor.color());
+    panel.setText("background-color: " + css + ";");
+}</code></pre>
+  <p>The four big panels are <code>JLabel</code>s with a background: a label is see-through until <code>setOpaque(true)</code>. Each shows one way of writing the color, on the color, in its opposite color.</p>
+<pre><code class="language-java">private void showSwatches(JPanel list, List&lt;String&gt; hexColors) {
+    list.removeAll();
+    for (String hex : hexColors) {
+        Rgb color = fromHex(hex);
+        JLabel swatch = Ui.label(hex, 26, invert(color).color(), false);
+        swatch.setOpaque(true);
+        swatch.setBackground(color.color());
+        swatch.setPreferredSize(new Dimension(150, 100));
+        swatch.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        swatch.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { loadHex(hex); }
+        });
+        list.add(swatch);
+    }
+    list.revalidate();
+    list.repaint();
+}</code></pre>
+  <p>The swatches are labels too, in a grid of two columns. A <code>MouseAdapter</code> is a <code>MouseListener</code> that does nothing, so we only override the method we need, <code>mouseClicked</code>.</p>
+
+  <h2>Step 7: Loading a color</h2>
+<pre><code class="language-java">// Move the sliders to a hex color (fully solid) and redraw.
+private void loadHex(String hex) {
+    Rgb color = fromHex(hex);
+    if (color == null) return;
+    rendering = true;
+    red.setValue(color.red());
+    green.setValue(color.green());
+    blue.setValue(color.blue());
+    alpha.setValue(100);
+    rendering = false;
+    render();
+}</code></pre>
+  <p>Moving the sliders with <code>setValue</code> calls their listeners, which would draw everything four times, and change the hex box while you type in it. The <code>rendering</code> flag stops that, and <code>render</code> is called once at the end.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Red 255, green 136, blue 0, alpha 100: <code>#ff8800</code>, orange.</li>
+    <li>Alpha 50: the solid color gets lighter, and <code>rgba</code> shows 0.5.</li>
+    <li>Type <code>#253746</code> in the hex box: the sliders move to it.</li>
+    <li>Click a lighter shade: it is loaded.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ColorHex.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.plaf.basic.BasicSliderUI;
+
+/** Pick a color with sliders, and see it as rgb, rgba and hex, with lighter and darker shades. */
+public class ColorHex {
+    private final JFrame frame = Ui.frame("Color Hex");
+
+    private record Rgb(int red, int green, int blue) {
+        Color color() { return new Color(red, green, blue); }
+    }
+
+    private final List&lt;String&gt; favorites = List.of("#afc0bc", "#7c878f", "#253746", "#8db9ca", "#ca9a8e",
+        "#d9c89e", "#899064", "#6ba4b8", "#d9d9d6", "#caffca");
+
+    private final JSlider red, green, blue, alpha;
+    private final Ui.Input hexInput;
+    private final List&lt;JLabel&gt; panels = new ArrayList&lt;&gt;();
+    private final JPanel lighterList, darkerList;
+    private boolean rendering = false;
+
+    public ColorHex() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Color Hex"));
+
+        for (float size : new float[]{18, 18, 18, 26}) {
+            JLabel panel = Ui.label("", size, Color.BLACK, false);
+            panel.setOpaque(true);
+            panel.setPreferredSize(new Dimension(200, size &gt; 18 ? 150 : 110));
+            panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, size &gt; 18 ? 150 : 110));
+            panels.add(panel);
+            card.add(panel);
+        }
+
+        alpha = slider("Alpha:", 100, 50, Color.WHITE, Color.BLACK, card);
+        red = slider("Red:", 255, 200, Color.BLACK, Color.RED, card);
+        green = slider("Green:", 255, 200, Color.BLACK, Color.GREEN, card);
+        blue = slider("Blue:", 255, 50, Color.BLACK, Color.BLUE, card);
+
+        hexInput = Ui.input("");
+        hexInput.setFont(Ui.font(20));
+        Ui.onChange(hexInput, () -&gt; { if (!rendering) SwingUtilities.invokeLater(() -&gt; loadHex(hexInput.getText())); });
+        JPanel hexBox = Ui.box();
+        hexBox.add(Ui.weighted(new Component[]{Ui.label("Hex:", 16, Ui.TEXT, false), hexInput}, new double[]{1, 4}, 8));
+        card.add(Ui.gap(12));
+        card.add(hexBox);
+
+        card.add(Ui.gap(20));
+        card.add(Ui.label("Lighter", 24, Ui.INK, false));
+        card.add(Ui.gap(8));
+        lighterList = Ui.grid(2, 0);
+        card.add(lighterList);
+        card.add(Ui.gap(20));
+        card.add(Ui.label("Darker", 24, Ui.INK, false));
+        card.add(Ui.gap(8));
+        darkerList = Ui.grid(2, 0);
+        card.add(darkerList);
+        card.add(Ui.gap(20));
+        card.add(Ui.label("Favorites", 24, Ui.INK, false));
+        card.add(Ui.gap(8));
+        JPanel favoriteList = Ui.grid(2, 0);
+        card.add(favoriteList);
+        showSwatches(favoriteList, favorites);
+        render();
+        Ui.show(frame, page.root());
+    }
+
+    /** A slider on a white box, its track a gradient between two colors. */
+    private JSlider slider(String name, int max, int value, Color from, Color to, JPanel parent) {
+        JSlider bar = new JSlider(0, max, value);
+        bar.setOpaque(false);
+        bar.setUI(new BasicSliderUI(bar) {
+            @Override public void paintTrack(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                Rectangle t = trackRect;
+                g.setPaint(new GradientPaint(t.x, 0, from, t.x + t.width, 0, to));
+                g.fill(new RoundRectangle2D.Double(t.x, t.y + t.height / 2.0 - 6, t.width, 12, 12, 12));
+                g.dispose();
+            }
+
+            @Override public void paintThumb(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                Rectangle r = thumbRect;
+                int d = Math.min(r.width, r.height) + 4;
+                g.setColor(Color.WHITE);
+                g.fillOval(r.x + r.width / 2 - d / 2, r.y + r.height / 2 - d / 2, d, d);
+                g.setColor(Ui.SECONDARY);
+                g.drawOval(r.x + r.width / 2 - d / 2, r.y + r.height / 2 - d / 2, d, d);
+                g.dispose();
+            }
+
+            @Override public void paintFocus(Graphics g) {}
+        });
+        bar.addChangeListener(e -&gt; { if (!rendering) render(); });
+        JPanel row = Ui.box();
+        row.setBorder(new EmptyBorder(10, 12, 10, 12));
+        row.add(Ui.weighted(new Component[]{Ui.label(name, 16, Ui.TEXT, false), bar}, new double[]{1, 4}, 8));
+        parent.add(Ui.gap(12));
+        parent.add(row);
+        return bar;
+    }
+
+    // --- Color helpers -----------------------------------------------------------
+
+    // Keep a value inside 0-255 and make it a whole number.
+    private static int clamp(double value) {
+        return (int) Math.max(0, Math.min(255, Math.round(value)));
+    }
+
+    // Rgb(255, 136, 0) -&gt; "#ff8800"
+    private static String toHex(Rgb c) {
+        return String.format("#%02x%02x%02x", c.red(), c.green(), c.blue());
+    }
+
+    // "#ff8800" -&gt; Rgb(255, 136, 0), or null if not valid.
+    private static Rgb fromHex(String text) {
+        String hex = text.trim().replaceFirst("#", "");
+        if (!hex.matches("^[0-9a-fA-F]{6}$")) return null;
+        return new Rgb(Integer.parseInt(hex.substring(0, 2), 16), Integer.parseInt(hex.substring(2, 4), 16),
+            Integer.parseInt(hex.substring(4, 6), 16));
+    }
+
+    // A see-through color on a white page looks like a lighter solid color.
+    // Mix each part with white (255) depending on alpha.
+    private static Rgb onWhite(Rgb c, double alpha) {
+        return new Rgb(clamp(alpha * c.red() + (1 - alpha) * 255), clamp(alpha * c.green() + (1 - alpha) * 255),
+            clamp(alpha * c.blue() + (1 - alpha) * 255));
+    }
+
+    // The opposite color: black &lt;-&gt; white, red &lt;-&gt; cyan...
+    private static Rgb invert(Rgb c) {
+        return new Rgb(255 - c.red(), 255 - c.green(), 255 - c.blue());
+    }
+
+    // Add the same amount to every part. Positive = lighter, negative = darker.
+    private static Rgb shade(Rgb c, int amount) {
+        return new Rgb(clamp(c.red() + amount), clamp(c.green() + amount), clamp(c.blue() + amount));
+    }
+
+    // --- Drawing -----------------------------------------------------------------
+
+    private void paintPanel(int i, String css, Rgb background, Rgb textColor) {
+        JLabel panel = panels.get(i);
+        panel.setBackground(background.color());
+        panel.setForeground(textColor.color());
+        panel.setText("background-color: " + css + ";");
+    }
+
+    private void showSwatches(JPanel list, List&lt;String&gt; hexColors) {
+        list.removeAll();
+        for (String hex : hexColors) {
+            Rgb color = fromHex(hex);
+            JLabel swatch = Ui.label(hex, 26, invert(color).color(), false);
+            swatch.setOpaque(true);
+            swatch.setBackground(color.color());
+            swatch.setPreferredSize(new Dimension(150, 100));
+            swatch.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            swatch.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) { loadHex(hex); }
+            });
+            list.add(swatch);
+        }
+        list.revalidate();
+        list.repaint();
+    }
+
+    // Read the sliders and redraw the whole page from them.
+    private void render() {
+        Rgb color = new Rgb(red.getValue(), green.getValue(), blue.getValue());
+        double a = alpha.getValue() / 100.0;
+        Rgb solid = onWhite(color, a);
+        Rgb inverted = invert(solid);
+        paintPanel(0, "rgb(" + solid.red() + ", " + solid.green() + ", " + solid.blue() + ")", solid, inverted);
+        paintPanel(1, "rgba(" + color.red() + ", " + color.green() + ", " + color.blue() + ", " + Ui.jsNumber(a) + ")", solid, inverted);
+        paintPanel(2, toHex(solid), solid, inverted);
+        paintPanel(3, toHex(inverted), inverted, solid);
+        rendering = true;
+        if (!color.equals(fromHex(hexInput.getText()))) hexInput.setText(toHex(color));
+        rendering = false;
+        // 10 lighter and 10 darker versions, 5 steps apart.
+        List&lt;String&gt; lighter = new ArrayList&lt;&gt;(), darker = new ArrayList&lt;&gt;();
+        for (int step = 0; step &lt; 50; step += 5) {
+            lighter.add(toHex(shade(color, step)));
+            darker.add(toHex(shade(color, -step)));
+        }
+        showSwatches(lighterList, lighter);
+        showSwatches(darkerList, darker);
+    }
+
+    // Move the sliders to a hex color (fully solid) and redraw.
+    private void loadHex(String hex) {
+        Rgb color = fromHex(hex);
+        if (color == null) return;
+        rendering = true;
+        red.setValue(color.red());
+        green.setValue(color.green());
+        blue.setValue(color.blue());
+        alpha.setValue(100);
+        rendering = false;
+        render();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(ColorHex::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the color in HSL too: hue, saturation and lightness. <code>Color.RGBtoHSB</code> is a start.</li>
+    <li>Add a button that copies the hex to the clipboard with <code>Ui.copyToClipboard</code>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/color-hex/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/color-hex/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

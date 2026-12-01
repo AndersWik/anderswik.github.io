@@ -1,0 +1,524 @@
+---
+layout: default
+title: "Baccarat"
+permalink: /tutorials/java/baccarat/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "baccarat", "Punto Banco", "rules", "switch", "case", "record", "modulo", "Timer", "Ui.later", "Ui.animate", "CardView", "deal order", "LinkedHashMap"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Baccarat</h1>
+<p>Baccarat, the way casinos play it, Punto Banco: bet on the Player, the Banker or a Tie, and the cards decide. Nobody makes any choices once the cards are dealt: fixed rules say when each hand takes a third card. So the whole round is played out at once, in a few lines, and then dealt onto the table card by card.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/baccarat/menu.webp" alt="The menu of Baccarat" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/baccarat/game.webp" alt="Baccarat running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>baccarat</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Baccarat.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Baccarat</code></pre>
+
+  <h2>Step 2: Counting</h2>
+<pre><code class="language-java">private static int points(PlayingCard c) {
+    return c.rank() &lt;= 9 ? c.rank() : 0;
+}</code></pre>
+<pre><code class="language-java">private static int total(List&lt;PlayingCard&gt; cards) {
+    int sum = 0;
+    for (PlayingCard c : cards) sum += points(c);
+    return sum % 10;
+}</code></pre>
+  <p>Aces count 1, 2 to 9 their number, and 10s and picture cards 0. Only the last digit of the total counts: <code>% 10</code>. So 7 + 8 is 5.</p>
+
+  <h2>Step 3: The rules</h2>
+<pre><code class="language-java">// The banker's third card: always on 0-2, never on 7, and in between it
+// depends on the player's third card.
+private static boolean bankerDraws(int bankerTotal, PlayingCard playerThird) {
+    if (playerThird == null) return bankerTotal &lt;= 5;  // the player stood: the same rule as the player's
+    int third = points(playerThird);
+    return switch (bankerTotal) {
+        case 0, 1, 2 -&gt; true;
+        case 3 -&gt; third != 8;
+        case 4 -&gt; third &gt;= 2 &amp;&amp; third &lt;= 7;
+        case 5 -&gt; third &gt;= 4 &amp;&amp; third &lt;= 7;
+        case 6 -&gt; third == 6 || third == 7;
+        default -&gt; false;  // 7: the banker stands
+    };
+}</code></pre>
+  <p>The player takes a third card on 0 to 5. The banker's rule is the famous table of baccarat, and a <code>switch</code> with arrows reads almost like the table itself: <code>case 0, 1, 2</code> matches any of the three.</p>
+<pre><code class="language-java">private record Deal(String who, PlayingCard card) {}</code></pre>
+<pre><code class="language-java">private record Round(List&lt;PlayingCard&gt; player, List&lt;PlayingCard&gt; banker, List&lt;Deal&gt; order) {}</code></pre>
+<pre><code class="language-java">private static Round playRound(List&lt;PlayingCard&gt; deck) {
+    List&lt;PlayingCard&gt; player = new ArrayList&lt;&gt;(), banker = new ArrayList&lt;&gt;();
+    List&lt;Deal&gt; order = new ArrayList&lt;&gt;();
+    player.add(deck.remove(deck.size() - 1));
+    banker.add(deck.remove(deck.size() - 1));
+    player.add(deck.remove(deck.size() - 1));
+    banker.add(deck.remove(deck.size() - 1));
+    order.add(new Deal("player", player.get(0)));
+    order.add(new Deal("banker", banker.get(0)));
+    order.add(new Deal("player", player.get(1)));
+    order.add(new Deal("banker", banker.get(1)));
+    if (total(player) &gt;= 8 || total(banker) &gt;= 8) return new Round(player, banker, order);  // a "natural": no more cards
+    PlayingCard playerThird = null;
+    if (total(player) &lt;= 5) {
+        playerThird = deck.remove(deck.size() - 1);
+        player.add(playerThird);
+        order.add(new Deal("player", playerThird));
+    }
+    if (bankerDraws(total(banker), playerThird)) {
+        PlayingCard c = deck.remove(deck.size() - 1);
+        banker.add(c);
+        order.add(new Deal("banker", c));
+    }
+    return new Round(player, banker, order);
+}</code></pre>
+  <p>The round is played out on the spot. <code>order</code> remembers which card went to which side, in order, so the table can deal them in the same order afterwards. With 8 or 9 on the first two cards, a <em>natural</em>, nobody draws.</p>
+
+  <h2>Step 4: A round</h2>
+<pre><code class="language-java">private void deal() {
+    if (coins == 0) {
+        coins = START_COINS;
+        bet = 10;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    if (choice == null) {
+        status = "Click Player, Banker or Tie first, to put your chip there.";
+        statusText.setText(status);
+        return;
+    }
+    bet = Math.min(bet, coins);
+    coins -= bet;
+    dealing = true;
+    winner = null;
+    playerTotal.setText("");
+    bankerTotal.setText("");
+    status = "Dealing...";
+    Round r = playRound(Cards.deck());
+    round = r;
+    showCards(true);
+    showNumbers();
+    finishTimer = Ui.later(r.order().size() * CARD_TIME + 500, () -&gt; finish(r));
+}</code></pre>
+<pre><code class="language-java">private void finish(Round r) {
+    int player = total(r.player()), banker = total(r.banker());
+    playerTotal.setText(String.valueOf(player));
+    bankerTotal.setText(String.valueOf(banker));
+    String w = player &gt; banker ? "player" : banker &gt; player ? "banker" : "tie";
+    winner = w;
+    String text = w.equals("tie") ? "A tie, " + player + " to " + banker + ". "
+        : (w.equals("player") ? "Player" : "Banker") + " wins, " + Math.max(player, banker) + " to " + Math.min(player, banker) + ". ";
+    if (w.equals(choice)) {
+        int win = (int) (bet * pays.get(w));
+        coins += bet + win;  // the bet back, and the win
+        text += "You win " + win + " coins!";
+    } else if (w.equals("tie")) {
+        coins += bet;  // a tie gives a Player or Banker bet back
+        text += "You get your bet back.";
+    } else {
+        text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+    }
+    status = text;
+    dealing = false;
+    save();
+    showNumbers();
+    // The winning box pops.
+    Spot s = spots.get(w);
+    Ui.animate(600, t -&gt; {
+        s.pop = 1 + 0.05 * Math.sin(t * Math.PI);
+        s.repaint();
+    }, null);
+}</code></pre>
+  <p>The result waits until the last card has been dealt: one <code>Ui.later</code> for the time the cards take. Player pays 1 to 1, Banker 0.95 to 1 (the house takes 5 %), and Tie 8 to 1. On a tie, Player and Banker bets come back. The winning box pops: <code>Math.sin(t * Math.PI)</code> goes from 0 up to 1 and down to 0 again.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Bet on Banker and deal: four or more cards, and the totals at the end.</li>
+    <li>Play many rounds: Banker wins a little more often than Player.</li>
+    <li>Deal without a chip on the table: you are asked to choose.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Baccarat.java</strong></p>
+{% raw %}<pre><code class="language-java">// Baccarat (Punto Banco): bet on the Player, the Banker or a Tie.
+//
+// Each hand gets two cards. Aces count 1, 2-9 their number, 10s and
+// picture cards 0, and only the last digit of the total counts. The whole
+// round is played out at once by the fixed rules (see playRound), and the
+// cards are then dealt onto the table one by one.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Baccarat extends Game {
+    static final int START_COINS = 100;
+    static final int BET_STEP = 10;
+    static final int MAX_BET = 100;
+    static final int CARD_TIME = 400;  // ms between two cards being dealt
+    static final Color GOLD = new Color(0xf6d77a);
+
+    private record Deal(String who, PlayingCard card) {}
+
+    private record Round(List&lt;PlayingCard&gt; player, List&lt;PlayingCard&gt; banker, List&lt;Deal&gt; order) {}
+
+    private final Map&lt;String, Double&gt; pays = Map.of("player", 1.0, "banker", 0.95, "tie", 8.0);
+
+    private int coins = START_COINS, bet = 10;
+    private String choice = null;  // "player", "banker" or "tie"
+    private boolean dealing = false;
+    private String winner = null;
+    private Round round = null;
+    private String status = "Put your chip on Player, Banker or Tie, and press Deal.";
+    private Timer finishTimer;
+
+    private JPanel playerBox, bankerBox;
+    private JLabel playerTotal, bankerTotal, betText, coinsText;
+    private final Map&lt;String, Spot&gt; spots = new LinkedHashMap&lt;&gt;();
+    private Ui.Text statusText;
+    private Ui.Button betMinus, betPlus, dealButton;
+
+    public Baccarat() {
+        super("Baccarat");
+    }
+
+    @Override protected boolean canContinue() { return round != null; }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        bet = prefs.getInt("bet", 10);
+        choice = null;
+        winner = null;
+        round = null;
+        dealing = false;
+        status = "Put your chip on Player, Banker or Tie, and press Deal.";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (finishTimer != null) finishTimer.stop();
+        if (dealing &amp;&amp; round != null) finish(round);
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Baccarat"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 14, 16, 14));
+        playerTotal = totalBadge();
+        bankerTotal = totalBadge();
+        playerBox = Ui.flow(2, true);
+        bankerBox = Ui.flow(2, true);
+        JPanel sides = new JPanel(new GridLayout(1, 2, 8, 0));
+        sides.setOpaque(false);
+        sides.add(side("PLAYER", playerTotal, playerBox));
+        sides.add(side("BANKER", bankerTotal, bankerBox));
+        felt.add(sides);
+
+        spots.clear();
+        JPanel spotRow = new JPanel(new GridLayout(1, 3, 8, 0));
+        spotRow.setOpaque(false);
+        for (String[] s : new String[][]{{"player", "pays 1 to 1"}, {"tie", "pays 8 to 1"}, {"banker", "pays 0.95 to 1"}}) {
+            Spot spot = new Spot(s[0], s[1]);
+            spots.put(s[0], spot);
+            spotRow.add(spot);
+        }
+        spotRow.setPreferredSize(new Dimension(300, 110));
+        spotRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
+        felt.add(Ui.gap(14));
+        felt.add(spotRow);
+        felt.add(Ui.gap(10));
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(44, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        dealButton = Ui.mainButton("Deal", this::deal);
+        card.add(dealButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "You don't play a hand yourself. You bet on which hand will win, the Player or the Banker, or on a Tie. Click a box on the table to put your chip there, and press Deal.",
+            "Each hand gets two cards. Aces count 1, 2 to 9 count what they say, and 10s and picture cards count 0. Only the last digit of the total counts: 7 + 6 = 13 counts as 3. The hand closest to 9 wins.",
+            "A third card is dealt to one or both hands by fixed rules, so there is nothing to decide. If a hand has 8 or 9 with its first two cards, no more cards are dealt.",
+            "Player pays as much as you bet. Banker wins a little more often, so it pays 95 percent of your bet (rounded down). Tie pays 8 times your bet. On a tie, a bet on Player or Banker is given back.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        showCards(false);
+        showNumbers();
+        return page.root();
+    }
+
+    private static JLabel totalBadge() {
+        JLabel l = new JLabel("", SwingConstants.CENTER) {
+            @Override protected void paintComponent(Graphics g0) {
+                if (getText().isEmpty()) return;
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setColor(GOLD);
+                g.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 20, 20));
+                g.dispose();
+                super.paintComponent(g0);
+            }
+        };
+        l.setFont(Ui.font(14, true));
+        l.setForeground(new Color(0x222222));
+        l.setBorder(new EmptyBorder(0, 6, 0, 6));
+        return l;
+    }
+
+    private JPanel side(String name, JLabel total, JPanel hand) {
+        JPanel col = Ui.column();
+        col.add(Ui.inline(4, Ui.label(name, 14, new Color(255, 255, 255, 0xd9), false), total));
+        col.add(Ui.gap(6));
+        hand.setPreferredSize(new Dimension(150, 84));
+        col.add(hand);
+        return col;
+    }
+
+    /** A box on the table to put the chip on: Player, Tie or Banker. */
+    final class Spot extends JComponent {
+        final String id, pays;
+        double pop = 1;
+
+        Spot(String id, String pays) {
+            this.id = id;
+            this.pays = pays;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(Character.toUpperCase(id.charAt(0)) + id.substring(1));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { choose(id); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double w = getWidth(), h = getHeight();
+            g.translate(w / 2, h / 2);
+            g.scale(pop, pop);
+            g.translate(-w / 2, -h / 2);
+            g.setStroke(new BasicStroke(2));
+            g.setColor(id.equals(winner) ? GOLD : new Color(255, 255, 255, 0xb3));
+            g.draw(new RoundRectangle2D.Double(1, 1, w - 2, h - 2, 24, 24));
+            g.setColor(Color.WHITE);
+            g.setFont(Ui.font(18, true));
+            Ui.centerText(g, Character.toUpperCase(id.charAt(0)) + id.substring(1), w / 2, 22);
+            g.setFont(Ui.font(12, true));
+            Ui.centerText(g, pays, w / 2, 42);
+            if (id.equals(choice)) {
+                // The chip, with a dashed white ring and the bet on it.
+                double cx = w / 2, cy = h - 6 - 18;
+                g.setColor(new Color(0x2f6fd6));
+                g.fill(new Ellipse2D.Double(cx - 18, cy - 18, 36, 36));
+                g.setColor(Color.WHITE);
+                g.setStroke(new BasicStroke(3, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{4, 3}, 0));
+                g.draw(new Ellipse2D.Double(cx - 16.5, cy - 16.5, 33, 33));
+                g.setFont(Ui.font(12, true));
+                Ui.centerText(g, String.valueOf(bet), cx, cy);
+            }
+            g.dispose();
+        }
+    }
+
+    private void save() {
+        prefs.putInt("coins", coins);
+        prefs.putInt("bet", bet);
+    }
+
+    private static int points(PlayingCard c) {
+        return c.rank() &lt;= 9 ? c.rank() : 0;
+    }
+
+    private static int total(List&lt;PlayingCard&gt; cards) {
+        int sum = 0;
+        for (PlayingCard c : cards) sum += points(c);
+        return sum % 10;
+    }
+
+    // The banker's third card: always on 0-2, never on 7, and in between it
+    // depends on the player's third card.
+    private static boolean bankerDraws(int bankerTotal, PlayingCard playerThird) {
+        if (playerThird == null) return bankerTotal &lt;= 5;  // the player stood: the same rule as the player's
+        int third = points(playerThird);
+        return switch (bankerTotal) {
+            case 0, 1, 2 -&gt; true;
+            case 3 -&gt; third != 8;
+            case 4 -&gt; third &gt;= 2 &amp;&amp; third &lt;= 7;
+            case 5 -&gt; third &gt;= 4 &amp;&amp; third &lt;= 7;
+            case 6 -&gt; third == 6 || third == 7;
+            default -&gt; false;  // 7: the banker stands
+        };
+    }
+
+    private static Round playRound(List&lt;PlayingCard&gt; deck) {
+        List&lt;PlayingCard&gt; player = new ArrayList&lt;&gt;(), banker = new ArrayList&lt;&gt;();
+        List&lt;Deal&gt; order = new ArrayList&lt;&gt;();
+        player.add(deck.remove(deck.size() - 1));
+        banker.add(deck.remove(deck.size() - 1));
+        player.add(deck.remove(deck.size() - 1));
+        banker.add(deck.remove(deck.size() - 1));
+        order.add(new Deal("player", player.get(0)));
+        order.add(new Deal("banker", banker.get(0)));
+        order.add(new Deal("player", player.get(1)));
+        order.add(new Deal("banker", banker.get(1)));
+        if (total(player) &gt;= 8 || total(banker) &gt;= 8) return new Round(player, banker, order);  // a "natural": no more cards
+        PlayingCard playerThird = null;
+        if (total(player) &lt;= 5) {
+            playerThird = deck.remove(deck.size() - 1);
+            player.add(playerThird);
+            order.add(new Deal("player", playerThird));
+        }
+        if (bankerDraws(total(banker), playerThird)) {
+            PlayingCard c = deck.remove(deck.size() - 1);
+            banker.add(c);
+            order.add(new Deal("banker", c));
+        }
+        return new Round(player, banker, order);
+    }
+
+    private void showCards(boolean animate) {
+        playerBox.removeAll();
+        bankerBox.removeAll();
+        if (round == null) {
+            for (int i = 0; i &lt; 2; i++) {
+                playerBox.add(new CardView(null, false).size(50, 74));
+                bankerBox.add(new CardView(null, false).size(50, 74));
+            }
+        } else {
+            List&lt;Deal&gt; order = round.order();
+            for (int i = 0; i &lt; order.size(); i++) {
+                Deal d = order.get(i);
+                CardView v = new CardView(d.card(), !animate).size(44, 66);
+                (d.who().equals("player") ? playerBox : bankerBox).add(v);
+                if (animate) {
+                    v.deal(i * CARD_TIME);
+                    v.turn(true, i * CARD_TIME + 250, null);
+                }
+            }
+        }
+        for (JPanel b : List.of(playerBox, bankerBox)) {
+            b.revalidate();
+            b.repaint();
+        }
+    }
+
+    private void showNumbers() {
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, !dealing &amp;&amp; bet &gt; BET_STEP);
+        Ui.enabled(betPlus, !dealing &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(coins, BET_STEP)));
+        Ui.enabled(dealButton, !dealing);
+        dealButton.setText(coins == 0 ? "Start over" : "Deal");
+        statusText.setText(status);
+        for (Spot s : spots.values()) s.repaint();
+    }
+
+    private void deal() {
+        if (coins == 0) {
+            coins = START_COINS;
+            bet = 10;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (choice == null) {
+            status = "Click Player, Banker or Tie first, to put your chip there.";
+            statusText.setText(status);
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        dealing = true;
+        winner = null;
+        playerTotal.setText("");
+        bankerTotal.setText("");
+        status = "Dealing...";
+        Round r = playRound(Cards.deck());
+        round = r;
+        showCards(true);
+        showNumbers();
+        finishTimer = Ui.later(r.order().size() * CARD_TIME + 500, () -&gt; finish(r));
+    }
+
+    private void finish(Round r) {
+        int player = total(r.player()), banker = total(r.banker());
+        playerTotal.setText(String.valueOf(player));
+        bankerTotal.setText(String.valueOf(banker));
+        String w = player &gt; banker ? "player" : banker &gt; player ? "banker" : "tie";
+        winner = w;
+        String text = w.equals("tie") ? "A tie, " + player + " to " + banker + ". "
+            : (w.equals("player") ? "Player" : "Banker") + " wins, " + Math.max(player, banker) + " to " + Math.min(player, banker) + ". ";
+        if (w.equals(choice)) {
+            int win = (int) (bet * pays.get(w));
+            coins += bet + win;  // the bet back, and the win
+            text += "You win " + win + " coins!";
+        } else if (w.equals("tie")) {
+            coins += bet;  // a tie gives a Player or Banker bet back
+            text += "You get your bet back.";
+        } else {
+            text += "You lose." + (coins == 0 ? " You are out of coins." : "");
+        }
+        status = text;
+        dealing = false;
+        save();
+        showNumbers();
+        // The winning box pops.
+        Spot s = spots.get(w);
+        Ui.animate(600, t -&gt; {
+            s.pop = 1 + 0.05 * Math.sin(t * Math.PI);
+            s.repaint();
+        }, null);
+    }
+
+    private void choose(String id) {
+        if (dealing) return;
+        choice = id;
+        status = "Your bet: " + id + ". Press Deal!";
+        showNumbers();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(Math.min(MAX_BET, Math.max(coins, BET_STEP)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Baccarat().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show a scoreboard, the "bead road": a circle for each round, colored by who won.</li>
+    <li>Add the Pair side bet: the first two cards of a side are a pair, paying 11 to 1.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/baccarat/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/baccarat/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

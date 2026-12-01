@@ -1,0 +1,730 @@
+---
+layout: default
+title: "Dominoes"
+permalink: /tutorials/java/dominoes/
+chapter: "07"
+chapter_title: "Board games"
+keywords: ["java", "swing", "dominoes", "record", "double six", "boneyard", "line", "layout", "snake", "turning", "computer player", "heuristic", "CanvasView", "Ctx", "pips"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Dominoes</h1>
+<p>The block game with drawing from the boneyard, against one, two or three computers: match a domino to either end of the line, and be first to play all your dominoes. The line starts in the middle of the table and snakes back and forth as it grows.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/dominoes/menu.webp" alt="The menu of Dominoes" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/dominoes/game.webp" alt="Dominoes running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>dominoes</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Dominoes.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Dominoes</code></pre>
+
+  <h2>Step 2: The dominoes</h2>
+<pre><code class="language-java">private record Tile(int a, int b) {
+    int pips() { return a + b; }
+
+    boolean isDouble() { return a == b; }
+}</code></pre>
+<pre><code class="language-java">private static List&lt;Tile&gt; newSet() {
+    List&lt;Tile&gt; set = new ArrayList&lt;&gt;();
+    for (int a = 0; a &lt;= 6; a++) for (int b = a; b &lt;= 6; b++) set.add(new Tile(a, b));
+    Collections.shuffle(set);
+    return set;
+}</code></pre>
+  <p>A double-six set is every pair of 0 to 6 once: <code>b</code> starts at <code>a</code>, so 3-5 is in it but 5-3 is not. That makes 28.</p>
+
+  <h2>Step 3: The line</h2>
+<pre><code class="language-java">private int leftEnd() {
+    return line.get(0).a();
+}</code></pre>
+<pre><code class="language-java">private int rightEnd() {
+    return line.get(line.size() - 1).b();
+}</code></pre>
+<pre><code class="language-java">private List&lt;String&gt; fitsAt(Tile tile) {
+    List&lt;String&gt; result = new ArrayList&lt;&gt;();
+    if (tile.a() == leftEnd() || tile.b() == leftEnd()) result.add("left");
+    if (tile.a() == rightEnd() || tile.b() == rightEnd()) result.add("right");
+    return result;
+}</code></pre>
+<pre><code class="language-java">// Put a tile at one end, turned so its touching half matches.
+private void place(Tile tile, String end) {
+    if (end.equals("left")) {
+        line.add(0, tile.b() == leftEnd() ? tile : new Tile(tile.b(), tile.a()));
+        first++;
+    } else {
+        line.add(tile.a() == rightEnd() ? tile : new Tile(tile.b(), tile.a()));
+    }
+}</code></pre>
+  <p>The line is a list from the left end to the right, each domino turned so its halves face the right way: <code>a</code> on the left, <code>b</code> on the right. A domino added at the left goes first in the list; <code>first</code> keeps track of where the very first one is, so it can stay in the middle of the table.</p>
+
+  <h2>Step 4: The computer</h2>
+<pre><code class="language-java">private void computerTurn() {
+    int player = current;
+    int drawn = drawUntilPlayable(player);
+    List&lt;Tile&gt; hand = hands.get(player);
+    Tile bestTile = null;
+    String bestEnd = null;
+    int bestValue = Integer.MIN_VALUE;
+    for (Tile tile : hand) {
+        for (String end : fitsAt(tile)) {
+            int touching = end.equals("left") ? leftEnd() : rightEnd();
+            int open = tile.a() == touching ? tile.b() : tile.a();
+            int fitting = 0;
+            for (Tile o : hand) if (o != tile &amp;&amp; (o.a() == open || o.b() == open)) fitting++;
+            int value = tile.pips() + (tile.isDouble() ? 3 : 0) + fitting * 2;
+            if (value &gt; bestValue) {
+                bestValue = value;
+                bestTile = tile;
+                bestEnd = end;
+            }
+        }
+    }
+    if (bestTile == null) {
+        status = NAMES.get(player) + (drawn &gt; 0 ? " draws " + drawn + " and" : "") + " can't play, and passes.";
+        passTurn();
+        return;
+    }
+    play(player, bestTile, bestEnd);
+    if (drawn &gt; 0 &amp;&amp; phase.equals("play")) {
+        sayMore("(" + NAMES.get(player) + " drew " + drawn + " first.)");
+        statusText.setText(status);
+    }
+}</code></pre>
+  <p>It draws from the boneyard until it can play, then gives each move a value: the dots, since dots left in the hand count for the others, 3 more for a double, which is hard to play later, and 2 for each of its dominoes that would fit the new end.</p>
+
+  <h2>Step 5: Laying out the snake</h2>
+<pre><code class="language-java">private void layOut() {
+    places = new Place[line.size()];
+    Tile middle = line.get(first);
+    double mw = middle.isDouble() ? SHORT : LONG, mh = middle.isDouble() ? LONG : SHORT;
+    places[first] = new Place(TABLE_W / 2 - mw / 2, TABLE_H / 2 - mh / 2, mw, mh, false);
+    for (int side : new int[]{1, -1}) {
+        int row = 0;
+        boolean east = side == 1;
+        double cursor = side == 1 ? TABLE_W / 2 + mw / 2 + GAP : TABLE_W / 2 - mw / 2 - GAP;
+        for (int i = first + side; i &gt;= 0 &amp;&amp; i &lt; line.size(); i += side) {
+            Tile t = line.get(i);
+            double w = t.isDouble() ? SHORT : LONG, h = t.isDouble() ? LONG : SHORT;
+            if (east ? cursor + w &gt; TABLE_W - MARGIN : cursor - w &lt; MARGIN) {
+                row += side;  // turn at the edge, a row down (right side) or up (left side)
+                east = !east;
+                cursor = east ? MARGIN : TABLE_W - MARGIN;
+            }
+            double x = east ? cursor : cursor - w, y = TABLE_H / 2 + row * ROW - h / 2;
+            places[i] = new Place(x, y, w, h, side == 1 ? !east : east);
+            cursor = east ? cursor + w + GAP : cursor - w - GAP;
+        }
+    }
+}</code></pre>
+  <p>From the first domino, the line grows to the right and to the left. Each domino lies along the line, doubles across it. When the next one would go past the edge of the table, the line turns: a row down on the right side, a row up on the left, and goes back the other way.</p>
+<pre><code class="language-java">private static void drawDomino(Ctx g, double x, double y, double w, double h, int firstHalf, int second, String glow) {
+    boolean across = w &gt; h;
+    g.fillStyle("rgba(0, 0, 0, 0.3)");
+    g.beginPath();
+    g.roundRect(x + 1.5, y + 2.5, w, h, 4);
+    g.fill();
+    Ctx.Gradient ivory = g.createLinearGradient(x, y, x + w, y + h);
+    ivory.addColorStop(0, "#fffdf5");
+    ivory.addColorStop(1, "#e9e1c8");
+    g.fillStyle(ivory);
+    g.beginPath();
+    g.roundRect(x, y, w, h, 4);
+    g.fill();
+    g.strokeStyle(glow != null ? glow : "rgba(0, 0, 0, 0.25)");
+    g.lineWidth(glow != null ? 3 : 1);
+    g.stroke();
+    g.strokeStyle("rgba(0, 0, 0, 0.35)");  // the line across the middle
+    g.lineWidth(1);
+    g.beginPath();
+    if (across) {
+        g.moveTo(x + w / 2, y + 3);
+        g.lineTo(x + w / 2, y + h - 3);
+    } else {
+        g.moveTo(x + 3, y + h / 2);
+        g.lineTo(x + w - 3, y + h / 2);
+    }
+    g.stroke();
+    double half = across ? h : w;
+    int[] values = {firstHalf, second};
+    for (int k = 0; k &lt; 2; k++) {
+        double cx = across ? x + half / 2 + k * half : x + w / 2;
+        double cy = across ? y + h / 2 : y + half / 2 + k * half;
+        g.fillStyle("#1c1c1c");
+        for (int[] p : PIPS[values[k]]) {
+            double dx = across ? p[1] : p[0], dy = across ? p[0] : p[1];
+            g.beginPath();
+            g.arc(cx + dx * half * 0.26, cy + dy * half * 0.26, half * 0.09, 0, Math.PI * 2);
+            g.fill();
+        }
+    }
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Play a domino that fits both ends: you are asked which end.</li>
+    <li>Have nothing to play: you draw until you can.</li>
+    <li>Play long rounds: the line turns at the edges and snakes over the table.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Dominoes.java</strong></p>
+{% raw %}<pre><code class="language-java">// Dominoes: the block game with drawing, against one to three computers.
+//
+// The line of dominoes on the table starts in the middle and grows to the
+// left and right, turning down or up a row at the edges like a snake. The
+// table is drawn on a canvas of 400 x 420, like the web version on a phone.
+//
+// The computers play the domino worth the most: its dots, 3 more for a
+// double, and 2 for each domino left in its hand that fits the new end.
+
+import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Dominoes extends Game {
+    static final List&lt;String&gt; NAMES = List.of("You", "Ada", "Bo", "Cleo");
+    static final int TARGET = 100;
+    static final int COMPUTER_PAUSE = 900;
+    static final double TABLE_W = 400, TABLE_H = 420;
+    static final double LONG = 52, SHORT = 26;  // a domino on the table, lying along the line
+    static final double GAP = 3;
+    static final double ROW = 62;               // from one row of the line to the next
+    static final double MARGIN = 14;
+    static final int[][][] PIPS = {
+        {},
+        {{0, 0}},
+        {{-1, -1}, {1, 1}},
+        {{-1, -1}, {0, 0}, {1, 1}},
+        {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}},
+        {{-1, -1}, {1, -1}, {0, 0}, {-1, 1}, {1, 1}},
+        {{-1, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {1, 1}}};
+
+    private record Tile(int a, int b) {
+        int pips() { return a + b; }
+
+        boolean isDouble() { return a == b; }
+    }
+
+    private record Place(double x, double y, double w, double h, boolean flip) {}
+
+    private int opponents = 1;
+    private List&lt;Tile&gt; line = new ArrayList&lt;&gt;();  // the dominoes on the table, from the left end to the right
+    private int first = 0;                         // where the first domino is in the line
+    private List&lt;List&lt;Tile&gt;&gt; hands = new ArrayList&lt;&gt;();  // hands[0] is yours
+    private List&lt;Tile&gt; boneyard = new ArrayList&lt;&gt;();
+    private int[] scores = new int[2];
+    private int current = 0, passes = 0, game = 0;
+    private Tile picked = null;  // your domino that fits at both ends: waiting for you to choose one
+    private String phase = "play";  // "play", "between", "over"
+    private Place[] places = new Place[0];
+    private String status = "";
+    private boolean started = false;
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private JPanel opponentsBox, handBox;
+    private TableView table;
+    private JLabel boneyardText, youText;
+    private Ui.Text statusText;
+
+    public Dominoes() {
+        super("Dominoes");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        opponents = prefs.getInt("opponents", 1);
+        menu.add(choice("Play against", List.of("1 computer", "2 computers", "3 computers"), opponents - 1, i -&gt; {
+            opponents = i + 1;
+            prefs.putInt("opponents", opponents);
+        }));
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        scores = new int[opponents + 1];
+        started = true;
+        newRound(false);
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Dominoes"));
+        opponentsBox = Ui.flow(8, true);
+        card.add(opponentsBox);
+        card.add(Ui.gap(10));
+        table = new TableView();
+        card.add(table);
+        boneyardText = Ui.label("", 14, new Color(0x555555), false);
+        youText = Ui.label("", 14, new Color(0x555555), false);
+        JPanel info = new JPanel(new BorderLayout());
+        info.setOpaque(false);
+        info.setBorder(new EmptyBorder(8, 4, 8, 4));
+        info.add(boneyardText, BorderLayout.WEST);
+        info.add(youText, BorderLayout.EAST);
+        info.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        card.add(info);
+        handBox = Ui.flow(8, true);
+        card.add(handBox);
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(10));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            resume();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Take turns adding a domino to one end of the line. Its touching half must have the same number of dots as that end.",
+            "Click a domino in your hand: the ones that fit are raised. If it fits at both ends, the ends light up: click the one you want.",
+            "Can't play? You draw from the boneyard, the dominoes left over, until you can. When the boneyard is empty, you pass.",
+            "The player with the highest double starts. The first to play all their dominoes wins the round, and scores the dots left in the other hands. If nobody can play, the player with the fewest dots wins.",
+            "The first to 100 points wins the game.")));
+        resume();
+        return page.root();
+    }
+
+    // Carry on where we left off: a computer's turn, your turn with nothing to play, or the next round.
+    private void resume() {
+        show();
+        if (phase.equals("play") &amp;&amp; (current != 0 || !canPlay(hands.get(0)))) startTurn();
+        else if (phase.equals("between")) later(2000, () -&gt; newRound(true));
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private static List&lt;Tile&gt; newSet() {
+        List&lt;Tile&gt; set = new ArrayList&lt;&gt;();
+        for (int a = 0; a &lt;= 6; a++) for (int b = a; b &lt;= 6; b++) set.add(new Tile(a, b));
+        Collections.shuffle(set);
+        return set;
+    }
+
+    private static int handPips(List&lt;Tile&gt; hand) {
+        return hand.stream().mapToInt(Tile::pips).sum();
+    }
+
+    private int leftEnd() {
+        return line.get(0).a();
+    }
+
+    private int rightEnd() {
+        return line.get(line.size() - 1).b();
+    }
+
+    private List&lt;String&gt; fitsAt(Tile tile) {
+        List&lt;String&gt; result = new ArrayList&lt;&gt;();
+        if (tile.a() == leftEnd() || tile.b() == leftEnd()) result.add("left");
+        if (tile.a() == rightEnd() || tile.b() == rightEnd()) result.add("right");
+        return result;
+    }
+
+    private boolean canPlay(List&lt;Tile&gt; hand) {
+        return hand.stream().anyMatch(t -&gt; !fitsAt(t).isEmpty());
+    }
+
+    // Put a tile at one end, turned so its touching half matches.
+    private void place(Tile tile, String end) {
+        if (end.equals("left")) {
+            line.add(0, tile.b() == leftEnd() ? tile : new Tile(tile.b(), tile.a()));
+            first++;
+        } else {
+            line.add(tile.a() == rightEnd() ? tile : new Tile(tile.b(), tile.a()));
+        }
+    }
+
+    private void newRound(boolean start) {
+        int n = scores.length;
+        boneyard = newSet();
+        hands = new ArrayList&lt;&gt;();
+        for (int p = 0; p &lt; n; p++) {
+            List&lt;Tile&gt; hand = new ArrayList&lt;&gt;();
+            for (int k = 0; k &lt; (n == 2 ? 7 : 5); k++) hand.add(boneyard.remove(0));
+            hands.add(hand);
+        }
+        // The highest double starts; any double beats any other domino.
+        int starter = 0, bestValue = -1;
+        Tile opening = null;
+        for (int p = 0; p &lt; n; p++) {
+            for (Tile t : hands.get(p)) {
+                int value = (t.isDouble() ? 100 : 0) + t.pips();
+                if (value &gt; bestValue) {
+                    bestValue = value;
+                    starter = p;
+                    opening = t;
+                }
+            }
+        }
+        hands.get(starter).remove(opening);
+        line = new ArrayList&lt;&gt;(List.of(opening));
+        first = 0;
+        passes = 0;
+        picked = null;
+        phase = "play";
+        status = (starter == 0 ? "You start" : NAMES.get(starter) + " starts") + " with " + opening.a() + "-" + opening.b() + ".";
+        current = (starter + 1) % n;
+        clack();
+        if (start) startTurn();
+    }
+
+    private void sayMore(String text) {
+        status += " " + text;
+    }
+
+    private void startTurn() {
+        picked = null;
+        show();
+        if (current != 0) {
+            later(COMPUTER_PAUSE, this::computerTurn);
+            return;
+        }
+        int drawn = drawUntilPlayable(0);
+        if (!canPlay(hands.get(0))) {
+            sayMore((drawn &gt; 0 ? "You drew " + drawn + " and still" : "You") + " can't play: you pass.");
+            show();
+            later(1400, this::passTurn);
+            return;
+        }
+        sayMore(drawn &gt; 0 ? "You drew " + drawn + (drawn == 1 ? " domino." : " dominoes.") + " Your turn." : "Your turn.");
+        show();
+    }
+
+    private int drawUntilPlayable(int player) {
+        int count = 0;
+        while (!canPlay(hands.get(player)) &amp;&amp; !boneyard.isEmpty()) {
+            hands.get(player).add(boneyard.remove(boneyard.size() - 1));
+            count++;
+        }
+        return count;
+    }
+
+    private void passTurn() {
+        passes++;
+        if (passes &gt;= hands.size()) {
+            blocked();
+            return;
+        }
+        nextPlayer();
+    }
+
+    private void nextPlayer() {
+        current = (current + 1) % hands.size();
+        startTurn();
+    }
+
+    private void play(int player, Tile tile, String end) {
+        hands.get(player).remove(tile);
+        place(tile, end);
+        passes = 0;
+        clack();
+        status = (player == 0 ? "You play " : NAMES.get(player) + " plays ") + tile.a() + "-" + tile.b() + ".";
+        if (hands.get(player).isEmpty()) {
+            endRound(player, "plays the last domino");
+            return;
+        }
+        nextPlayer();
+    }
+
+    private void blocked() {
+        int winner = 0;
+        for (int p = 0; p &lt; hands.size(); p++) if (handPips(hands.get(p)) &lt; handPips(hands.get(winner))) winner = p;
+        endRound(winner, "has the fewest dots, as nobody can play");
+    }
+
+    private void endRound(int winner, String why) {
+        int points = 0;
+        for (int p = 0; p &lt; hands.size(); p++) if (p != winner) points += handPips(hands.get(p));
+        scores[winner] += points;
+        String who = winner == 0 ? "You win the round: you " + why.replace("has", "have").replace("plays", "play")
+            : NAMES.get(winner) + " wins the round: " + NAMES.get(winner) + " " + why;
+        if (scores[winner] &gt;= TARGET) {
+            phase = "over";
+            status = who + ". " + (winner == 0 ? "You win the game with " : NAMES.get(winner) + " wins the game with ") + scores[winner] + " points!";
+            if (winner == 0) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            show();
+            return;
+        }
+        phase = "between";
+        status = who + ", and scores " + points + ". Next round soon…";
+        show();
+        later(3500, () -&gt; newRound(true));
+    }
+
+    private void clickTile(Tile tile) {
+        if (current != 0 || !phase.equals("play")) return;
+        List&lt;String&gt; where = fitsAt(tile);
+        if (where.isEmpty()) return;
+        if (where.size() == 2 &amp;&amp; leftEnd() != rightEnd()) {
+            picked = tile;
+            status = "Click the end where it should go.";
+            show();
+            return;
+        }
+        play(0, tile, where.get(where.size() - 1));
+    }
+
+    private void clickBoard(double x, double y) {
+        if (picked == null || places.length == 0) return;
+        String best = null;
+        double bestDistance = Double.MAX_VALUE;
+        Place[] ends = {places[0], places[places.length - 1]};
+        String[] names = {"left", "right"};
+        for (int k = 0; k &lt; 2; k++) {
+            Place p = ends[k];
+            if (p == null) continue;
+            double d = Math.hypot(x - (p.x() + p.w() / 2), y - (p.y() + p.h() / 2));
+            if (d &lt; bestDistance) {
+                bestDistance = d;
+                best = names[k];
+            }
+        }
+        if (bestDistance &lt; 70 &amp;&amp; best != null) play(0, picked, best);
+    }
+
+    private void computerTurn() {
+        int player = current;
+        int drawn = drawUntilPlayable(player);
+        List&lt;Tile&gt; hand = hands.get(player);
+        Tile bestTile = null;
+        String bestEnd = null;
+        int bestValue = Integer.MIN_VALUE;
+        for (Tile tile : hand) {
+            for (String end : fitsAt(tile)) {
+                int touching = end.equals("left") ? leftEnd() : rightEnd();
+                int open = tile.a() == touching ? tile.b() : tile.a();
+                int fitting = 0;
+                for (Tile o : hand) if (o != tile &amp;&amp; (o.a() == open || o.b() == open)) fitting++;
+                int value = tile.pips() + (tile.isDouble() ? 3 : 0) + fitting * 2;
+                if (value &gt; bestValue) {
+                    bestValue = value;
+                    bestTile = tile;
+                    bestEnd = end;
+                }
+            }
+        }
+        if (bestTile == null) {
+            status = NAMES.get(player) + (drawn &gt; 0 ? " draws " + drawn + " and" : "") + " can't play, and passes.";
+            passTurn();
+            return;
+        }
+        play(player, bestTile, bestEnd);
+        if (drawn &gt; 0 &amp;&amp; phase.equals("play")) {
+            sayMore("(" + NAMES.get(player) + " drew " + drawn + " first.)");
+            statusText.setText(status);
+        }
+    }
+
+    private void clack() {
+        Sound.play(Sound.Tone.of(1300, 60, Sound.Wave.SQUARE, 0.12).to(500).attack(1));
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    private static void drawDomino(Ctx g, double x, double y, double w, double h, int firstHalf, int second, String glow) {
+        boolean across = w &gt; h;
+        g.fillStyle("rgba(0, 0, 0, 0.3)");
+        g.beginPath();
+        g.roundRect(x + 1.5, y + 2.5, w, h, 4);
+        g.fill();
+        Ctx.Gradient ivory = g.createLinearGradient(x, y, x + w, y + h);
+        ivory.addColorStop(0, "#fffdf5");
+        ivory.addColorStop(1, "#e9e1c8");
+        g.fillStyle(ivory);
+        g.beginPath();
+        g.roundRect(x, y, w, h, 4);
+        g.fill();
+        g.strokeStyle(glow != null ? glow : "rgba(0, 0, 0, 0.25)");
+        g.lineWidth(glow != null ? 3 : 1);
+        g.stroke();
+        g.strokeStyle("rgba(0, 0, 0, 0.35)");  // the line across the middle
+        g.lineWidth(1);
+        g.beginPath();
+        if (across) {
+            g.moveTo(x + w / 2, y + 3);
+            g.lineTo(x + w / 2, y + h - 3);
+        } else {
+            g.moveTo(x + 3, y + h / 2);
+            g.lineTo(x + w - 3, y + h / 2);
+        }
+        g.stroke();
+        double half = across ? h : w;
+        int[] values = {firstHalf, second};
+        for (int k = 0; k &lt; 2; k++) {
+            double cx = across ? x + half / 2 + k * half : x + w / 2;
+            double cy = across ? y + h / 2 : y + half / 2 + k * half;
+            g.fillStyle("#1c1c1c");
+            for (int[] p : PIPS[values[k]]) {
+                double dx = across ? p[1] : p[0], dy = across ? p[0] : p[1];
+                g.beginPath();
+                g.arc(cx + dx * half * 0.26, cy + dy * half * 0.26, half * 0.09, 0, Math.PI * 2);
+                g.fill();
+            }
+        }
+    }
+
+    private void layOut() {
+        places = new Place[line.size()];
+        Tile middle = line.get(first);
+        double mw = middle.isDouble() ? SHORT : LONG, mh = middle.isDouble() ? LONG : SHORT;
+        places[first] = new Place(TABLE_W / 2 - mw / 2, TABLE_H / 2 - mh / 2, mw, mh, false);
+        for (int side : new int[]{1, -1}) {
+            int row = 0;
+            boolean east = side == 1;
+            double cursor = side == 1 ? TABLE_W / 2 + mw / 2 + GAP : TABLE_W / 2 - mw / 2 - GAP;
+            for (int i = first + side; i &gt;= 0 &amp;&amp; i &lt; line.size(); i += side) {
+                Tile t = line.get(i);
+                double w = t.isDouble() ? SHORT : LONG, h = t.isDouble() ? LONG : SHORT;
+                if (east ? cursor + w &gt; TABLE_W - MARGIN : cursor - w &lt; MARGIN) {
+                    row += side;  // turn at the edge, a row down (right side) or up (left side)
+                    east = !east;
+                    cursor = east ? MARGIN : TABLE_W - MARGIN;
+                }
+                double x = east ? cursor : cursor - w, y = TABLE_H / 2 + row * ROW - h / 2;
+                places[i] = new Place(x, y, w, h, side == 1 ? !east : east);
+                cursor = east ? cursor + w + GAP : cursor - w - GAP;
+            }
+        }
+    }
+
+    private void show() {
+        if (table == null) return;
+        table.repaint();
+        // Your hand.
+        handBox.removeAll();
+        boolean yours = current == 0 &amp;&amp; phase.equals("play");
+        for (Tile tile : hands.get(0)) {
+            boolean can = yours &amp;&amp; !fitsAt(tile).isEmpty();
+            HandTile v = new HandTile(tile, tile == picked);
+            JPanel holder = new JPanel(new BorderLayout());
+            holder.setOpaque(false);
+            holder.setBorder(new EmptyBorder(can ? 0 : 6, 0, can ? 6 : 0, 0));  // the ones that fit are raised
+            holder.add(v);
+            handBox.add(holder);
+        }
+        handBox.revalidate();
+        handBox.repaint();
+        // The computers.
+        opponentsBox.removeAll();
+        for (int p = 1; p &lt; hands.size(); p++) {
+            boolean now = p == current &amp;&amp; phase.equals("play");
+            JLabel box = new JLabel(NAMES.get(p) + ": " + hands.get(p).size() + (hands.get(p).size() == 1 ? " domino" : " dominoes") + " · "
+                + scores[p] + " pts") {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = Ui.smooth(g0.create());
+                    RoundRectangle2D r = new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, 16, 16);
+                    g.setColor(now ? new Color(0xfff2c4) : new Color(0xf2f2f2));
+                    g.fill(r);
+                    if (now) {
+                        g.setColor(Ui.GOLD);
+                        g.setStroke(new BasicStroke(2));
+                        g.draw(r);
+                    }
+                    g.dispose();
+                    super.paintComponent(g0);
+                }
+            };
+            box.setFont(Ui.font(14, true));
+            box.setForeground(Ui.TEXT);
+            box.setBorder(new EmptyBorder(6, 12, 6, 12));
+            opponentsBox.add(box);
+        }
+        opponentsBox.revalidate();
+        opponentsBox.repaint();
+        boneyardText.setText("Boneyard: " + boneyard.size());
+        youText.setText("You: " + scores[0] + " pts");
+        youText.setForeground(yours ? new Color(0xa0741f) : new Color(0x555555));
+        youText.setFont(Ui.font(14, yours));
+        statusText.setText(status);
+    }
+
+    final class TableView extends CanvasView {
+        TableView() {
+            super(TABLE_W, TABLE_H);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Ctx.Gradient felt = ctx.createRadialGradient(TABLE_W / 2, TABLE_H / 2, 40, TABLE_W / 2, TABLE_H / 2, TABLE_W / 1.4);
+            felt.addColorStop(0, "#2f7a52");
+            felt.addColorStop(1, "#1b4c33");
+            ctx.fillStyle(felt);
+            ctx.beginPath();
+            ctx.roundRect(0, 0, TABLE_W, TABLE_H, 12);
+            ctx.fill();
+            if (line.isEmpty()) return;
+            layOut();
+            for (int i = 0; i &lt; line.size(); i++) {
+                Place p = places[i];
+                Tile t = line.get(i);
+                boolean isEnd = picked != null &amp;&amp; (i == 0 || i == line.size() - 1);
+                drawDomino(ctx, p.x(), p.y(), p.w(), p.h(), p.flip() ? t.b() : t.a(), p.flip() ? t.a() : t.b(), isEnd ? "#ffd23f" : null);
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == UP) clickBoard(x, y);
+        }
+    }
+
+    /** A domino in your hand, standing up. Click it to play it. */
+    final class HandTile extends CanvasView {
+        final Tile tile;
+        final boolean ring;
+
+        HandTile(Tile tile, boolean ring) {
+            super(36, 70);
+            this.tile = tile;
+            this.ring = ring;
+            setPreferredSize(new Dimension(36, 70));
+            setToolTipText(tile.a() + " and " + tile.b());
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == UP) clickTile(tile);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawDomino(ctx, 1, 1, 32, 64, tile.a(), tile.b(), ring ? "#ffd23f" : null);
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Dominoes().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play with a double-nine set: 55 dominoes.</li>
+    <li>Add the scoring of All Fives: points when the ends add up to a multiple of five.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/dominoes/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/dominoes/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
