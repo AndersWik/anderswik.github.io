@@ -1,0 +1,487 @@
+---
+layout: default
+title: "Four in a Row"
+permalink: /tutorials/java/four-in-a-row/
+chapter: "07"
+chapter_title: "Board games"
+keywords: ["java", "swing", "connect four", "four in a row", "2D array", "gravity", "directions", "minimax", "recursion", "evaluation", "depth", "CanvasView", "animation", "sound"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Four in a Row</h1>
+<p>Drop red and yellow discs into a board of seven columns and get four in a row: across, down or diagonally. Play a friend, or the computer: the easy one wins if it can, blocks if it must, and otherwise plays near the middle; the hard one uses minimax five moves ahead.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/four-in-a-row/menu.webp" alt="The menu of Four in a Row" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/four-in-a-row/game.webp" alt="Four in a Row running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>four-in-a-row</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/FourInARow.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res FourInARow</code></pre>
+
+  <h2>Step 2: Dropping a disc</h2>
+<pre><code class="language-java">private int freeRow(int col) {
+    for (int row = ROWS - 1; row &gt;= 0; row--) if (grid[row][col] == 0) return row;
+    return -1;
+}</code></pre>
+<pre><code class="language-java">private void play(int col) {
+    if (over) return;
+    int row = freeRow(col);
+    if (row == -1) return;  // the column is full
+    grid[row][col] = player;
+    moves++;
+    lastDrop = new int[]{row, col};
+    lastDropTime = System.currentTimeMillis();
+    if (board != null) board.startLoop();
+    Sound.play(Sound.Tone.of(300 + row * 40, 90, Sound.Wave.TRIANGLE, 0.2).to(150).delay(120 + row * 30).attack(1));
+    List&lt;int[]&gt; win = findWin(row, col);
+    if (win != null) {
+        winning = win;
+        status = names.get(player) + " wins!";
+        over = true;
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else if (moves == ROWS * COLS) {
+        status = "It's a draw!";
+        over = true;
+    } else {
+        player = player == 1 ? 2 : 1;
+        showTurn();
+        if (isComputersTurn()) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+    }
+    show();
+}</code></pre>
+  <p>A disc falls to the lowest empty row of its column. The sound is lower the further it falls.</p>
+
+  <h2>Step 3: Four in a row?</h2>
+<pre><code class="language-java">private List&lt;int[]&gt; lineFrom(int row, int col, int dr, int dc) {
+    int who = grid[row][col];
+    List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+    int r = row + dr, c = col + dc;
+    while (r &gt;= 0 &amp;&amp; r &lt; ROWS &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; COLS &amp;&amp; grid[r][c] == who) {
+        line.add(new int[]{r, c});
+        r += dr;
+        c += dc;
+    }
+    return line;
+}</code></pre>
+<pre><code class="language-java">private List&lt;int[]&gt; findWin(int row, int col) {
+    for (int[] d : directions) {
+        List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+        line.add(new int[]{row, col});
+        line.addAll(lineFrom(row, col, d[0], d[1]));
+        line.addAll(lineFrom(row, col, -d[0], -d[1]));
+        if (line.size() &gt;= 4) return line;
+    }
+    return null;
+}</code></pre>
+  <p>Only the new disc can have made a line, so we look from it in the four directions: across, down, and the two diagonals. Each direction is counted both ways, forwards and backwards, and with the disc itself that makes the line.</p>
+
+  <h2>Step 4: The easy computer</h2>
+<pre><code class="language-java">private boolean winsIn(int col, int who) {
+    int row = freeRow(col);
+    if (row == -1) return false;
+    grid[row][col] = who;
+    boolean wins = findWin(row, col) != null;
+    grid[row][col] = 0;
+    return wins;
+}</code></pre>
+<pre><code class="language-java">private int easyMove() {
+    List&lt;Integer&gt; open = new ArrayList&lt;&gt;();
+    for (int c : middleFirst) if (freeRow(c) != -1) open.add(c);
+    for (int c : open) if (winsIn(c, COMPUTER)) return c;
+    for (int c : open) if (winsIn(c, HUMAN)) return c;
+    return open.get(0);
+}</code></pre>
+  <p><code>winsIn</code> drops a disc, looks, and takes it back. The columns are tried middle first, because the middle columns are part of the most lines.</p>
+
+  <h2>Step 5: The hard computer</h2>
+<pre><code class="language-java">private int hardMove() {
+    int bestCol = -1, bestScore = Integer.MIN_VALUE;
+    for (int col : middleFirst) {
+        int row = freeRow(col);
+        if (row == -1) continue;
+        grid[row][col] = COMPUTER;
+        int score = minimax(row, col, DEPTH - 1);
+        grid[row][col] = 0;
+        if (score &gt; bestScore) {
+            bestScore = score;
+            bestCol = col;
+        }
+    }
+    return bestCol;
+}</code></pre>
+<pre><code class="language-java">private int minimax(int row, int col, int depth) {
+    int who = grid[row][col];
+    if (findWin(row, col) != null) return who == COMPUTER ? 1000 + depth : -1000 - depth;
+    if (depth == 0) return scoreBoard();
+    int next = who == COMPUTER ? HUMAN : COMPUTER;
+    int best = next == COMPUTER ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+    boolean anyMove = false;
+    for (int c = 0; c &lt; COLS; c++) {
+        int r = freeRow(c);
+        if (r == -1) continue;
+        anyMove = true;
+        grid[r][c] = next;
+        int score = minimax(r, c, depth - 1);
+        grid[r][c] = 0;
+        best = next == COMPUTER ? Math.max(best, score) : Math.min(best, score);
+    }
+    return anyMove ? best : 0;  // the board is full: a draw
+}</code></pre>
+  <p>Minimax, as in <a href="/tutorials/java/reversi/">Reversi</a>. A win counts more the sooner it comes: <code>1000 + depth</code>, since the depth left is bigger near the top.</p>
+<pre><code class="language-java">// Every line of four that only one color has a part in is worth something.
+private int scoreBoard() {
+    int score = 0;
+    for (int row = 0; row &lt; ROWS; row++) {
+        for (int col = 0; col &lt; COLS; col++) {
+            for (int[] d : directions) {
+                int endRow = row + 3 * d[0], endCol = col + 3 * d[1];
+                if (endRow &lt; 0 || endRow &gt;= ROWS || endCol &lt; 0 || endCol &gt;= COLS) continue;
+                int mine = 0, theirs = 0;
+                for (int i = 0; i &lt; 4; i++) {
+                    int v = grid[row + i * d[0]][col + i * d[1]];
+                    if (v == COMPUTER) mine++;
+                    else if (v == HUMAN) theirs++;
+                }
+                if (mine &gt; 0 &amp;&amp; theirs &gt; 0) continue;
+                if (mine == 3) score += 5;
+                else if (mine == 2) score += 2;
+                else if (theirs == 3) score -= 5;
+                else if (theirs == 2) score -= 2;
+            }
+        }
+    }
+    return score;
+}</code></pre>
+  <p>When it can't see to the end, the computer counts every line of four on the board that only one color has discs in: three of its own is worth 5, two worth 2, and the other player's the same, taken away.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Get three in a row with both ends open against Easy: it blocks one, and you win.</li>
+    <li>Against Hard, the same trick doesn't work: it sees it coming.</li>
+    <li>Fill a column: no more discs go in.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/FourInARow.java</strong></p>
+{% raw %}<pre><code class="language-java">// Four in a Row: drop discs, and get four in a line.
+//
+// The easy computer wins if it can, blocks you if it must, and otherwise
+// plays near the middle. The hard computer uses minimax: it tries every
+// move DEPTH moves ahead, assumes you always answer with your best move,
+// and picks the move that does best. Positions it can't see to the end are
+// scored by counting lines of four that still only have its own discs.
+
+import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import javax.swing.*;
+
+public class FourInARow extends Game {
+    static final int ROWS = 6, COLS = 7;
+    static final int HUMAN = 1, COMPUTER = 2;
+    static final int DEPTH = 5;             // moves the hard computer looks ahead
+    static final int COMPUTER_DELAY = 500;  // ms before the computer moves
+    static final double CELL = 50, PAD = 10;
+
+    private final Map&lt;Integer, String&gt; names = Map.of(1, "Red", 2, "Yellow");
+    private final int[] middleFirst = {3, 2, 4, 1, 5, 0, 6};
+    private final int[][] directions = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
+    private final List&lt;String&gt; modes = List.of("pvp", "easy", "hard");
+
+    private String mode = "easy";
+    private int[][] grid = new int[ROWS][COLS];  // 0 empty, 1 red, 2 yellow
+    private int player = 1, moves = 0;
+    private boolean over = false;
+    private List&lt;int[]&gt; winning = new ArrayList&lt;&gt;();
+    private String status = "";
+    private int[] lastDrop = null;  // row and column of the last disc, to animate it
+    private long lastDropTime = 0;
+    private Timer computer;
+
+    private BoardView board;
+    private Ui.Text statusText;
+
+    public FourInARow() {
+        super("Four in a Row");
+    }
+
+    @Override protected boolean canContinue() { return moves &gt; 0 &amp;&amp; !over; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        menu.add(choice("Play against", List.of("A friend", "Computer (easy)", "Computer (hard)"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+            mode = modes.get(i);
+            prefs.put("mode", mode);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        grid = new int[ROWS][COLS];
+        player = 1;
+        moves = 0;
+        over = false;
+        winning = new ArrayList&lt;&gt;();
+        lastDrop = null;
+        showTurn();
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Four in a Row"));
+        board = new BoardView();
+        card.add(board);
+        statusText = Ui.text(status, 18, Ui.TEXT);
+        card.add(Ui.gap(16));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(14));
+        card.add(Ui.text("Playing against " + Map.of("pvp", "a friend", "easy", "the computer (easy)", "hard", "the computer (hard)").get(mode)
+            + ". Click a column, or press 1 to 7.", 14, Ui.MUTED));
+        // The keys 1 to 7 drop a disc in that column.
+        for (int c = 0; c &lt; COLS; c++) {
+            int col = c;
+            card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_1 + c, 0), "drop" + c);
+            card.getActionMap().put("drop" + c, new AbstractAction() {
+                @Override public void actionPerformed(ActionEvent e) {
+                    if (!isComputersTurn()) play(col);
+                }
+            });
+        }
+        show();
+        if (isComputersTurn() &amp;&amp; !over) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+        return page.root();
+    }
+
+    private boolean isComputersTurn() {
+        return !mode.equals("pvp") &amp;&amp; player == COMPUTER;
+    }
+
+    private void showTurn() {
+        status = isComputersTurn() ? names.get(player) + " is thinking..." : names.get(player) + "'s turn";
+    }
+
+    private void show() {
+        if (board == null) return;
+        statusText.setText(status);
+        board.repaint();
+    }
+
+    private int freeRow(int col) {
+        for (int row = ROWS - 1; row &gt;= 0; row--) if (grid[row][col] == 0) return row;
+        return -1;
+    }
+
+    private List&lt;int[]&gt; lineFrom(int row, int col, int dr, int dc) {
+        int who = grid[row][col];
+        List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+        int r = row + dr, c = col + dc;
+        while (r &gt;= 0 &amp;&amp; r &lt; ROWS &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; COLS &amp;&amp; grid[r][c] == who) {
+            line.add(new int[]{r, c});
+            r += dr;
+            c += dc;
+        }
+        return line;
+    }
+
+    private List&lt;int[]&gt; findWin(int row, int col) {
+        for (int[] d : directions) {
+            List&lt;int[]&gt; line = new ArrayList&lt;&gt;();
+            line.add(new int[]{row, col});
+            line.addAll(lineFrom(row, col, d[0], d[1]));
+            line.addAll(lineFrom(row, col, -d[0], -d[1]));
+            if (line.size() &gt;= 4) return line;
+        }
+        return null;
+    }
+
+    private void play(int col) {
+        if (over) return;
+        int row = freeRow(col);
+        if (row == -1) return;  // the column is full
+        grid[row][col] = player;
+        moves++;
+        lastDrop = new int[]{row, col};
+        lastDropTime = System.currentTimeMillis();
+        if (board != null) board.startLoop();
+        Sound.play(Sound.Tone.of(300 + row * 40, 90, Sound.Wave.TRIANGLE, 0.2).to(150).delay(120 + row * 30).attack(1));
+        List&lt;int[]&gt; win = findWin(row, col);
+        if (win != null) {
+            winning = win;
+            status = names.get(player) + " wins!";
+            over = true;
+            Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else if (moves == ROWS * COLS) {
+            status = "It's a draw!";
+            over = true;
+        } else {
+            player = player == 1 ? 2 : 1;
+            showTurn();
+            if (isComputersTurn()) computer = Ui.later(COMPUTER_DELAY, this::computerMove);
+        }
+        show();
+    }
+
+    private void computerMove() {
+        if (over || !isComputersTurn()) return;
+        play(mode.equals("easy") ? easyMove() : hardMove());
+    }
+
+    private boolean winsIn(int col, int who) {
+        int row = freeRow(col);
+        if (row == -1) return false;
+        grid[row][col] = who;
+        boolean wins = findWin(row, col) != null;
+        grid[row][col] = 0;
+        return wins;
+    }
+
+    private int easyMove() {
+        List&lt;Integer&gt; open = new ArrayList&lt;&gt;();
+        for (int c : middleFirst) if (freeRow(c) != -1) open.add(c);
+        for (int c : open) if (winsIn(c, COMPUTER)) return c;
+        for (int c : open) if (winsIn(c, HUMAN)) return c;
+        return open.get(0);
+    }
+
+    private int hardMove() {
+        int bestCol = -1, bestScore = Integer.MIN_VALUE;
+        for (int col : middleFirst) {
+            int row = freeRow(col);
+            if (row == -1) continue;
+            grid[row][col] = COMPUTER;
+            int score = minimax(row, col, DEPTH - 1);
+            grid[row][col] = 0;
+            if (score &gt; bestScore) {
+                bestScore = score;
+                bestCol = col;
+            }
+        }
+        return bestCol;
+    }
+
+    private int minimax(int row, int col, int depth) {
+        int who = grid[row][col];
+        if (findWin(row, col) != null) return who == COMPUTER ? 1000 + depth : -1000 - depth;
+        if (depth == 0) return scoreBoard();
+        int next = who == COMPUTER ? HUMAN : COMPUTER;
+        int best = next == COMPUTER ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+        boolean anyMove = false;
+        for (int c = 0; c &lt; COLS; c++) {
+            int r = freeRow(c);
+            if (r == -1) continue;
+            anyMove = true;
+            grid[r][c] = next;
+            int score = minimax(r, c, depth - 1);
+            grid[r][c] = 0;
+            best = next == COMPUTER ? Math.max(best, score) : Math.min(best, score);
+        }
+        return anyMove ? best : 0;  // the board is full: a draw
+    }
+
+    // Every line of four that only one color has a part in is worth something.
+    private int scoreBoard() {
+        int score = 0;
+        for (int row = 0; row &lt; ROWS; row++) {
+            for (int col = 0; col &lt; COLS; col++) {
+                for (int[] d : directions) {
+                    int endRow = row + 3 * d[0], endCol = col + 3 * d[1];
+                    if (endRow &lt; 0 || endRow &gt;= ROWS || endCol &lt; 0 || endCol &gt;= COLS) continue;
+                    int mine = 0, theirs = 0;
+                    for (int i = 0; i &lt; 4; i++) {
+                        int v = grid[row + i * d[0]][col + i * d[1]];
+                        if (v == COMPUTER) mine++;
+                        else if (v == HUMAN) theirs++;
+                    }
+                    if (mine &gt; 0 &amp;&amp; theirs &gt; 0) continue;
+                    if (mine == 3) score += 5;
+                    else if (mine == 2) score += 2;
+                    else if (theirs == 3) score -= 5;
+                    else if (theirs == 2) score -= 2;
+                }
+            }
+        }
+        return score;
+    }
+
+    /** The blue board with its holes. A click on a column drops a disc in it. */
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(COLS * CELL + 2 * PAD, ROWS * CELL + 2 * PAD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void update(double dt) {
+            if (lastDrop == null || System.currentTimeMillis() - lastDropTime &gt; 120 + lastDrop[0] * 30 + 50) stopLoop();
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != UP) return;
+            int col = (int) ((x - PAD) / CELL);
+            if (col &gt;= 0 &amp;&amp; col &lt; COLS &amp;&amp; !isComputersTurn()) play(col);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            double r = (CELL - 6) / 2;
+            g.setColor(new Color(0x00458a));
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 20, 20));
+            long now = System.currentTimeMillis();
+            for (int row = 0; row &lt; ROWS; row++) {
+                for (int col = 0; col &lt; COLS; col++) {
+                    double cx = PAD + col * CELL + CELL / 2, cy = PAD + row * CELL + CELL / 2;
+                    g.setColor(Color.WHITE);
+                    g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+                    int who = grid[row][col];
+                    if (who == 0) continue;
+                    // The last disc falls from the top of its column.
+                    if (lastDrop != null &amp;&amp; lastDrop[0] == row &amp;&amp; lastDrop[1] == col) {
+                        double fall = (PAD + CELL / 2 + row * CELL) - (PAD - CELL / 2);
+                        double p = Math.max(0, Math.min(1, (now - lastDropTime) / (120.0 + row * 30)));
+                        if (p &lt; 1) cy = PAD - CELL / 2 + fall * p * p;
+                    }
+                    boolean win = false;
+                    for (int[] w : winning) win |= w[0] == row &amp;&amp; w[1] == col;
+                    if (win) {
+                        g.setColor(new Color(0x32, 0xcd, 0x32, 0x60));
+                        g.fill(new Ellipse2D.Double(cx - r - 8, cy - r - 8, 2 * r + 16, 2 * r + 16));
+                        g.setColor(new Color(0x32cd32));
+                        g.fill(new Ellipse2D.Double(cx - r - 4, cy - r - 4, 2 * r + 8, 2 * r + 8));
+                    }
+                    g.setColor(who == 1 ? Color.RED : Color.YELLOW);
+                    g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new FourInARow().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add alpha-beta pruning, and go seven moves deep.</li>
+    <li>Make the board size a menu option: 8 × 7, or 9 × 7.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/four-in-a-row/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/four-in-a-row/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

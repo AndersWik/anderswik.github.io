@@ -1,0 +1,632 @@
+---
+layout: default
+title: "Pop and Bump"
+permalink: /tutorials/java/pop-and-bump/
+chapter: "07"
+chapter_title: "Board games"
+keywords: ["java", "swing", "race game", "pop bubble", "circle", "angles", "trigonometry", "cos", "sin", "percent", "static initializer", "dice", "computer player", "heuristic"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pop and Bump</h1>
+<p>A race game for two to four players, with a pop bubble in the middle that rolls the die: press it and it pops. Move your four pieces round a ring of 28 holes into your home, and bump anyone you land on back to their start. It is the same game as <a href="/tutorials/java/ludo/">Ludo</a> underneath, on a round board, so this tutorial is about what is different: a board made of angles.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/pop-and-bump/menu.webp" alt="The menu of Pop and Bump" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/pop-and-bump/game.webp" alt="Pop and Bump running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>pop-and-bump</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/PopAndBump.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>Dice.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>DieView.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res PopAndBump</code></pre>
+
+  <h2>Step 2: A round board</h2>
+<pre><code class="language-java">static double[] pointAt(double angle, double radius) {
+    double radians = Math.toRadians(angle);
+    return new double[]{50 + radius * Math.cos(radians), 50 + radius * Math.sin(radians)};
+}</code></pre>
+  <p>A point on a circle round the middle, at an angle and a distance: <code>x = 50 + r cos a</code>, <code>y = 50 + r sin a</code>. <code>Math.cos</code> and <code>Math.sin</code> take radians, so <code>Math.toRadians</code> turns degrees into them. The board is measured in percent, 0 to 100 across and down, and drawn at 4 pixels a percent.</p>
+<pre><code class="language-java">static final double[][] TRACK_HOLES = new double[TRACK][];
+static final double[][][] HOME_HOLES_AT = new double[4][4][];
+static final double[][][] BASE_HOLES = new double[4][4][];
+static {
+    for (int i = 0; i &lt; TRACK; i++) TRACK_HOLES[i] = pointAt(RED_ANGLE + (i + 0.5) * 360 / TRACK, RING);
+    for (int q = 0; q &lt; 4; q++) {
+        for (int k = 0; k &lt; 4; k++) {
+            HOME_HOLES_AT[q][k] = pointAt(RED_ANGLE + 90 * q, HOME_RADII[k]);
+            BASE_HOLES[q][k] = turn(RED_BASE[k], q);
+        }
+    }
+}</code></pre>
+  <p>The 28 holes of the ring are spread evenly round the circle, starting at red's corner. The home holes go in towards the middle, along each color's angle, and the bases are red's turned round the middle, like the squares in Ludo.</p>
+
+  <h2>Step 3: Where a piece is</h2>
+<pre><code class="language-java">private static int trackIndex(int color, int steps) {
+    return (color * QUARTER + steps) % TRACK;
+}</code></pre>
+<pre><code class="language-java">// Where a piece is, in percent of the board.
+private double[] holeOf(int color, int index) {
+    int steps = pieces[color][index];
+    if (steps == BASE) return BASE_HOLES[color][index];
+    if (steps &lt;= LAST_ON_TRACK) return TRACK_HOLES[trackIndex(color, steps)];
+    return HOME_HOLES_AT[color][steps - LAST_ON_TRACK - 1];
+}</code></pre>
+<pre><code class="language-java">private boolean canMove(int color, int index, int number) {
+    if (pieces[color][index] == BASE &amp;&amp; number != 6) return false;
+    int to = stepsAfter(color, index, number);
+    if (to &gt; LAST) return false;  // past the last home hole
+    for (int s : pieces[color]) if (s == to) return false;  // never onto your own piece
+    return true;
+}</code></pre>
+  <p>The same as Ludo: a piece is the steps it has gone, and the track index is <code>(color × 7 + steps) % 28</code>. Here a piece may never land on one of its own.</p>
+
+  <h2>Step 4: Popping</h2>
+<pre><code class="language-java">private void roll() {
+    if (winner != null || dice != null) return;
+    int color = current();
+    int number = random.nextInt(6) + 1;
+    lastRoll = number;
+    poppedAt = System.currentTimeMillis();
+    Sound.play(Sound.Tone.of(500, 90, Sound.Wave.SINE, 0.25).to(1400).attack(1));
+    triesLeft--;
+    message = "";
+    if (!movablePieces(color, number).isEmpty()) {
+        dice = number;
+        update();
+    } else if (triesLeft &gt; 0) {
+        message = NAMES.get(color) + " rolled " + number + ". Try again!";
+        update();
+    } else {
+        message = NAMES.get(color) + " rolled " + number + " and can't move.";
+        nextPlayer();
+    }
+}</code></pre>
+  <p>Clicking the bubble rolls: <code>poppedAt</code> remembers when, so the bubble can squash and spring back in <code>draw</code>.</p>
+<pre><code class="language-java">private void move(int index) {
+    int color = current();
+    Integer d = dice;
+    if (d == null || winner != null || !canMove(color, index, d)) return;
+    int to = stepsAfter(color, index, d);
+    pieces[color][index] = to;
+    message = "";
+    Sound.play(Sound.Tone.of(600, 60, Sound.Wave.TRIANGLE, 0.12).attack(1));
+    if (to &lt;= LAST_ON_TRACK) {
+        for (int[] hit : piecesOn(trackIndex(color, to), color)) {
+            pieces[hit[0]][hit[1]] = BASE;
+            message = NAMES.get(color) + " bumps " + NAMES.get(hit[0]) + " back to base!";
+            Sound.play(Sound.Tone.of(400, 250, Sound.Wave.SAWTOOTH, 0.1).to(120));
+        }
+    }
+    boolean allHome = true;
+    for (int s : pieces[color]) allHome &amp;= isHome(s);
+    if (allHome) {
+        winner = color;
+        dice = null;
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        update();
+    } else if (d == 6) {
+        message = (message + " " + NAMES.get(color) + " rolled a 6 and pops again.").trim();
+        startTurn(true);
+    } else {
+        nextPlayer();
+    }
+}</code></pre>
+<pre><code class="language-java">private int scoreMove(int color, int index, int d) {
+    int from = pieces[color][index];
+    int to = stepsAfter(color, index, d);
+    if (isHome(from)) return 1;                                       // moving up inside home can wait
+    int score = to;                                                   // further along is better
+    if (from == BASE) score += 40;                                    // a new piece out
+    if (isHome(to)) {
+        score += 50;                                                  // home, nobody can bump it there
+    } else {
+        score += 60 * piecesOn(trackIndex(color, to), color).size();  // bump
+        if (canBeHit(color, to)) score -= 40;                         // don't stop where you can be bumped
+    }
+    if (from != BASE &amp;&amp; canBeHit(color, from)) score += 20;           // run away
+    return score;
+}</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Pop until a 6, and click a piece to bring it out.</li>
+    <li>Bump a computer's piece back to its start.</li>
+    <li>Try to move onto your own piece: not allowed.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/PopAndBump.java</strong></p>
+{% raw %}<pre><code class="language-java">// Pop and Bump: the race game with a pop bubble in the middle.
+//
+// The board is a ring of 28 holes. Every hole has a place on the board in
+// percent (0 to 100 across and down). A piece's place is the number of
+// steps it has gone: BASE before it is out, 0 to 27 around the ring, then
+// 28 to 31 in its home holes, towards the middle.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+
+public class PopAndBump extends Game {
+    static final int TRACK = 28;                 // holes in the ring
+    static final int QUARTER = TRACK / 4;        // holes from one start hole to the next
+    static final int LAST_ON_TRACK = 27;         // a piece goes 27 steps around the ring,
+    static final int LAST = 31;                  // then into its home holes: steps 28 to 31
+    static final int BASE = -1;                  // a piece that hasn't come out yet
+    static final int COMPUTER_DELAY = 600;
+    static final double RED_ANGLE = 225;         // red's corner, the top left
+    static final double RING = 38;               // how far the ring is from the middle
+    static final double U = 4;                   // pixels in one percent of the 400 pixel board
+
+    static final List&lt;String&gt; NAMES = List.of("Red", "Green", "Yellow", "Blue");  // in turn order
+    static final Color[] STRONG = {new Color(0xe04848), new Color(0x36b35c), new Color(0xf0c330), new Color(0x4c86e8)};
+    static final Color[] TINT = {new Color(0x6b2a2a), new Color(0x1f5232), new Color(0x6b5714), new Color(0x233f73)};
+    static final double[] HOME_RADII = {31, 24.5, 18, 11.5};
+    static final double[][] RED_BASE = {{5, 5}, {13, 5}, {5, 13}, {13, 13}};
+
+    static double[] pointAt(double angle, double radius) {
+        double radians = Math.toRadians(angle);
+        return new double[]{50 + radius * Math.cos(radians), 50 + radius * Math.sin(radians)};
+    }
+
+    // Turn a point a quarter clockwise around the middle, `times` times.
+    static double[] turn(double[] p, int times) {
+        double x = p[0], y = p[1];
+        for (int i = 0; i &lt; times; i++) {
+            double ox = x;
+            x = 100 - y;
+            y = ox;
+        }
+        return new double[]{x, y};
+    }
+
+    static final double[][] TRACK_HOLES = new double[TRACK][];
+    static final double[][][] HOME_HOLES_AT = new double[4][4][];
+    static final double[][][] BASE_HOLES = new double[4][4][];
+    static {
+        for (int i = 0; i &lt; TRACK; i++) TRACK_HOLES[i] = pointAt(RED_ANGLE + (i + 0.5) * 360 / TRACK, RING);
+        for (int q = 0; q &lt; 4; q++) {
+            for (int k = 0; k &lt; 4; k++) {
+                HOME_HOLES_AT[q][k] = pointAt(RED_ANGLE + 90 * q, HOME_RADII[k]);
+                BASE_HOLES[q][k] = turn(RED_BASE[k], q);
+            }
+        }
+    }
+
+    private final List&lt;String&gt; modeKeys = List.of("easy", "hard", "pvp", "pvp4");
+    private final Random random = new Random();
+    private String mode = "easy";
+
+    private List&lt;Integer&gt; players = new ArrayList&lt;&gt;();  // the colors in this game (0-3)
+    private int[][] pieces = new int[4][4];
+    private int turnIndex = 0;
+    private Integer dice = null;  // the number to move, or null when it's time to pop
+    private int lastRoll = 6, triesLeft = 0, game = 0;
+    private long poppedAt = 0;
+    private Integer winner = null;
+    private String message = "";
+    private boolean started = false;
+    private Timer computer;
+
+    private BoardView boardView;
+    private Ui.Text statusText, messageText;
+
+    public PopAndBump() {
+        super("Pop and Bump");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; winner == null; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play against", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("Three computers (easy)", "Three computers (hard)", "A friend", "Three friends");
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(names.get(i), modeKeys.get(i).equals(mode) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.addActionListener(e -&gt; {
+                mode = modeKeys.get(index);
+                prefs.put("mode", mode);
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            buttons.add(b);
+            menu.add(b);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    // Who plays each color: "human", "easy", "hard", or null when it isn't in the game.
+    private String kind(int color) {
+        return switch (mode) {
+            case "easy" -&gt; color == 0 ? "human" : "easy";
+            case "hard" -&gt; color == 0 ? "human" : "hard";
+            case "pvp" -&gt; color == 0 || color == 2 ? "human" : null;
+            default -&gt; "human";
+        };
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        game++;
+        players = new ArrayList&lt;&gt;();
+        for (int c = 0; c &lt; 4; c++) if (kind(c) != null) players.add(c);
+        pieces = new int[4][4];
+        for (int[] p : pieces) java.util.Arrays.fill(p, BASE);
+        turnIndex = 0;
+        winner = null;
+        message = "";
+        lastRoll = 6;
+        poppedAt = 0;
+        started = true;
+        startTurn(false);
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Pop and Bump"));
+        boardView = new BoardView();
+        card.add(boardView);
+        statusText = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(14));
+        card.add(statusText);
+        messageText = Ui.text(" ", 15, new Color(0xc25e00));
+        card.add(messageText);
+        card.add(Ui.gap(6));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Each player has four pieces in their base, in their corner. Red starts, and the turn goes clockwise.",
+            "Rolling: pop the bubble in the middle to roll the die. Click it, or press the space bar.",
+            "Coming out: roll a 6 to move a piece out to your start hole, the hole with a ring in your color. With no pieces out, you get three tries to roll a 6.",
+            "Moving: click one of your blinking pieces to move it as many holes as the die shows, clockwise around the ring. If no piece can move, the turn goes on to the next player.",
+            "Rolling a 6 gives you another pop.",
+            "One piece per hole: you can never land on your own piece.",
+            "Bumping: land on another player's piece, and it goes back to its base.",
+            "Going home: after one lap, your pieces go into the four home holes in your color, towards the middle. You can't go past the last one.",
+            "Winning: the first player with all four pieces in the home holes wins.")));
+        card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_SPACE, 0), "pop");
+        card.getActionMap().put("pop", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (!isComputersTurn()) roll();
+            }
+        });
+        show();
+        boardView.startLoop();
+        if (isComputersTurn()) computerSoon();
+        return page.root();
+    }
+
+    // --- The board -------------------------------------------------------------------------
+
+    private int current() {
+        return players.get(turnIndex);
+    }
+
+    private static int trackIndex(int color, int steps) {
+        return (color * QUARTER + steps) % TRACK;
+    }
+
+    private static boolean isHome(int steps) {
+        return steps &gt; LAST_ON_TRACK;
+    }
+
+    // Where a piece is, in percent of the board.
+    private double[] holeOf(int color, int index) {
+        int steps = pieces[color][index];
+        if (steps == BASE) return BASE_HOLES[color][index];
+        if (steps &lt;= LAST_ON_TRACK) return TRACK_HOLES[trackIndex(color, steps)];
+        return HOME_HOLES_AT[color][steps - LAST_ON_TRACK - 1];
+    }
+
+    private int stepsAfter(int color, int index, int number) {
+        int steps = pieces[color][index];
+        return steps == BASE ? 0 : steps + number;
+    }
+
+    private boolean canMove(int color, int index, int number) {
+        if (pieces[color][index] == BASE &amp;&amp; number != 6) return false;
+        int to = stepsAfter(color, index, number);
+        if (to &gt; LAST) return false;  // past the last home hole
+        for (int s : pieces[color]) if (s == to) return false;  // never onto your own piece
+        return true;
+    }
+
+    private List&lt;Integer&gt; movablePieces(int color, int number) {
+        List&lt;Integer&gt; list = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 4; i++) if (canMove(color, i, number)) list.add(i);
+        return list;
+    }
+
+    // The other players' pieces on ring hole `where`, as {color, index}.
+    private List&lt;int[]&gt; piecesOn(int where, int color) {
+        List&lt;int[]&gt; found = new ArrayList&lt;&gt;();
+        for (int other : players) {
+            if (other == color) continue;
+            for (int index = 0; index &lt; 4; index++) {
+                int steps = pieces[other][index];
+                if (steps != BASE &amp;&amp; steps &lt;= LAST_ON_TRACK &amp;&amp; trackIndex(other, steps) == where) found.add(new int[]{other, index});
+            }
+        }
+        return found;
+    }
+
+    private boolean onlyInBase(int color) {
+        for (int s : pieces[color]) if (s != BASE &amp;&amp; !isHome(s)) return false;
+        return true;
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private void startTurn(boolean update) {
+        dice = null;
+        triesLeft = onlyInBase(current()) ? 3 : 1;
+        if (update) update();
+    }
+
+    private void nextPlayer() {
+        turnIndex = (turnIndex + 1) % players.size();
+        startTurn(true);
+    }
+
+    private void roll() {
+        if (winner != null || dice != null) return;
+        int color = current();
+        int number = random.nextInt(6) + 1;
+        lastRoll = number;
+        poppedAt = System.currentTimeMillis();
+        Sound.play(Sound.Tone.of(500, 90, Sound.Wave.SINE, 0.25).to(1400).attack(1));
+        triesLeft--;
+        message = "";
+        if (!movablePieces(color, number).isEmpty()) {
+            dice = number;
+            update();
+        } else if (triesLeft &gt; 0) {
+            message = NAMES.get(color) + " rolled " + number + ". Try again!";
+            update();
+        } else {
+            message = NAMES.get(color) + " rolled " + number + " and can't move.";
+            nextPlayer();
+        }
+    }
+
+    private void move(int index) {
+        int color = current();
+        Integer d = dice;
+        if (d == null || winner != null || !canMove(color, index, d)) return;
+        int to = stepsAfter(color, index, d);
+        pieces[color][index] = to;
+        message = "";
+        Sound.play(Sound.Tone.of(600, 60, Sound.Wave.TRIANGLE, 0.12).attack(1));
+        if (to &lt;= LAST_ON_TRACK) {
+            for (int[] hit : piecesOn(trackIndex(color, to), color)) {
+                pieces[hit[0]][hit[1]] = BASE;
+                message = NAMES.get(color) + " bumps " + NAMES.get(hit[0]) + " back to base!";
+                Sound.play(Sound.Tone.of(400, 250, Sound.Wave.SAWTOOTH, 0.1).to(120));
+            }
+        }
+        boolean allHome = true;
+        for (int s : pieces[color]) allHome &amp;= isHome(s);
+        if (allHome) {
+            winner = color;
+            dice = null;
+            Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            update();
+        } else if (d == 6) {
+            message = (message + " " + NAMES.get(color) + " rolled a 6 and pops again.").trim();
+            startTurn(true);
+        } else {
+            nextPlayer();
+        }
+    }
+
+    private boolean isComputersTurn() {
+        return winner == null &amp;&amp; !players.isEmpty() &amp;&amp; !"human".equals(kind(current()));
+    }
+
+    private void update() {
+        show();
+        if (isComputersTurn()) computerSoon();
+    }
+
+    private void computerSoon() {
+        int thisGame = game;
+        computer = Ui.later(COMPUTER_DELAY, () -&gt; {
+            if (thisGame == game &amp;&amp; isComputersTurn()) computerStep();
+        });
+    }
+
+    private void computerStep() {
+        Integer d = dice;
+        if (d == null) {
+            roll();
+            return;
+        }
+        int color = current();
+        List&lt;Integer&gt; choices = movablePieces(color, d);
+        int best = choices.get(random.nextInt(choices.size()));
+        if ("hard".equals(kind(color))) {
+            int bestScore = Integer.MIN_VALUE;
+            for (int c : choices) {
+                int s = scoreMove(color, c, d);
+                if (s &gt; bestScore) {
+                    bestScore = s;
+                    best = c;
+                }
+            }
+        }
+        move(best);
+    }
+
+    private int scoreMove(int color, int index, int d) {
+        int from = pieces[color][index];
+        int to = stepsAfter(color, index, d);
+        if (isHome(from)) return 1;                                       // moving up inside home can wait
+        int score = to;                                                   // further along is better
+        if (from == BASE) score += 40;                                    // a new piece out
+        if (isHome(to)) {
+            score += 50;                                                  // home, nobody can bump it there
+        } else {
+            score += 60 * piecesOn(trackIndex(color, to), color).size();  // bump
+            if (canBeHit(color, to)) score -= 40;                         // don't stop where you can be bumped
+        }
+        if (from != BASE &amp;&amp; canBeHit(color, from)) score += 20;           // run away
+        return score;
+    }
+
+    private boolean canBeHit(int color, int steps) {
+        int where = trackIndex(color, steps);
+        for (int other : players) {
+            if (other == color) continue;
+            for (int otherSteps : pieces[other]) {
+                if (otherSteps == BASE) {
+                    if (trackIndex(other, 0) == where) return true;  // comes out on a 6
+                } else if (!isHome(otherSteps)) {
+                    int distance = (where - trackIndex(other, otherSteps) + TRACK) % TRACK;
+                    if (distance &gt;= 1 &amp;&amp; distance &lt;= 6 &amp;&amp; otherSteps + distance &lt;= LAST_ON_TRACK) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void clickAt(double x, double y) {
+        if (isComputersTurn() || winner != null) return;
+        if (Math.hypot(x - 50, y - 50) &lt; 9) {
+            roll();
+            return;
+        }
+        if (dice == null) return;
+        int color = current();
+        for (int index : movablePieces(color, dice)) {
+            double[] h = holeOf(color, index);
+            if (Math.hypot(x - h[0], y - h[1]) &lt; 4.5) {
+                move(index);
+                return;
+            }
+        }
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private void show() {
+        if (boardView == null) return;
+        int color = current();
+        if (winner != null) statusText.setText(NAMES.get(winner) + " wins!");
+        else if (isComputersTurn()) statusText.setText(NAMES.get(color) + " is playing...");
+        else if (dice == null) statusText.setText(NAMES.get(color) + "'s turn: pop the bubble.");
+        else statusText.setText(NAMES.get(color) + " rolled " + dice + ": click a piece to move.");
+        messageText.setText(message.isEmpty() ? " " : message);
+        boardView.repaint();
+    }
+
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(100 * U, 100 * U);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        // Drawn all the time, for the breathing bubble and the blinking pieces.
+        @Override protected void update(double dt) {}
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == UP) clickAt(x / U, y / U);
+        }
+
+        private void dot(Graphics2D g, double x, double y, double r, Paint paint) {
+            g.setPaint(paint);
+            g.fill(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
+        }
+
+        private void hole(Graphics2D g, double[] p, Color color) {
+            double holeR = 3.2 * U, x = p[0] * U, y = p[1] * U;
+            dot(g, x, y, holeR, color);
+            dot(g, x, y, holeR, new RadialGradientPaint(new Point2D.Double(x, y - holeR * 0.3), (float) holeR, new float[]{0, 1},
+                new Color[]{new Color(0, 0, 0, 0), new Color(0, 0, 0, 0x99)}));
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            long now = System.currentTimeMillis();
+            g.setColor(new Color(0x23364a));
+            g.fill(new RoundRectangle2D.Double(0, 0, 100 * U, 100 * U, 16 * U, 16 * U));
+            // A line through the ring of holes.
+            g.setStroke(new BasicStroke(2));
+            g.setColor(new Color(0x3e5873));
+            g.draw(new Ellipse2D.Double(12 * U, 12 * U, 76 * U, 76 * U));
+            double holeR = 3.2 * U;
+            for (int i = 0; i &lt; TRACK; i++) {
+                double[] p = TRACK_HOLES[i];
+                if (i % QUARTER == 0) dot(g, p[0] * U, p[1] * U, holeR + 3, STRONG[i / QUARTER]);
+                hole(g, p, new Color(0x10202f));
+            }
+            for (int q = 0; q &lt; 4; q++) {
+                for (double[] h : HOME_HOLES_AT[q]) hole(g, h, TINT[q]);
+                for (double[] b : BASE_HOLES[q]) hole(g, b, TINT[q]);
+            }
+            // The pieces.
+            int color = players.isEmpty() ? 0 : current();
+            Integer d = dice;
+            boolean humanMoves = !isComputersTurn() &amp;&amp; d != null;
+            double t0 = (now % 1600) / 1600.0;
+            double phase = t0 &lt; 0.5 ? t0 * 2 : 2 - t0 * 2;
+            double ball = holeR * 0.85;
+            for (int who : players) {
+                for (int i = 0; i &lt; 4; i++) {
+                    double[] p = holeOf(who, i);
+                    double x = p[0] * U, y = p[1] * U;
+                    if (humanMoves &amp;&amp; who == color &amp;&amp; canMove(who, i, d)) dot(g, x, y, ball + 1 + 2 * (1 - phase), Color.WHITE);
+                    dot(g, x, y, ball, STRONG[who]);
+                    dot(g, x, y, ball, new RadialGradientPaint(new Point2D.Double(x - ball * 0.3, y - ball * 0.3), (float) (ball * 0.9),
+                        new float[]{0, 1}, new Color[]{new Color(255, 255, 255, 0xb3), new Color(255, 255, 255, 0)}));
+                }
+            }
+            // The bubble: it breathes while it waits for a pop, and squashes and jumps when popped.
+            boolean waiting = winner == null &amp;&amp; d == null &amp;&amp; !isComputersTurn();
+            double scale = waiting ? 1 + 0.06 * phase : 1;
+            double t = (now - poppedAt) / 400.0;
+            if (t &gt;= 0 &amp;&amp; t &lt;= 1) {
+                scale = t &lt; 0.3 ? 1 - 0.25 * (t / 0.3) : t &lt; 0.6 ? 0.75 + 0.4 * ((t - 0.3) / 0.3) : 1.15 - 0.15 * ((t - 0.6) / 0.4);
+            }
+            double r = 8 * U * scale, cx = 50 * U, cy = 50 * U;
+            dot(g, cx, cy, r, new RadialGradientPaint(new Point2D.Double(cx - r * 0.3, cy - r * 0.4), (float) (r * 1.4), new float[]{0, 0.4f, 0.7f},
+                new Color[]{new Color(255, 255, 255, 0xcc), new Color(255, 255, 255, 0x26), new Color(255, 255, 255, 0x0d)}));
+            g.setStroke(new BasicStroke(4));
+            g.setColor(players.isEmpty() ? Color.WHITE : STRONG[color]);
+            g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            double size = r * 1.05;
+            Dice.draw(g, 6, lastRoll, cx - size / 2, cy - size / 2, size, 0, false, null, null, null);
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new PopAndBump().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the ring bigger, 40 holes: only <code>TRACK</code> and <code>QUARTER</code> change.</li>
+    <li>Add a "double trouble" rule: a 6 lets you move two pieces three each.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/pop-and-bump/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/pop-and-bump/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

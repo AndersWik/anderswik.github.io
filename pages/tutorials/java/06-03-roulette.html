@@ -1,0 +1,567 @@
+---
+layout: default
+title: "Roulette"
+permalink: /tutorials/java/roulette/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "roulette", "record", "Predicate", "lambda", "Set.of", "Random", "angles", "radians", "easing", "CanvasView", "Ctx", "arc", "rotate", "translate", "DoubleConsumer", "animation", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Roulette</h1>
+<p>American roulette, with 0 and 00: put your chips on a bet, spin, and watch the ball run round the wheel and drop into a pocket. The wheel turns one way and the ball the other, and both slow down together. The result is picked first, and the animation is made to land on it.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/roulette/menu.webp" alt="The menu of Roulette" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/roulette/game.webp" alt="Roulette running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>roulette</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Roulette.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Roulette</code></pre>
+
+  <h2>Step 2: The wheel and the bets</h2>
+<pre><code class="language-java">private final List&lt;String&gt; wheel = List.of(
+    "0", "28", "9", "26", "30", "11", "7", "20", "32", "17", "5", "22", "34",
+    "15", "3", "24", "36", "13", "1", "00", "27", "10", "25", "29", "12",
+    "8", "19", "31", "18", "6", "21", "33", "16", "4", "23", "35", "14", "2");</code></pre>
+<pre><code class="language-java">private final Set&lt;Integer&gt; red = Set.of(1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36);</code></pre>
+  <p>The 38 pockets in the order they sit on an American wheel, as text, since "00" is not a number. <code>Set.of</code> makes a set: <code>contains</code> on a set is quick, whatever its size.</p>
+<pre><code class="language-java">private record Bet(String label, int pays, Predicate&lt;String&gt; wins) {}</code></pre>
+<pre><code class="language-java">private final List&lt;Bet&gt; outsideBets = List.of(
+    new Bet("1st 12", 2, r -&gt; n(r) &gt;= 1 &amp;&amp; n(r) &lt;= 12), new Bet("2nd 12", 2, r -&gt; n(r) &gt;= 13 &amp;&amp; n(r) &lt;= 24),
+    new Bet("3rd 12", 2, r -&gt; n(r) &gt;= 25), new Bet("1 to 18", 1, r -&gt; n(r) &gt;= 1 &amp;&amp; n(r) &lt;= 18),
+    new Bet("19 to 36", 1, r -&gt; n(r) &gt;= 19), new Bet("Even", 1, r -&gt; n(r) &gt; 0 &amp;&amp; n(r) % 2 == 0),
+    new Bet("Odd", 1, r -&gt; n(r) % 2 == 1), new Bet("Red", 1, r -&gt; red.contains(n(r))),
+    new Bet("Black", 1, r -&gt; n(r) &gt; 0 &amp;&amp; !red.contains(n(r))));</code></pre>
+  <p>A bet is a label, what it pays, and a test of whether a result wins. The test is a <code>Predicate&lt;String&gt;</code>: a function that takes a string and says true or false, written as a lambda. Each bet carries its own rule, so <code>finish</code> doesn't need to know any of them: it calls <code>b.wins().test(result)</code>. A number bet pays 35 to 1, red or black 1 to 1.</p>
+<pre><code class="language-java">// "00" is 0 too, for the outside bets: it never wins them.
+private static int n(String result) {
+    return Integer.parseInt(result);
+}</code></pre>
+
+  <h2>Step 3: Spinning</h2>
+<pre><code class="language-java">private void spin() {
+    if (spinning) return;
+    Bet b = bet;
+    if (b == null) {
+        message = "Choose a bet on the table first.";
+        refresh();
+        return;
+    }
+    coins -= BET;
+    spinning = true;
+    winner = null;
+    message = "No more bets!";
+    refresh();
+    int index = random.nextInt(wheel.size());
+    String result = wheel.get(index);
+    // Turn the wheel so the pocket stops under the pointer at the top, after five turns.
+    double startAngle = wheelAngle;
+    double target = -Math.PI / 2 - (index + 0.5) * slice;
+    while (target &lt; startAngle) target += Math.PI * 2;
+    target += Math.PI * 2 * 5;
+    double end = target;
+    wheelView.run = elapsed -&gt; {
+        double t = Math.min(1, elapsed / SPIN_TIME);
+        wheelAngle = startAngle + (end - startAngle) * easeOut(t);
+        // The ball goes round the other way, and drops in near the end.
+        ballAngle = -Math.PI / 2 - Math.PI * 2 * 8 * (1 - easeOut(t));
+        double drop = Math.min(1, (1 - t) / 0.3);
+        ballDistance = POCKET + (TRACK - POCKET) * drop;
+        if (t &gt;= 1) finish(result, b);
+    };
+    wheelView.restart();
+    Sound.play(Sound.Tone.of(0, 3500, Sound.Wave.NOISE, 0.04).attack(300).linear());
+}</code></pre>
+  <p>The result is picked at random, and then we work out how far the wheel must turn for that pocket to end under the pointer at the top, at -π/2 radians, plus five whole turns for show. Angles in Java's math are in <strong>radians</strong>: a whole turn is 2π.</p>
+  <p>The animation is a lambda, a <code>DoubleConsumer</code>, that the wheel's game loop calls with the seconds since the spin began. <code>easeOut</code> makes both the wheel and the ball start fast and slow down. In the last 30 % of the time the ball moves in from the track to the pockets.</p>
+<pre><code class="language-java">private void finish(String result, Bet b) {
+    wheelView.run = null;
+    wheelView.stopLoop();
+    spinning = false;
+    winner = result;
+    String text = result + " " + colorOf(result) + ". ";
+    if (b.wins().test(result)) {
+        coins += BET * (b.pays() + 1);  // the bet back, plus the win
+        text += "You win " + BET * b.pays() + " coins!";
+        Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    } else {
+        text += "You lose.";
+        Sound.play(Sound.Tone.of(1800, 60, Sound.Wave.SQUARE, 0.04).to(1200));
+    }
+    if (coins &lt; BET) text += " You have no coins left.";
+    message = text;
+    refresh();
+}</code></pre>
+
+  <h2>Step 4: Drawing the wheel</h2>
+<pre><code class="language-java">WheelView() {
+    super(400, 400);
+}</code></pre>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    elapsed += dt;
+    if (run != null) run.accept(elapsed);
+}</code></pre>
+<pre><code class="language-java">// The pockets, with their numbers.
+for (int index = 0; index &lt; wheel.size(); index++) {
+    String number = wheel.get(index);
+    double start = wheelAngle + index * slice;
+    ctx.beginPath();
+    ctx.arc(C0, C0, R * NUMBERS_OUT, start, start + slice);
+    ctx.arc(C0, C0, R * POCKETS_IN, start + slice, start, true);
+    ctx.closePath();
+    ctx.fillStyle(color(number));
+    ctx.fill();
+    ctx.save();
+    ctx.translate(C0, C0);
+    ctx.rotate(start + slice / 2 + Math.PI / 2);
+    ctx.fillStyle("white");
+    ctx.font("bold 14px Arial");
+    ctx.textAlign("center");
+    ctx.textBaseline("middle");
+    ctx.fillText(number, 0, -R * (NUMBERS_OUT + NUMBERS_IN) / 2);
+    ctx.restore();
+}</code></pre>
+  <p>Each pocket is a slice: an arc along the outside, then an arc back along the inside, the other way round (<code>true</code> is counterclockwise), and <code>closePath</code>. The numbers are written by moving the canvas to the middle, turning it to the pocket, and writing straight up: <code>translate</code> and <code>rotate</code>, between <code>save</code> and <code>restore</code>. Because the pockets start at <code>wheelAngle</code>, changing that one number turns the whole wheel.</p>
+
+  <h2>Step 5: The table</h2>
+<pre><code class="language-java">private BetBox box(String label, int pays, Predicate&lt;String&gt; wins, Color fill) {
+    BetBox b = new BetBox(new Bet(label, pays, wins), fill);
+    boxes.put(label, b);
+    return b;
+}</code></pre>
+  <p>The betting table is made of <code>BetBox</code>es, small components that paint a colored box with a label, and a chip on the one you bet on.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Bet on Red and spin: the ball lands on the number the message says, under the pointer.</li>
+    <li>Bet on a single number many times: it wins about once in 38, and pays 350.</li>
+    <li>Spin without a bet: you are asked to choose one.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Roulette.java</strong></p>
+<pre><code class="language-java">// American roulette: 38 pockets, 1-36, 0 and 00.
+//
+// The result is picked at random first. Then the wheel is turned so that
+// pocket ends up under the pointer at the top, while the ball runs round
+// the other way and drops in.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Predicate;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Roulette extends Game {
+    static final int START_COINS = 100;
+    static final int BET = 10;
+    static final double SPIN_TIME = 4.0;     // seconds
+    static final double C0 = 200, R = 194;
+    static final double TRACK = 0.84;        // the ball runs here while the wheel spins
+    static final double NUMBERS_OUT = 0.78;  // the numbers are between these two...
+    static final double NUMBERS_IN = 0.62;
+    static final double POCKET = 0.55;       // ...and the ball ends here, in a pocket
+    static final double POCKETS_IN = 0.48;
+    static final Color RED = new Color(0xb3202a), BLACK = new Color(0x1d1d1d), GREEN = new Color(0x1e7a3c);
+
+    private record Bet(String label, int pays, Predicate&lt;String&gt; wins) {}
+
+    private final List&lt;String&gt; wheel = List.of(
+        "0", "28", "9", "26", "30", "11", "7", "20", "32", "17", "5", "22", "34",
+        "15", "3", "24", "36", "13", "1", "00", "27", "10", "25", "29", "12",
+        "8", "19", "31", "18", "6", "21", "33", "16", "4", "23", "35", "14", "2");
+    private final Set&lt;Integer&gt; red = Set.of(1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36);
+    private final double slice = Math.PI * 2 / wheel.size();
+    private final List&lt;Bet&gt; outsideBets = List.of(
+        new Bet("1st 12", 2, r -&gt; n(r) &gt;= 1 &amp;&amp; n(r) &lt;= 12), new Bet("2nd 12", 2, r -&gt; n(r) &gt;= 13 &amp;&amp; n(r) &lt;= 24),
+        new Bet("3rd 12", 2, r -&gt; n(r) &gt;= 25), new Bet("1 to 18", 1, r -&gt; n(r) &gt;= 1 &amp;&amp; n(r) &lt;= 18),
+        new Bet("19 to 36", 1, r -&gt; n(r) &gt;= 19), new Bet("Even", 1, r -&gt; n(r) &gt; 0 &amp;&amp; n(r) % 2 == 0),
+        new Bet("Odd", 1, r -&gt; n(r) % 2 == 1), new Bet("Red", 1, r -&gt; red.contains(n(r))),
+        new Bet("Black", 1, r -&gt; n(r) &gt; 0 &amp;&amp; !red.contains(n(r))));
+    private final Random random = new Random();
+
+    private int coins = START_COINS;
+    private Bet bet = null;
+    private boolean spinning = false;
+    private String winner = null;
+    private String message = "Choose a bet, then press Spin.";
+    private double wheelAngle = 0, ballAngle = -Math.PI / 2, ballDistance = POCKET;
+
+    private WheelView wheelView;
+    private final Map&lt;String, BetBox&gt; boxes = new LinkedHashMap&lt;&gt;();
+    private Ui.Text messageText;
+    private JLabel coinsText;
+    private Ui.Button spinButton, restartButton;
+
+    public Roulette() {
+        super("Roulette");
+    }
+
+    @Override protected boolean canContinue() { return coins != START_COINS || winner != null; }
+
+    @Override protected void onNewGame() {
+        coins = START_COINS;
+        bet = null;
+        winner = null;
+        message = "Choose a bet, then press Spin.";
+    }
+
+    // "00" is 0 too, for the outside bets: it never wins them.
+    private static int n(String result) {
+        return Integer.parseInt(result);
+    }
+
+    private String colorOf(String result) {
+        return n(result) == 0 ? "green" : red.contains(n(result)) ? "red" : "black";
+    }
+
+    private Color color(String result) {
+        return switch (colorOf(result)) {
+            case "red" -&gt; RED;
+            case "black" -&gt; BLACK;
+            default -&gt; GREEN;
+        };
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Roulette"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 16, 16, 16));
+        wheelView = new WheelView();
+        wheelView.setPreferredSize(new Dimension(300, 300));
+        felt.add(wheelView);
+
+        // The table: 0 and 00, then 1-36 three to a row, then the outside bets.
+        boxes.clear();
+        JPanel numbers = Ui.column();
+        numbers.setBorder(BorderFactory.createLineBorder(new Color(255, 255, 255, 0xd9), 2));
+        numbers.add(boxRow(40, box("0", 35, r -&gt; r.equals("0"), GREEN), box("00", 35, r -&gt; r.equals("00"), GREEN)));
+        for (int r = 0; r &lt; 12; r++) {
+            List&lt;BetBox&gt; line = new ArrayList&lt;&gt;();
+            for (int c = 1; c &lt;= 3; c++) {
+                String number = String.valueOf(r * 3 + c);
+                line.add(box(number, 35, x -&gt; x.equals(number), color(number)));
+            }
+            numbers.add(boxRow(36, line.toArray(new BetBox[0])));
+        }
+        felt.add(Ui.gap(16));
+        felt.add(numbers);
+        JPanel outside = Ui.column();
+        outside.setBorder(BorderFactory.createLineBorder(new Color(255, 255, 255, 0xd9), 2));
+        for (int i = 0; i &lt; outsideBets.size(); i += 3) {
+            List&lt;BetBox&gt; line = new ArrayList&lt;&gt;();
+            for (Bet b : outsideBets.subList(i, i + 3)) line.add(box(b.label(), b.pays(), b.wins(), null));
+            outside.add(boxRow(40, line.toArray(new BetBox[0])));
+        }
+        felt.add(Ui.gap(8));
+        felt.add(outside);
+        messageText = Ui.text(message, 18, Color.WHITE, true);
+        felt.add(Ui.gap(12));
+        felt.add(messageText);
+        card.add(felt);
+
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.label("Bet " + BET, 18, Ui.TEXT, true), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        spinButton = Ui.mainButton("Spin", this::spin);
+        restartButton = Ui.mainButton("New game", () -&gt; {
+            onNewGame();
+            refresh();
+        });
+        card.add(spinButton);
+        card.add(restartButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Click a number or a box on the table to place your chip there. Every bet is 10 coins.",
+            "Press Spin. The ball drops into a pocket, and the number lights up on the table.",
+            "A single number pays 35 times your bet. A dozen (1st 12, 2nd 12, 3rd 12) pays 2 times. Red, black, even, odd, 1 to 18 and 19 to 36 pay the same as your bet.",
+            "On 0 and 00, only a bet on that number wins.",
+            "If your coins run out, you can start over with 100.")));
+        refresh();
+        return page.root();
+    }
+
+    private static JPanel boxRow(int height, BetBox... boxes) {
+        JPanel row = new JPanel(new GridLayout(1, boxes.length));
+        row.setOpaque(false);
+        for (BetBox b : boxes) row.add(b);
+        row.setPreferredSize(new Dimension(300, height));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        return row;
+    }
+
+    private BetBox box(String label, int pays, Predicate&lt;String&gt; wins, Color fill) {
+        BetBox b = new BetBox(new Bet(label, pays, wins), fill);
+        boxes.put(label, b);
+        return b;
+    }
+
+    /** One box on the table to bet on, with the chip on it when chosen, and a gold edge when it won. */
+    final class BetBox extends JComponent {
+        final Bet bet;
+        final Color fill;
+
+        BetBox(Bet bet, Color fill) {
+            this.bet = bet;
+            this.fill = fill;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(bet.label());
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    if (spinning) return;
+                    Roulette.this.bet = bet;
+                    message = "Your bet: " + bet.label() + ". Press Spin!";
+                    refresh();
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            if (fill != null) {
+                g.setColor(fill);
+                g.fillRect(0, 0, w, h);
+            }
+            boolean won = bet.label().equals(winner);
+            g.setColor(won ? new Color(0xf6d77a) : new Color(255, 255, 255, 0x99));
+            g.setStroke(new BasicStroke(won ? 3 : 1));
+            g.draw(new Rectangle2D.Double(won ? 1.5 : 0.5, won ? 1.5 : 0.5, w - (won ? 3 : 1), h - (won ? 3 : 1)));
+            g.setColor(Color.WHITE);
+            g.setFont(Ui.font(15, true));
+            Ui.centerText(g, bet.label(), w / 2.0, h / 2.0);
+            if (Roulette.this.bet != null &amp;&amp; Roulette.this.bet.label().equals(bet.label())) {
+                double cx = w - 4 - 13, cy = h / 2.0;
+                g.setColor(new Color(0x2f6fd6));
+                g.fill(new Ellipse2D.Double(cx - 13, cy - 13, 26, 26));
+                g.setColor(Color.WHITE);
+                g.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{3, 2}, 0));
+                g.draw(new Ellipse2D.Double(cx - 12, cy - 12, 24, 24));
+                g.setFont(Ui.font(10, true));
+                Ui.centerText(g, String.valueOf(BET), cx, cy);
+            }
+            g.dispose();
+        }
+    }
+
+    private void refresh() {
+        if (messageText == null) return;
+        for (BetBox b : boxes.values()) b.repaint();
+        messageText.setText(message);
+        coinsText.setText("Coins " + coins);
+        spinButton.setVisible(!(coins &lt; BET &amp;&amp; !spinning));
+        restartButton.setVisible(coins &lt; BET &amp;&amp; !spinning);
+        Ui.enabled(spinButton, !spinning);
+        wheelView.repaint();
+    }
+
+    private static double easeOut(double t) {
+        return 1 - Math.pow(1 - t, 3);
+    }
+
+    private void spin() {
+        if (spinning) return;
+        Bet b = bet;
+        if (b == null) {
+            message = "Choose a bet on the table first.";
+            refresh();
+            return;
+        }
+        coins -= BET;
+        spinning = true;
+        winner = null;
+        message = "No more bets!";
+        refresh();
+        int index = random.nextInt(wheel.size());
+        String result = wheel.get(index);
+        // Turn the wheel so the pocket stops under the pointer at the top, after five turns.
+        double startAngle = wheelAngle;
+        double target = -Math.PI / 2 - (index + 0.5) * slice;
+        while (target &lt; startAngle) target += Math.PI * 2;
+        target += Math.PI * 2 * 5;
+        double end = target;
+        wheelView.run = elapsed -&gt; {
+            double t = Math.min(1, elapsed / SPIN_TIME);
+            wheelAngle = startAngle + (end - startAngle) * easeOut(t);
+            // The ball goes round the other way, and drops in near the end.
+            ballAngle = -Math.PI / 2 - Math.PI * 2 * 8 * (1 - easeOut(t));
+            double drop = Math.min(1, (1 - t) / 0.3);
+            ballDistance = POCKET + (TRACK - POCKET) * drop;
+            if (t &gt;= 1) finish(result, b);
+        };
+        wheelView.restart();
+        Sound.play(Sound.Tone.of(0, 3500, Sound.Wave.NOISE, 0.04).attack(300).linear());
+    }
+
+    private void finish(String result, Bet b) {
+        wheelView.run = null;
+        wheelView.stopLoop();
+        spinning = false;
+        winner = result;
+        String text = result + " " + colorOf(result) + ". ";
+        if (b.wins().test(result)) {
+            coins += BET * (b.pays() + 1);  // the bet back, plus the win
+            text += "You win " + BET * b.pays() + " coins!";
+            Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else {
+            text += "You lose.";
+            Sound.play(Sound.Tone.of(1800, 60, Sound.Wave.SQUARE, 0.04).to(1200));
+        }
+        if (coins &lt; BET) text += " You have no coins left.";
+        message = text;
+        refresh();
+    }
+
+    /** The wheel, drawn like the web version's 400 x 400 canvas. */
+    final class WheelView extends CanvasView {
+        java.util.function.DoubleConsumer run = null;
+        private double elapsed = 0;
+
+        WheelView() {
+            super(400, 400);
+        }
+
+        void restart() {
+            elapsed = 0;
+            startLoop();
+        }
+
+        @Override protected void update(double dt) {
+            elapsed += dt;
+            if (run != null) run.accept(elapsed);
+        }
+
+        private void circle(Ctx ctx, double r, Object fill) {
+            ctx.beginPath();
+            ctx.arc(C0, C0, r, 0, Math.PI * 2);
+            ctx.fillStyle(fill);
+            ctx.fill();
+        }
+
+        private void goldRing(Ctx ctx, double r) {
+            ctx.beginPath();
+            ctx.arc(C0, C0, r, 0, Math.PI * 2);
+            ctx.strokeStyle("#d4af37");
+            ctx.lineWidth(2);
+            ctx.stroke();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Ctx.Gradient wood = ctx.createRadialGradient(C0, C0, R * 0.8, C0, C0, R);
+            wood.addColorStop(0, "#3a2412");
+            wood.addColorStop(0.5, "#8a5a2e");
+            wood.addColorStop(1, "#4a2a12");
+            circle(ctx, R, wood);
+            circle(ctx, R * 0.9, "#2b1a0e");
+            goldRing(ctx, R * 0.9);
+            // The pockets, with their numbers.
+            for (int index = 0; index &lt; wheel.size(); index++) {
+                String number = wheel.get(index);
+                double start = wheelAngle + index * slice;
+                ctx.beginPath();
+                ctx.arc(C0, C0, R * NUMBERS_OUT, start, start + slice);
+                ctx.arc(C0, C0, R * POCKETS_IN, start + slice, start, true);
+                ctx.closePath();
+                ctx.fillStyle(color(number));
+                ctx.fill();
+                ctx.save();
+                ctx.translate(C0, C0);
+                ctx.rotate(start + slice / 2 + Math.PI / 2);
+                ctx.fillStyle("white");
+                ctx.font("bold 14px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("middle");
+                ctx.fillText(number, 0, -R * (NUMBERS_OUT + NUMBERS_IN) / 2);
+                ctx.restore();
+            }
+            // The pockets are darker than the numbers.
+            ctx.beginPath();
+            ctx.arc(C0, C0, R * NUMBERS_IN, 0, Math.PI * 2);
+            ctx.arc(C0, C0, R * POCKETS_IN, Math.PI * 2, 0, true);
+            ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+            ctx.fill();
+            ctx.strokeStyle("#d4af37");
+            ctx.lineWidth(1.5);
+            for (int index = 0; index &lt; wheel.size(); index++) {
+                double a = wheelAngle + index * slice;
+                ctx.beginPath();
+                ctx.moveTo(C0 + Math.cos(a) * R * POCKETS_IN, C0 + Math.sin(a) * R * POCKETS_IN);
+                ctx.lineTo(C0 + Math.cos(a) * R * NUMBERS_OUT, C0 + Math.sin(a) * R * NUMBERS_OUT);
+                ctx.stroke();
+            }
+            goldRing(ctx, R * NUMBERS_OUT);
+            goldRing(ctx, R * NUMBERS_IN);
+            // The cone in the middle, with its four arms.
+            Ctx.Gradient cone = ctx.createRadialGradient(C0 - 20, C0 - 20, 5, C0, C0, R * POCKETS_IN);
+            cone.addColorStop(0, "#d9a066");
+            cone.addColorStop(1, "#5a3412");
+            circle(ctx, R * POCKETS_IN, cone);
+            goldRing(ctx, R * POCKETS_IN);
+            ctx.strokeStyle("#d4af37");
+            ctx.lineWidth(6);
+            ctx.lineCap("round");
+            for (int arm = 0; arm &lt; 4; arm++) {
+                double a = wheelAngle + arm * Math.PI / 2;
+                ctx.beginPath();
+                ctx.moveTo(C0, C0);
+                ctx.lineTo(C0 + Math.cos(a) * R * 0.3, C0 + Math.sin(a) * R * 0.3);
+                ctx.stroke();
+            }
+            ctx.lineCap("butt");
+            circle(ctx, 14, "#f6d77a");
+            // The ball, with its shadow.
+            double x = C0 + Math.cos(ballAngle) * R * ballDistance, y = C0 + Math.sin(ballAngle) * R * ballDistance;
+            ctx.beginPath();
+            ctx.arc(x + 2, y + 3, 7, 0, Math.PI * 2);
+            ctx.fillStyle("rgba(0, 0, 0, 0.4)");
+            ctx.fill();
+            Ctx.Gradient shine = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, 7);
+            shine.addColorStop(0, "#ffffff");
+            shine.addColorStop(1, "#b8b8b8");
+            ctx.beginPath();
+            ctx.arc(x, y, 7, 0, Math.PI * 2);
+            ctx.fillStyle(shine);
+            ctx.fill();
+            // The pointer at the top.
+            ctx.beginPath();
+            ctx.moveTo(C0 - 10, 0);
+            ctx.lineTo(C0 + 10, 0);
+            ctx.lineTo(C0, 18);
+            ctx.fillStyle("gold");
+            ctx.fill();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Roulette().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let more than one bet be on the table at once, each with its chip.</li>
+    <li>Make it European: one 0, 37 pockets, in that wheel's order.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/roulette/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/roulette/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

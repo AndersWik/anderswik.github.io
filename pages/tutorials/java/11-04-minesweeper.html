@@ -1,0 +1,462 @@
+---
+layout: default
+title: "Minesweeper"
+permalink: /tutorials/java/minesweeper/
+chapter: "11"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "minesweeper", "grid", "neighbors", "flood fill", "ArrayDeque", "stack", "safe first click", "flags", "right click", "processMouseEvent", "Timer", "Preferences", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Minesweeper</h1>
+<p>The classic Minesweeper on a grassy field: dig up every square that has no mine, using the numbers that tell how many mines are around them. Right-click (or use the flag tool) to flag a mine. The first dig is always safe, and digging an empty square opens up a whole area at once.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/minesweeper/menu.webp" alt="The menu of Minesweeper" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/minesweeper/game.webp" alt="Minesweeper running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>minesweeper</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Minesweeper.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Minesweeper</code></pre>
+
+  <h2>Step 2: The field</h2>
+<pre><code class="language-java">private static final class Square {
+    boolean mine, open, flag, shown, boom;
+    int count;
+}</code></pre>
+<pre><code class="language-java">private List&lt;int[]&gt; neighbors(int row, int col) {
+    List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+    for (int r = row - 1; r &lt;= row + 1; r++) {
+        for (int c = col - 1; c &lt;= col + 1; c++) {
+            if ((r != row || c != col) &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; rows &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; cols) list.add(new int[]{r, c});
+        }
+    }
+    return list;
+}</code></pre>
+  <p>Each square knows if it has a mine, how many mines its eight neighbors hold, and whether it is open or flagged. <code>neighbors</code> gives the squares around one, fewer at the edges.</p>
+
+  <h2>Step 3: Mines after the first dig</h2>
+<pre><code class="language-java">private void placeMines(int safeRow, int safeCol) {
+    List&lt;int[]&gt; places = new ArrayList&lt;&gt;();
+    for (int r = 0; r &lt; rows; r++) {
+        for (int c = 0; c &lt; cols; c++) if (Math.abs(r - safeRow) &gt; 1 || Math.abs(c - safeCol) &gt; 1) places.add(new int[]{r, c});
+    }
+    Collections.shuffle(places);
+    for (int[] p : places.subList(0, mines)) grid[p[0]][p[1]].mine = true;
+    for (int r = 0; r &lt; rows; r++) {
+        for (int c = 0; c &lt; cols; c++) {
+            int n = 0;
+            for (int[] nb : neighbors(r, c)) if (grid[nb[0]][nb[1]].mine) n++;
+            grid[r][c].count = n;
+        }
+    }
+    minesPlaced = true;
+}</code></pre>
+  <p>The mines are only placed after the first dig, and never on or next to it, so the first dig is safe and always opens an area. Then every square counts its neighbors' mines, once.</p>
+
+  <h2>Step 4: Digging</h2>
+<pre><code class="language-java">private void dig(int row, int col) {
+    Square s = grid[row][col];
+    if (s.flag || s.open) return;
+    if (!minesPlaced) {
+        placeMines(row, col);
+        status = "";
+    }
+    if (s.mine) {
+        lose(s);
+        return;
+    }
+    openFrom(row, col);
+    Sound.play(Sound.Tone.of(300, 50, Sound.Wave.NOISE, 0.08).attack(1));
+    if (opened == rows * cols - mines) win();
+}</code></pre>
+<pre><code class="language-java">private void openFrom(int row, int col) {
+    Deque&lt;int[]&gt; todo = new ArrayDeque&lt;&gt;();
+    todo.add(new int[]{row, col});
+    while (!todo.isEmpty()) {
+        int[] p = todo.removeLast();
+        Square s = grid[p[0]][p[1]];
+        if (s.open || s.flag) continue;
+        s.open = true;
+        opened++;
+        if (s.count == 0) for (int[] nb : neighbors(p[0], p[1])) if (!grid[nb[0]][nb[1]].open) todo.add(nb);
+    }
+}</code></pre>
+  <p>Digging a square with 0 mines around digs its neighbors too, and theirs, and so on: a <strong>flood fill</strong>. It is done with a list of squares still to open, an <code>ArrayDeque</code> used as a stack, instead of a method that calls itself, which on a big empty field could call itself so deep that Java runs out of stack.</p>
+<pre><code class="language-java">private void openAround(int row, int col) {
+    Square s = grid[row][col];
+    int flagged = 0;
+    for (int[] nb : neighbors(row, col)) if (grid[nb[0]][nb[1]].flag) flagged++;
+    if (s.count == 0 || flagged != s.count) return;
+    for (int[] nb : neighbors(row, col)) if (!over) dig(nb[0], nb[1]);
+}</code></pre>
+  <p>Clicking an open number with as many flags around it as its count digs all its other neighbors at once: a shortcut good players use.</p>
+
+  <h2>Step 5: Right-click</h2>
+<pre><code class="language-java">@Override protected void processMouseEvent(MouseEvent e) {
+    rightButtonDown = SwingUtilities.isRightMouseButton(e);
+    super.processMouseEvent(e);
+}</code></pre>
+  <p>The canvas kit only tells the game where the mouse was pressed. To know which button, the view looks at the mouse event itself first: <code>processMouseEvent</code> sees every mouse event before the listeners do, and <code>SwingUtilities.isRightMouseButton</code> says if it was the right one.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Dig anywhere: an area opens, never a mine.</li>
+    <li>Right-click a square: a flag. Again: gone.</li>
+    <li>Click a number with all its mines flagged: its neighbors open.</li>
+    <li>Win: the clock stops, and every mine is flagged.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Minesweeper.java</strong></p>
+<pre><code class="language-java">// Minesweeper.
+//
+// The mines are placed after the first dig, never on or next to it, so the
+// first dig is always safe and opens up a bit of the field. Every square
+// knows how many mines its eight neighbors hold. Digging a square with 0
+// digs its neighbors too, and so on, which opens up whole empty areas.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.geom.Ellipse2D;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import javax.swing.*;
+
+public class Minesweeper extends Game {
+    static final double PAD = 4;
+
+    private static final class Square {
+        boolean mine, open, flag, shown, boom;
+        int count;
+    }
+
+    private final Map&lt;String, int[]&gt; levels = Map.of("easy", new int[]{9, 9, 10}, "medium", new int[]{12, 12, 25}, "hard", new int[]{16, 16, 40});
+    private final List&lt;String&gt; levelNames = List.of("easy", "medium", "hard");
+    private final Color[] numberColors = {null, new Color(0x2f6fd6), new Color(0x2e8b3e), new Color(0xd93a3a), new Color(0x6a3fa0),
+        new Color(0xa0522d), new Color(0x138f8f), new Color(0x222222), new Color(0x777777)};
+
+    private String levelName = "easy";
+    private int rows = 9, cols = 9, mines = 10;
+    private Square[][] grid = new Square[0][0];
+    private boolean minesPlaced = false, over = false, won = false, flagTool = false;
+    private int flags = 0, opened = 0, seconds = 0;
+    private String status = "Dig anywhere to start.";
+    private Timer clock;
+
+    private FieldView field;
+    private JLabel minesText, timeText;
+    private Ui.Button toolButton;
+    private Ui.Text statusText;
+
+    public Minesweeper() {
+        super("Minesweeper");
+    }
+
+    @Override protected boolean canContinue() { return minesPlaced &amp;&amp; !over; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        levelName = prefs.get("level", "easy");
+        menu.add(choice("Size", List.of("9 × 9", "12 × 12", "16 × 16"), Math.max(0, levelNames.indexOf(levelName)), i -&gt; {
+            levelName = levelNames.get(i);
+            prefs.put("level", levelName);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        int[] l = levels.get(levelName);
+        rows = l[0];
+        cols = l[1];
+        mines = l[2];
+        grid = new Square[rows][cols];
+        for (Square[] row : grid) for (int c = 0; c &lt; cols; c++) row[c] = new Square();
+        minesPlaced = false;
+        over = false;
+        won = false;
+        flags = 0;
+        opened = 0;
+        seconds = 0;
+        status = "Dig anywhere to start.";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (clock != null) clock.stop();
+    }
+
+    @Override protected JComponent buildGame() {
+        if (grid.length == 0) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Minesweeper"));
+        minesText = Ui.label("", 16, Ui.TEXT, false);
+        timeText = Ui.label("", 16, Ui.TEXT, false);
+        timeText.setHorizontalAlignment(SwingConstants.RIGHT);
+        toolButton = Ui.button("Dig", Ui.Style.BLACK, 15, () -&gt; setTool(!flagTool)).compact();
+        card.add(Ui.weighted(new Component[]{minesText, toolButton, timeText}, new double[]{1, 0.6, 1}, 8));
+        card.add(Ui.gap(10));
+        field = new FieldView();
+        card.add(field);
+        statusText = Ui.text(status, 17, Ui.TEXT);
+        card.add(Ui.gap(14));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Some squares hide a mine. Dig up all the other squares to win.",
+            "A number tells how many mines there are in the 8 squares around it.",
+            "Your first dig is always safe, and opens up a bit of the field.",
+            "Flag a square where you think there is a mine: right-click it, or switch the button above the field from Dig to Flag. A flagged square can't be dug by mistake.",
+            "Click a number that has as many flags around it as its number, and all the other squares around it are dug at once.",
+            "Dig up a mine, and the game is over.")));
+        setTool(flagTool);
+        show();
+        clock = Ui.every(1000, () -&gt; {
+            if (minesPlaced &amp;&amp; !over) {
+                seconds++;
+                showCounters();
+            }
+        });
+        return page.root();
+    }
+
+    private List&lt;int[]&gt; neighbors(int row, int col) {
+        List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+        for (int r = row - 1; r &lt;= row + 1; r++) {
+            for (int c = col - 1; c &lt;= col + 1; c++) {
+                if ((r != row || c != col) &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; rows &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; cols) list.add(new int[]{r, c});
+            }
+        }
+        return list;
+    }
+
+    private void placeMines(int safeRow, int safeCol) {
+        List&lt;int[]&gt; places = new ArrayList&lt;&gt;();
+        for (int r = 0; r &lt; rows; r++) {
+            for (int c = 0; c &lt; cols; c++) if (Math.abs(r - safeRow) &gt; 1 || Math.abs(c - safeCol) &gt; 1) places.add(new int[]{r, c});
+        }
+        Collections.shuffle(places);
+        for (int[] p : places.subList(0, mines)) grid[p[0]][p[1]].mine = true;
+        for (int r = 0; r &lt; rows; r++) {
+            for (int c = 0; c &lt; cols; c++) {
+                int n = 0;
+                for (int[] nb : neighbors(r, c)) if (grid[nb[0]][nb[1]].mine) n++;
+                grid[r][c].count = n;
+            }
+        }
+        minesPlaced = true;
+    }
+
+    private void clickSquare(int row, int col) {
+        if (over) return;
+        Square s = grid[row][col];
+        if (s.open) openAround(row, col);
+        else if (flagTool) toggleFlag(row, col);
+        else dig(row, col);
+        show();
+    }
+
+    private void dig(int row, int col) {
+        Square s = grid[row][col];
+        if (s.flag || s.open) return;
+        if (!minesPlaced) {
+            placeMines(row, col);
+            status = "";
+        }
+        if (s.mine) {
+            lose(s);
+            return;
+        }
+        openFrom(row, col);
+        Sound.play(Sound.Tone.of(300, 50, Sound.Wave.NOISE, 0.08).attack(1));
+        if (opened == rows * cols - mines) win();
+    }
+
+    private void openFrom(int row, int col) {
+        Deque&lt;int[]&gt; todo = new ArrayDeque&lt;&gt;();
+        todo.add(new int[]{row, col});
+        while (!todo.isEmpty()) {
+            int[] p = todo.removeLast();
+            Square s = grid[p[0]][p[1]];
+            if (s.open || s.flag) continue;
+            s.open = true;
+            opened++;
+            if (s.count == 0) for (int[] nb : neighbors(p[0], p[1])) if (!grid[nb[0]][nb[1]].open) todo.add(nb);
+        }
+    }
+
+    private void openAround(int row, int col) {
+        Square s = grid[row][col];
+        int flagged = 0;
+        for (int[] nb : neighbors(row, col)) if (grid[nb[0]][nb[1]].flag) flagged++;
+        if (s.count == 0 || flagged != s.count) return;
+        for (int[] nb : neighbors(row, col)) if (!over) dig(nb[0], nb[1]);
+    }
+
+    private void toggleFlag(int row, int col) {
+        Square s = grid[row][col];
+        if (over || s.open) return;
+        s.flag = !s.flag;
+        flags += s.flag ? 1 : -1;
+        Sound.play(Sound.Tone.of(s.flag ? 880 : 660, 50, Sound.Wave.TRIANGLE, 0.1).attack(1));
+        show();
+    }
+
+    private void setTool(boolean flag) {
+        flagTool = flag;
+        toolButton.setText(flag ? "Flag" : "Dig");
+        if (flag) toolButton.colors(new Color(0xd93a3a), Color.WHITE).edge(new Color(0xa82424), 5);
+        else toolButton.style(Ui.Style.BLACK);
+    }
+
+    private void win() {
+        over = true;
+        won = true;
+        for (Square[] row : grid) {
+            for (Square s : row) {
+                if (s.mine &amp;&amp; !s.flag) {
+                    s.flag = true;
+                    flags++;
+                }
+            }
+        }
+        status = "You cleared the field in " + seconds + " seconds!";
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    }
+
+    private void lose(Square hit) {
+        over = true;
+        hit.boom = true;
+        for (Square[] row : grid) for (Square s : row) if (s.mine || s.flag) s.shown = true;
+        status = "Boom! You dug up a mine.";
+        Sound.play(Sound.Tone.of(120, 500, Sound.Wave.NOISE, 0.3).attack(2), Sound.Tone.of(90, 400, Sound.Wave.SQUARE, 0.1).to(40));
+    }
+
+    private void showCounters() {
+        if (minesText == null) return;
+        minesText.setText("Mines left: " + (mines - flags));
+        timeText.setText("Time: " + seconds);
+    }
+
+    private void show() {
+        if (field == null) return;
+        showCounters();
+        statusText.setText(status);
+        field.repaint();
+    }
+
+    /** The field of squares. A click digs (or flags); a right-click always flags. */
+    final class FieldView extends CanvasView {
+        FieldView() {
+            super(400, 400);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    if (!SwingUtilities.isRightMouseButton(e)) return;
+                    Point2D p = new Point2D.Double();
+                    try {
+                        toScreen().inverseTransform(e.getPoint(), p);
+                    } catch (Exception ex) {
+                        return;
+                    }
+                    int[] at = at(p.getX(), p.getY());
+                    if (at != null) toggleFlag(at[0], at[1]);
+                }
+            });
+        }
+
+        private double cell() {
+            return (400 - 2 * PAD) / cols;
+        }
+
+        private int[] at(double x, double y) {
+            int c = (int) ((x - PAD) / cell()), r = (int) ((y - PAD) / cell());
+            return r &gt;= 0 &amp;&amp; r &lt; rows &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; cols &amp;&amp; x &gt;= PAD &amp;&amp; y &gt;= PAD ? new int[]{r, c} : null;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != DOWN) return;
+            int[] at = at(x, y);
+            if (at != null &amp;&amp; !rightButtonDown) clickSquare(at[0], at[1]);
+        }
+
+        private boolean rightButtonDown = false;
+
+        @Override protected void processMouseEvent(MouseEvent e) {
+            rightButtonDown = SwingUtilities.isRightMouseButton(e);
+            super.processMouseEvent(e);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            double cell = cell();
+            g.setColor(new Color(0x4f7a3a));
+            g.fill(new RoundRectangle2D.Double(0, 0, 400, 400, 16, 16));
+            for (int r = 0; r &lt; rows; r++) {
+                for (int c = 0; c &lt; cols; c++) {
+                    Square s = grid[r][c];
+                    double x = PAD + c * cell, y = PAD + r * cell;
+                    boolean light = (r + c) % 2 == 0;
+                    g.setColor(s.boom ? new Color(0xd93a3a) : s.open ? (light ? new Color(0xf2e6c9) : new Color(0xeadbb8))
+                        : (light ? new Color(0x9ad97d) : new Color(0x8ccf6f)));
+                    g.fill(new Rectangle2D.Double(x, y, cell + 0.5, cell + 0.5));
+                    double cx = x + cell / 2, cy = y + cell / 2;
+                    if (s.open &amp;&amp; s.count &gt; 0) {
+                        g.setColor(numberColors[s.count]);
+                        g.setFont(Ui.font((float) (cell * 0.6), true));
+                        Ui.centerText(g, String.valueOf(s.count), cx, cy);
+                    } else if (s.shown &amp;&amp; s.mine &amp;&amp; !s.flag) {
+                        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - cell * 0.08, cy - cell * 0.08), (float) (cell * 0.35),
+                            new float[]{0, 1}, new Color[]{new Color(0x888888), new Color(0x111111)}));
+                        double rad = cell * 0.26;
+                        g.fill(new Ellipse2D.Double(cx - rad, cy - rad, 2 * rad, 2 * rad));
+                    } else if (s.flag) {
+                        // A flag: a pole and a red triangle. Crossed out if it was wrong.
+                        g.setColor(new Color(0x3b2a1a));
+                        g.fill(new Rectangle2D.Double(x + cell * 0.36, y + cell * 0.18, cell * 0.07, cell * 0.64));
+                        g.setColor(new Color(0xd93a3a));
+                        Path2D flag = new Path2D.Double();
+                        flag.moveTo(x + cell * 0.43, y + cell * 0.18);
+                        flag.lineTo(x + cell * 0.75, y + cell * 0.34);
+                        flag.lineTo(x + cell * 0.43, y + cell * 0.5);
+                        flag.closePath();
+                        g.fill(flag);
+                        if (s.shown &amp;&amp; !s.mine) {
+                            g.setStroke(new BasicStroke(2));
+                            g.setColor(new Color(0x222222));
+                            g.draw(new Line2D.Double(x + cell * 0.2, y + cell * 0.2, x + cell * 0.8, y + cell * 0.8));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Minesweeper().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add question marks: a third right-click state.</li>
+    <li>Make a "no guessing" mode: only boards that can be solved by logic.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/minesweeper/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/minesweeper/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

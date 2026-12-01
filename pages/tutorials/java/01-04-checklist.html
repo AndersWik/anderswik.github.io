@@ -1,0 +1,663 @@
+---
+layout: default
+title: "Checklist"
+permalink: /tutorials/java/checklist/
+chapter: "01"
+chapter_title: "Everyday"
+keywords: ["java", "swing", "Preferences", "JSON", "Json.java", "Map", "List", "class", "removeIf", "stream", "JCheckBox", "JTextField", "ActionListener", "FocusListener", "TextAttribute", "strikethrough", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Checklist</h1>
+<p>A checklist: add things to do, tick them off, and clear the done ones away. The list is saved, so it is still there the next time the app starts. Saving is the new part: the items are written as JSON, the way the web version keeps them in <code>localStorage</code>, and Java's <code>Preferences</code> keeps the text. Java has no JSON built in, so this tutorial also brings in the kit's small JSON reader and writer, <code>Json.java</code>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/checklist/app.webp" alt="Checklist" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>checklist</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Checklist.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <code>Json.java</code>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Checklist</code></pre>
+
+  <h2>Step 2: An item</h2>
+<pre><code class="language-java">/** One item of the list. */
+private static final class Item {
+    final String text;
+    boolean done;
+
+    Item(String text, boolean done) {
+        this.text = text;
+        this.done = done;
+    }
+}</code></pre>
+  <p>A small class of its own, inside the app's class: the text, and whether it is done. <code>static</code> means an item doesn't belong to one <code>Checklist</code> object, and <code>private</code> that only the app uses it. <code>text</code> is <code>final</code>, it never changes, but <code>done</code> does.</p>
+
+  <h2>Step 3: Loading and saving</h2>
+<pre><code class="language-java">private List&lt;Item&gt; load() {
+    List&lt;Item&gt; loaded = new ArrayList&lt;&gt;();
+    try {
+        for (Object o : Json.array(prefs.get("items", "[]"))) {
+            Map&lt;String, Object&gt; m = Json.map(o);
+            loaded.add(new Item(Json.s(m, "text", ""), Json.b(m, "done", false)));
+        }
+    } catch (Exception e) {
+        // Nothing saved, or something broken: start with an empty list.
+    }
+    return loaded;
+}</code></pre>
+<pre><code class="language-java">private void save() {
+    List&lt;Object&gt; array = new ArrayList&lt;&gt;();
+    for (Item it : items) array.add(Map.of("text", it.text, "done", it.done));
+    prefs.put("items", Json.write(array));
+}</code></pre>
+  <p>The list is saved as one text, a JSON array of objects, under the key <code>"items"</code>:</p>
+<pre><code class="language-json">[{"text":"Buy milk","done":true},{"text":"Call Ada","done":false}]</code></pre>
+  <p><code>Json.array</code> reads it into a <code>List</code>, with a <code>Map</code> for each object, and <code>Json.s</code> and <code>Json.b</code> take out a string and a boolean, with a value to use if the key is missing. <code>save</code> goes the other way: <code>Map.of</code> makes a small map for each item, and <code>Json.write</code> turns the list into text. If what is saved is broken, <code>load</code> catches the exception and starts with an empty list, instead of crashing.</p>
+
+  <h2>Step 4: Json.java</h2>
+<pre><code class="language-java">/** Read JSON text. Throws IllegalArgumentException if it isn't valid JSON. */
+public static Object parse(String text) {
+    Json p = new Json(text);
+    p.space();
+    Object v = p.value();
+    p.space();
+    if (p.i != p.s.length()) throw p.error("Text after the end");
+    return v;
+}</code></pre>
+  <p><code>Json.java</code> is a small <strong>recursive descent parser</strong>: <code>value</code> looks at the next character and calls <code>object</code> for <code>{</code>, <code>array</code> for <code>[</code>, <code>string</code> for <code>"</code>, and so on, and <code>object</code> and <code>array</code> call <code>value</code> for each thing in them. JSON values become plain Java values: <code>Map</code>, <code>List</code>, <code>String</code>, <code>Double</code>, <code>Boolean</code> or <code>null</code>.</p>
+<pre><code class="language-java">/** Turn maps, lists, strings, numbers, booleans and null into JSON text. */
+public static String write(Object v) {
+    StringBuilder b = new StringBuilder();
+    write(v, b);
+    return b.toString();
+}</code></pre>
+  <p>Writing is the same, the other way round: a method that looks at what kind of value it has, with <code>instanceof</code>, and calls itself for what is inside. The complete file is at the end of this page.</p>
+
+  <h2>Step 5: Drawing the list</h2>
+<pre><code class="language-java">private void render() {
+    list.removeAll();
+    for (int i = 0; i &lt; items.size(); i++) {
+        int index = i;
+        Item item = items.get(i);
+        JCheckBox check = new JCheckBox();
+        check.setSelected(item.done);
+        check.setOpaque(false);
+        check.addActionListener(e -&gt; toggle(index));
+        JLabel label = new JLabel(item.text);
+        label.setFont(item.done ? Ui.font(16).deriveFont(Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON)) : Ui.font(16));
+        label.setForeground(item.done ? MUTED : TEXT);
+        Ui.Button del = Ui.button("×", Ui.Style.LIGHT, 20, () -&gt; remove(index)).size(36, 36);
+        del.colors(Color.WHITE, MUTED);
+        del.setToolTipText("Delete " + item.text);
+        JPanel li = Ui.weighted(new Component[]{check, label, del}, new double[]{1, 7, 1.2}, 4);
+        li.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xf0eff3)),
+            new EmptyBorder(4, 0, 4, 0)));
+        list.add(li);
+    }
+    long done = items.stream().filter(it -&gt; it.done).count();
+    showEmpty();
+    footer.setVisible(!items.isEmpty());
+    count.setText(done + " of " + items.size() + " done");
+    clearButton.setEnabled(done &gt; 0);
+    list.revalidate();
+    list.repaint();
+}</code></pre>
+  <p>Every change draws the list again from <code>items</code>: <code>removeAll</code> empties the panel, and a row is made for each item, a <code>JCheckBox</code>, the text and a delete button, laid out with <code>Ui.weighted</code>. A done item is grey and struck through, with a font made with <code>deriveFont</code> and <code>TextAttribute.STRIKETHROUGH</code>. A Swing panel that gets new children must be told to lay them out again: <code>revalidate</code>, then <code>repaint</code>.</p>
+  <p>Each row's listeners use <code>index</code>, a copy of <code>i</code>: a lambda can only use local variables that never change, and <code>i</code> changes as the loop goes on.</p>
+  <p><code>items.stream().filter(it -&gt; it.done).count()</code> counts the done items: a <strong>stream</strong> runs the items through steps, here a filter that keeps the done ones, and counts what comes out.</p>
+
+  <h2>Step 6: Adding</h2>
+<pre><code class="language-java">private void openForm() {
+    addButton.setVisible(false);
+    input.setVisible(true);
+    input.requestFocusInWindow();
+    showEmpty();
+    input.getParent().revalidate();
+}</code></pre>
+<pre><code class="language-java">private void submit() {
+    String text = input.getText().trim();
+    if (!text.isEmpty()) {
+        items.add(new Item(text, false));
+        save();
+        render();
+        input.setText("");
+    }
+}</code></pre>
+  <p>The "Add an item" button hides itself and shows the text box, and <code>requestFocusInWindow</code> puts the cursor in it. A <code>JTextField</code> calls its <code>ActionListener</code> when Enter is pressed, which calls <code>submit</code>. A <code>FocusListener</code> closes the box again when you click somewhere else and nothing is written.</p>
+
+  <h2>Step 7: Ticking, deleting and clearing</h2>
+<pre><code class="language-java">private void toggle(int index) {
+    items.get(index).done = !items.get(index).done;
+    save();
+    render();
+}</code></pre>
+<pre><code class="language-java">private void remove(int index) {
+    items.remove(index);
+    save();
+    render();
+}</code></pre>
+<pre><code class="language-java">private void clearDone() {
+    items.removeIf(it -&gt; it.done);
+    save();
+    render();
+}</code></pre>
+  <p>Each one changes the list, saves it and draws it again. <code>removeIf</code> takes away every item a test says yes to.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Add three items, tick one: it is struck through, and the footer says "1 of 3 done".</li>
+    <li>Close the app and start it again: the list is still there.</li>
+    <li>Press Clear done: only the two not done are left.</li>
+    <li>Delete them all: the picture of the empty list comes back.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Checklist.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.font.TextAttribute;
+import java.awt.geom.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/** A checklist that remembers its items. */
+public class Checklist {
+    static final Color GREEN = new Color(0x2e9e5b), TEXT = new Color(0x1f1a2e), MUTED = new Color(0x6b6878);
+
+    /** One item of the list. */
+    private static final class Item {
+        final String text;
+        boolean done;
+
+        Item(String text, boolean done) {
+            this.text = text;
+            this.done = done;
+        }
+    }
+
+    private final JFrame frame = Ui.frame("Checklist");
+    private final Preferences prefs = Ui.prefs(Checklist.class);
+    private List&lt;Item&gt; items;
+
+    private final Ui.Button addButton;
+    private final JTextField input;
+    private final JPanel list, empty, footer;
+    private final JLabel count;
+    private final Ui.Button clearButton;
+
+    public Checklist() {
+        items = load();
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Checklist"));
+
+        JPanel box = Ui.box(Color.WHITE, 14);
+        box.setBorder(new EmptyBorder(16, 14, 14, 14));
+        box.setMaximumSize(new Dimension(340, 2000));
+        JLabel heading = Ui.caption("Checklist");
+        box.add(heading);
+        box.add(Ui.gap(6));
+
+        addButton = Ui.button("+  Add an item", Ui.Style.SUCCESS, 15, this::openForm).compact();
+        addButton.colors(GREEN, Color.WHITE).radius(19);
+        addButton.setFont(Ui.font(15, true));
+        JPanel addRow = Ui.flow(0, false, addButton);
+        box.add(addRow);
+
+        input = new Ui.Input("What needs doing?", "");
+        input.setFont(Ui.font(15));
+        input.setVisible(false);
+        input.addActionListener(e -&gt; submit()); // Enter
+        input.addFocusListener(new FocusAdapter() {
+            @Override public void focusLost(FocusEvent e) {
+                if (input.getText().trim().isEmpty()) closeForm();
+            }
+        });
+        box.add(input);
+
+        list = Ui.column();
+        box.add(Ui.gap(10));
+        box.add(list);
+
+        empty = Ui.column(new EmptyPicture(), Ui.gap(6), Ui.label("Nothing here yet", 13, MUTED, false));
+        empty.setBorder(new EmptyBorder(40, 0, 40, 0));
+        box.add(empty);
+
+        count = Ui.label("", 13, MUTED, false);
+        clearButton = Ui.button("Clear done", Ui.Style.LIGHT, 13, this::clearDone).compact();
+        clearButton.colors(Color.WHITE, GREEN);
+        clearButton.setFont(Ui.font(13, true));
+        footer = Ui.weighted(new Component[]{count, clearButton}, new double[]{2, 1}, 0);
+        count.setHorizontalAlignment(SwingConstants.LEFT);
+        box.add(Ui.gap(10));
+        box.add(footer);
+
+        card.add(Ui.gap(16));
+        card.add(box);
+        render();
+        Ui.show(frame, page.root());
+    }
+
+    // --- Saving ------------------------------------------------------------------
+
+    private List&lt;Item&gt; load() {
+        List&lt;Item&gt; loaded = new ArrayList&lt;&gt;();
+        try {
+            for (Object o : Json.array(prefs.get("items", "[]"))) {
+                Map&lt;String, Object&gt; m = Json.map(o);
+                loaded.add(new Item(Json.s(m, "text", ""), Json.b(m, "done", false)));
+            }
+        } catch (Exception e) {
+            // Nothing saved, or something broken: start with an empty list.
+        }
+        return loaded;
+    }
+
+    private void save() {
+        List&lt;Object&gt; array = new ArrayList&lt;&gt;();
+        for (Item it : items) array.add(Map.of("text", it.text, "done", it.done));
+        prefs.put("items", Json.write(array));
+    }
+
+    // --- Drawing -----------------------------------------------------------------
+
+    private void render() {
+        list.removeAll();
+        for (int i = 0; i &lt; items.size(); i++) {
+            int index = i;
+            Item item = items.get(i);
+            JCheckBox check = new JCheckBox();
+            check.setSelected(item.done);
+            check.setOpaque(false);
+            check.addActionListener(e -&gt; toggle(index));
+            JLabel label = new JLabel(item.text);
+            label.setFont(item.done ? Ui.font(16).deriveFont(Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON)) : Ui.font(16));
+            label.setForeground(item.done ? MUTED : TEXT);
+            Ui.Button del = Ui.button("×", Ui.Style.LIGHT, 20, () -&gt; remove(index)).size(36, 36);
+            del.colors(Color.WHITE, MUTED);
+            del.setToolTipText("Delete " + item.text);
+            JPanel li = Ui.weighted(new Component[]{check, label, del}, new double[]{1, 7, 1.2}, 4);
+            li.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xf0eff3)),
+                new EmptyBorder(4, 0, 4, 0)));
+            list.add(li);
+        }
+        long done = items.stream().filter(it -&gt; it.done).count();
+        showEmpty();
+        footer.setVisible(!items.isEmpty());
+        count.setText(done + " of " + items.size() + " done");
+        clearButton.setEnabled(done &gt; 0);
+        list.revalidate();
+        list.repaint();
+    }
+
+    // The picture shows only when the list is empty and nobody is typing.
+    private void showEmpty() {
+        empty.setVisible(items.isEmpty() &amp;&amp; !input.isVisible());
+    }
+
+    // --- Actions -----------------------------------------------------------------
+
+    private void openForm() {
+        addButton.setVisible(false);
+        input.setVisible(true);
+        input.requestFocusInWindow();
+        showEmpty();
+        input.getParent().revalidate();
+    }
+
+    private void closeForm() {
+        input.setText("");
+        input.setVisible(false);
+        addButton.setVisible(true);
+        showEmpty();
+        input.getParent().revalidate();
+    }
+
+    private void submit() {
+        String text = input.getText().trim();
+        if (!text.isEmpty()) {
+            items.add(new Item(text, false));
+            save();
+            render();
+            input.setText("");
+        }
+    }
+
+    private void toggle(int index) {
+        items.get(index).done = !items.get(index).done;
+        save();
+        render();
+    }
+
+    private void remove(int index) {
+        items.remove(index);
+        save();
+        render();
+    }
+
+    private void clearDone() {
+        items.removeIf(it -&gt; it.done);
+        save();
+        render();
+    }
+
+    /** The picture of a list with a big green tick, for the empty list. */
+    static class EmptyPicture extends JComponent {
+        EmptyPicture() {
+            setPreferredSize(new Dimension(96, 72));
+            setMaximumSize(new Dimension(96, 72));
+            setAlignmentX(Component.CENTER_ALIGNMENT);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.scale(getWidth() / 120.0, getHeight() / 90.0);
+            g.setColor(new Color(0xf1f1f3));
+            g.fill(new RoundRectangle2D.Double(52, 24, 52, 50, 18, 18));
+            g.setColor(new Color(0xc9c9cf));
+            for (double y : new double[]{39, 49, 59}) {
+                g.fill(new Ellipse2D.Double(60.5, y - 2.5, 5, 5));
+                g.fill(new RoundRectangle2D.Double(70, y - 2.5, 26, 5, 5, 5));
+            }
+            g.setPaint(new GradientPaint(18, 64, new Color(0x6fd39a), 72, 10, new Color(0x23824a)));
+            Path2D tick = new Path2D.Double();
+            tick.moveTo(18, 38);
+            tick.lineTo(32, 54);
+            tick.quadTo(48, 22, 72, 10);
+            tick.quadTo(46, 30, 33, 64);
+            tick.closePath();
+            g.fill(tick);
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(Checklist::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>The JSON kit</h2>
+<p><strong>Json.java</strong></p>
+<pre><code class="language-java">import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Reading and writing JSON, which Java doesn't have built in.
+ *
+ * Json.parse(text) gives plain Java values: a Map for an object, a List for an
+ * array, a String, a Double for any number, a Boolean, or null.
+ * Json.write(value) turns such values (and ints, longs and so on) back into text.
+ * Shared by the apps that save or read JSON (scripts/kit/Json.java).
+ */
+public final class Json {
+    private final String s;
+    private int i = 0;
+
+    private Json(String s) {
+        this.s = s;
+    }
+
+    /** Read JSON text. Throws IllegalArgumentException if it isn't valid JSON. */
+    public static Object parse(String text) {
+        Json p = new Json(text);
+        p.space();
+        Object v = p.value();
+        p.space();
+        if (p.i != p.s.length()) throw p.error("Text after the end");
+        return v;
+    }
+
+    /** Parse an object, as a map: the common case. */
+    @SuppressWarnings("unchecked")
+    public static Map&lt;String, Object&gt; object(String text) {
+        Object v = parse(text);
+        if (!(v instanceof Map)) throw new IllegalArgumentException("Not a JSON object");
+        return (Map&lt;String, Object&gt;) v;
+    }
+
+    /** Parse an array, as a list. */
+    @SuppressWarnings("unchecked")
+    public static List&lt;Object&gt; array(String text) {
+        Object v = parse(text);
+        if (!(v instanceof List)) throw new IllegalArgumentException("Not a JSON array");
+        return (List&lt;Object&gt;) v;
+    }
+
+    private IllegalArgumentException error(String what) {
+        return new IllegalArgumentException(what + " at " + i);
+    }
+
+    private void space() {
+        while (i &lt; s.length() &amp;&amp; Character.isWhitespace(s.charAt(i))) i++;
+    }
+
+    private Object value() {
+        if (i &gt;= s.length()) throw error("Unexpected end");
+        char c = s.charAt(i);
+        switch (c) {
+            case '{': return object();
+            case '[': return array();
+            case '"': return string();
+            case 't': word("true"); return Boolean.TRUE;
+            case 'f': word("false"); return Boolean.FALSE;
+            case 'n': word("null"); return null;
+            default:
+                if (c == '-' || Character.isDigit(c)) return number();
+                throw error("Unexpected '" + c + "'");
+        }
+    }
+
+    private void word(String w) {
+        if (!s.startsWith(w, i)) throw error("Expected " + w);
+        i += w.length();
+    }
+
+    private Map&lt;String, Object&gt; object() {
+        Map&lt;String, Object&gt; m = new LinkedHashMap&lt;&gt;();
+        i++;
+        space();
+        if (i &lt; s.length() &amp;&amp; s.charAt(i) == '}') { i++; return m; }
+        while (true) {
+            space();
+            if (i &gt;= s.length() || s.charAt(i) != '"') throw error("Expected a name");
+            String key = string();
+            space();
+            if (i &gt;= s.length() || s.charAt(i) != ':') throw error("Expected ':'");
+            i++;
+            space();
+            m.put(key, value());
+            space();
+            if (i &gt;= s.length()) throw error("Unexpected end");
+            char c = s.charAt(i++);
+            if (c == '}') return m;
+            if (c != ',') throw error("Expected ',' or '}'");
+        }
+    }
+
+    private List&lt;Object&gt; array() {
+        List&lt;Object&gt; l = new ArrayList&lt;&gt;();
+        i++;
+        space();
+        if (i &lt; s.length() &amp;&amp; s.charAt(i) == ']') { i++; return l; }
+        while (true) {
+            space();
+            l.add(value());
+            space();
+            if (i &gt;= s.length()) throw error("Unexpected end");
+            char c = s.charAt(i++);
+            if (c == ']') return l;
+            if (c != ',') throw error("Expected ',' or ']'");
+        }
+    }
+
+    private String string() {
+        StringBuilder b = new StringBuilder();
+        i++;
+        while (true) {
+            if (i &gt;= s.length()) throw error("Unterminated string");
+            char c = s.charAt(i++);
+            if (c == '"') return b.toString();
+            if (c != '\\') { b.append(c); continue; }
+            char e = s.charAt(i++);
+            switch (e) {
+                case 'n' -&gt; b.append('\n');
+                case 't' -&gt; b.append('\t');
+                case 'r' -&gt; b.append('\r');
+                case 'b' -&gt; b.append('\b');
+                case 'f' -&gt; b.append('\f');
+                case 'u' -&gt; { b.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
+                default -&gt; b.append(e);
+            }
+        }
+    }
+
+    private Double number() {
+        int start = i;
+        if (s.charAt(i) == '-') i++;
+        while (i &lt; s.length() &amp;&amp; "0123456789.eE+-".indexOf(s.charAt(i)) &gt;= 0) i++;
+        try {
+            return Double.parseDouble(s.substring(start, i));
+        } catch (NumberFormatException e) {
+            throw error("Bad number");
+        }
+    }
+
+    /** Turn maps, lists, strings, numbers, booleans and null into JSON text. */
+    public static String write(Object v) {
+        StringBuilder b = new StringBuilder();
+        write(v, b);
+        return b.toString();
+    }
+
+    private static void write(Object v, StringBuilder b) {
+        if (v == null) {
+            b.append("null");
+        } else if (v instanceof String str) {
+            quote(str, b);
+        } else if (v instanceof Double d) {
+            if (d == Math.rint(d) &amp;&amp; Math.abs(d) &lt; 1e15) b.append(d.longValue()); else b.append(d);
+        } else if (v instanceof Number || v instanceof Boolean) {
+            b.append(v);
+        } else if (v instanceof Map&lt;?, ?&gt; m) {
+            b.append('{');
+            boolean first = true;
+            for (Map.Entry&lt;?, ?&gt; e : m.entrySet()) {
+                if (!first) b.append(',');
+                first = false;
+                quote(String.valueOf(e.getKey()), b);
+                b.append(':');
+                write(e.getValue(), b);
+            }
+            b.append('}');
+        } else if (v instanceof Iterable&lt;?&gt; l) {
+            b.append('[');
+            boolean first = true;
+            for (Object o : l) {
+                if (!first) b.append(',');
+                first = false;
+                write(o, b);
+            }
+            b.append(']');
+        } else if (v instanceof int[] a) {
+            List&lt;Integer&gt; l = new ArrayList&lt;&gt;();
+            for (int x : a) l.add(x);
+            write(l, b);
+        } else {
+            quote(v.toString(), b);
+        }
+    }
+
+    /** The same as write(), with new lines and two spaces of indent, for people to read. */
+    public static String pretty(Object v) {
+        StringBuilder b = new StringBuilder();
+        pretty(v, b, "");
+        return b.toString();
+    }
+
+    private static void pretty(Object v, StringBuilder b, String indent) {
+        String in = indent + "  ";
+        if (v instanceof Map&lt;?, ?&gt; m &amp;&amp; !m.isEmpty()) {
+            b.append("{\n");
+            int i = 0;
+            for (Map.Entry&lt;?, ?&gt; e : m.entrySet()) {
+                b.append(in);
+                quote(String.valueOf(e.getKey()), b);
+                b.append(": ");
+                pretty(e.getValue(), b, in);
+                b.append(++i &lt; m.size() ? ",\n" : "\n");
+            }
+            b.append(indent).append('}');
+        } else if (v instanceof List&lt;?&gt; l &amp;&amp; !l.isEmpty()) {
+            b.append("[\n");
+            for (int i = 0; i &lt; l.size(); i++) {
+                b.append(in);
+                pretty(l.get(i), b, in);
+                b.append(i + 1 &lt; l.size() ? ",\n" : "\n");
+            }
+            b.append(indent).append(']');
+        } else {
+            write(v, b);
+        }
+    }
+
+    private static void quote(String s, StringBuilder b) {
+        b.append('"');
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '"' -&gt; b.append("\\\"");
+                case '\\' -&gt; b.append("\\\\");
+                case '\n' -&gt; b.append("\\n");
+                case '\r' -&gt; b.append("\\r");
+                case '\t' -&gt; b.append("\\t");
+                default -&gt; {
+                    if (c &lt; 0x20) b.append(String.format("\\u%04x", (int) c)); else b.append(c);
+                }
+            }
+        }
+        b.append('"');
+    }
+
+    // Small helpers for reading parsed values.
+
+    @SuppressWarnings("unchecked")
+    public static Map&lt;String, Object&gt; map(Object v) { return (Map&lt;String, Object&gt;) v; }
+
+    @SuppressWarnings("unchecked")
+    public static List&lt;Object&gt; list(Object v) { return (List&lt;Object&gt;) v; }
+
+    public static int i(Object v) { return ((Number) v).intValue(); }
+
+    public static double d(Object v) { return ((Number) v).doubleValue(); }
+
+    public static String s(Object v) { return (String) v; }
+
+    /** A value from a map, or [fallback] when it is missing. */
+    public static int i(Map&lt;String, Object&gt; m, String key, int fallback) {
+        return m.get(key) instanceof Number n ? n.intValue() : fallback;
+    }
+
+    public static String s(Map&lt;String, Object&gt; m, String key, String fallback) {
+        return m.get(key) instanceof String str ? str : fallback;
+    }
+
+    public static boolean b(Map&lt;String, Object&gt; m, String key, boolean fallback) {
+        return m.get(key) instanceof Boolean x ? x : fallback;
+    }
+}</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let a double click on an item change its text.</li>
+    <li>Move the done items to the bottom of the list.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/checklist/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/checklist/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

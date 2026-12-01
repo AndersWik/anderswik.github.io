@@ -1,0 +1,310 @@
+---
+layout: default
+title: "Crontab checker"
+permalink: /tutorials/java/crontab/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "cron", "crontab", "record", "Pattern", "regex", "split", "BigInteger", "Integer", "null", "validation", "FocusListener", "LineBorder", "GridLayout", "switch expression"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Crontab checker</h1>
+<p>Cron runs commands on a schedule on Linux and macOS, and every line in a crontab starts with five fields: minute, hour, day of the month, month and day of the week. <code>*/15 9-17 * * MON-FRI</code> means every 15 minutes from 9 to 5 on weekdays. This tool checks each field as you type, with a red edge when it is wrong, and shows what may go in the field you are in.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/crontab/app.webp" alt="Cron Tab" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>crontab</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Crontab.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Crontab</code></pre>
+
+  <h2>Step 2: The five fields</h2>
+<pre><code class="language-java">/** One of the five fields: its range, and the names and special values it allows. */
+private record Field(String id, String header, int min, int max, List&lt;String&gt; names, Pattern special) {}</code></pre>
+<pre><code class="language-java">private final List&lt;Field&gt; fields = List.of(
+    new Field("minute", "minute", 0, 59, null, null),
+    new Field("hour", "hour", 0, 23, null, null),
+    // ?  any,  L  last day,  LW  last weekday,  L-3  three days before the last,
+    // 15W  the weekday closest to the 15th
+    new Field("day-month", "day (month)", 1, 31, null,
+        Pattern.compile("^(\\?|L|LW|L-([1-9]|[12][0-9]|30)|([1-9]|[12][0-9]|3[01])W)$")),
+    new Field("month", "month", 1, 12, months, null),
+    // ?  any,  L  last day of the week,  5L  last Friday of the month,
+    // 1#3  third Monday of the month
+    new Field("day-week", "day (week)", 0, 7, days, Pattern.compile("^(\\?|L|[0-7]L|[0-7]#[1-5])$")));</code></pre>
+  <p>Each field is a record: an id, its range, the names it allows (months and days, or <code>null</code>), and a compiled regular expression for the special values some cron programs know, like <code>L</code> for the last day of the month. <code>Pattern.compile</code> turns the pattern into an object once, instead of every time it is used.</p>
+
+  <h2>Step 3: The inputs</h2>
+<pre><code class="language-java">for (Field field : fields) {
+    JTextField input = new JTextField("*");
+    input.setHorizontalAlignment(JTextField.CENTER);
+    input.setFont(Ui.mono(15));
+    input.setForeground(Ui.TEXT);
+    mark(input, true);
+    input.addFocusListener(new FocusAdapter() {
+        @Override public void focusGained(FocusEvent e) { showHelp(field); }
+    });
+    Ui.onChange(input, () -&gt; mark(input, isValidField(input.getText(), field)));
+    inputs.add(input);
+}</code></pre>
+  <p>Five text boxes side by side in a <code>GridLayout</code> of one row and five columns. Each checks its text whenever it changes, and shows its help when it gets the focus: a <code>FocusAdapter</code>, with <code>focusGained</code>.</p>
+<pre><code class="language-java">/** A thin grey edge for a valid field, a thick red one for an invalid one. */
+private void mark(JTextField input, boolean valid) {
+    input.setBorder(BorderFactory.createCompoundBorder(
+        BorderFactory.createLineBorder(valid ? new Color(0xced4da) : Ui.DANGER, valid ? 1 : 3),
+        new EmptyBorder(8, 2, 8, 2)));
+}</code></pre>
+  <p>The edge is a <code>LineBorder</code>, grey and thin when the field is valid, red and thick when it isn't, with an empty border inside it for room.</p>
+
+  <h2>Step 4: Checking a field</h2>
+<pre><code class="language-java">private boolean isValidField(String text, Field field) {
+    // Names may be typed in lower case: "mon" is the same as "MON".
+    String value = text.trim().toUpperCase();
+    if (field.special() != null &amp;&amp; field.special().matcher(value).matches()) return true;
+    for (String part : value.split(",", -1)) if (!isValidPart(part, field)) return false;
+    return true;
+}</code></pre>
+  <p>A field is a list of parts separated by commas, and every part must be valid. <code>split(",", -1)</code>: the <code>-1</code> keeps empty pieces at the end, so <code>"1,"</code> gives an empty part, which is wrong, instead of just <code>"1"</code>.</p>
+<pre><code class="language-java">// Check one part of a list, e.g. "*/15", "5", "1-5", "0-30/10" or "0~30".
+private boolean isValidPart(String part, Field field) {
+    String[] pieces = part.split("/", -1);
+    if (pieces.length &gt; 2) return false;                       // more than one "/"
+    String range = pieces[0];
+    String step = pieces.length &gt; 1 ? pieces[1] : null;
+    if (step != null &amp;&amp; !step.matches("^[1-9][0-9]*$")) return false; // a step must be 1 or more
+    if (range.equals("*")) return true;                           // "*" or "*/step"
+    boolean isRandom = range.contains("~");
+    String[] ends = range.split(isRandom ? "~" : "-", -1);
+    if (ends.length == 1) {
+        // A single value can't have a step: "5/2" is not allowed.
+        return step == null &amp;&amp; toNumber(ends[0], field) != null;
+    }
+    if (ends.length != 2 || (isRandom &amp;&amp; step != null)) return false;
+    Integer first = toNumber(ends[0], field), last = toNumber(ends[1], field);
+    return first != null &amp;&amp; last != null &amp;&amp; first &lt;= last;
+}</code></pre>
+  <p>A part is <code>*</code>, a number or name, a range <code>1-5</code> or a random range <code>1~5</code>, maybe with a step after a <code>/</code>: <code>*/15</code>, <code>0-30/10</code>. The method takes it apart piece by piece, and says no as soon as something is wrong.</p>
+<pre><code class="language-java">// "5" -&gt; 5, "MON" -&gt; 1, "JAN" -&gt; 1. Returns null if it is not allowed here.
+private Integer toNumber(String text, Field field) {
+    if (field.names() != null &amp;&amp; field.names().contains(text)) {
+        // MONTHS starts at 1 (JAN), DAYS starts at 0 (SUN), the same as min.
+        return field.names().indexOf(text) + field.min();
+    }
+    if (!text.matches("^[0-9]+$")) return null;
+    // A BigInteger, so a huge number like 99999999999999 is "too big", not an error.
+    BigInteger number = new BigInteger(text);
+    if (number.compareTo(BigInteger.valueOf(field.min())) &lt; 0 || number.compareTo(BigInteger.valueOf(field.max())) &gt; 0) return null;
+    return number.intValue();
+}</code></pre>
+  <p>A name gives its place in the list. A number must be in the field's range. A <code>BigInteger</code> can hold a number of any length, so <code>99999999999999</code> is "too big", where <code>Integer.parseInt</code> would throw. The result is an <code>Integer</code>, which can be <code>null</code> for "not allowed".</p>
+
+  <h2>Step 5: The help</h2>
+<pre><code class="language-java">private void showHelp(Field field) {
+    header.setText(field.header());
+    helpBox.removeAll();
+    helpBox.add(Ui.table(help(field), null, new double[]{1, 3}));
+    helpBox.revalidate();
+    helpBox.repaint();
+}</code></pre>
+  <p><code>help</code> builds the rows of the table for each field with a <code>switch</code> that gives a value, the list of rows. Rows that several fields share, like the one for ranges, are made once and used in each.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li><code>*/15</code> in minute: valid. <code>60</code>: red, minutes go to 59.</li>
+    <li><code>MON-FRI</code> and <code>mon-fri</code> in day of the week: both valid.</li>
+    <li><code>5-1</code>: red, the first must not be bigger.</li>
+    <li><code>L</code> in day of the month: valid. In minute: red.</li>
+    <li>Click each box: the help below changes.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Crontab.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.math.BigInteger;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/** Check the five fields of a cron schedule, with help for each. */
+public class Crontab {
+    private final JFrame frame = Ui.frame("Cron Tab");
+
+    /** One of the five fields: its range, and the names and special values it allows. */
+    private record Field(String id, String header, int min, int max, List&lt;String&gt; names, Pattern special) {}
+
+    private final List&lt;String&gt; months = List.of("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC");
+    private final List&lt;String&gt; days = List.of("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT");
+
+    private final List&lt;Field&gt; fields = List.of(
+        new Field("minute", "minute", 0, 59, null, null),
+        new Field("hour", "hour", 0, 23, null, null),
+        // ?  any,  L  last day,  LW  last weekday,  L-3  three days before the last,
+        // 15W  the weekday closest to the 15th
+        new Field("day-month", "day (month)", 1, 31, null,
+            Pattern.compile("^(\\?|L|LW|L-([1-9]|[12][0-9]|30)|([1-9]|[12][0-9]|3[01])W)$")),
+        new Field("month", "month", 1, 12, months, null),
+        // ?  any,  L  last day of the week,  5L  last Friday of the month,
+        // 1#3  third Monday of the month
+        new Field("day-week", "day (week)", 0, 7, days, Pattern.compile("^(\\?|L|[0-7]L|[0-7]#[1-5])$")));
+
+    private final JLabel header;
+    private final JPanel helpBox;
+
+    public Crontab() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Cron Tab"));
+
+        JPanel inputs = Ui.box();
+        inputs.setLayout(new GridLayout(1, 5, 6, 0));
+        inputs.setBorder(new EmptyBorder(10, 8, 12, 8));
+        inputs.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
+        for (Field field : fields) {
+            JTextField input = new JTextField("*");
+            input.setHorizontalAlignment(JTextField.CENTER);
+            input.setFont(Ui.mono(15));
+            input.setForeground(Ui.TEXT);
+            mark(input, true);
+            input.addFocusListener(new FocusAdapter() {
+                @Override public void focusGained(FocusEvent e) { showHelp(field); }
+            });
+            Ui.onChange(input, () -&gt; mark(input, isValidField(input.getText(), field)));
+            inputs.add(input);
+        }
+        card.add(inputs);
+
+        header = Ui.label("minute", 22, Ui.INK, true);
+        card.add(Ui.gap(16));
+        card.add(header);
+        card.add(Ui.gap(8));
+        helpBox = Ui.box();
+        card.add(helpBox);
+        showHelp(fields.get(0));
+
+        JPanel more = Ui.box();
+        more.setBorder(new EmptyBorder(12, 12, 12, 12));
+        more.add(Ui.para("Non-standard options", 17, Ui.INK));
+        more.add(Ui.para("The @ commands that appear in place of the first five fields are extensions.", 15, Ui.TEXT));
+        more.add(Ui.gap(8));
+        more.add(Ui.table(List.of(
+            List.of("@reboot", "Run once, at startup"),
+            List.of("@yearly", "Run once a year, \"0 0 1 1 *\""),
+            List.of("@annually", "(same as @yearly)"),
+            List.of("@monthly", "Run once a month, \"0 0 1 * *\""),
+            List.of("@weekly", "Run once a week, \"0 0 * * 0\""),
+            List.of("@daily", "Run once a day, \"0 0 * * *\""),
+            List.of("@midnight", "(same as @daily)"),
+            List.of("@hourly", "Run once an hour, \"0 * * * *\"")),
+            List.of("Value", "Explanation"), new double[]{1, 2}));
+        more.add(Ui.gap(16));
+        more.add(Ui.para("What is crontab", 17, Ui.INK));
+        for (String s : List.of(
+            "The crontab file contains instructions for the cron daemon. Every user has their own crontab. These commands will be executed as the user. Rows that start with # are comments.",
+            "Access the crontab file with \"$ crontab -e\"",
+            "The root user can edit another user's crontab file with -u, ex: \"$ sudo crontab -u [username] -e\"")) {
+            more.add(Ui.gap(6));
+            more.add(Ui.para(s, 15, Ui.TEXT));
+        }
+        card.add(Ui.gap(16));
+        card.add(more);
+        Ui.show(frame, page.root());
+    }
+
+    /** A thin grey edge for a valid field, a thick red one for an invalid one. */
+    private void mark(JTextField input, boolean valid) {
+        input.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(valid ? new Color(0xced4da) : Ui.DANGER, valid ? 1 : 3),
+            new EmptyBorder(8, 2, 8, 2)));
+    }
+
+    // --- Checking a field --------------------------------------------------------
+
+    // "5" -&gt; 5, "MON" -&gt; 1, "JAN" -&gt; 1. Returns null if it is not allowed here.
+    private Integer toNumber(String text, Field field) {
+        if (field.names() != null &amp;&amp; field.names().contains(text)) {
+            // MONTHS starts at 1 (JAN), DAYS starts at 0 (SUN), the same as min.
+            return field.names().indexOf(text) + field.min();
+        }
+        if (!text.matches("^[0-9]+$")) return null;
+        // A BigInteger, so a huge number like 99999999999999 is "too big", not an error.
+        BigInteger number = new BigInteger(text);
+        if (number.compareTo(BigInteger.valueOf(field.min())) &lt; 0 || number.compareTo(BigInteger.valueOf(field.max())) &gt; 0) return null;
+        return number.intValue();
+    }
+
+    // Check one part of a list, e.g. "*/15", "5", "1-5", "0-30/10" or "0~30".
+    private boolean isValidPart(String part, Field field) {
+        String[] pieces = part.split("/", -1);
+        if (pieces.length &gt; 2) return false;                       // more than one "/"
+        String range = pieces[0];
+        String step = pieces.length &gt; 1 ? pieces[1] : null;
+        if (step != null &amp;&amp; !step.matches("^[1-9][0-9]*$")) return false; // a step must be 1 or more
+        if (range.equals("*")) return true;                           // "*" or "*/step"
+        boolean isRandom = range.contains("~");
+        String[] ends = range.split(isRandom ? "~" : "-", -1);
+        if (ends.length == 1) {
+            // A single value can't have a step: "5/2" is not allowed.
+            return step == null &amp;&amp; toNumber(ends[0], field) != null;
+        }
+        if (ends.length != 2 || (isRandom &amp;&amp; step != null)) return false;
+        Integer first = toNumber(ends[0], field), last = toNumber(ends[1], field);
+        return first != null &amp;&amp; last != null &amp;&amp; first &lt;= last;
+    }
+
+    private boolean isValidField(String text, Field field) {
+        // Names may be typed in lower case: "mon" is the same as "MON".
+        String value = text.trim().toUpperCase();
+        if (field.special() != null &amp;&amp; field.special().matcher(value).matches()) return true;
+        for (String part : value.split(",", -1)) if (!isValidPart(part, field)) return false;
+        return true;
+    }
+
+    // --- Help --------------------------------------------------------------------
+
+    private void showHelp(Field field) {
+        header.setText(field.header());
+        helpBox.removeAll();
+        helpBox.add(Ui.table(help(field), null, new double[]{1, 3}));
+        helpBox.revalidate();
+        helpBox.repaint();
+    }
+
+    private List&lt;List&lt;String&gt;&gt; help(Field field) {
+        String unit = Map.of("minute", "minutes", "hour", "hours", "day-month", "days", "month", "months", "day-week", "days").get(field.id());
+        List&lt;String&gt; range = List.of("-", "Ranges are two numbers separated by hyphen. Ranges are inclusive. The first number must be less or equal to the second one.\nRange ex: 4-6");
+        List&lt;String&gt; random = List.of("~", "We can randomize execution in a range with ~.\nRange ex: 4~6");
+        List&lt;String&gt; list = List.of(",", "Lists are numbers separated by commas.\nExample: 3,5,7\n\nOn many systems we can use ranges in a list\nExample: 3-5,7-9\n\nRanges in list will not work on BSD cron. There we can only use list or range.");
+        List&lt;String&gt; step = List.of("/", "Step can be used with ranges or *. Adding / and a number after a range will step over " + unit + ". Ranges with step are defined first-last/step. It will run at first then step to next until it reaches the last one.\nExample 1-10/2 Will run 1,3,5,7,9");
+        List&lt;String&gt; any = List.of("?", "Any value. Used in one of the two day fields when the other one is set.");
+        return switch (field.id()) {
+            case "minute" -&gt; List.of(List.of("*", "Every minute"), List.of("0-59", "0 is the first minute of the hour."), range, random, list, step);
+            case "hour" -&gt; List.of(List.of("*", "Every hour"), List.of("0-23", "0 is 12:00am"), range, random, list, step);
+            case "day-month" -&gt; List.of(List.of("*", "Every day"), List.of("1-31", "1 is the first day of the month"), range, random, list, step, any,
+                List.of("W", "The weekday (Monday-Friday) closest to a day\nExample 11W. LW is the last weekday of the month."),
+                List.of("L", "Last day of month\nExample 31 of December. We can offset the value, L-1 would be 30th of December"));
+            case "month" -&gt; List.of(List.of("*", "Every month"), List.of("1-12", "1 is January"), List.of("JAN-DEC", "We can also use names"), range, random, list, step);
+            default -&gt; List.of(List.of("*", "Every day"), List.of("0-7", "0 is Sunday (7 is Sunday on some systems)"), List.of("SUN-SAT", "We can also use names"), range, random, list, step, any,
+                List.of("L", "On its own L is the last day of the week. After a day it means the last one of the month\nExample 5L is the last Friday of the month."),
+                List.of("#", "The N-th weekday of the month, written day#N\nExample 1#3 is the third Monday of the month."));
+        };
+    }
+
+    public static void main(String[] args) {
+        Ui.start(Crontab::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Write the schedule out in words under the fields: "every 15 minutes, from 9 to 17".</li>
+    <li>Show the next five times the line would run.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/crontab/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/crontab/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

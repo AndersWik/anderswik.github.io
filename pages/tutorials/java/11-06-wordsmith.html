@@ -1,0 +1,916 @@
+---
+layout: default
+title: "Wordsmith"
+permalink: /tutorials/java/wordsmith/
+chapter: "11"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "word game", "Scrabble", "words", "HashSet", "prefixes", "trie", "word list", "resources", "background thread", "search", "recursion", "backtracking", "records", "Comparator", "scoring", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Wordsmith</h1>
+<p>A word game on a small board against the computer, like a small Scrabble: place letters to make words, with double and triple squares, and score more than the computer. The computer knows every word in the list, and finds its moves by searching the board, letter by letter, as long as what it has is the start of a word.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/wordsmith/menu.webp" alt="The menu of Wordsmith" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/wordsmith/game.webp" alt="Wordsmith running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>wordsmith</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Wordsmith.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>words.txt</code> from <code>res/</code>, a folder next to <code>src</code> that is on the class path when the app runs.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Wordsmith</code></pre>
+
+  <h2>Step 2: The words</h2>
+<pre><code class="language-java">private void loadWords() {
+    if (words != null || loading) return;
+    loading = true;
+    Ui.background(() -&gt; {
+        Set&lt;String&gt; w = new HashSet&lt;&gt;(), p = new HashSet&lt;&gt;();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(Wordsmith.class.getResourceAsStream("/words.txt"), StandardCharsets.UTF_8))) {
+            for (String word = in.readLine(); word != null; word = in.readLine()) {
+                if (word.isEmpty()) continue;
+                w.add(word);
+                for (int n = 1; n &lt; word.length(); n++) p.add(word.substring(0, n));
+            }
+        }
+        return List.of(w, p);
+    }, result -&gt; {
+        words = result.get(0);
+        prefixes = result.get(1);
+        loading = false;
+        if (inGame()) {
+            if (yourTurn &amp;&amp; fresh.isEmpty() &amp;&amp; status.equals(LOADING)) status = FIRST;
+            show();
+            if (!yourTurn &amp;&amp; !over) computerSoon();
+        }
+    }, e -&gt; loading = false);
+}</code></pre>
+  <p>The word list is <code>res/words.txt</code>, the same file as the web version, one word a line, tens of thousands of them. It is read on a background thread, into a <code>HashSet</code> of the words, and a set of every start of a word: "c", "ca" and "cat" for "cats". A <code>HashSet</code> answers <code>contains</code> in about the same time however big it is. The sets are <code>static</code>, so they are read only once, even over many games, and <code>volatile</code>, since they are filled on one thread and read on another.</p>
+
+  <h2>Step 3: Checking a move</h2>
+<pre><code class="language-java">// The whole word through (r, c), going (dr, dc).
+private List&lt;Cell&gt; wordAt(Map&lt;Integer, Character&gt; at, int r, int c, int dr, int dc) {
+    while (letterAt(at, r - dr, c - dc) != null) {
+        r -= dr;
+        c -= dc;
+    }
+    List&lt;Cell&gt; cells = new ArrayList&lt;&gt;();
+    for (Character l = letterAt(at, r, c); l != null; l = letterAt(at, r, c)) {
+        cells.add(new Cell(r, c, l, at.containsKey(r * SIZE + c)));
+        r += dr;
+        c += dc;
+    }
+    return cells;
+}</code></pre>
+<pre><code class="language-java">private Result evaluateMove(List&lt;Placed&gt; placed) {
+    Set&lt;String&gt; words = Wordsmith.words;
+    if (words == null || placed.isEmpty()) return Result.no("");
+    Map&lt;Integer, Character&gt; at = new HashMap&lt;&gt;();
+    for (Placed p : placed) at.put(p.r() * SIZE + p.c(), p.letter());
+    boolean sameRow = placed.stream().allMatch(p -&gt; p.r() == placed.get(0).r());
+    boolean sameCol = placed.stream().allMatch(p -&gt; p.c() == placed.get(0).c());
+    if (!sameRow &amp;&amp; !sameCol) return Result.no("Put your letters in one row or one column.");
+
+    int dr = sameRow ? 0 : 1, dc = sameRow ? 1 : 0;
+    // One letter: the word is across if it makes one, else down.
+    if (placed.size() == 1 &amp;&amp; wordAt(at, placed.get(0).r(), placed.get(0).c(), 0, 1).size() &lt; 2) {
+        dr = 1;
+        dc = 0;
+    }
+    List&lt;Cell&gt; main = wordAt(at, placed.get(0).r(), placed.get(0).c(), dr, dc);
+    for (Placed p : placed) {
+        if (main.stream().noneMatch(x -&gt; x.r() == p.r() &amp;&amp; x.c() == p.c())) return Result.no("Your letters must make one word, with no gaps.");
+    }
+    List&lt;List&lt;Cell&gt;&gt; found = new ArrayList&lt;&gt;();
+    if (main.size() &gt;= 2) found.add(main);
+    for (Placed p : placed) {
+        List&lt;Cell&gt; cross = wordAt(at, p.r(), p.c(), dc, dr);
+        if (cross.size() &gt;= 2) found.add(cross);
+    }
+    if (found.isEmpty()) return Result.no("A word needs at least two letters.");
+
+    boolean empty = true;
+    for (Character[] row : board) for (Character ch : row) empty &amp;= ch == null;
+    if (empty) {
+        if (!at.containsKey(MIDDLE * SIZE + MIDDLE)) return Result.no("The first word must cover the gold square in the middle.");
+    } else if (found.stream().noneMatch(cells -&gt; cells.stream().anyMatch(x -&gt; !x.isNew()))) {
+        return Result.no("Your word must touch a word on the board.");
+    }
+
+    int points = 0;
+    List&lt;String&gt; list = new ArrayList&lt;&gt;();
+    for (List&lt;Cell&gt; cells : found) {
+        String text = cells.stream().map(x -&gt; String.valueOf(x.letter())).collect(Collectors.joining());
+        if (!words.contains(text)) return Result.no("\"" + text.toUpperCase() + "\" isn't in the word list.");
+        int sum = 0, times = 1;
+        for (Cell x : cells) {
+            String b = x.isNew() ? bonus[x.r()][x.c()] : "";
+            sum += VALUES.get(x.letter()) * (b.equals("dl") ? 2 : b.equals("tl") ? 3 : 1);
+            if (b.equals("dw") || b.equals("start")) times *= 2;
+        }
+        points += sum * times;
+        list.add(text);
+    }
+    if (placed.size() == RACK) points += FULL_RACK_BONUS;
+    return new Result(true, "", points, list);
+}</code></pre>
+  <p>A move must put its letters in one line, touching letters already on the board (or on the middle square, at first), with no gaps. Every word it makes, along the line and across it, must be a word, and is scored with the squares' bonuses, which count only for new letters.</p>
+
+  <h2>Step 4: The computer's search</h2>
+{% raw %}<pre><code class="language-java">private List&lt;Move&gt; allMoves(List&lt;Character&gt; rack) {
+    List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+    for (int[] d : new int[][]{{0, 1}, {1, 0}}) {
+        for (int line = 0; line &lt; SIZE; line++) {
+            for (int start = 0; start &lt; SIZE; start++) {
+                int r0 = d[0] == 1 ? start : line, c0 = d[0] == 1 ? line : start;
+                if (inside(r0 - d[0], c0 - d[1]) &amp;&amp; board[r0 - d[0]][c0 - d[1]] != null) continue;  // a word can't start just after a letter
+                extend(r0, c0, d[0], d[1], "", rack, List.of(), moves);
+            }
+        }
+    }
+    return moves;
+}</code></pre>{% endraw %}
+<pre><code class="language-java">private void extend(int r, int c, int dr, int dc, String sofar, List&lt;Character&gt; rack, List&lt;Placed&gt; placed, List&lt;Move&gt; moves) {
+    if (!inside(r, c)) return;
+    Character there = board[r][c];
+    if (there != null) {
+        tryLetter(r, c, dr, dc, sofar, rack, placed, moves, there, false);
+        return;
+    }
+    for (char letter : new LinkedHashSet&lt;&gt;(rack)) tryLetter(r, c, dr, dc, sofar, rack, placed, moves, letter, true);
+}</code></pre>
+<pre><code class="language-java">private void tryLetter(int r, int c, int dr, int dc, String sofar, List&lt;Character&gt; rack, List&lt;Placed&gt; placed, List&lt;Move&gt; moves,
+                       char letter, boolean isNew) {
+    String word = sofar + letter;
+    boolean isWord = words.contains(word), isPrefix = prefixes.contains(word);
+    if (!isWord &amp;&amp; !isPrefix) return;
+    List&lt;Placed&gt; next = placed;
+    if (isNew) {
+        next = new ArrayList&lt;&gt;(placed);
+        next.add(new Placed(r, c, letter, -1));
+    }
+    boolean ends = !inside(r + dr, c + dc) || board[r + dr][c + dc] == null;
+    if (ends &amp;&amp; isWord &amp;&amp; !next.isEmpty()) {
+        Result result = evaluateMove(next);
+        if (result.ok()) moves.add(new Move(next, result.points(), result.words()));
+    }
+    if (isPrefix) {
+        List&lt;Character&gt; rest = rack;
+        if (isNew) {
+            rest = new ArrayList&lt;&gt;(rack);
+            rest.remove(Character.valueOf(letter));
+        }
+        extend(r + dr, c + dc, dr, dc, word, rest, next, moves);
+    }
+}</code></pre>
+  <p>From every square of every row and column, the computer builds words one letter at a time: a letter already on the board, or each letter of its rack. As soon as what it has is not the start of any word, it stops: the prefixes cut the search down from millions of tries to a few thousand. When what it has is a whole word, ending where the next square is empty, it is checked as a move. This is <strong>backtracking</strong>, like in <a href="/tutorials/java/sudoku/">Sudoku</a>, with the word list doing the pruning.</p>
+<pre><code class="language-java">private Move computerMove(List&lt;Character&gt; rack, String level) {
+    List&lt;Move&gt; moves = new ArrayList&lt;&gt;(allMoves(rack));
+    moves.sort(Comparator.comparingInt(Move::points).reversed());
+    if (moves.isEmpty()) return null;
+    return switch (level) {
+        case "hard" -&gt; moves.get(0);
+        case "medium" -&gt; moves.get((int) (moves.size() * 0.2 * random.nextDouble()));
+        default -&gt; {
+            List&lt;Move&gt; list = moves.stream().filter(m -&gt; m.placed().size() &lt;= 3).toList();
+            if (list.isEmpty()) list = moves;
+            yield list.get((int) (list.size() * (0.3 + 0.5 * random.nextDouble())));
+        }
+    };
+}</code></pre>
+  <p>Hard plays its best move. Medium picks among the best fifth, and Easy among short words in the middle of the list.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Make a word over the gold square, and press Play.</li>
+    <li>Try a word that isn't one: the message says which.</li>
+    <li>Use all six letters in one move: a 20 point bonus.</li>
+    <li>Swap your letters when they are bad, but it costs your turn.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Wordsmith.java</strong></p>
+{% raw %}<pre><code class="language-java">// Wordsmith: a word game on a small board against the computer.
+//
+// The word list is res/words.txt, the same file as the web version. It
+// is read on a thread of its own the first time, into a set of the words
+// and a set of every start of a word ("ca" and "cat" for "cats"). The
+// prefixes let the computer stop early when no word starts that way.
+//
+// The computer tries every row and column, from every square, adding its
+// letters one by one (and the letters already on the board) as long as
+// they are the start of a word. Every whole word that fits is a move.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Collectors;
+import javax.swing.*;
+
+public class Wordsmith extends Game {
+    static final int SIZE = 9;
+    static final int MIDDLE = 4;             // the start square is in the middle
+    static final int RACK = 6;               // letters in a hand
+    static final int FULL_RACK_BONUS = 20;   // for using all six letters in one move
+    static final int COMPUTER_PAUSE = 700;
+    static final Color NEW_BLUE = new Color(0x2563eb);
+    static final String LOADING = "Loading the words…";
+    static final String FIRST = "Your turn: make a word over the gold square.";
+    static final double BOARD = 400, PAD = 8, GAP = 3, STEP = (BOARD - 2 * PAD + GAP) / SIZE;
+
+    static final Map&lt;Character, Integer&gt; VALUES = new HashMap&lt;&gt;();
+    static final Map&lt;Character, Integer&gt; COUNTS = new HashMap&lt;&gt;();
+    static {
+        String[] values = {"aeionrtsl1", "dugh2", "cmpby3", "fwkv4", "jx6", "qz8"};
+        for (String v : values) for (char ch : v.substring(0, v.length() - 1).toCharArray()) VALUES.put(ch, v.charAt(v.length() - 1) - '0');
+        String counts = "e9a6i5o5n4r4t4s4l3d3u3g2h2c2m2p2b2y2f1w1k1v1j1x1q1z1";
+        for (int i = 0; i &lt; counts.length(); i += 2) COUNTS.put(counts.charAt(i), counts.charAt(i + 1) - '0');
+    }
+
+    // Kept between games (and screens): reading them takes a moment.
+    static volatile Set&lt;String&gt; words = null, prefixes = null;
+    static boolean loading = false;
+
+    private record Placed(int r, int c, char letter, int from) {}
+
+    private record Cell(int r, int c, char letter, boolean isNew) {}
+
+    private record Result(boolean ok, String why, int points, List&lt;String&gt; words) {
+        static Result no(String why) { return new Result(false, why, 0, List.of()); }
+    }
+
+    private record Move(List&lt;Placed&gt; placed, int points, List&lt;String&gt; words) {}
+
+    private final List&lt;String&gt; levels = List.of("easy", "medium", "hard");
+    private final Random random = new Random();
+    private String level = "medium";
+
+    private Character[][] board = new Character[SIZE][SIZE];
+    private String[][] bonus = new String[SIZE][SIZE];  // "", "dl", "tl", "dw" or "start"
+    private List&lt;Character&gt; bag = new ArrayList&lt;&gt;(), you = new ArrayList&lt;&gt;(), them = new ArrayList&lt;&gt;();
+    private int scoreYou = 0, scoreThem = 0;
+    private final List&lt;Placed&gt; fresh = new ArrayList&lt;&gt;();  // your letters on the board this turn
+    private int picked = -1;
+    private List&lt;Placed&gt; lastMove = List.of();
+    private boolean yourTurn = true, over = false, started = false;
+    private int passes = 0, game = 0;
+    private String status = "";
+    private Timer computerTimer;
+
+    private BoardView boardView;
+    private RackView rackView;
+    private Ui.Text statusText;
+    private JLabel youText, themText, bagText;
+    private Ui.Button playButton, recallButton, mixButton, swapButton, passButton, restartButton;
+
+    public Wordsmith() {
+        super("Wordsmith");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !over; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        level = prefs.get("level", "medium");
+        menu.add(choice("Computer", List.of("Easy", "Medium", "Hard"), Math.max(0, levels.indexOf(level)), i -&gt; {
+            level = levels.get(i);
+            prefs.put("level", level);
+        }));
+    }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() {
+        // The computer's turn starts again when you come back.
+        if (computerTimer != null) computerTimer.stop();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Wordsmith"));
+        youText = Ui.label("", 16, Ui.TEXT, false);
+        bagText = Ui.label("", 13, Ui.MUTED, false);
+        bagText.setHorizontalAlignment(SwingConstants.CENTER);
+        themText = Ui.label("", 16, Ui.TEXT, false);
+        themText.setHorizontalAlignment(SwingConstants.RIGHT);
+        card.add(Ui.weighted(new Component[]{youText, bagText, themText}, new double[]{1, 1.2, 1}, 4));
+        card.add(Ui.gap(8));
+        boardView = new BoardView();
+        card.add(boardView);
+        rackView = new RackView();
+        card.add(Ui.gap(10));
+        card.add(rackView);
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(6));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        playButton = Ui.button("Play", Ui.Style.GOLD, 15, this::playYours).compact();
+        playButton.setFont(Ui.font(15, true));
+        recallButton = Ui.button("Take back", Ui.Style.BLACK, 15, this::recall).compact();
+        mixButton = Ui.button("Mix", Ui.Style.BLACK, 15, this::mix).compact();
+        swapButton = Ui.button("Swap all", Ui.Style.BLACK, 15, this::swapYours).compact();
+        passButton = Ui.button("Pass", Ui.Style.BLACK, 15, this::passYours).compact();
+        card.add(Ui.flow(6, true, playButton, recallButton, mixButton, swapButton, passButton));
+        restartButton = Ui.button("New game", Ui.Style.PRIMARY, 16, () -&gt; {
+            newGame();
+            show();
+        }).compact();
+        card.add(Ui.gap(12));
+        card.add(restartButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Make words with your letters on the board, across or down. Every word they make with the letters already there must be a real word.",
+            "Click a letter, then a square to put it there. Click it on the board to take it back. When it makes a good move, Play shows the points.",
+            "The first word must cover the gold square in the middle. After that, a new word must touch a word on the board.",
+            "Each letter is worth its small number. A dot doubles the letter on it, a star triples it, and a diamond doubles the whole word. Every game has new places for them.",
+            "Use all six of your letters in one move for 20 extra points. The game ends when the bag is empty and one player has used all their letters, or nobody can move. Letters left in your hand are taken off your score.",
+            "Pick how good the computer is in the menu.")));
+        show();
+        if (!yourTurn &amp;&amp; !over) computerSoon();
+        loadWords();
+        return page.root();
+    }
+
+    // --- The words -------------------------------------------------------------------------
+
+    private void loadWords() {
+        if (words != null || loading) return;
+        loading = true;
+        Ui.background(() -&gt; {
+            Set&lt;String&gt; w = new HashSet&lt;&gt;(), p = new HashSet&lt;&gt;();
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(Wordsmith.class.getResourceAsStream("/words.txt"), StandardCharsets.UTF_8))) {
+                for (String word = in.readLine(); word != null; word = in.readLine()) {
+                    if (word.isEmpty()) continue;
+                    w.add(word);
+                    for (int n = 1; n &lt; word.length(); n++) p.add(word.substring(0, n));
+                }
+            }
+            return List.of(w, p);
+        }, result -&gt; {
+            words = result.get(0);
+            prefixes = result.get(1);
+            loading = false;
+            if (inGame()) {
+                if (yourTurn &amp;&amp; fresh.isEmpty() &amp;&amp; status.equals(LOADING)) status = FIRST;
+                show();
+                if (!yourTurn &amp;&amp; !over) computerSoon();
+            }
+        }, e -&gt; loading = false);
+    }
+
+    // --- A new game ------------------------------------------------------------------------
+
+    private void makeBonuses() {
+        bonus = new String[SIZE][SIZE];
+        for (String[] row : bonus) java.util.Arrays.fill(row, "");
+        bonus[MIDDLE][MIDDLE] = "start";
+        // Each bonus goes on four squares, turned around the middle.
+        for (String kind : List.of("dw", "tl", "dl", "dl")) {
+            for (int tries = 0; tries &lt; 100; tries++) {
+                int r = random.nextInt(5), c = random.nextInt(5);
+                int[][] turned = {{r, c}, {c, SIZE - 1 - r}, {SIZE - 1 - r, SIZE - 1 - c}, {SIZE - 1 - c, r}};
+                boolean free = true;
+                for (int[] t : turned) free &amp;= bonus[t[0]][t[1]].isEmpty() &amp;&amp; Math.abs(t[0] - MIDDLE) + Math.abs(t[1] - MIDDLE) &gt; 1;
+                if (free) {
+                    for (int[] t : turned) bonus[t[0]][t[1]] = kind;
+                    break;
+                }
+            }
+        }
+    }
+
+    private void newGame() {
+        if (computerTimer != null) computerTimer.stop();
+        game++;
+        makeBonuses();
+        board = new Character[SIZE][SIZE];
+        bag = new ArrayList&lt;&gt;();
+        for (Map.Entry&lt;Character, Integer&gt; e : COUNTS.entrySet()) for (int i = 0; i &lt; e.getValue(); i++) bag.add(e.getKey());
+        Collections.shuffle(bag);
+        you = new ArrayList&lt;&gt;();
+        them = new ArrayList&lt;&gt;();
+        refill(you);
+        refill(them);
+        scoreYou = 0;
+        scoreThem = 0;
+        fresh.clear();
+        picked = -1;
+        lastMove = List.of();
+        yourTurn = true;
+        passes = 0;
+        over = false;
+        started = true;
+        status = words == null ? LOADING : FIRST;
+    }
+
+    private void refill(List&lt;Character&gt; rack) {
+        while (rack.size() &lt; RACK &amp;&amp; !bag.isEmpty()) rack.add(bag.remove(bag.size() - 1));
+    }
+
+    private static boolean inside(int r, int c) {
+        return r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE;
+    }
+
+    // --- Checking a move -------------------------------------------------------------------
+
+    private Character letterAt(Map&lt;Integer, Character&gt; at, int r, int c) {
+        if (!inside(r, c)) return null;
+        Character placed = at.get(r * SIZE + c);
+        return placed != null ? placed : board[r][c];
+    }
+
+    // The whole word through (r, c), going (dr, dc).
+    private List&lt;Cell&gt; wordAt(Map&lt;Integer, Character&gt; at, int r, int c, int dr, int dc) {
+        while (letterAt(at, r - dr, c - dc) != null) {
+            r -= dr;
+            c -= dc;
+        }
+        List&lt;Cell&gt; cells = new ArrayList&lt;&gt;();
+        for (Character l = letterAt(at, r, c); l != null; l = letterAt(at, r, c)) {
+            cells.add(new Cell(r, c, l, at.containsKey(r * SIZE + c)));
+            r += dr;
+            c += dc;
+        }
+        return cells;
+    }
+
+    private Result evaluateMove(List&lt;Placed&gt; placed) {
+        Set&lt;String&gt; words = Wordsmith.words;
+        if (words == null || placed.isEmpty()) return Result.no("");
+        Map&lt;Integer, Character&gt; at = new HashMap&lt;&gt;();
+        for (Placed p : placed) at.put(p.r() * SIZE + p.c(), p.letter());
+        boolean sameRow = placed.stream().allMatch(p -&gt; p.r() == placed.get(0).r());
+        boolean sameCol = placed.stream().allMatch(p -&gt; p.c() == placed.get(0).c());
+        if (!sameRow &amp;&amp; !sameCol) return Result.no("Put your letters in one row or one column.");
+
+        int dr = sameRow ? 0 : 1, dc = sameRow ? 1 : 0;
+        // One letter: the word is across if it makes one, else down.
+        if (placed.size() == 1 &amp;&amp; wordAt(at, placed.get(0).r(), placed.get(0).c(), 0, 1).size() &lt; 2) {
+            dr = 1;
+            dc = 0;
+        }
+        List&lt;Cell&gt; main = wordAt(at, placed.get(0).r(), placed.get(0).c(), dr, dc);
+        for (Placed p : placed) {
+            if (main.stream().noneMatch(x -&gt; x.r() == p.r() &amp;&amp; x.c() == p.c())) return Result.no("Your letters must make one word, with no gaps.");
+        }
+        List&lt;List&lt;Cell&gt;&gt; found = new ArrayList&lt;&gt;();
+        if (main.size() &gt;= 2) found.add(main);
+        for (Placed p : placed) {
+            List&lt;Cell&gt; cross = wordAt(at, p.r(), p.c(), dc, dr);
+            if (cross.size() &gt;= 2) found.add(cross);
+        }
+        if (found.isEmpty()) return Result.no("A word needs at least two letters.");
+
+        boolean empty = true;
+        for (Character[] row : board) for (Character ch : row) empty &amp;= ch == null;
+        if (empty) {
+            if (!at.containsKey(MIDDLE * SIZE + MIDDLE)) return Result.no("The first word must cover the gold square in the middle.");
+        } else if (found.stream().noneMatch(cells -&gt; cells.stream().anyMatch(x -&gt; !x.isNew()))) {
+            return Result.no("Your word must touch a word on the board.");
+        }
+
+        int points = 0;
+        List&lt;String&gt; list = new ArrayList&lt;&gt;();
+        for (List&lt;Cell&gt; cells : found) {
+            String text = cells.stream().map(x -&gt; String.valueOf(x.letter())).collect(Collectors.joining());
+            if (!words.contains(text)) return Result.no("\"" + text.toUpperCase() + "\" isn't in the word list.");
+            int sum = 0, times = 1;
+            for (Cell x : cells) {
+                String b = x.isNew() ? bonus[x.r()][x.c()] : "";
+                sum += VALUES.get(x.letter()) * (b.equals("dl") ? 2 : b.equals("tl") ? 3 : 1);
+                if (b.equals("dw") || b.equals("start")) times *= 2;
+            }
+            points += sum * times;
+            list.add(text);
+        }
+        if (placed.size() == RACK) points += FULL_RACK_BONUS;
+        return new Result(true, "", points, list);
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private List&lt;Move&gt; allMoves(List&lt;Character&gt; rack) {
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+        for (int[] d : new int[][]{{0, 1}, {1, 0}}) {
+            for (int line = 0; line &lt; SIZE; line++) {
+                for (int start = 0; start &lt; SIZE; start++) {
+                    int r0 = d[0] == 1 ? start : line, c0 = d[0] == 1 ? line : start;
+                    if (inside(r0 - d[0], c0 - d[1]) &amp;&amp; board[r0 - d[0]][c0 - d[1]] != null) continue;  // a word can't start just after a letter
+                    extend(r0, c0, d[0], d[1], "", rack, List.of(), moves);
+                }
+            }
+        }
+        return moves;
+    }
+
+    private void extend(int r, int c, int dr, int dc, String sofar, List&lt;Character&gt; rack, List&lt;Placed&gt; placed, List&lt;Move&gt; moves) {
+        if (!inside(r, c)) return;
+        Character there = board[r][c];
+        if (there != null) {
+            tryLetter(r, c, dr, dc, sofar, rack, placed, moves, there, false);
+            return;
+        }
+        for (char letter : new LinkedHashSet&lt;&gt;(rack)) tryLetter(r, c, dr, dc, sofar, rack, placed, moves, letter, true);
+    }
+
+    private void tryLetter(int r, int c, int dr, int dc, String sofar, List&lt;Character&gt; rack, List&lt;Placed&gt; placed, List&lt;Move&gt; moves,
+                           char letter, boolean isNew) {
+        String word = sofar + letter;
+        boolean isWord = words.contains(word), isPrefix = prefixes.contains(word);
+        if (!isWord &amp;&amp; !isPrefix) return;
+        List&lt;Placed&gt; next = placed;
+        if (isNew) {
+            next = new ArrayList&lt;&gt;(placed);
+            next.add(new Placed(r, c, letter, -1));
+        }
+        boolean ends = !inside(r + dr, c + dc) || board[r + dr][c + dc] == null;
+        if (ends &amp;&amp; isWord &amp;&amp; !next.isEmpty()) {
+            Result result = evaluateMove(next);
+            if (result.ok()) moves.add(new Move(next, result.points(), result.words()));
+        }
+        if (isPrefix) {
+            List&lt;Character&gt; rest = rack;
+            if (isNew) {
+                rest = new ArrayList&lt;&gt;(rack);
+                rest.remove(Character.valueOf(letter));
+            }
+            extend(r + dr, c + dc, dr, dc, word, rest, next, moves);
+        }
+    }
+
+    private Move computerMove(List&lt;Character&gt; rack, String level) {
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;(allMoves(rack));
+        moves.sort(Comparator.comparingInt(Move::points).reversed());
+        if (moves.isEmpty()) return null;
+        return switch (level) {
+            case "hard" -&gt; moves.get(0);
+            case "medium" -&gt; moves.get((int) (moves.size() * 0.2 * random.nextDouble()));
+            default -&gt; {
+                List&lt;Move&gt; list = moves.stream().filter(m -&gt; m.placed().size() &lt;= 3).toList();
+                if (list.isEmpty()) list = moves;
+                yield list.get((int) (list.size() * (0.3 + 0.5 * random.nextDouble())));
+            }
+        };
+    }
+
+    private void computerSoon() {
+        int thisGame = game;
+        computerTimer = Ui.later(COMPUTER_PAUSE, () -&gt; {
+            if (thisGame == game &amp;&amp; inGame()) computerTurn();
+        });
+    }
+
+    private void computerTurn() {
+        if (words == null) return;  // it moves when the words are loaded
+        int thisGame = game;
+        List&lt;Character&gt; rack = new ArrayList&lt;&gt;(them);
+        String lvl = level;
+        Ui.background(() -&gt; java.util.Optional.ofNullable(computerMove(rack, lvl)), result -&gt; {
+            if (thisGame != game || yourTurn || over) return;
+            Move move = result.orElse(null);
+            if (move == null) {
+                if (bag.size() &gt;= RACK) {
+                    swapLetters(them);
+                    status = "The computer swaps its letters.";
+                } else {
+                    passes++;
+                    status = "The computer passes.";
+                }
+                endTurn();
+                return;
+            }
+            for (Placed p : move.placed()) {
+                board[p.r()][p.c()] = p.letter();
+                them.remove(Character.valueOf(p.letter()));
+            }
+            refill(them);
+            scoreThem += move.points();
+            lastMove = move.placed();
+            passes = 0;
+            status = "The computer played " + move.words().stream().map(String::toUpperCase).collect(Collectors.joining(", "))
+                + " for " + move.points() + " points. Your turn.";
+            chime();
+            endTurn();
+        }, e -&gt; {});
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private void endTurn() {
+        List&lt;Character&gt; rack = yourTurn ? you : them;
+        if ((bag.isEmpty() &amp;&amp; rack.isEmpty()) || passes &gt;= 4) {
+            finishGame(bag.isEmpty() &amp;&amp; rack.isEmpty() ? (Boolean) yourTurn : null);
+            return;
+        }
+        yourTurn = !yourTurn;
+        show();
+        if (!yourTurn) computerSoon();
+    }
+
+    // youWentOut: true if you used all your letters, false if the computer did, null if nobody did.
+    private void finishGame(Boolean youWentOut) {
+        over = true;
+        int leftYou = you.stream().mapToInt(VALUES::get).sum(), leftThem = them.stream().mapToInt(VALUES::get).sum();
+        scoreYou -= leftYou;
+        scoreThem -= leftThem;
+        if (Boolean.TRUE.equals(youWentOut)) scoreYou += leftYou + leftThem;
+        else if (Boolean.FALSE.equals(youWentOut)) scoreThem += leftYou + leftThem;
+        String text = scoreYou &gt; scoreThem ? "You win, " + scoreYou + " to " + scoreThem + "!"
+            : scoreYou &lt; scoreThem ? "The computer wins, " + scoreThem + " to " + scoreYou + "." : "A tie, " + scoreYou + " each!";
+        status = "Game over. " + text;
+        if (scoreYou &gt; scoreThem) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        show();
+    }
+
+    private void swapLetters(List&lt;Character&gt; rack) {
+        bag.addAll(rack);
+        rack.clear();
+        Collections.shuffle(bag);
+        refill(rack);
+        passes++;
+    }
+
+    private boolean myTurn() {
+        return yourTurn &amp;&amp; !over &amp;&amp; words != null;
+    }
+
+    private void playYours() {
+        if (!myTurn()) return;
+        Result result = evaluateMove(fresh);
+        if (!result.ok()) {
+            status = result.why();
+            show();
+            return;
+        }
+        for (Placed p : fresh) board[p.r()][p.c()] = p.letter();
+        Set&lt;Integer&gt; used = new HashSet&lt;&gt;();
+        for (Placed p : fresh) used.add(p.from());
+        List&lt;Character&gt; left = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt; you.size(); k++) if (!used.contains(k)) left.add(you.get(k));
+        you = left;
+        refill(you);
+        scoreYou += result.points();
+        status = "You played " + result.words().stream().map(String::toUpperCase).collect(Collectors.joining(", ")) + " for "
+            + result.points() + " points." + (fresh.size() == RACK ? " All six letters!" : "");
+        fresh.clear();
+        picked = -1;
+        lastMove = List.of();
+        passes = 0;
+        chime();
+        endTurn();
+    }
+
+    private void clickRack(int k) {
+        if (!myTurn() || fresh.stream().anyMatch(p -&gt; p.from() == k)) return;
+        picked = picked == k ? -1 : k;
+        show();
+    }
+
+    private void clickSquare(int r, int c) {
+        if (!myTurn()) return;
+        int mine = -1;
+        for (int i = 0; i &lt; fresh.size(); i++) if (fresh.get(i).r() == r &amp;&amp; fresh.get(i).c() == c) mine = i;
+        if (mine &gt;= 0) {
+            fresh.remove(mine);  // back to the rack
+        } else if (board[r][c] == null &amp;&amp; picked &gt;= 0) {
+            fresh.add(new Placed(r, c, you.get(picked), picked));
+            picked = -1;
+            click();
+        }
+        preview();
+        show();
+    }
+
+    private void preview() {
+        Result result = evaluateMove(fresh);
+        if (fresh.isEmpty()) status = "Your turn.";
+        else if (result.ok()) status = result.words().stream().map(String::toUpperCase).collect(Collectors.joining(", ")) + ": " + result.points() + " points.";
+        else status = result.why();
+    }
+
+    private void recall() {
+        fresh.clear();
+        picked = -1;
+        status = "Your turn.";
+        show();
+    }
+
+    private void mix() {
+        if (!fresh.isEmpty() || !myTurn()) return;
+        Collections.shuffle(you);
+        picked = -1;
+        show();
+    }
+
+    private void swapYours() {
+        if (!myTurn() || bag.size() &lt; RACK) return;
+        recall();
+        swapLetters(you);
+        status = "You swapped your letters.";
+        endTurn();
+    }
+
+    private void passYours() {
+        if (!myTurn()) return;
+        recall();
+        passes++;
+        status = "You pass.";
+        endTurn();
+    }
+
+    private void click() {
+        Sound.play(Sound.Tone.of(900, 50, Sound.Wave.TRIANGLE, 0.12));
+    }
+
+    private void chime() {
+        Sound.play(Sound.Tone.of(660, 150, Sound.Wave.TRIANGLE, 0.12), Sound.Tone.of(990, 200, Sound.Wave.TRIANGLE, 0.1).delay(80));
+    }
+
+    private void show() {
+        if (boardView == null) return;
+        youText.setText("You  " + scoreYou);
+        themText.setText("Computer  " + scoreThem);
+        bagText.setText(bag.size() + " letters in the bag");
+        statusText.setText(status.isEmpty() ? " " : status);
+        boolean mine = myTurn();
+        Result result = !fresh.isEmpty() ? evaluateMove(fresh) : Result.no("");
+        Ui.enabled(playButton, mine &amp;&amp; result.ok());
+        playButton.setText(result.ok() ? "Play: " + result.points() : "Play");
+        Ui.enabled(recallButton, mine &amp;&amp; !fresh.isEmpty());
+        Ui.enabled(mixButton, mine &amp;&amp; fresh.isEmpty());
+        Ui.enabled(swapButton, mine &amp;&amp; fresh.isEmpty() &amp;&amp; bag.size() &gt;= RACK);
+        Ui.enabled(passButton, mine);
+        restartButton.setVisible(over);
+        boardView.repaint();
+        rackView.repaint();
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    // A letter tile in r, with an edge of the color border (or none).
+    private static void drawTile(Graphics2D g0, Rectangle2D r, char letter, Color border, boolean lifted) {
+        Graphics2D g = (Graphics2D) g0.create();
+        double radius = r.getWidth() * 0.2;
+        RoundRectangle2D tile = new RoundRectangle2D.Double(r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius, radius);
+        if (lifted) {
+            g.setColor(new Color(0, 0, 0, 0x40));
+            g.fill(new RoundRectangle2D.Double(r.getX(), r.getY() + 2, r.getWidth(), r.getHeight(), radius, radius));
+        }
+        boolean fresh = NEW_BLUE.equals(border);
+        g.setPaint(new GradientPaint(0, (float) r.getY(), fresh ? new Color(0xfff7dc) : new Color(0xfdf0cf), 0, (float) r.getMaxY(),
+            fresh ? new Color(0xffe39a) : new Color(0xefd9a3)));
+        g.fill(tile);
+        // The darker bottom edge.
+        g.setColor(new Color(0x78, 0x50, 0x14, 0x59));
+        g.fill(new Rectangle2D.Double(r.getX() + radius / 2, r.getMaxY() - r.getHeight() * 0.05, r.getWidth() - radius, r.getHeight() * 0.05));
+        if (border != null) {
+            float sw = (float) (r.getWidth() * 0.07);
+            g.setStroke(new BasicStroke(sw));
+            g.setColor(border);
+            g.draw(new RoundRectangle2D.Double(r.getX() + sw / 2, r.getY() + sw / 2, r.getWidth() - sw, r.getHeight() - sw, radius, radius));
+        }
+        g.setColor(new Color(0x2b1d0e));
+        g.setFont(Ui.font((float) (r.getHeight() * 0.55), true));
+        Ui.centerText(g, String.valueOf(Character.toUpperCase(letter)), r.getCenterX(), r.getCenterY());
+        g.setFont(Ui.font((float) (r.getHeight() * 0.22), true));
+        String v = String.valueOf(VALUES.get(letter));
+        g.drawString(v, (float) (r.getMaxX() - r.getWidth() * 0.07 - g.getFontMetrics().stringWidth(v)), (float) (r.getMaxY() - r.getHeight() * 0.08));
+        g.dispose();
+    }
+
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(BOARD, BOARD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != UP) return;
+            int c = (int) ((x - PAD) / STEP), r = (int) ((y - PAD) / STEP);
+            if (Wordsmith.inside(r, c)) clickSquare(r, c);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            g.setColor(new Color(0x2f3e55));
+            g.fill(new RoundRectangle2D.Double(0, 0, BOARD, BOARD, 20, 20));
+            double cell = STEP - GAP;
+            for (int r = 0; r &lt; SIZE; r++) {
+                for (int c = 0; c &lt; SIZE; c++) {
+                    Rectangle2D rect = new Rectangle2D.Double(PAD + c * STEP, PAD + r * STEP, cell, cell);
+                    String b = bonus[r][c];
+                    g.setColor(switch (b) {
+                        case "dl" -&gt; new Color(0xbfe3d0);
+                        case "tl" -&gt; new Color(0xa7c7f2);
+                        case "dw" -&gt; new Color(0xf3c4d4);
+                        case "start" -&gt; new Color(0xf6d98c);
+                        default -&gt; new Color(0xd8dee8);
+                    });
+                    g.fill(new RoundRectangle2D.Double(rect.getX(), rect.getY(), cell, cell, 8, 8));
+                    int row = r, col = c;
+                    Placed mine = fresh.stream().filter(p -&gt; p.r() == row &amp;&amp; p.c() == col).findFirst().orElse(null);
+                    Character letter = board[r][c] != null ? board[r][c] : mine != null ? mine.letter() : null;
+                    if (letter != null) {
+                        Color border = mine != null ? NEW_BLUE : lastMove.stream().anyMatch(p -&gt; p.r() == row &amp;&amp; p.c() == col) ? new Color(0x22c55e) : null;
+                        drawTile(g, rect, letter, border, false);
+                    } else if (!b.isEmpty()) {
+                        g.setColor(new Color(0x1e, 0x28, 0x3c, 0x8c));
+                        g.setFont(Ui.font((float) (cell * (b.equals("dl") ? 0.3 : 0.45))));
+                        String sign = switch (b) {
+                            case "dl" -&gt; "●";
+                            case "tl" -&gt; "★";
+                            case "dw" -&gt; "◆";
+                            default -&gt; "✦";
+                        };
+                        Ui.centerText(g, sign, rect.getCenterX(), rect.getCenterY());
+                    }
+                }
+            }
+        }
+    }
+
+    final class RackView extends JComponent {
+        RackView() {
+            setPreferredSize(new Dimension(300, 64));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseReleased(MouseEvent e) {
+                    for (Map.Entry&lt;Integer, Rectangle2D&gt; s : slots().entrySet()) {
+                        if (e.getX() &gt;= s.getValue().getX() &amp;&amp; e.getX() &lt;= s.getValue().getMaxX()) clickRack(s.getKey());
+                    }
+                }
+            });
+        }
+
+        private double tileSize() {
+            return Math.min(46, (getWidth() - 6.0 * (RACK - 1)) / RACK);
+        }
+
+        // The rack letters that are not on the board, and where they are drawn.
+        private Map&lt;Integer, Rectangle2D&gt; slots() {
+            List&lt;Integer&gt; shown = new ArrayList&lt;&gt;();
+            for (int k = 0; k &lt; you.size(); k++) {
+                int index = k;
+                if (fresh.stream().noneMatch(p -&gt; p.from() == index)) shown.add(k);
+            }
+            double t = tileSize(), gap = 6;
+            double total = shown.size() * t + Math.max(0, shown.size() - 1) * gap;
+            double left = (getWidth() - total) / 2, top = (getHeight() - t) / 2 + 4;
+            Map&lt;Integer, Rectangle2D&gt; map = new java.util.LinkedHashMap&lt;&gt;();
+            for (int i = 0; i &lt; shown.size(); i++) {
+                int k = shown.get(i);
+                double lift = k == picked ? 8 : 0;
+                map.put(k, new Rectangle2D.Double(left + i * (t + gap), top - lift, t, t));
+            }
+            return map;
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            for (Map.Entry&lt;Integer, Rectangle2D&gt; s : slots().entrySet()) {
+                Rectangle2D rect = s.getValue();
+                if (s.getKey() == picked) {
+                    g.setColor(Ui.GOLD);
+                    double o = 3;
+                    g.fill(new RoundRectangle2D.Double(rect.getX() - o, rect.getY() - o, rect.getWidth() + 2 * o, rect.getHeight() + 2 * o,
+                        rect.getWidth() * 0.28, rect.getWidth() * 0.28));
+                }
+                drawTile(g, rect, you.get(s.getKey()), null, true);
+            }
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Wordsmith().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the computer's best move as a hint, for the player.</li>
+    <li>Add a blank tile that can be any letter: the search tries all 26.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/wordsmith/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/wordsmith/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,234 @@
+---
+layout: default
+title: "URL encoder"
+permalink: /tutorials/java/url-encoder/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "URL encoding", "percent encoding", "encodeURIComponent", "UTF-8", "bytes", "StringBuilder", "String.format", "hex", "Integer.parseInt", "ByteArrayOutputStream", "CharsetDecoder", "exceptions", "data URL", "SVG"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>URL encoder</h1>
+<p>URL encoding turns text into something that is safe to put in a web address: every character that isn't a plain letter or digit becomes a <code>%</code> and two hex digits, the bytes of its UTF-8 code. This tool encodes and decodes, and also makes the CSS to use an SVG picture as a <code>data:</code> URL. JavaScript has <code>encodeURIComponent</code> built in; in Java we write it ourselves, which is a good way to see how text is really stored.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/url-encoder/app.webp" alt="Url encode / decode" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>url-encoder</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/UrlEncoder.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res UrlEncoder</code></pre>
+
+  <h2>Step 2: The screen</h2>
+<pre><code class="language-java">public UrlEncoder() {
+    Ui.Page page = Ui.page();
+    JPanel card = page.card();
+    card.add(Ui.title("Url encode / decode"));
+    card.add(Ui.caption("Text to url encode"));
+    card.add(Ui.area(plainText, 4, true));
+    card.add(Ui.caption("Url encoded text"));
+    card.add(Ui.area(encodedText, 4, true));
+    card.add(Ui.caption("CSS for SVG"));
+    cssText.setText(buildCss(""));
+    card.add(Ui.area(cssText, 6, true));
+    card.add(Ui.gap(16));
+    card.add(Ui.button("Encode", Ui.Style.SECONDARY, this::encode));
+    card.add(Ui.gap(8));
+    card.add(Ui.button("Decode", Ui.Style.SECONDARY, this::decode));
+    Ui.show(frame, page.root());
+}</code></pre>
+  <p>Three text areas with a caption over each, and two buttons. The text areas are fields of the class, so that <code>encode</code> and <code>decode</code> can read and change them. <code>this::encode</code> is a method reference: the button calls the method <code>encode</code> of this object.</p>
+
+  <h2>Step 3: Text is bytes</h2>
+<pre><code class="language-java">static String percentEncode(String text, String keep) {
+    StringBuilder out = new StringBuilder();
+    for (byte b : text.getBytes(StandardCharsets.UTF_8)) {
+        int c = b &amp; 0xff;
+        char ch = (char) c;
+        if (c &lt; 128 &amp;&amp; (Character.isLetterOrDigit(ch) || keep.indexOf(ch) &gt;= 0)) out.append(ch);
+        else out.append('%').append(String.format("%02X", c));
+    }
+    return out.toString();
+}</code></pre>
+  <p>A Java <code>String</code> is made of characters, but a URL is made of bytes. <code>getBytes(StandardCharsets.UTF_8)</code> gives the bytes of the text in UTF-8: one byte for a plain English letter, two for "å", three for "€", four for an emoji. A Java <code>byte</code> goes from -128 to 127, so <code>b &amp; 0xff</code> turns it into 0 to 255.</p>
+  <p>Letters, digits and a few safe characters are kept. Every other byte becomes <code>%</code> and two hex digits: <code>String.format("%02X", c)</code> writes the number in hex (<code>X</code>), with capital letters, at least two digits, filled with 0. A <code>StringBuilder</code> builds the text piece by piece, which is much faster than adding strings together in a loop.</p>
+<pre><code class="language-java">/** Like encodeURIComponent(): everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is encoded. */
+static String encodeComponent(String text) {
+    return percentEncode(text, "-_.!~*'()");
+}</code></pre>
+<pre><code class="language-java">/**
+ * For the SVG, like encodeURI(): it leaves "/", ":", "=" and the other URL
+ * characters alone so the SVG stays readable. In a data URL "#" would cut
+ * the image short, so that one is encoded too.
+ */
+static String encodeForSvg(String text) {
+    return percentEncode(text, "-_.!~*'();/?:@&amp;=+$,");
+}</code></pre>
+
+  <h2>Step 4: Decoding</h2>
+<pre><code class="language-java">/** Like decodeURIComponent(): every %XX code is decoded, "+" is left as it is. */
+static String decodeComponent(String text) throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    int i = 0;
+    while (i &lt; text.length()) {
+        char ch = text.charAt(i);
+        if (ch == '%') {
+            if (i + 3 &gt; text.length()) throw new IllegalArgumentException("short % code");
+            bytes.write(Integer.parseInt(text.substring(i + 1, i + 3), 16));
+            i += 3;
+        } else {
+            bytes.write(String.valueOf(ch).getBytes(StandardCharsets.UTF_8));
+            i++;
+        }
+    }
+    return StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+}</code></pre>
+  <p>The other way: every <code>%XX</code> is read as a hex number with <code>Integer.parseInt(..., 16)</code>, and the bytes are collected in a <code>ByteArrayOutputStream</code>, an array that grows. Then the bytes are turned back into text. A <code>CharsetDecoder</code> set to <code>REPORT</code> throws an exception if the bytes aren't valid UTF-8, like <code>%E0%A4%A</code>, which is cut short.</p>
+  <p><code>throws Exception</code> in the method's heading says that it can throw, and Java makes the caller deal with it:</p>
+<pre><code class="language-java">private void decode() {
+    // Decoding throws an error on broken codes like "%E0%A4%A", so catch that.
+    try {
+        plainText.setText(decodeComponent(encodedText.getText()));
+    } catch (Exception e) {
+        plainText.setText("That is not a valid URL encoded text.");
+    }
+}</code></pre>
+
+  <h2>Step 5: CSS for an SVG</h2>
+<pre><code class="language-java">private String buildCss(String encodedSvg) {
+    return ".myImage:before {\n"
+        + "    background-image: url(\"data:image/svg+xml;charset=US-ASCII," + encodedSvg + "\");\n"
+        + "    background-size: 100% 100%;\n"
+        + "    background-repeat: no-repeat;\n"
+        + "}";
+}</code></pre>
+  <p>An SVG picture can be put straight into CSS as a <code>data:</code> URL, with the picture's code URL encoded. Java strings can't span lines (except as text blocks, <code>"""</code>), so the CSS is put together with <code>+</code> and <code>\n</code> for each new line.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Encode <code>hello world &amp; you</code>: <code>hello%20world%20%26%20you</code>.</li>
+    <li>Encode <code>räksmörgås</code>: each of å, ä and ö becomes two codes.</li>
+    <li>Decode <code>%E0%A4%A</code>: the error message, not a crash.</li>
+    <li>Encode an SVG, like <code>&lt;svg xmlns="http://www.w3.org/2000/svg"&gt;&lt;circle r="5"/&gt;&lt;/svg&gt;</code>: the CSS box shows it ready to copy.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/UrlEncoder.java</strong></p>
+<pre><code class="language-java">import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import javax.swing.*;
+
+/** Url encode and decode text, and make the CSS for an SVG in a data URL. */
+public class UrlEncoder {
+    private final JFrame frame = Ui.frame("Url encode / decode");
+    private final JTextArea plainText = new JTextArea();
+    private final JTextArea encodedText = new JTextArea();
+    private final JTextArea cssText = new JTextArea();
+
+    public UrlEncoder() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Url encode / decode"));
+        card.add(Ui.caption("Text to url encode"));
+        card.add(Ui.area(plainText, 4, true));
+        card.add(Ui.caption("Url encoded text"));
+        card.add(Ui.area(encodedText, 4, true));
+        card.add(Ui.caption("CSS for SVG"));
+        cssText.setText(buildCss(""));
+        card.add(Ui.area(cssText, 6, true));
+        card.add(Ui.gap(16));
+        card.add(Ui.button("Encode", Ui.Style.SECONDARY, this::encode));
+        card.add(Ui.gap(8));
+        card.add(Ui.button("Decode", Ui.Style.SECONDARY, this::decode));
+        Ui.show(frame, page.root());
+    }
+
+    private void encode() {
+        encodedText.setText(encodeComponent(plainText.getText()));
+        cssText.setText(buildCss(encodeForSvg(plainText.getText())));
+    }
+
+    private void decode() {
+        // Decoding throws an error on broken codes like "%E0%A4%A", so catch that.
+        try {
+            plainText.setText(decodeComponent(encodedText.getText()));
+        } catch (Exception e) {
+            plainText.setText("That is not a valid URL encoded text.");
+        }
+    }
+
+    // --- Helpers ---------------------------------------------------------------
+
+    private String buildCss(String encodedSvg) {
+        return ".myImage:before {\n"
+            + "    background-image: url(\"data:image/svg+xml;charset=US-ASCII," + encodedSvg + "\");\n"
+            + "    background-size: 100% 100%;\n"
+            + "    background-repeat: no-repeat;\n"
+            + "}";
+    }
+
+    /** Like encodeURIComponent(): everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is encoded. */
+    static String encodeComponent(String text) {
+        return percentEncode(text, "-_.!~*'()");
+    }
+
+    /**
+     * For the SVG, like encodeURI(): it leaves "/", ":", "=" and the other URL
+     * characters alone so the SVG stays readable. In a data URL "#" would cut
+     * the image short, so that one is encoded too.
+     */
+    static String encodeForSvg(String text) {
+        return percentEncode(text, "-_.!~*'();/?:@&amp;=+$,");
+    }
+
+    static String percentEncode(String text, String keep) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : text.getBytes(StandardCharsets.UTF_8)) {
+            int c = b &amp; 0xff;
+            char ch = (char) c;
+            if (c &lt; 128 &amp;&amp; (Character.isLetterOrDigit(ch) || keep.indexOf(ch) &gt;= 0)) out.append(ch);
+            else out.append('%').append(String.format("%02X", c));
+        }
+        return out.toString();
+    }
+
+    /** Like decodeURIComponent(): every %XX code is decoded, "+" is left as it is. */
+    static String decodeComponent(String text) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int i = 0;
+        while (i &lt; text.length()) {
+            char ch = text.charAt(i);
+            if (ch == '%') {
+                if (i + 3 &gt; text.length()) throw new IllegalArgumentException("short % code");
+                bytes.write(Integer.parseInt(text.substring(i + 1, i + 3), 16));
+                i += 3;
+            } else {
+                bytes.write(String.valueOf(ch).getBytes(StandardCharsets.UTF_8));
+                i++;
+            }
+        }
+        return StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(UrlEncoder::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Encode as you type, with <code>Ui.onChange</code>, and drop the Encode button.</li>
+    <li>Add a check box to encode spaces as <code>+</code>, the way HTML forms do.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/url-encoder/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/url-encoder/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

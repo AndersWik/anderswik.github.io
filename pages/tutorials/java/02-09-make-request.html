@@ -1,0 +1,1028 @@
+---
+layout: default
+title: "Make request"
+permalink: /tutorials/java/make-request/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "HTTP", "HttpClient", "sendAsync", "CompletableFuture", "whenComplete", "cancel", "HttpRequest.Builder", "BodyPublishers", "headers", "status codes", "JSON", "pretty print", "record", "Preferences", "history", "JFileChooser", "Files", "import", "export", "pattern matching", "instanceof"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Make request</h1>
+<p>A small Postman: build an HTTP request, with a method, an address, headers and a body, send it, and see the status, the time, the headers and the body of the response, with JSON nicely laid out. Every request goes in a history, and you can keep the ones you need in a library, and export the library to a file and import it again. It is the biggest of the tools, but it is made of small parts.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/make-request/app.webp" alt="Make Request" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>make-request</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/MakeRequest.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res MakeRequest</code></pre>
+
+  <h2>Step 2: A request as a record</h2>
+<pre><code class="language-java">/** One header: a name and a value. */
+record Header(String name, String value) {}</code></pre>
+<pre><code class="language-java">/** A request, as it is kept in the history or the library. */
+record Req(String method, String url, List&lt;Header&gt; headers, String bodyType, String body,
+           String name, String status, Long ms, Long at) {
+    Req(String method, String url, List&lt;Header&gt; headers, String bodyType, String body) {
+        this(method, url, headers, bodyType, body, "", "", null, null);
+    }
+
+    Req named(String n) { return new Req(method, url, headers, bodyType, body, n, "", null, null); }
+
+    Req sent(String status, Long ms, long at) { return new Req(method, url, headers, bodyType, body, "", status, ms, at); }
+}</code></pre>
+  <p>A request is a record, a value that never changes. A record can have more than one constructor: the short one leaves out the name and the result, and passes on to the full one with <code>this(...)</code>. <code>named</code> and <code>sent</code> give a <em>new</em> request with a few values changed, the way records are "changed". <code>Long</code> with a capital L can be <code>null</code>, for a request that never got an answer.</p>
+
+  <h2>Step 3: Saving as JSON</h2>
+<pre><code class="language-java">private Map&lt;String, Object&gt; toJson(Req r, boolean extra) {
+    Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+    if (!r.name().isEmpty()) o.put("name", r.name());
+    o.put("method", r.method());
+    o.put("url", r.url());
+    List&lt;Object&gt; hs = new ArrayList&lt;&gt;();
+    for (Header h : r.headers()) hs.add(Map.of("name", h.name(), "value", h.value()));
+    o.put("headers", hs);
+    o.put("bodyType", r.bodyType());
+    o.put("body", r.body());
+    if (extra) {
+        o.put("status", r.status());
+        o.put("ms", r.ms());
+        o.put("at", r.at());
+    }
+    return o;
+}</code></pre>
+<pre><code class="language-java">// A request read from storage or an imported file, cleaned up, or null if it can't be used.
+private Req clean(Map&lt;String, Object&gt; o) {
+    String method = Json.s(o, "method", "GET").toUpperCase();
+    if (method.isEmpty()) method = "GET";
+    if (!methods.contains(method)) return null;
+    if (!(o.get("url") instanceof String url)) return null;
+    List&lt;Header&gt; headers = new ArrayList&lt;&gt;();
+    if (o.get("headers") instanceof List&lt;?&gt; list) {
+        for (Object h : list) {
+            if (h instanceof Map&lt;?, ?&gt; m &amp;&amp; m.get("name") instanceof String n) {
+                headers.add(new Header(n, m.get("value") == null ? "" : String.valueOf(m.get("value"))));
+            }
+        }
+    }
+    String bodyType = bodyTypes.contains(Json.s(o, "bodyType", "")) ? Json.s(o, "bodyType", "") : "json";
+    return new Req(method, url, headers, bodyType, Json.s(o, "body", ""));
+}</code></pre>
+  <p>The history, the library and the last request are kept in <code>Preferences</code> as JSON, like the <a href="/tutorials/java/checklist/">checklist</a>. <code>clean</code> reads one back, and is careful, since the JSON may come from a file somebody wrote: <code>o.get("url") instanceof String url</code> tests the type and gives it a name in one go, <em>pattern matching</em>. Anything that isn't right gives <code>null</code>, and is skipped.</p>
+
+  <h2>Step 4: Building the request</h2>
+<pre><code class="language-java">HttpRequest request;
+try {
+    HttpRequest.Builder builder = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(60));
+    String type = null;
+    for (Header h : r.headers()) {
+        if (isForbidden(h.name())) continue;
+        builder.header(h.name(), h.value()); // throws on invalid names
+        if (h.name().equalsIgnoreCase("Content-Type")) type = h.value();
+    }
+    boolean hasBody = !noBody.contains(r.method()) &amp;&amp; !r.body().isEmpty();
+    if (hasBody &amp;&amp; r.bodyType().equals("json")) {
+        try {
+            Json.parse(r.body());
+        } catch (IllegalArgumentException e) {
+            formError.setText("The body is not valid JSON: " + e.getMessage());
+            formError.setVisible(true);
+            return;
+        }
+    }
+    if (hasBody &amp;&amp; type == null) builder.header("Content-Type", contentTypes.get(r.bodyType()));
+    builder.method(r.method(), hasBody ? HttpRequest.BodyPublishers.ofString(r.body()) : HttpRequest.BodyPublishers.noBody());
+    request = builder.build();</code></pre>
+  <p>An <code>HttpRequest.Builder</code> gets the address, a timeout, the headers and the method with its body. Some headers, like <code>Host</code> and <code>Content-Length</code>, are set by the client itself and it throws if you try, so <code>isForbidden</code> leaves them out. A JSON body is checked with <code>Json.parse</code> before it is sent, and a <code>Content-Type</code> is added if you didn't write one.</p>
+<pre><code class="language-java">// Headers the HTTP client sets itself, and won't let us set.
+private static boolean isForbidden(String name) {
+    return List.of("content-length", "host", "connection", "transfer-encoding", "expect", "upgrade")
+        .contains(name.trim().toLowerCase());
+}</code></pre>
+<pre><code class="language-java">// A full http:// or https:// address, or null.
+private static URI parseUrl(String text) {
+    try {
+        URI u = new URI(text);
+        if (!"http".equals(u.getScheme()) &amp;&amp; !"https".equals(u.getScheme()) || u.getHost() == null || u.getHost().isEmpty()) return null;
+        return u;
+    } catch (Exception e) {
+        return null;
+    }
+}</code></pre>
+
+  <h2>Step 5: Sending without waiting</h2>
+<pre><code class="language-java">long started = System.nanoTime();
+cancelled = false;
+call = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+call.whenComplete((resp, error) -&gt; SwingUtilities.invokeLater(() -&gt; {
+    call = null;
+    setSending(false);
+    long ms = (System.nanoTime() - started) / 1_000_000;</code></pre>
+<pre><code class="language-java">private void cancel() {
+    cancelled = true;
+    if (call != null) call.cancel(true);
+}</code></pre>
+  <p>This time we don't use <code>Ui.background</code>, because a request should be possible to cancel. <code>sendAsync</code> sends the request and gives back at once a <code>CompletableFuture</code>: a promise of a response that will come. <code>whenComplete</code> says what to do when it does, with the response or the error, and <code>SwingUtilities.invokeLater</code> moves that onto Swing's thread. <code>call.cancel(true)</code> gives up on it: the future completes with a <code>CancellationException</code>.</p>
+  <p>The body is read as bytes, not text, because the answer may be a picture. <code>System.nanoTime()</code> measures how long it took.</p>
+
+  <h2>Step 6: Showing the response</h2>
+<pre><code class="language-java">private static String bodyText(byte[] bytes, String contentType) {
+    if (bytes.length == 0) return "";
+    if (!isText(contentType)) return "(" + (contentType.isEmpty() ? "binary" : contentType) + ", " + formatBytes(bytes.length) + ", not shown)";
+    String text = new String(bytes, StandardCharsets.UTF_8);
+    if (contentType.toLowerCase().contains("json") || text.matches("(?s)^\\s*[\\[{].*")) {
+        try {
+            Object v = Json.parse(text);
+            if (v instanceof Map || v instanceof List) return Json.pretty(v);
+        } catch (Exception e) {
+            // Not JSON after all.
+        }
+    }
+    return text;
+}</code></pre>
+  <p>Only text is shown: the <code>Content-Type</code> header tells what kind of body it is. JSON is parsed and written again with <code>Json.pretty</code>, one value on each line and indented. The headers come as a map from each name to a list of values, and a <code>TreeMap</code> sorts them by name.</p>
+<pre><code class="language-java">private static String formatBytes(int n) {
+    if (n &lt; 1024) return n + " B";
+    if (n &lt; 1024 * 1024) return String.format("%.1f KB", n / 1024.0);
+    return String.format("%.1f MB", n / 1024.0 / 1024.0);
+}</code></pre>
+
+  <h2>Step 7: History and library</h2>
+<pre><code class="language-java">private void addToHistory(Req r, String status, Long ms) {
+    history.add(0, r.sent(status, ms, System.currentTimeMillis()));
+    if (history.size() &gt; HISTORY_MAX) history = new ArrayList&lt;&gt;(history.subList(0, HISTORY_MAX));
+    writeList("history", history, true);
+    renderHistory();
+}</code></pre>
+<pre><code class="language-java">/** Add a request to the library, or replace the one with that name. True if it replaced one. */
+private boolean putInLibrary(String name, Req r) {
+    Req entry = r.named(name);
+    for (int i = 0; i &lt; library.size(); i++) {
+        if (library.get(i).name().equalsIgnoreCase(name)) {
+            library.set(i, entry);
+            return true;
+        }
+    }
+    library.add(entry);
+    return false;
+}</code></pre>
+  <p>The newest request goes first in the history, which is cut at 50. A request saved under a name that is already in the library takes its place, whatever the capitals.</p>
+
+  <h2>Step 8: Export and import</h2>
+<pre><code class="language-java">private void startExport() {
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new File("make-request-library.json"));
+    if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+    Map&lt;String, Object&gt; json = new LinkedHashMap&lt;&gt;();
+    json.put("type", EXPORT_TYPE);
+    json.put("version", 1);
+    SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+    iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+    json.put("exported", iso.format(new Date()));
+    List&lt;Object&gt; requests = new ArrayList&lt;&gt;();
+    for (Req r : library) requests.add(toJson(r, false));
+    json.put("requests", requests);
+    try {
+        Files.writeString(chooser.getSelectedFile().toPath(), Json.pretty(json) + "\n");
+        showMessage("Exported " + library.size() + (library.size() == 1 ? " request." : " requests."), false);
+    } catch (Exception e) {
+        showMessage("Couldn't write the file: " + e.getMessage(), true);
+    }
+}</code></pre>
+  <p>A <code>JFileChooser</code> is Swing's dialog for picking a file. <code>showSaveDialog</code> waits until you have picked one, or pressed Cancel, and says which. <code>Files.writeString</code> writes the whole text to the file in one go.</p>
+<pre><code class="language-java">private void startImport() {
+    JFileChooser chooser = new JFileChooser();
+    if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+    File file = chooser.getSelectedFile();
+    Object data;
+    try {
+        data = Json.parse(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+    } catch (Exception e) {
+        showMessage("“" + file.getName() + "” is not a JSON file.", true);
+        return;
+    }
+    List&lt;?&gt; list = data instanceof List&lt;?&gt; l ? l : data instanceof Map&lt;?, ?&gt; m &amp;&amp; m.get("requests") instanceof List&lt;?&gt; l2 ? l2 : null;
+    if (list == null) {
+        showMessage("“" + file.getName() + "” has no list of requests.", true);
+        return;
+    }
+    int added = 0, updated = 0, skipped = 0;
+    for (Object item : list) {
+        Req r = item instanceof Map ? clean(Json.map(item)) : null;
+        if (r == null) {
+            skipped++;
+            continue;
+        }
+        String n = Json.s(Json.map(item), "name", "").trim();
+        if (n.length() &gt; 100) n = n.substring(0, 100);
+        if (putInLibrary(n.isEmpty() ? defaultName(r) : n, r)) updated++; else added++;
+    }
+    saveLibrary();
+    showList(false);
+    List&lt;String&gt; parts = new ArrayList&lt;&gt;(List.of(added + " added"));
+    if (updated &gt; 0) parts.add(updated + " updated");
+    if (skipped &gt; 0) parts.add(skipped + " skipped (not valid)");
+    showMessage("Imported: " + String.join(", ", parts) + ".", skipped &gt; 0 &amp;&amp; added + updated == 0);
+}</code></pre>
+  <p><code>Files.readString</code> reads a whole file. The file can be the exported object, or just a list of requests: pattern matching with <code>instanceof</code> tries both. Each request goes through <code>clean</code>, and the message counts what was added, updated and skipped.</p>
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>GET <code>https://httpbin.org/get</code>: 200 OK, and the JSON laid out.</li>
+    <li>POST to <code>https://httpbin.org/post</code> with the body <code>{"a": 1}</code>: the answer shows your JSON.</li>
+    <li>Write <code>{"a": </code> as the body: an error before anything is sent.</li>
+    <li>GET <code>https://httpbin.org/delay/10</code> and press Cancel: "The request was cancelled".</li>
+    <li>Save two requests in the library, export it, clear the library, and import the file: both are back.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/MakeRequest.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.text.DateFormat;
+import java.text.SimpleDateFormat;
+import java.time.Duration;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+/** Send an HTTP request and look at the response, like a small Postman. */
+public class MakeRequest {
+    static final int HISTORY_MAX = 50;
+    static final String EXPORT_TYPE = "make-request-library";
+
+    /** One header: a name and a value. */
+    record Header(String name, String value) {}
+
+    /** A request, as it is kept in the history or the library. */
+    record Req(String method, String url, List&lt;Header&gt; headers, String bodyType, String body,
+               String name, String status, Long ms, Long at) {
+        Req(String method, String url, List&lt;Header&gt; headers, String bodyType, String body) {
+            this(method, url, headers, bodyType, body, "", "", null, null);
+        }
+
+        Req named(String n) { return new Req(method, url, headers, bodyType, body, n, "", null, null); }
+
+        Req sent(String status, Long ms, long at) { return new Req(method, url, headers, bodyType, body, "", status, ms, at); }
+    }
+
+    private final List&lt;String&gt; methods = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
+    private final List&lt;String&gt; noBody = List.of("GET", "HEAD"); // methods that can't have a body
+    private final List&lt;String&gt; bodyTypes = List.of("json", "text", "form");
+    private final Map&lt;String, String&gt; contentTypes = Map.of(
+        "json", "application/json", "text", "text/plain; charset=utf-8", "form", "application/x-www-form-urlencoded");
+
+    private final JFrame frame = Ui.frame("Make Request");
+    private final Preferences prefs = Ui.prefs(MakeRequest.class);
+    private final HttpClient client = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(30)).followRedirects(HttpClient.Redirect.NORMAL).build();
+    private CompletableFuture&lt;HttpResponse&lt;byte[]&gt;&gt; call; // the request in flight
+    private boolean cancelled = false;
+
+    private List&lt;Req&gt; history = new ArrayList&lt;&gt;();
+    private List&lt;Req&gt; library = new ArrayList&lt;&gt;();
+
+    private final JComboBox&lt;String&gt; methodSelect, bodyTypeSelect;
+    private final Ui.Input urlInput, saveName;
+    private final Ui.Button sendButton, bodyTab, headersTab, historyTab, libraryTab, clearHistoryButton, exportButton;
+    private final Ui.Text formError, requestError, savedMessage;
+    private final JPanel headersBox, bodySection, saveRow, responseSection, responseHeaders;
+    private final JPanel historyPanel, libraryPanel, historyList, libraryList;
+    private final JLabel noHeaders, statusBadge, timing, finalUrl, historyEmpty, libraryEmpty;
+    private final JTextArea bodyInput = new JTextArea(), responseBody = new JTextArea();
+    private final JScrollPane responseScroll;
+    private boolean confirmClear = false;
+    private boolean loading = false;
+    private javax.swing.Timer clearMessage;
+
+    public MakeRequest() {
+        for (Map&lt;String, Object&gt; o : readList("history")) {
+            Req r = clean(o);
+            if (r != null) history.add(r.sent(Json.s(o, "status", ""), o.get("ms") instanceof Number n ? n.longValue() : null,
+                o.get("at") instanceof Number n ? n.longValue() : 0L));
+        }
+        for (Map&lt;String, Object&gt; o : readList("library")) {
+            Req r = clean(o);
+            if (r != null) library.add(r.named(Json.s(o, "name", "").trim().isEmpty() ? defaultName(r) : Json.s(o, "name", "").trim()));
+        }
+
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Make Request"));
+        card.add(Ui.text("Send an HTTP request and look at the response, like a small Postman.", 15, Ui.MUTED));
+
+        // --- The form ---
+        methodSelect = Ui.select(methods, 0, i -&gt; { updateBodySection(); saveDraft(); });
+        urlInput = Ui.input("https://api.github.com/users/octocat");
+        card.add(Ui.gap(12));
+        card.add(Ui.weighted(new Component[]{methodSelect, urlInput}, new double[]{1.3, 3}, 6));
+        sendButton = Ui.button("Send", () -&gt; { if (call != null) cancel(); else send(); });
+        Ui.Button star = Ui.button("☆", Ui.Style.OUTLINE, 20, this::toggleSaveRow);
+        star.setToolTipText("Save to library");
+        card.add(Ui.gap(6));
+        card.add(Ui.weighted(new Component[]{sendButton, star}, new double[]{5, 1}, 6));
+        formError = Ui.para("", 14, Ui.DANGER);
+        formError.setVisible(false);
+        card.add(formError);
+
+        saveName = Ui.input("Name in the library");
+        saveRow = Ui.weighted(new Component[]{saveName, Ui.button("Save", Ui.Style.PRIMARY, 14, this::confirmSave),
+            Ui.button("Cancel", Ui.Style.OUTLINE, 14, this::closeSaveRow)}, new double[]{3, 1, 1}, 4);
+        saveRow.setVisible(false);
+        card.add(Ui.gap(6));
+        card.add(saveRow);
+
+        card.add(Ui.gap(16));
+        card.add(Ui.weighted(new Component[]{heading("Headers"),
+            Ui.button("+ Add header", Ui.Style.OUTLINE, 14, () -&gt; addHeaderRow("", "").requestFocusInWindow())}, new double[]{1, 1}, 0));
+        headersBox = Ui.column();
+        card.add(headersBox);
+        noHeaders = left(Ui.label("No headers.", 14, Ui.MUTED, false));
+        card.add(noHeaders);
+
+        bodySection = Ui.column();
+        bodyTypeSelect = Ui.select(List.of("JSON", "Text", "Form (a=1&amp;b=2)"), 0, i -&gt; saveDraft());
+        bodySection.add(Ui.weighted(new Component[]{heading("Body"), bodyTypeSelect}, new double[]{1, 1.4}, 0));
+        bodySection.add(Ui.gap(4));
+        bodySection.add(Ui.area(bodyInput, 6, true));
+        card.add(Ui.gap(16));
+        card.add(bodySection);
+
+        // --- The response ---
+        responseSection = Ui.column();
+        responseSection.setVisible(false);
+        statusBadge = new JLabel() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setColor(getBackground());
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+                g.dispose();
+                super.paintComponent(g0);
+            }
+        };
+        statusBadge.setFont(Ui.font(13, true));
+        statusBadge.setForeground(Color.WHITE);
+        statusBadge.setBorder(new EmptyBorder(3, 8, 3, 8));
+        timing = Ui.label("", 13, Ui.MUTED, false);
+        responseSection.add(Ui.flow(8, false, heading("Response"), statusBadge, timing));
+        finalUrl = left(Ui.label("", 13, Ui.MUTED, false));
+        finalUrl.setVisible(false);
+        responseSection.add(finalUrl);
+        bodyTab = Ui.button("Body", Ui.Style.DARK, 14, () -&gt; showTab(true)).compact();
+        headersTab = Ui.button("Headers", Ui.Style.OUTLINE, 14, () -&gt; showTab(false)).compact();
+        responseSection.add(Ui.gap(8));
+        responseSection.add(Ui.flow(4, false, bodyTab, headersTab));
+        responseBody.setEditable(false);
+        responseBody.setFont(Ui.mono(13));
+        responseBody.setBackground(Ui.LIGHT);
+        responseBody.setBorder(new EmptyBorder(10, 10, 10, 10));
+        responseScroll = new JScrollPane(responseBody);
+        responseScroll.setBorder(BorderFactory.createLineBorder(Ui.LINE));
+        responseScroll.setPreferredSize(new Dimension(200, 320));
+        responseScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 320));
+        responseScroll.setMinimumSize(new Dimension(0, 320));
+        responseScroll.setAlignmentX(Component.CENTER_ALIGNMENT);
+        responseSection.add(Ui.gap(6));
+        responseSection.add(responseScroll);
+        responseHeaders = Ui.column();
+        responseHeaders.setVisible(false);
+        responseSection.add(responseHeaders);
+        card.add(Ui.gap(24));
+        card.add(responseSection);
+        requestError = Ui.para("", 14, new Color(0x842029));
+        requestError.setOpaque(true);
+        requestError.setBackground(new Color(0xf8d7da));
+        requestError.setBorder(new EmptyBorder(12, 12, 12, 12));
+        requestError.setVisible(false);
+        card.add(Ui.gap(16));
+        card.add(requestError);
+
+        // --- History and library ---
+        historyTab = Ui.button("History", Ui.Style.DARK, 14, () -&gt; showList(true));
+        libraryTab = Ui.button("Library", Ui.Style.OUTLINE, 14, () -&gt; showList(false));
+        card.add(Ui.gap(28));
+        card.add(Ui.grid(2, 4, historyTab, libraryTab));
+
+        historyPanel = Ui.column();
+        historyList = Ui.column();
+        historyPanel.add(historyList);
+        historyEmpty = left(Ui.label("Requests you send show up here.", 14, Ui.MUTED, false));
+        historyPanel.add(historyEmpty);
+        clearHistoryButton = Ui.button("Clear history", Ui.Style.OUTLINE, 14, this::clearHistory).compact();
+        clearHistoryButton.colors(Color.WHITE, Ui.DANGER);
+        historyPanel.add(Ui.flow(0, false, clearHistoryButton));
+        card.add(historyPanel);
+
+        libraryPanel = Ui.column();
+        libraryPanel.setVisible(false);
+        libraryList = Ui.column();
+        libraryPanel.add(libraryList);
+        libraryEmpty = left(Ui.label("No saved requests yet. Click ☆ next to Send, or ☆ on a request in the history.", 14, Ui.MUTED, false));
+        libraryPanel.add(libraryEmpty);
+        exportButton = Ui.button("Export", Ui.Style.OUTLINE, 14, this::startExport).compact();
+        libraryPanel.add(Ui.flow(4, false, Ui.button("Import", Ui.Style.OUTLINE, 14, this::startImport).compact(), exportButton));
+        card.add(libraryPanel);
+        savedMessage = Ui.para("", 14, Ui.SUCCESS);
+        card.add(savedMessage);
+
+        Ui.onChange(urlInput, this::saveDraft);
+        Ui.onChange(bodyInput, this::saveDraft);
+
+        String last = prefs.get("last", null);
+        if (last != null) {
+            try {
+                Req r = clean(Json.object(last));
+                if (r != null) applyRequest(r);
+            } catch (Exception e) {
+                // A broken draft: start empty.
+            }
+        }
+        updateBodySection();
+        updateHeaderList();
+        renderHistory();
+        renderLibrary();
+        Ui.show(frame, page.root());
+    }
+
+    private static JLabel heading(String s) {
+        return left(Ui.label(s, 18, Ui.INK, true));
+    }
+
+    private static JLabel left(JLabel l) {
+        l.setHorizontalAlignment(SwingConstants.LEFT);
+        l.setMaximumSize(new Dimension(Integer.MAX_VALUE, l.getPreferredSize().height + 6));
+        return l;
+    }
+
+    // --- Saving ------------------------------------------------------------------------
+
+    private List&lt;Map&lt;String, Object&gt;&gt; readList(String key) {
+        List&lt;Map&lt;String, Object&gt;&gt; out = new ArrayList&lt;&gt;();
+        try {
+            for (Object o : Json.array(prefs.get(key, "[]"))) if (o instanceof Map) out.add(Json.map(o));
+        } catch (Exception e) {
+            // Nothing saved yet, or broken: an empty list.
+        }
+        return out;
+    }
+
+    private Map&lt;String, Object&gt; toJson(Req r, boolean extra) {
+        Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+        if (!r.name().isEmpty()) o.put("name", r.name());
+        o.put("method", r.method());
+        o.put("url", r.url());
+        List&lt;Object&gt; hs = new ArrayList&lt;&gt;();
+        for (Header h : r.headers()) hs.add(Map.of("name", h.name(), "value", h.value()));
+        o.put("headers", hs);
+        o.put("bodyType", r.bodyType());
+        o.put("body", r.body());
+        if (extra) {
+            o.put("status", r.status());
+            o.put("ms", r.ms());
+            o.put("at", r.at());
+        }
+        return o;
+    }
+
+    private void writeList(String key, List&lt;Req&gt; list, boolean extra) {
+        List&lt;Object&gt; a = new ArrayList&lt;&gt;();
+        for (Req r : list) a.add(toJson(r, extra));
+        prefs.put(key, Json.write(a));
+    }
+
+    // A request read from storage or an imported file, cleaned up, or null if it can't be used.
+    private Req clean(Map&lt;String, Object&gt; o) {
+        String method = Json.s(o, "method", "GET").toUpperCase();
+        if (method.isEmpty()) method = "GET";
+        if (!methods.contains(method)) return null;
+        if (!(o.get("url") instanceof String url)) return null;
+        List&lt;Header&gt; headers = new ArrayList&lt;&gt;();
+        if (o.get("headers") instanceof List&lt;?&gt; list) {
+            for (Object h : list) {
+                if (h instanceof Map&lt;?, ?&gt; m &amp;&amp; m.get("name") instanceof String n) {
+                    headers.add(new Header(n, m.get("value") == null ? "" : String.valueOf(m.get("value"))));
+                }
+            }
+        }
+        String bodyType = bodyTypes.contains(Json.s(o, "bodyType", "")) ? Json.s(o, "bodyType", "") : "json";
+        return new Req(method, url, headers, bodyType, Json.s(o, "body", ""));
+    }
+
+    private String defaultName(Req r) {
+        String where;
+        try {
+            URI u = new URI(r.url());
+            where = u.getHost() + (u.getPath() == null || u.getPath().equals("/") || u.getPath().isEmpty() ? "" : u.getPath());
+        } catch (Exception e) {
+            where = r.url();
+        }
+        String n = r.method() + " " + where;
+        return n.length() &gt; 100 ? n.substring(0, 100) : n;
+    }
+
+    private void saveDraft() {
+        if (!loading) prefs.put("last", Json.write(toJson(currentRequest(), false)));
+    }
+
+    // --- Headers -----------------------------------------------------------------------
+
+    private final List&lt;Ui.Input[]&gt; headerInputs = new ArrayList&lt;&gt;();
+
+    private JTextField addHeaderRow(String name, String value) {
+        Ui.Input nameInput = Ui.input("Name", name), valueInput = Ui.input("Value", value);
+        nameInput.setFont(Ui.mono(14));
+        valueInput.setFont(Ui.mono(14));
+        Ui.Input[] pair = {nameInput, valueInput};
+        JPanel box = Ui.column();
+        Ui.Button remove = Ui.button("×", Ui.Style.OUTLINE, 18, null);
+        remove.colors(Color.WHITE, Ui.DANGER);
+        remove.setToolTipText("Remove header");
+        box.add(Ui.weighted(new Component[]{nameInput, valueInput, remove}, new double[]{1, 1.4, 0.4}, 4));
+        JLabel note = left(Ui.label("Java sets this header itself, it will not be sent.", 13, Ui.DANGER, false));
+        note.setVisible(isForbidden(name));
+        box.add(note);
+        box.add(Ui.gap(4));
+        remove.addActionListener(e -&gt; {
+            headersBox.remove(box);
+            headerInputs.remove(pair);
+            updateHeaderList();
+            saveDraft();
+        });
+        Ui.onChange(nameInput, () -&gt; {
+            note.setVisible(isForbidden(nameInput.getText()));
+            saveDraft();
+        });
+        Ui.onChange(valueInput, this::saveDraft);
+        headersBox.add(box);
+        headerInputs.add(pair);
+        updateHeaderList();
+        return nameInput;
+    }
+
+    // Headers the HTTP client sets itself, and won't let us set.
+    private static boolean isForbidden(String name) {
+        return List.of("content-length", "host", "connection", "transfer-encoding", "expect", "upgrade")
+            .contains(name.trim().toLowerCase());
+    }
+
+    private List&lt;Header&gt; readHeaders() {
+        List&lt;Header&gt; out = new ArrayList&lt;&gt;();
+        for (Ui.Input[] p : headerInputs) {
+            String name = p[0].getText().trim();
+            if (!name.isEmpty()) out.add(new Header(name, p[1].getText()));
+        }
+        return out;
+    }
+
+    private void updateHeaderList() {
+        noHeaders.setVisible(headerInputs.isEmpty());
+        headersBox.revalidate();
+        headersBox.repaint();
+    }
+
+    private void updateBodySection() {
+        bodySection.setVisible(!noBody.contains(methods.get(methodSelect.getSelectedIndex())));
+        bodySection.revalidate();
+    }
+
+    private Req currentRequest() {
+        return new Req(methods.get(methodSelect.getSelectedIndex()), urlInput.getText().trim(), readHeaders(),
+            bodyTypes.get(bodyTypeSelect.getSelectedIndex()), bodyInput.getText());
+    }
+
+    private void applyRequest(Req r) {
+        loading = true;
+        methodSelect.setSelectedIndex(methods.indexOf(r.method()));
+        urlInput.setText(r.url());
+        headersBox.removeAll();
+        headerInputs.clear();
+        for (Header h : r.headers()) addHeaderRow(h.name(), h.value());
+        bodyTypeSelect.setSelectedIndex(bodyTypes.indexOf(r.bodyType()));
+        bodyInput.setText(r.body());
+        formError.setVisible(false);
+        closeSaveRow();
+        updateBodySection();
+        updateHeaderList();
+        loading = false;
+        saveDraft();
+    }
+
+    // --- History and library -----------------------------------------------------------
+
+    private void addToHistory(Req r, String status, Long ms) {
+        history.add(0, r.sent(status, ms, System.currentTimeMillis()));
+        if (history.size() &gt; HISTORY_MAX) history = new ArrayList&lt;&gt;(history.subList(0, HISTORY_MAX));
+        writeList("history", history, true);
+        renderHistory();
+    }
+
+    private static Color statusColor(String status) {
+        try {
+            int n = Integer.parseInt(status);
+            return n &gt;= 400 ? Ui.DANGER : n &gt;= 300 ? new Color(0xb58105) : Ui.SUCCESS;
+        } catch (NumberFormatException e) {
+            return Ui.DANGER;
+        }
+    }
+
+    private static String formatWhen(long at) {
+        Date date = new Date(at);
+        boolean today = DateFormat.getDateInstance().format(date).equals(DateFormat.getDateInstance().format(new Date()));
+        String time = DateFormat.getTimeInstance(DateFormat.SHORT).format(date);
+        return today ? time : DateFormat.getDateInstance(DateFormat.MEDIUM).format(date) + " " + time;
+    }
+
+    private static String methodColor(String m) {
+        return switch (m) {
+            case "GET" -&gt; "#198754";
+            case "POST" -&gt; "#b58105";
+            case "PUT", "PATCH" -&gt; "#0d6efd";
+            case "DELETE" -&gt; "#dc3545";
+            default -&gt; "#6c757d";
+        };
+    }
+
+    /** One request in a list: click it to load it, with a button on the right. */
+    private JComponent makeRow(Req r, String title, String meta, Color metaColor, String action, String actionLabel,
+                               Runnable onLoad, Runnable onAction) {
+        JPanel info = Ui.column();
+        if (title != null) info.add(left(Ui.label(title, 15, Ui.INK, true)));
+        // An HTML label colors the method: Swing labels understand a little HTML.
+        String url = r.url().replace("&amp;", "&amp;amp;").replace("&lt;", "&amp;lt;");
+        info.add(left(Ui.label("&lt;html&gt;&lt;b&gt;&lt;font color='" + methodColor(r.method()) + "'&gt;" + r.method() + "&lt;/font&gt;&lt;/b&gt;&amp;nbsp; "
+            + (url.length() &gt; 48 ? url.substring(0, 47) + "…" : url) + "&lt;/html&gt;", 14, Ui.TEXT, false)));
+        if (meta != null) info.add(left(Ui.label(meta, 13, metaColor, false)));
+        info.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        info.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { onLoad.run(); }
+        });
+        Ui.Button b = Ui.button(action, Ui.Style.OUTLINE, 16, onAction);
+        b.setToolTipText(actionLabel);
+        JPanel li = Ui.weighted(new Component[]{info, b}, new double[]{6, 1}, 6);
+        li.setBorder(new EmptyBorder(6, 0, 6, 0));
+        return li;
+    }
+
+    private void renderHistory() {
+        historyList.removeAll();
+        for (Req e : history) {
+            String meta = e.status() + (e.ms() != null ? " · " + e.ms() + " ms" : "") + (e.at() != null ? " · " + formatWhen(e.at()) : "");
+            historyList.add(makeRow(e, null, meta, statusColor(e.status()), "☆", "Save to library",
+                () -&gt; applyRequest(e), () -&gt; { applyRequest(e); openSaveRow(); }));
+        }
+        historyEmpty.setVisible(history.isEmpty());
+        clearHistoryButton.setVisible(!history.isEmpty());
+        historyTab.setText(history.isEmpty() ? "History" : "History (" + history.size() + ")");
+        historyList.revalidate();
+        historyList.repaint();
+    }
+
+    private void saveLibrary() {
+        writeList("library", library, false);
+        renderLibrary();
+    }
+
+    /** Add a request to the library, or replace the one with that name. True if it replaced one. */
+    private boolean putInLibrary(String name, Req r) {
+        Req entry = r.named(name);
+        for (int i = 0; i &lt; library.size(); i++) {
+            if (library.get(i).name().equalsIgnoreCase(name)) {
+                library.set(i, entry);
+                return true;
+            }
+        }
+        library.add(entry);
+        return false;
+    }
+
+    private void renderLibrary() {
+        library.sort(Comparator.comparing(Req::name, String.CASE_INSENSITIVE_ORDER));
+        libraryList.removeAll();
+        for (Req e : new ArrayList&lt;&gt;(library)) {
+            libraryList.add(makeRow(e, e.name(), null, Ui.MUTED, "×", "Delete " + e.name(), () -&gt; applyRequest(e), () -&gt; {
+                library.remove(e);
+                saveLibrary();
+                showMessage("Deleted “" + e.name() + "”.", false);
+            }));
+        }
+        libraryEmpty.setVisible(library.isEmpty());
+        exportButton.setEnabled(!library.isEmpty());
+        libraryTab.setText(library.isEmpty() ? "Library" : "Library (" + library.size() + ")");
+        libraryList.revalidate();
+        libraryList.repaint();
+    }
+
+    private void openSaveRow() {
+        Req r = currentRequest();
+        String name = defaultName(r);
+        for (Req e : library) if (e.method().equals(r.method()) &amp;&amp; e.url().equals(r.url())) name = e.name();
+        saveName.setText(name);
+        saveRow.setVisible(true);
+        saveRow.revalidate();
+        saveName.requestFocusInWindow();
+        saveName.selectAll();
+    }
+
+    private void toggleSaveRow() {
+        if (saveRow.isVisible()) closeSaveRow(); else openSaveRow();
+    }
+
+    private void closeSaveRow() {
+        saveRow.setVisible(false);
+        saveRow.revalidate();
+    }
+
+    private void confirmSave() {
+        String name = saveName.getText().trim();
+        if (name.isEmpty()) {
+            saveName.requestFocusInWindow();
+            return;
+        }
+        if (urlInput.getText().trim().isEmpty()) {
+            formError.setText("Write a URL before saving.");
+            formError.setVisible(true);
+            return;
+        }
+        boolean replaced = putInLibrary(name, currentRequest());
+        saveLibrary();
+        closeSaveRow();
+        showList(false);
+        showMessage((replaced ? "Updated “" : "Saved “") + name + "”.", false);
+    }
+
+    private void showList(boolean isHistory) {
+        historyPanel.setVisible(isHistory);
+        libraryPanel.setVisible(!isHistory);
+        historyTab.style(isHistory ? Ui.Style.DARK : Ui.Style.OUTLINE);
+        libraryTab.style(isHistory ? Ui.Style.OUTLINE : Ui.Style.DARK);
+        historyPanel.getParent().revalidate();
+    }
+
+    private void showMessage(String text, boolean isError) {
+        savedMessage.setText(text);
+        savedMessage.setForeground(isError ? Ui.DANGER : Ui.SUCCESS);
+        if (clearMessage != null) clearMessage.stop();
+        clearMessage = Ui.later(6000, () -&gt; savedMessage.setText(""));
+    }
+
+    private void clearHistory() {
+        if (!confirmClear) {
+            confirmClear = true;
+            clearHistoryButton.setText("Click again to clear");
+            Ui.later(3000, () -&gt; {
+                confirmClear = false;
+                clearHistoryButton.setText("Clear history");
+            });
+            return;
+        }
+        confirmClear = false;
+        clearHistoryButton.setText("Clear history");
+        history.clear();
+        writeList("history", history, true);
+        renderHistory();
+        showMessage("History cleared.", false);
+    }
+
+    // --- Import and export, with a file chooser ------------------------------------------
+
+    private void startExport() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("make-request-library.json"));
+        if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        Map&lt;String, Object&gt; json = new LinkedHashMap&lt;&gt;();
+        json.put("type", EXPORT_TYPE);
+        json.put("version", 1);
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        json.put("exported", iso.format(new Date()));
+        List&lt;Object&gt; requests = new ArrayList&lt;&gt;();
+        for (Req r : library) requests.add(toJson(r, false));
+        json.put("requests", requests);
+        try {
+            Files.writeString(chooser.getSelectedFile().toPath(), Json.pretty(json) + "\n");
+            showMessage("Exported " + library.size() + (library.size() == 1 ? " request." : " requests."), false);
+        } catch (Exception e) {
+            showMessage("Couldn't write the file: " + e.getMessage(), true);
+        }
+    }
+
+    private void startImport() {
+        JFileChooser chooser = new JFileChooser();
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        Object data;
+        try {
+            data = Json.parse(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            showMessage("“" + file.getName() + "” is not a JSON file.", true);
+            return;
+        }
+        List&lt;?&gt; list = data instanceof List&lt;?&gt; l ? l : data instanceof Map&lt;?, ?&gt; m &amp;&amp; m.get("requests") instanceof List&lt;?&gt; l2 ? l2 : null;
+        if (list == null) {
+            showMessage("“" + file.getName() + "” has no list of requests.", true);
+            return;
+        }
+        int added = 0, updated = 0, skipped = 0;
+        for (Object item : list) {
+            Req r = item instanceof Map ? clean(Json.map(item)) : null;
+            if (r == null) {
+                skipped++;
+                continue;
+            }
+            String n = Json.s(Json.map(item), "name", "").trim();
+            if (n.length() &gt; 100) n = n.substring(0, 100);
+            if (putInLibrary(n.isEmpty() ? defaultName(r) : n, r)) updated++; else added++;
+        }
+        saveLibrary();
+        showList(false);
+        List&lt;String&gt; parts = new ArrayList&lt;&gt;(List.of(added + " added"));
+        if (updated &gt; 0) parts.add(updated + " updated");
+        if (skipped &gt; 0) parts.add(skipped + " skipped (not valid)");
+        showMessage("Imported: " + String.join(", ", parts) + ".", skipped &gt; 0 &amp;&amp; added + updated == 0);
+    }
+
+    // --- Sending -------------------------------------------------------------------------
+
+    private static String formatBytes(int n) {
+        if (n &lt; 1024) return n + " B";
+        if (n &lt; 1024 * 1024) return String.format("%.1f KB", n / 1024.0);
+        return String.format("%.1f MB", n / 1024.0 / 1024.0);
+    }
+
+    private static boolean isText(String contentType) {
+        return contentType.isEmpty() || java.util.regex.Pattern.compile(
+            "^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(contentType).find();
+    }
+
+    private static String bodyText(byte[] bytes, String contentType) {
+        if (bytes.length == 0) return "";
+        if (!isText(contentType)) return "(" + (contentType.isEmpty() ? "binary" : contentType) + ", " + formatBytes(bytes.length) + ", not shown)";
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (contentType.toLowerCase().contains("json") || text.matches("(?s)^\\s*[\\[{].*")) {
+            try {
+                Object v = Json.parse(text);
+                if (v instanceof Map || v instanceof List) return Json.pretty(v);
+            } catch (Exception e) {
+                // Not JSON after all.
+            }
+        }
+        return text;
+    }
+
+    private void showTab(boolean body) {
+        responseScroll.setVisible(body);
+        responseHeaders.setVisible(!body);
+        bodyTab.style(body ? Ui.Style.DARK : Ui.Style.OUTLINE);
+        headersTab.style(body ? Ui.Style.OUTLINE : Ui.Style.DARK);
+        responseSection.revalidate();
+    }
+
+    /** The reason that goes with a status code; HTTP/2 doesn't send one, so we know the common ones. */
+    private static String reason(int code) {
+        return Map.ofEntries(Map.entry(200, "OK"), Map.entry(201, "Created"), Map.entry(204, "No Content"),
+            Map.entry(301, "Moved Permanently"), Map.entry(302, "Found"), Map.entry(304, "Not Modified"),
+            Map.entry(400, "Bad Request"), Map.entry(401, "Unauthorized"), Map.entry(403, "Forbidden"),
+            Map.entry(404, "Not Found"), Map.entry(405, "Method Not Allowed"), Map.entry(429, "Too Many Requests"),
+            Map.entry(500, "Internal Server Error"), Map.entry(502, "Bad Gateway"), Map.entry(503, "Service Unavailable"))
+            .getOrDefault(code, "");
+    }
+
+    private void send() {
+        formError.setVisible(false);
+        requestError.setVisible(false);
+        Req r = currentRequest();
+        URI url = parseUrl(r.url());
+        if (url == null) {
+            formError.setText("Write a full address that starts with http:// or https://.");
+            formError.setVisible(true);
+            return;
+        }
+        HttpRequest request;
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(60));
+            String type = null;
+            for (Header h : r.headers()) {
+                if (isForbidden(h.name())) continue;
+                builder.header(h.name(), h.value()); // throws on invalid names
+                if (h.name().equalsIgnoreCase("Content-Type")) type = h.value();
+            }
+            boolean hasBody = !noBody.contains(r.method()) &amp;&amp; !r.body().isEmpty();
+            if (hasBody &amp;&amp; r.bodyType().equals("json")) {
+                try {
+                    Json.parse(r.body());
+                } catch (IllegalArgumentException e) {
+                    formError.setText("The body is not valid JSON: " + e.getMessage());
+                    formError.setVisible(true);
+                    return;
+                }
+            }
+            if (hasBody &amp;&amp; type == null) builder.header("Content-Type", contentTypes.get(r.bodyType()));
+            builder.method(r.method(), hasBody ? HttpRequest.BodyPublishers.ofString(r.body()) : HttpRequest.BodyPublishers.noBody());
+            request = builder.build();
+        } catch (Exception e) {
+            formError.setText("A header is not valid: " + e.getMessage());
+            formError.setVisible(true);
+            return;
+        }
+        saveDraft();
+        setSending(true);
+        long started = System.nanoTime();
+        cancelled = false;
+        call = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+        call.whenComplete((resp, error) -&gt; SwingUtilities.invokeLater(() -&gt; {
+            call = null;
+            setSending(false);
+            long ms = (System.nanoTime() - started) / 1_000_000;
+            if (error == null) {
+                byte[] bytes = resp.body();
+                String contentType = resp.headers().firstValue("Content-Type").orElse("");
+                statusBadge.setText((resp.statusCode() + " " + reason(resp.statusCode())).trim());
+                statusBadge.setBackground(statusColor(Integer.toString(resp.statusCode())));
+                timing.setText(ms + " ms · " + formatBytes(bytes.length));
+                boolean redirected = !resp.uri().equals(url);
+                finalUrl.setVisible(redirected);
+                finalUrl.setText(redirected ? "Redirected to " + resp.uri() : "");
+                responseBody.setText(r.method().equals("HEAD") ? "(HEAD responses have no body)" : bodyText(bytes, contentType));
+                responseBody.setCaretPosition(0);
+                responseHeaders.removeAll();
+                int i = 0;
+                for (Map.Entry&lt;String, List&lt;String&gt;&gt; h : new TreeMap&lt;&gt;(resp.headers().map()).entrySet()) {
+                    for (String v : h.getValue()) {
+                        responseHeaders.add(Ui.tableRow(List.of(h.getKey().toLowerCase(), v), false, i++ % 2 == 0, new double[]{1, 1.6}, 14));
+                    }
+                }
+                headersTab.setText("Headers (" + i + ")");
+                showTab(true);
+                responseSection.setVisible(true);
+                addToHistory(r, Integer.toString(resp.statusCode()), ms);
+            } else {
+                responseSection.setVisible(false);
+                Throwable cause = error.getCause() != null ? error.getCause() : error;
+                if (cancelled || error instanceof CancellationException) {
+                    showError("The request was cancelled.");
+                    addToHistory(r, "cancelled", null);
+                } else {
+                    showError("The request failed before a response could be read.\n\n" + cause.getClass().getSimpleName() + ": "
+                        + cause.getMessage() + "\n\nIt can be a typo in the address, a server that is down, or no network.");
+                    addToHistory(r, "error", null);
+                }
+            }
+            responseSection.getParent().revalidate();
+        }));
+    }
+
+    private void cancel() {
+        cancelled = true;
+        if (call != null) call.cancel(true);
+    }
+
+    // A full http:// or https:// address, or null.
+    private static URI parseUrl(String text) {
+        try {
+            URI u = new URI(text);
+            if (!"http".equals(u.getScheme()) &amp;&amp; !"https".equals(u.getScheme()) || u.getHost() == null || u.getHost().isEmpty()) return null;
+            return u;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void showError(String message) {
+        requestError.setText(message);
+        requestError.setVisible(true);
+    }
+
+    private void setSending(boolean sending) {
+        sendButton.setText(sending ? "Cancel" : "Send");
+        sendButton.style(sending ? Ui.Style.DANGER : Ui.Style.PRIMARY);
+    }
+
+    public static void main(String[] args) {
+        Ui.start(MakeRequest::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show images: when the <code>Content-Type</code> starts with <code>image/</code>, read the bytes with <code>ImageIO.read</code> and show them in a <code>JLabel</code>.</li>
+    <li>Add a button that copies the request as a <code>curl</code> command.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/make-request/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/make-request/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,454 @@
+---
+layout: default
+title: "Quiz"
+permalink: /tutorials/java/quiz/
+chapter: "11"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "quiz", "JSON", "resources", "getResourceAsStream", "readAllBytes", "records", "Collections.shuffle", "deck", "Timer", "paintComponent", "MouseListener", "keyboard"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Quiz</h1>
+<p>Five questions about a topic picked at random: animals, space, the human body, food and drink, around the world, science and inventions, the ocean, or sports and games. The questions are in a JSON file, the same as the web version's, and are dealt from a shuffled deck, so you only see a question again once you have seen all the others in its topic.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/quiz/menu.webp" alt="The menu of Quiz" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/quiz/game.webp" alt="Quiz running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>quiz</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Quiz.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>questions.json</code> from <code>res/</code>, a folder next to <code>src</code> that is on the class path when the app runs.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Quiz</code></pre>
+
+  <h2>Step 2: The questions</h2>
+<pre><code class="language-java">private record Question(String question, List&lt;String&gt; answers, int correct) {}</code></pre>
+<pre><code class="language-java">private record Topic(String name, List&lt;Question&gt; questions) {}</code></pre>
+<pre><code class="language-java">private static List&lt;Topic&gt; loadTopics() {
+    try (InputStream in = Quiz.class.getResourceAsStream("/questions.json")) {
+        Map&lt;String, Object&gt; data = Json.object(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        List&lt;Topic&gt; list = new ArrayList&lt;&gt;();
+        for (Object t : Json.list(data.get("topics"))) {
+            Map&lt;String, Object&gt; tm = Json.map(t);
+            List&lt;Question&gt; qs = new ArrayList&lt;&gt;();
+            for (Object q : Json.list(tm.get("questions"))) {
+                Map&lt;String, Object&gt; qm = Json.map(q);
+                List&lt;String&gt; answers = new ArrayList&lt;&gt;();
+                for (Object a : Json.list(qm.get("answers"))) answers.add(Json.s(a));
+                qs.add(new Question(Json.s(qm.get("question")), answers, Json.i(qm.get("correct"))));
+            }
+            list.add(new Topic(Json.s(tm.get("name")), qs));
+        }
+        return list;
+    } catch (Exception e) {
+        throw new IllegalStateException("Could not read questions.json", e);
+    }
+}</code></pre>
+  <p>The file is in <code>res/</code>, on the class path. <code>readAllBytes</code> reads the whole stream at once, and <code>new String(..., UTF_8)</code> makes it text. Each topic and question becomes a record. Without the file the game can't work, so a missing file throws an exception that stops the app with a clear message.</p>
+
+  <h2>Step 3: A game</h2>
+<pre><code class="language-java">private void newGame() {
+    if (next != null) next.stop();
+    List&lt;Topic&gt; others = new ArrayList&lt;&gt;(topics);
+    others.remove(topic);
+    if (others.isEmpty()) others = topics;
+    Topic t = others.get(random.nextInt(others.size()));
+    topic = t;
+    // Deal from the topic's deck; a new shuffled deck when it runs low.
+    List&lt;Question&gt; deck = decks.get(t.name());
+    if (deck == null || deck.size() &lt; PER_GAME) {
+        deck = new ArrayList&lt;&gt;(t.questions());
+        Collections.shuffle(deck);
+        decks.put(t.name(), deck);
+    }
+    List&lt;Question&gt; qs = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; PER_GAME; i++) qs.add(deck.remove(0));
+    questions = qs;
+    results.clear();
+    current = 0;
+    score = 0;
+    answered = false;
+    Collections.shuffle(order);
+}</code></pre>
+  <p>A new topic, not the same as last time. Each topic has its own deck, kept between games in a map, and five questions are dealt from it; when fewer than five are left, a new shuffled deck is made. The four answers are shown in a random order too: <code>order</code> is shuffled for each question.</p>
+
+  <h2>Step 4: Answering</h2>
+<pre><code class="language-java">private void answer(int index) {
+    if (answered || current &gt;= questions.size()) return;
+    answered = true;
+    Question q = questions.get(current);
+    boolean right = index == q.correct();
+    results.add(right);
+    for (Answer a : answerViews) {
+        a.setCursor(Cursor.getDefaultCursor());
+        if (a.index == q.correct()) {
+            a.fill = new Color(0xd9f2df);
+            a.edge = new Color(0x2e9e4f);
+        } else if (a.index == index) {
+            a.fill = new Color(0xfbdcdc);
+            a.edge = new Color(0xd93a3a);
+        }
+        a.repaint();
+    }
+    if (right) {
+        score++;
+        Sound.play(Sound.Tone.of(784, 120, Sound.Wave.TRIANGLE, 0.15), Sound.Tone.of(1046, 160, Sound.Wave.TRIANGLE, 0.15).delay(110));
+    } else {
+        Sound.play(Sound.Tone.of(220, 250, Sound.Wave.SAWTOOTH, 0.1).to(160));
+    }
+    scoreText.setText("Score: " + score);
+    next = Ui.later(NEXT_TIME, () -&gt; {
+        current++;
+        answered = false;
+        Collections.shuffle(order);
+        show();
+    });
+}</code></pre>
+  <p>The right answer turns green, and yours red if it was wrong. After a moment, the next question comes.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Answer five questions: the score and the dots show how you did.</li>
+    <li>Play many games: a question only comes again after the whole topic.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Quiz.java</strong></p>
+<pre><code class="language-java">// Quiz: five questions about a topic.
+//
+// The questions are in res/questions.json, the same file as the web
+// version. Each topic has a "deck" of its questions in a random order,
+// and the questions are dealt from it, so you only get a question again
+// when you have seen all the others.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Quiz extends Game {
+    static final int PER_GAME = 5;
+    static final int NEXT_TIME = 1200;  // ms to show the right answer before going on
+
+    private record Question(String question, List&lt;String&gt; answers, int correct) {}
+
+    private record Topic(String name, List&lt;Question&gt; questions) {}
+
+    private final List&lt;Topic&gt; topics = loadTopics();
+    private final Map&lt;String, List&lt;Question&gt;&gt; decks = new HashMap&lt;&gt;();
+    private final Random random = new Random();
+
+    private Topic topic = null;
+    private List&lt;Question&gt; questions = List.of();
+    private final List&lt;Boolean&gt; results = new ArrayList&lt;&gt;();
+    private int current = 0, score = 0;
+    private boolean answered = false;
+    private List&lt;Integer&gt; order = new ArrayList&lt;&gt;(List.of(0, 1, 2, 3));
+    private Timer next;
+
+    private JLabel topicText, progressText, scoreText;
+    private JPanel statusRow, dots, answersBox;
+    private Ui.Text questionText, resultText, resultWords;
+    private Ui.Button restartButton;
+    private final List&lt;Answer&gt; answerViews = new ArrayList&lt;&gt;();
+
+    public Quiz() {
+        super("Quiz");
+    }
+
+    private static List&lt;Topic&gt; loadTopics() {
+        try (InputStream in = Quiz.class.getResourceAsStream("/questions.json")) {
+            Map&lt;String, Object&gt; data = Json.object(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            List&lt;Topic&gt; list = new ArrayList&lt;&gt;();
+            for (Object t : Json.list(data.get("topics"))) {
+                Map&lt;String, Object&gt; tm = Json.map(t);
+                List&lt;Question&gt; qs = new ArrayList&lt;&gt;();
+                for (Object q : Json.list(tm.get("questions"))) {
+                    Map&lt;String, Object&gt; qm = Json.map(q);
+                    List&lt;String&gt; answers = new ArrayList&lt;&gt;();
+                    for (Object a : Json.list(qm.get("answers"))) answers.add(Json.s(a));
+                    qs.add(new Question(Json.s(qm.get("question")), answers, Json.i(qm.get("correct"))));
+                }
+                list.add(new Topic(Json.s(tm.get("name")), qs));
+            }
+            return list;
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not read questions.json", e);
+        }
+    }
+
+    @Override protected boolean canContinue() { return topic != null &amp;&amp; current &lt; questions.size(); }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() {
+        if (next != null) next.stop();
+        if (answered) {
+            // Go on to the next question when we come back.
+            current++;
+            answered = false;
+        }
+    }
+
+    private void newGame() {
+        if (next != null) next.stop();
+        List&lt;Topic&gt; others = new ArrayList&lt;&gt;(topics);
+        others.remove(topic);
+        if (others.isEmpty()) others = topics;
+        Topic t = others.get(random.nextInt(others.size()));
+        topic = t;
+        // Deal from the topic's deck; a new shuffled deck when it runs low.
+        List&lt;Question&gt; deck = decks.get(t.name());
+        if (deck == null || deck.size() &lt; PER_GAME) {
+            deck = new ArrayList&lt;&gt;(t.questions());
+            Collections.shuffle(deck);
+            decks.put(t.name(), deck);
+        }
+        List&lt;Question&gt; qs = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; PER_GAME; i++) qs.add(deck.remove(0));
+        questions = qs;
+        results.clear();
+        current = 0;
+        score = 0;
+        answered = false;
+        Collections.shuffle(order);
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Quiz"));
+        topicText = new JLabel("", SwingConstants.CENTER) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setColor(new Color(0xf6e3a1));
+                g.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), getHeight(), getHeight()));
+                g.dispose();
+                super.paintComponent(g0);
+            }
+        };
+        topicText.setFont(Ui.font(14, true));
+        topicText.setForeground(new Color(0x6b4f12));
+        topicText.setBorder(new EmptyBorder(5, 14, 5, 14));
+        topicText.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(Ui.gap(8));
+        card.add(topicText);
+        card.add(Ui.gap(16));
+        progressText = Ui.label("", 15, new Color(0x666666), false);
+        scoreText = Ui.label("", 15, new Color(0x666666), false);
+        statusRow = new JPanel(new BorderLayout());
+        statusRow.setOpaque(false);
+        statusRow.add(progressText, BorderLayout.WEST);
+        statusRow.add(scoreText, BorderLayout.EAST);
+        statusRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        card.add(statusRow);
+        dots = Ui.flow(8, true);
+        card.add(Ui.gap(12));
+        card.add(dots);
+        questionText = Ui.text("", 21, Ui.INK);
+        card.add(Ui.gap(16));
+        card.add(questionText);
+        card.add(Ui.gap(16));
+        answersBox = new JPanel(new GridLayout(2, 2, 10, 10));
+        answersBox.setOpaque(false);
+        card.add(answersBox);
+        resultText = Ui.text("", 36, Ui.TEXT, true);
+        resultWords = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(16));
+        card.add(resultText);
+        card.add(resultWords);
+        card.add(Ui.gap(10));
+        restartButton = Ui.button("Play again", Ui.Style.BLACK, 16, () -&gt; {
+            newGame();
+            show();
+        }).compact();
+        card.add(restartButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Every game has a topic, picked at random: animals, space, the human body, food and drink, around the world, science and inventions, the ocean, or sports and games.",
+            "You get five questions about the topic. Click the answer you think is right, or press 1 to 4.",
+            "The right answer turns green. If you picked a wrong one, it turns red.",
+            "Each topic has 50 questions, and you won't get the same question again until you have seen them all.")));
+        for (int k = 0; k &lt; 4; k++) {
+            int slot = k;
+            card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_1 + k, 0), "answer" + k);
+            card.getActionMap().put("answer" + k, new AbstractAction() {
+                @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                    if (slot &lt; answerViews.size()) answer(answerViews.get(slot).index);
+                }
+            });
+        }
+        show();
+        return page.root();
+    }
+
+    /** An answer to click: a white box with the text wrapped to fit. */
+    final class Answer extends JComponent {
+        final String text;
+        final int index;
+        Color fill = Color.WHITE, edge = new Color(0xd6d6d6);
+
+        Answer(String text, int index) {
+            this.text = text;
+            this.index = index;
+            setPreferredSize(new Dimension(150, 64));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { answer(index); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            RoundRectangle2D r = new RoundRectangle2D.Double(1, 1, w - 2, h - 2, 16, 16);
+            g.setColor(fill);
+            g.fill(r);
+            g.setColor(edge);
+            g.setStroke(new BasicStroke(2));
+            g.draw(r);
+            g.setColor(new Color(0x222222));
+            g.setFont(Ui.font(16));
+            List&lt;String&gt; lines = new ArrayList&lt;&gt;();
+            String line = "";
+            for (String word : text.split(" ")) {
+                String next = line.isEmpty() ? word : line + " " + word;
+                if (!line.isEmpty() &amp;&amp; g.getFontMetrics().stringWidth(next) &gt; w - 16) {
+                    lines.add(line);
+                    line = word;
+                } else {
+                    line = next;
+                }
+            }
+            lines.add(line);
+            double lh = g.getFontMetrics().getHeight(), y = h / 2.0 - lh * (lines.size() - 1) / 2;
+            for (String l : lines) {
+                Ui.centerText(g, l, w / 2.0, y);
+                y += lh;
+            }
+            g.dispose();
+        }
+    }
+
+    private void show() {
+        if (topic == null || topicText == null) return;
+        topicText.setText(topic.name().toUpperCase());
+        scoreText.setText("Score: " + score);
+        dots.removeAll();
+        for (int i = 0; i &lt; questions.size(); i++) {
+            int n = i;
+            JComponent dot = new JComponent() {
+                @Override protected void paintComponent(Graphics g0) {
+                    Graphics2D g = Ui.smooth(g0.create());
+                    Ellipse2D e = new Ellipse2D.Double(1, 1, 10, 10);
+                    if (n &lt; results.size()) {
+                        g.setColor(results.get(n) ? new Color(0x2e9e4f) : new Color(0xd93a3a));
+                        g.fill(e);
+                    } else if (n == current) {
+                        g.setColor(Color.WHITE);
+                        g.fill(e);
+                        g.setColor(new Color(0x222222));
+                        g.setStroke(new BasicStroke(2));
+                        g.draw(e);
+                    } else {
+                        g.setColor(new Color(0xdddddd));
+                        g.fill(e);
+                    }
+                    g.dispose();
+                }
+            };
+            dot.setPreferredSize(new Dimension(12, 12));
+            dots.add(dot);
+        }
+        dots.revalidate();
+        dots.repaint();
+        answersBox.removeAll();
+        answerViews.clear();
+        if (current &gt;= questions.size()) {
+            statusRow.setVisible(false);
+            questionText.setVisible(false);
+            answersBox.setVisible(false);
+            String words = score == questions.size() ? "Amazing! All of them right!"
+                : score &gt;= questions.size() - 2 ? "Well done!" : "Better luck with the next topic!";
+            resultText.setText(score + " / " + questions.size());
+            resultWords.setText(words);
+            resultText.setVisible(true);
+            resultWords.setVisible(true);
+            restartButton.setVisible(true);
+            return;
+        }
+        statusRow.setVisible(true);
+        questionText.setVisible(true);
+        answersBox.setVisible(true);
+        resultText.setVisible(false);
+        resultWords.setVisible(false);
+        restartButton.setVisible(false);
+        Question q = questions.get(current);
+        progressText.setText("Question " + (current + 1) + " of " + questions.size());
+        questionText.setText(q.question());
+        for (int index : order) {
+            Answer a = new Answer(q.answers().get(index), index);
+            answerViews.add(a);
+            answersBox.add(a);
+        }
+        answersBox.revalidate();
+        answersBox.repaint();
+    }
+
+    private void answer(int index) {
+        if (answered || current &gt;= questions.size()) return;
+        answered = true;
+        Question q = questions.get(current);
+        boolean right = index == q.correct();
+        results.add(right);
+        for (Answer a : answerViews) {
+            a.setCursor(Cursor.getDefaultCursor());
+            if (a.index == q.correct()) {
+                a.fill = new Color(0xd9f2df);
+                a.edge = new Color(0x2e9e4f);
+            } else if (a.index == index) {
+                a.fill = new Color(0xfbdcdc);
+                a.edge = new Color(0xd93a3a);
+            }
+            a.repaint();
+        }
+        if (right) {
+            score++;
+            Sound.play(Sound.Tone.of(784, 120, Sound.Wave.TRIANGLE, 0.15), Sound.Tone.of(1046, 160, Sound.Wave.TRIANGLE, 0.15).delay(110));
+        } else {
+            Sound.play(Sound.Tone.of(220, 250, Sound.Wave.SAWTOOTH, 0.1).to(160));
+        }
+        scoreText.setText("Score: " + score);
+        next = Ui.later(NEXT_TIME, () -&gt; {
+            current++;
+            answered = false;
+            Collections.shuffle(order);
+            show();
+        });
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Quiz().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a topic of your own to <code>questions.json</code>.</li>
+    <li>Add a timer: ten seconds to answer each question.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/quiz/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/quiz/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

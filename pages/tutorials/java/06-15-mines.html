@@ -1,0 +1,489 @@
+---
+layout: default
+title: "Mines"
+permalink: /tutorials/java/mines/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "probability", "chance", "multiplier", "house edge", "HashSet", "Collections.shuffle", "subList", "JComboBox", "paintComponent", "Path2D", "GradientPaint", "Ui.animate", "sound"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Mines</h1>
+<p>Twenty-five tiles hide gems and bombs. Set your bet and the number of bombs, and turn tiles over: every gem makes your win bigger, and a bomb loses the bet. The trick is knowing when to cash out. The pay is fair math, with a small cut for the casino, and the gem and the bomb are drawn as shapes.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/mines/menu.webp" alt="The menu of Mines" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/mines/game.webp" alt="Mines running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>mines</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Mines.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Mines</code></pre>
+
+  <h2>Step 2: The pay</h2>
+<pre><code class="language-java">private static double multiplier(int gems, int bombCount) {
+    double chance = 1;
+    for (int i = 0; i &lt; gems; i++) chance *= (double) (TILES - bombCount - i) / (TILES - i);
+    return HOUSE / chance;
+}</code></pre>
+  <p>With 3 bombs, the chance that the first tile is a gem is 22/25. If it was, 24 tiles are left with 21 gems, so the second is 21/24, and so on: the chance of a row of gems is all of them multiplied. A fair pay is the bet divided by that chance, and the casino keeps 3 %: <code>HOUSE</code> is 0.97. More bombs make every gem rarer, so they pay more. The <code>(double)</code> makes the division a real one: <code>22 / 25</code> with two <code>int</code>s is 0.</p>
+<pre><code class="language-java">private int cashValue() {
+    return (int) Math.floor(bet * multiplier(opened.size(), bombCount));
+}</code></pre>
+
+  <h2>Step 3: Starting</h2>
+<pre><code class="language-java">private void start() {
+    if (coins == 0) {
+        coins = START_COINS;
+        bet = 10;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        show();
+        return;
+    }
+    bet = Math.min(bet, coins);
+    coins -= bet;
+    List&lt;Integer&gt; all = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; TILES; i++) all.add(i);
+    Collections.shuffle(all);
+    bombs = new HashSet&lt;&gt;(all.subList(0, bombCount));
+    opened.clear();
+    hit = null;
+    playing = true;
+    status = "Turn over a tile. Find gems, avoid the bombs!";
+    save();
+    show();
+}</code></pre>
+  <p>The bombs go under random tiles: the numbers 0 to 24 shuffled, and the first few taken, into a <code>HashSet</code>, so <code>bombs.contains(i)</code> is quick.</p>
+
+  <h2>Step 4: Turning over a tile</h2>
+<pre><code class="language-java">private void openTile(int i) {
+    if (!playing || opened.contains(i)) return;
+    if (bombs.contains(i)) {
+        hit = i;
+        playing = false;
+        status = "Boom! You lose " + bet + " coins." + (coins == 0 ? " You are out of coins." : "");
+        Sound.play(Sound.Tone.of(120, 500, Sound.Wave.NOISE, 0.3).attack(2), Sound.Tone.of(90, 400, Sound.Wave.SQUARE, 0.12).to(40));
+        save();
+        show();
+        grid.popTile = i;
+        Ui.animate(350, t -&gt; {
+            grid.pop = 1 + 0.2 * Math.sin(t * Math.PI);
+            grid.repaint();
+        }, () -&gt; grid.popTile = -1);
+        return;
+    }
+    opened.add(i);
+    Sound.play(Sound.Tone.of(1046 + opened.size() * 60, 120, Sound.Wave.TRIANGLE, 0.12).attack(2));
+    if (opened.size() == TILES - bombCount) {
+        status = "You found every gem!";
+        cashOut();
+        return;
+    }
+    status = opened.size() + (opened.size() == 1 ? " gem" : " gems") + ". Cash out " + cashValue() + ", or keep going?";
+    show();
+}</code></pre>
+  <p>A bomb ends the round with a bang: noise and a low square wave, together, and the tile pops with <code>Ui.animate</code>. A gem plays a note that goes a little higher with each one. Finding every gem cashes out by itself.</p>
+<pre><code class="language-java">private void cashOut() {
+    int win = cashValue();
+    coins += win;
+    playing = false;
+    status = (opened.size() == TILES - bombCount ? status + " " : "") + "You cash out " + win + " coins!";
+    Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    save();
+    show();
+}</code></pre>
+
+  <h2>Step 5: The tiles</h2>
+<pre><code class="language-java">// A cut gem: a pale blue diamond with facets.
+private void gem(Graphics2D g, double cx, double cy) {
+    double s = 15;
+    Path2D outline = new Path2D.Double();
+    outline.moveTo(cx - s, cy - s * 0.35);
+    outline.lineTo(cx - s * 0.5, cy - s * 0.9);
+    outline.lineTo(cx + s * 0.5, cy - s * 0.9);
+    outline.lineTo(cx + s, cy - s * 0.35);
+    outline.lineTo(cx, cy + s);
+    outline.closePath();
+    g.setPaint(new GradientPaint((float) cx, (float) (cy - s), new Color(0xd6f4ff), (float) cx, (float) (cy + s), new Color(0x3aa0e0)));
+    g.fill(outline);
+    g.setColor(new Color(0x1d6fa8));
+    g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+    g.draw(outline);
+    Path2D facets = new Path2D.Double();
+    facets.moveTo(cx - s, cy - s * 0.35);
+    facets.lineTo(cx + s, cy - s * 0.35);
+    facets.moveTo(cx - s * 0.5, cy - s * 0.9);
+    facets.lineTo(cx - s * 0.25, cy - s * 0.35);
+    facets.lineTo(cx, cy + s);
+    facets.lineTo(cx + s * 0.25, cy - s * 0.35);
+    facets.lineTo(cx + s * 0.5, cy - s * 0.9);
+    g.draw(facets);
+}</code></pre>
+<pre><code class="language-java">// A round black bomb with a shine, a fuse and a spark.
+private void bomb(Graphics2D g, double cx, double cy) {
+    double r = 12;
+    cy += 3;
+    g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - 4, cy - 4), (float) r * 1.4f, new float[]{0, 1},
+        new Color[]{new Color(0x6a6a6a), new Color(0x111111)}));
+    g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+    g.setColor(new Color(0x333333));
+    g.fillRect((int) (cx + 4), (int) (cy - r - 3), 6, 5);
+    g.setColor(new Color(0xc9a46a));
+    g.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+    g.draw(new QuadCurve2D.Double(cx + 7, cy - r - 3, cx + 10, cy - r - 10, cx + 15, cy - r - 8));
+    g.setColor(new Color(0xffb020));
+    g.fill(new Ellipse2D.Double(cx + 13, cy - r - 11, 6, 6));
+}</code></pre>
+  <p>The gem is a <code>Path2D</code> of straight lines, a cut stone, filled with a <code>GradientPaint</code> from light to dark blue, with lines for its facets. The bomb is a dark circle with a fuse and a spark. <code>paintComponent</code> draws the 25 tiles, and a mouse listener turns the place of a click into a tile number, as in <a href="/tutorials/java/keno/">Keno</a>.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Start with 3 bombs: "Next gem: 1.10x" before the first tile.</li>
+    <li>Find two gems and cash out: the bet times about 1.26.</li>
+    <li>Hit a bomb: the tile pops, and the bet is gone.</li>
+    <li>With 20 bombs, one gem pays almost 5 times the bet.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Mines.java</strong></p>
+<pre><code class="language-java">// Mines: find gems among 25 tiles, and cash out before you hit a bomb.
+//
+// The win after a number of gems is the bet divided by the chance of
+// finding that many gems in a row, times HOUSE (the casino keeps 3%). The
+// chance of the first gem is (25 - bombs) / 25, of the second
+// (24 - bombs) / 24, and so on.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.QuadCurve2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Mines extends Game {
+    static final int TILES = 25;
+    static final int START_COINS = 100;
+    static final int BET_STEP = 5;
+    static final int MAX_BET = 50;
+    static final double HOUSE = 0.97;  // the casino keeps 3 percent
+
+    private final List&lt;Integer&gt; bombChoices = List.of(1, 3, 5, 10, 20);
+
+    private int coins = START_COINS, bet = 10, bombCount = 3;
+    private Set&lt;Integer&gt; bombs = new HashSet&lt;&gt;();
+    private final List&lt;Integer&gt; opened = new ArrayList&lt;&gt;();
+    private boolean playing = false;
+    private Integer hit = null;
+    private String status = "Choose your bet and the number of bombs, and press Start.";
+
+    private Grid grid;
+    private Ui.Text statusText;
+    private JLabel betText, coinsText, nextText;
+    private Ui.Button betMinus, betPlus, playButton;
+    private JComboBox&lt;String&gt; bombsSelect;
+
+    public Mines() {
+        super("Mines");
+    }
+
+    @Override protected boolean canContinue() { return playing; }
+
+    @Override protected void onNewGame() {
+        coins = prefs.getInt("coins", START_COINS);
+        bet = prefs.getInt("bet", 10);
+        bombCount = prefs.getInt("bombs", 3);
+        playing = false;
+        opened.clear();
+        hit = null;
+        bombs = new HashSet&lt;&gt;();
+        status = "Choose your bet and the number of bombs, and press Start.";
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Mines"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 16, 16, 16));
+        grid = new Grid();
+        felt.add(grid);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(40, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Bet", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(8));
+        bombsSelect = Ui.select(bombChoices.stream().map(String::valueOf).toList(), Math.max(0, bombChoices.indexOf(bombCount)), i -&gt; {
+            bombCount = bombChoices.get(i);
+            prefs.putInt("bombs", bombCount);
+            showNumbers();
+        });
+        bombsSelect.setMaximumSize(new Dimension(90, 36));
+        bombsSelect.setPreferredSize(new Dimension(90, 32));
+        nextText = Ui.label("", 15, Ui.MUTED, false);
+        JPanel bombRow = new JPanel(new BorderLayout());
+        bombRow.setOpaque(false);
+        bombRow.add(Ui.inline(8, Ui.label("Bombs:", 16, Ui.TEXT, true), bombsSelect), BorderLayout.WEST);
+        bombRow.add(nextText, BorderLayout.EAST);
+        bombRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        card.add(bombRow);
+        card.add(Ui.gap(10));
+        playButton = Ui.mainButton("Start", () -&gt; {
+            if (playing) cashOut(); else start();
+        });
+        card.add(playButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Choose your bet and how many bombs to hide among the 25 tiles, and press Start.",
+            "Click tiles to turn them over. A gem makes your win bigger. A bomb loses your bet.",
+            "Press Cash out at any time to take your win and stop. Every gem makes the next tile more dangerous, so the trick is knowing when to stop.",
+            "More bombs make every gem worth more. With 1 bomb, the first gem only adds 1 percent; with 20 bombs, the first gem gives 4.85 times your bet.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        show();
+        return page.root();
+    }
+
+    /** The 25 tiles: raised green tiles to click, and gems and bombs when turned over. */
+    final class Grid extends JComponent {
+        static final int TILE_H = 66;
+        double popTile = -1, pop = 1;
+
+        Grid() {
+            setPreferredSize(new Dimension(300, 5 * TILE_H));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 5 * TILE_H));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    int col = e.getX() * 5 / getWidth(), row = e.getY() / TILE_H;
+                    if (col &gt;= 0 &amp;&amp; col &lt; 5 &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; 5) openTile(row * 5 + col);
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double cw = getWidth() / 5.0;
+            boolean over = !playing &amp;&amp; (!opened.isEmpty() || hit != null);
+            for (int i = 0; i &lt; TILES; i++) {
+                double x = (i % 5) * cw + 4, y = (i / 5) * TILE_H + 4, w = cw - 8, h = TILE_H - 8;
+                boolean isBomb = bombs.contains(i), isOpen = opened.contains(i) || (hit != null &amp;&amp; hit == i);
+                Graphics2D tg = (Graphics2D) g.create();
+                if (i == popTile) {
+                    tg.translate(x + w / 2, y + h / 2);
+                    tg.scale(pop, pop);
+                    tg.translate(-x - w / 2, -y - h / 2);
+                }
+                if (isOpen || over) {
+                    if (!isOpen) tg.setComposite(AlphaComposite.SrcOver.derive(0.45f));  // shown at the end, not turned by you
+                    RoundRectangle2D r = new RoundRectangle2D.Double(x, y + 4, w, h - 4, 20, 20);
+                    Point2D c = new Point2D.Double(x + w / 2, y + 4 + (h - 4) / 2);
+                    if (hit != null &amp;&amp; i == hit) {
+                        tg.setPaint(new RadialGradientPaint(c, 36, new float[]{0, 1}, new Color[]{new Color(0xff8a65), new Color(0xb3202a)}));
+                    } else if (isBomb) {
+                        tg.setColor(new Color(0x12402a));
+                    } else {
+                        tg.setPaint(new RadialGradientPaint(c, 36, new float[]{0, 1}, new Color[]{new Color(0x78, 0xdc, 0xff, 0x59), new Color(0x12402a)}));
+                    }
+                    tg.fill(r);
+                    if (isBomb) bomb(tg, c.getX(), c.getY());
+                    else gem(tg, c.getX(), c.getY());
+                } else {
+                    // A raised green tile with a darker edge under it.
+                    tg.setColor(new Color(0x154a2f));
+                    tg.fill(new RoundRectangle2D.Double(x, y, w, h, 20, 20));
+                    tg.setPaint(new GradientPaint((float) x, (float) y, new Color(0x3c9d6b), (float) (x + w), (float) (y + h), new Color(0x226b45)));
+                    tg.fill(new RoundRectangle2D.Double(x, y, w, h - 4, 20, 20));
+                }
+                tg.dispose();
+            }
+            g.dispose();
+        }
+
+        // A cut gem: a pale blue diamond with facets.
+        private void gem(Graphics2D g, double cx, double cy) {
+            double s = 15;
+            Path2D outline = new Path2D.Double();
+            outline.moveTo(cx - s, cy - s * 0.35);
+            outline.lineTo(cx - s * 0.5, cy - s * 0.9);
+            outline.lineTo(cx + s * 0.5, cy - s * 0.9);
+            outline.lineTo(cx + s, cy - s * 0.35);
+            outline.lineTo(cx, cy + s);
+            outline.closePath();
+            g.setPaint(new GradientPaint((float) cx, (float) (cy - s), new Color(0xd6f4ff), (float) cx, (float) (cy + s), new Color(0x3aa0e0)));
+            g.fill(outline);
+            g.setColor(new Color(0x1d6fa8));
+            g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(outline);
+            Path2D facets = new Path2D.Double();
+            facets.moveTo(cx - s, cy - s * 0.35);
+            facets.lineTo(cx + s, cy - s * 0.35);
+            facets.moveTo(cx - s * 0.5, cy - s * 0.9);
+            facets.lineTo(cx - s * 0.25, cy - s * 0.35);
+            facets.lineTo(cx, cy + s);
+            facets.lineTo(cx + s * 0.25, cy - s * 0.35);
+            facets.lineTo(cx + s * 0.5, cy - s * 0.9);
+            g.draw(facets);
+        }
+
+        // A round black bomb with a shine, a fuse and a spark.
+        private void bomb(Graphics2D g, double cx, double cy) {
+            double r = 12;
+            cy += 3;
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - 4, cy - 4), (float) r * 1.4f, new float[]{0, 1},
+                new Color[]{new Color(0x6a6a6a), new Color(0x111111)}));
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            g.setColor(new Color(0x333333));
+            g.fillRect((int) (cx + 4), (int) (cy - r - 3), 6, 5);
+            g.setColor(new Color(0xc9a46a));
+            g.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new QuadCurve2D.Double(cx + 7, cy - r - 3, cx + 10, cy - r - 10, cx + 15, cy - r - 8));
+            g.setColor(new Color(0xffb020));
+            g.fill(new Ellipse2D.Double(cx + 13, cy - r - 11, 6, 6));
+        }
+    }
+
+    private void save() {
+        prefs.putInt("coins", coins);
+        prefs.putInt("bet", bet);
+    }
+
+    private static double multiplier(int gems, int bombCount) {
+        double chance = 1;
+        for (int i = 0; i &lt; gems; i++) chance *= (double) (TILES - bombCount - i) / (TILES - i);
+        return HOUSE / chance;
+    }
+
+    private int cashValue() {
+        return (int) Math.floor(bet * multiplier(opened.size(), bombCount));
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, !playing &amp;&amp; bet &gt; BET_STEP);
+        Ui.enabled(betPlus, !playing &amp;&amp; bet &lt; Math.min(MAX_BET, Math.max(coins, BET_STEP)));
+        bombsSelect.setEnabled(!playing);
+        if (playing) {
+            playButton.setText("Cash out " + cashValue());
+            playButton.colors(new Color(0x2ed47a), Ui.INK).edge(new Color(0x1f9c58), 5);
+            Ui.enabled(playButton, !opened.isEmpty());  // nothing to cash out yet
+        } else {
+            playButton.setText(coins == 0 ? "Start over" : "Start");
+            playButton.colors(Ui.GOLD, Ui.INK).edge(new Color(0xc99a3b), 5);
+            Ui.enabled(playButton, true);
+        }
+        int gems = playing ? opened.size() + 1 : 1;
+        nextText.setText(gems &gt; TILES - bombCount ? "" : String.format("Next gem: %.2fx", multiplier(gems, bombCount)));
+        statusText.setText(status);
+    }
+
+    private void show() {
+        grid.repaint();
+        showNumbers();
+    }
+
+    private void start() {
+        if (coins == 0) {
+            coins = START_COINS;
+            bet = 10;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            show();
+            return;
+        }
+        bet = Math.min(bet, coins);
+        coins -= bet;
+        List&lt;Integer&gt; all = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; TILES; i++) all.add(i);
+        Collections.shuffle(all);
+        bombs = new HashSet&lt;&gt;(all.subList(0, bombCount));
+        opened.clear();
+        hit = null;
+        playing = true;
+        status = "Turn over a tile. Find gems, avoid the bombs!";
+        save();
+        show();
+    }
+
+    private void openTile(int i) {
+        if (!playing || opened.contains(i)) return;
+        if (bombs.contains(i)) {
+            hit = i;
+            playing = false;
+            status = "Boom! You lose " + bet + " coins." + (coins == 0 ? " You are out of coins." : "");
+            Sound.play(Sound.Tone.of(120, 500, Sound.Wave.NOISE, 0.3).attack(2), Sound.Tone.of(90, 400, Sound.Wave.SQUARE, 0.12).to(40));
+            save();
+            show();
+            grid.popTile = i;
+            Ui.animate(350, t -&gt; {
+                grid.pop = 1 + 0.2 * Math.sin(t * Math.PI);
+                grid.repaint();
+            }, () -&gt; grid.popTile = -1);
+            return;
+        }
+        opened.add(i);
+        Sound.play(Sound.Tone.of(1046 + opened.size() * 60, 120, Sound.Wave.TRIANGLE, 0.12).attack(2));
+        if (opened.size() == TILES - bombCount) {
+            status = "You found every gem!";
+            cashOut();
+            return;
+        }
+        status = opened.size() + (opened.size() == 1 ? " gem" : " gems") + ". Cash out " + cashValue() + ", or keep going?";
+        show();
+    }
+
+    private void cashOut() {
+        int win = cashValue();
+        coins += win;
+        playing = false;
+        status = (opened.size() == TILES - bombCount ? status + " " : "") + "You cash out " + win + " coins!";
+        Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        save();
+        show();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(Math.min(MAX_BET, Math.max(coins, BET_STEP)), bet + change));
+        save();
+        showNumbers();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Mines().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show every bomb at the end of a round, faded.</li>
+    <li>Add Auto: turn over a number of tiles you choose, and cash out by itself.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/mines/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/mines/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

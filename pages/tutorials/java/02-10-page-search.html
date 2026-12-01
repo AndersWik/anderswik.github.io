@@ -1,0 +1,805 @@
+---
+layout: default
+title: "Page search"
+permalink: /tutorials/java/page-search/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "regex", "Pattern", "Matcher", "flags", "HttpClient", "XML", "DOM", "DocumentBuilder", "sitemap", "HTML parser", "ParserDelegator", "Thread", "volatile", "invokeLater", "invokeAndWait", "synchronizedList", "LinkedHashMap", "merge", "JProgressBar", "CSV", "JFileChooser"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Page search</h1>
+<p>Search many web pages at once for a regular expression: an old phone number, a broken link, every page that still says "2024". List the pages yourself, or give a sitemap and let the app read it. Each page is downloaded and searched, and the results come in as they are found, with how many matches and which. They can be saved as a CSV file for a spreadsheet.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/page-search/app.webp" alt="Page Search" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>page-search</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/PageSearch.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res PageSearch</code></pre>
+
+  <h2>Step 2: The pages to search</h2>
+<pre><code class="language-java">/** The full http(s) URLs in the text, split on spaces, newlines and commas; and the parts that are not URLs. */
+private static List&lt;List&lt;String&gt;&gt; parseUrlList(String text) {
+    List&lt;String&gt; urls = new ArrayList&lt;&gt;(), bad = new ArrayList&lt;&gt;();
+    for (String part : text.split("[\\s,]+")) {
+        if (part.isEmpty()) continue;
+        try {
+            URI u = new URI(part);
+            if (!"http".equals(u.getScheme()) &amp;&amp; !"https".equals(u.getScheme()) || u.getHost() == null) throw new Exception();
+            if (!urls.contains(part)) urls.add(part);
+        } catch (Exception e) {
+            bad.add(part);
+        }
+    }
+    return List.of(urls, bad);
+}</code></pre>
+  <p>The text is split on spaces, new lines and commas, with the regular expression <code>[\\s,]+</code>, and every piece that is a full <code>http</code> or <code>https</code> address is kept, once. The method gives back two lists, the good and the bad, as a list of two lists.</p>
+
+  <h2>Step 3: Sitemaps</h2>
+<pre><code class="language-java">/** The &amp;lt;loc&amp;gt; addresses in a sitemap. In a sitemap index they are other sitemaps. */
+private static Sitemap parseSitemap(String xml) throws Exception {
+    Document doc;
+    try {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        f.setNamespaceAware(true);
+        doc = f.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+    } catch (Exception e) {
+        throw new Exception("This is not valid XML.");
+    }
+    NodeList locs = doc.getElementsByTagNameNS("*", "loc");
+    List&lt;String&gt; found = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; locs.getLength(); i++) {
+        String t = locs.item(i).getTextContent().trim();
+        if (!t.isEmpty()) found.add(t);
+    }
+    boolean isIndex = doc.getDocumentElement().getLocalName().equals("sitemapindex");
+    return new Sitemap(isIndex ? List.of() : found, isIndex ? found : List.of());
+}</code></pre>
+  <p>A sitemap is XML: every page in a <code>&lt;loc&gt;</code>. Java reads XML with a DOM parser, which turns the text into a tree of nodes, a <code>Document</code>. <code>getElementsByTagNameNS("*", "loc")</code> finds every <code>loc</code>, whatever its namespace. A big site has a <em>sitemap index</em> instead, a sitemap of sitemaps, and <code>urlsFromSitemap</code> downloads each of them in turn.</p>
+<pre><code class="language-java">/** Download a page: its HTTP status and its text. */
+private Object[] fetchText(String url) throws Exception {
+    if (stopped) throw new Stopped();
+    HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
+        .header("User-Agent", "Mozilla/5.0 (Java) PageSearch").build();
+    HttpResponse&lt;String&gt; r = client.send(request, HttpResponse.BodyHandlers.ofString());
+    return new Object[]{r.statusCode(), r.body()};
+}</code></pre>
+
+  <h2>Step 4: The regular expression</h2>
+<pre><code class="language-java">// JavaScript flags into Java's: i ignore case, m multiline, s dot matches newlines, u unicode.
+private Pattern buildRegex() throws Exception {
+    String flags = flagsInput.getText().replaceAll("\\s", "");
+    if (!flags.matches("^[imsuvdg]*$")) throw new Exception("Flags can only be i, m, s and u.");
+    int f = 0;
+    if (flags.contains("i")) f |= Pattern.CASE_INSENSITIVE;
+    if (flags.contains("m")) f |= Pattern.MULTILINE;
+    if (flags.contains("s")) f |= Pattern.DOTALL;
+    if (flags.contains("u") || flags.contains("v")) f |= Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
+    return Pattern.compile(patternInput.getText(), f);
+}</code></pre>
+  <p>The web version takes JavaScript's flags, and here they become Java's: <code>i</code> ignores case, <code>m</code> makes <code>^</code> and <code>$</code> match at every line, <code>s</code> lets <code>.</code> match new lines. Flags are bits in an <code>int</code>, put together with <code>|</code>.</p>
+<pre><code class="language-java">// Count every match, and how many times each different text matched.
+private static Found findMatches(String text, Pattern regex) {
+    LinkedHashMap&lt;String, Integer&gt; counts = new LinkedHashMap&lt;&gt;();
+    int total = 0;
+    Matcher m = regex.matcher(text);
+    int from = 0;
+    while (from &lt;= text.length() &amp;&amp; m.find(from)) {
+        total++;
+        String key = m.group().length() &gt; 200 ? m.group().substring(0, 200) : m.group();
+        counts.merge(key, 1, Integer::sum);
+        if (total &gt;= MAX_MATCHES) break;
+        from = m.end() == m.start() ? m.end() + 1 : m.end();
+    }
+    return new Found(total, counts);
+}</code></pre>
+  <p><code>m.find(from)</code> finds the next match from a place in the text. A pattern that can match nothing, like <code>a*</code>, would find the same empty match forever, so then we step one character on. <code>counts.merge(key, 1, Integer::sum)</code> puts 1 in the map for a new text, or adds 1 to its count: one line for "count how many times each one comes". A <code>LinkedHashMap</code> remembers the order the keys came in.</p>
+
+  <h2>Step 5: The text of a page</h2>
+<pre><code class="language-java">// The text a person sees: no scripts or styles, and the spaces squeezed. Swing's HTML parser reads it.
+static String textOf(String html) throws Exception {
+    StringBuilder out = new StringBuilder();
+    new ParserDelegator().parse(new StringReader(html), new HTMLEditorKit.ParserCallback() {
+        int hidden = 0;
+
+        @Override public void handleStartTag(HTML.Tag t, MutableAttributeSet a, int pos) {
+            if (t == HTML.Tag.SCRIPT || t == HTML.Tag.STYLE || t == HTML.Tag.HEAD) hidden++;
+            else out.append(' ');
+        }
+
+        @Override public void handleEndTag(HTML.Tag t, int pos) {
+            if (t == HTML.Tag.SCRIPT || t == HTML.Tag.STYLE || t == HTML.Tag.HEAD) hidden = Math.max(0, hidden - 1);
+            else out.append(' ');
+        }
+
+        @Override public void handleText(char[] data, int pos) {
+            if (hidden == 0) out.append(data);
+        }
+    }, true);
+    return out.toString().replaceAll("\\s+", " ").trim();
+}</code></pre>
+  <p>To search what a person sees, not the HTML, the tags must go. Swing can show HTML, so it has an HTML parser in it, and we use it: <code>ParserDelegator</code> reads the page and calls our <em>callback</em> for every start tag, end tag and piece of text. Text inside <code>script</code>, <code>style</code> and <code>head</code> is skipped.</p>
+
+  <h2>Step 6: A thread of its own</h2>
+<pre><code class="language-java">// The searching is done on a thread of its own; every change to the window goes back to Swing's thread.
+Thread worker = new Thread(() -&gt; {</code></pre>
+<pre><code class="language-java">for (int i = 0; i &lt; pages.size(); i++) {
+    if (stopped) break;
+    ResultRow row = made.get(i);
+    SwingUtilities.invokeLater(() -&gt; row.status.setText("searching…"));
+    try {
+        Object[] r = fetchText(pages.get(i));
+        Integer http = (Integer) r[0];
+        String content = html ? (String) r[1] : textOf((String) r[1]);
+        Found found = findMatches(content, regex);
+        if (found.total() &gt; 0) withMatches++;
+        matches += found.total();
+        results.add(new Row(pages.get(i), found.total() &gt; 0 ? "match" : "no match", http, found.total(),
+            new ArrayList&lt;&gt;(found.counts().keySet()), ""));
+        SwingUtilities.invokeLater(() -&gt; { showResult(row, found, http); filterResults(); });
+    } catch (Stopped e) {
+        break;
+    } catch (Exception e) {
+        failed++;
+        results.add(new Row(pages.get(i), "failed", null, 0, List.of(), readError(e)));
+        SwingUtilities.invokeLater(() -&gt; { showFailed(row, readError(e)); filterResults(); });
+    }
+    done++;
+    int d = done, p = withMatches, f = failed, m = matches;
+    SwingUtilities.invokeLater(() -&gt; updateSummary(d, pages.size(), p, f, m, false));
+}</code></pre>
+  <p>Searching hundreds of pages takes minutes, so it runs on a <code>Thread</code> of its own, not with <code>Ui.background</code>, because it has many things to tell the window along the way. Every change to the window goes through <code>SwingUtilities.invokeLater</code>, which puts it in the queue of Swing's thread. <code>invokeAndWait</code> does the same, and waits until it is done: the rows must exist before the search starts filling them in.</p>
+  <p>A lambda can only use local variables that never change, so the counts are copied into new variables, <code>d</code>, <code>p</code>, <code>f</code> and <code>m</code>, before they are handed over. The Stop button sets <code>stopped</code>, which is <code>volatile</code>: a field that one thread sets and another reads must be, or the other thread may never see the change. The results list is a <code>synchronizedList</code>, because two threads use it.</p>
+
+  <h2>Step 7: Saving as CSV</h2>
+<pre><code class="language-java">private static String csvCell(Object value) {
+    String text = value == null ? "" : value.toString();
+    return text.matches("(?s).*[\",\n\r].*") ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+}</code></pre>
+<pre><code class="language-java">private void saveCsv() {
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new File("page-search-results.csv"));
+    if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+    StringBuilder csv = new StringBuilder("url,result,http status,matches,different matches,error\r\n");
+    synchronized (results) {
+        for (Row r : results) {
+            csv.append(String.join(",", csvCell(r.url()), csvCell(r.result()), csvCell(r.http()), csvCell(r.total()),
+                csvCell(String.join(" | ", r.matches())), csvCell(r.error()))).append("\r\n");
+        }
+    }
+    try {
+        Files.writeString(chooser.getSelectedFile().toPath(), csv.toString());
+        Ui.toast(startButton, "Saved");
+    } catch (Exception e) {
+        Ui.toast(startButton, "Couldn't save: " + e.getMessage());
+    }
+}</code></pre>
+  <p>CSV is text with a comma between the cells and a line for each row. A cell with a comma, a quote or a new line in it goes in quotes, with its quotes doubled. <code>synchronized (results)</code> holds the list while we read it, so the search thread can't add to it halfway through.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Search <code>https://example.com</code> for <code>Example</code>: one page, with matches.</li>
+    <li>Load the sitemap of a site you know, limit it to 10 pages, and search for its name.</li>
+    <li>Write <code>(</code> as the expression: an error, before anything is downloaded.</li>
+    <li>Press Stop halfway: the rest are "not searched".</li>
+    <li>Save the CSV and open it in a spreadsheet.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/PageSearch.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.StringReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.*;
+import java.util.List;
+import java.util.prefs.Preferences;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.text.MutableAttributeSet;
+import javax.swing.text.html.HTML;
+import javax.swing.text.html.HTMLEditorKit;
+import javax.swing.text.html.parser.ParserDelegator;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.NodeList;
+
+/** Search many web pages for a regular expression. List the pages yourself, or read them from a sitemap. */
+public class PageSearch {
+    static final int MAX_MATCHES = 10000;   // stop counting on a page after this many
+    static final int MAX_SHOWN = 50;        // different matches shown per page
+    static final int MAX_SITEMAPS = 50;     // sitemaps to follow in a sitemap index
+
+    /** The matches on one page: how many, and how many times each different text matched. */
+    private record Found(int total, LinkedHashMap&lt;String, Integer&gt; counts) {}
+
+    /** One line of the CSV file. */
+    private record Row(String url, String result, Integer http, int total, List&lt;String&gt; matches, String error) {}
+
+    /** The pages of a sitemap, or the sitemaps of a sitemap index. */
+    private record Sitemap(List&lt;String&gt; urls, List&lt;String&gt; sitemaps) {}
+
+    private static final class Stopped extends Exception {}
+
+    private final List&lt;String&gt; limits = List.of("all", "1", "5", "10", "20", "50", "100");
+
+    private final JFrame frame = Ui.frame("Page Search");
+    private final Preferences prefs = Ui.prefs(PageSearch.class);
+    private final HttpClient client = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build();
+
+    private final Ui.Button listTab, sitemapTab, loadSitemapButton, startButton;
+    private final JPanel listPanel, sitemapPanel, resultsSection, resultsList;
+    private final JTextArea urlList = new JTextArea(), sitemapInput = new JTextArea();
+    private final Ui.Input sitemapUrl, patternInput, flagsInput;
+    private final JLabel urlCount;
+    private final JComboBox&lt;String&gt; searchIn, limitSelect;
+    private final Ui.Text formError, summary;
+    private final JCheckBox onlyMatches;
+    private final JProgressBar progress;
+
+    private boolean sitemap = false;
+    private boolean restoring = false;
+    private volatile boolean stopped = false;
+    private boolean running = false;
+    private final List&lt;Row&gt; results = Collections.synchronizedList(new ArrayList&lt;&gt;());
+
+    public PageSearch() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Page Search"));
+        card.add(Ui.text("Search many web pages for a regular expression. List the pages yourself, or read them from a sitemap.", 15, Ui.MUTED));
+
+        listTab = Ui.button("URL list", Ui.Style.PRIMARY, 14, () -&gt; setSource(false));
+        sitemapTab = Ui.button("Sitemap", Ui.Style.OUTLINE, 14, () -&gt; setSource(true));
+        card.add(Ui.gap(16));
+        card.add(Ui.weighted(new Component[]{Ui.label("Pages from", 15, Ui.TEXT, false), listTab, sitemapTab}, new double[]{1, 1, 1}, 4));
+
+        listPanel = Ui.column();
+        listPanel.add(Ui.caption("Pages to search, one per line"));
+        urlList.setText("https://www.anderswik.se/tools/\nhttps://www.anderswik.se/games/");
+        listPanel.add(Ui.area(urlList, 6, true));
+        card.add(listPanel);
+
+        sitemapPanel = Ui.column();
+        sitemapPanel.setVisible(false);
+        sitemapPanel.add(Ui.caption("Sitemap address"));
+        sitemapUrl = Ui.input("https://example.com/sitemap.xml");
+        sitemapUrl.setFont(Ui.mono(14));
+        loadSitemapButton = Ui.button("Load", Ui.Style.OUTLINE, 14, this::loadSitemap);
+        sitemapPanel.add(Ui.weighted(new Component[]{sitemapUrl, loadSitemapButton}, new double[]{4, 1}, 4));
+        sitemapPanel.add(Ui.caption("or paste the sitemap XML"));
+        sitemapPanel.add(Ui.area(sitemapInput, 6, true));
+        card.add(sitemapPanel);
+        urlCount = Ui.caption("");
+        card.add(urlCount);
+
+        card.add(Ui.caption("Regular expression"));
+        patternInput = Ui.input("\\bTest\\b");
+        patternInput.setFont(Ui.mono(18));
+        flagsInput = Ui.input("", "i");
+        flagsInput.setFont(Ui.mono(18));
+        flagsInput.setToolTipText("Flags");
+        card.add(Ui.weighted(new Component[]{Ui.label("/", 22, Ui.MUTED, false), patternInput, Ui.label("/", 22, Ui.MUTED, false), flagsInput},
+            new double[]{0.4, 6, 0.4, 1.4}, 4));
+        card.add(Ui.para("Flags: i ignore case, m multiline, s dot matches newlines, u unicode.", 13, Ui.MUTED));
+
+        card.add(Ui.caption("Search in"));
+        searchIn = Ui.select(List.of("Page text", "HTML source"), 0, i -&gt; saveForm());
+        card.add(searchIn);
+        card.add(Ui.caption("Pages to search"));
+        limitSelect = Ui.select(List.of("All", "First 1", "First 5", "First 10", "First 20", "First 50", "First 100"), 0, i -&gt; saveForm());
+        card.add(limitSelect);
+
+        formError = Ui.para("", 14, Ui.DANGER);
+        formError.setVisible(false);
+        card.add(Ui.gap(12));
+        card.add(formError);
+        startButton = Ui.button("Search", Ui.Style.PRIMARY, 18, () -&gt; { if (running) stopped = true; else search(); });
+        card.add(Ui.gap(16));
+        card.add(startButton);
+
+        resultsSection = Ui.column();
+        resultsSection.setVisible(false);
+        resultsSection.add(Ui.para("Results", 18, Ui.INK));
+        onlyMatches = new JCheckBox("Only pages with matches");
+        onlyMatches.setFont(Ui.font(14));
+        onlyMatches.setOpaque(false);
+        onlyMatches.addActionListener(e -&gt; filterResults());
+        resultsSection.add(Ui.weighted(new Component[]{onlyMatches, Ui.button("Save CSV", Ui.Style.OUTLINE, 14, this::saveCsv)},
+            new double[]{2, 1}, 4));
+        progress = new JProgressBar(0, 100);
+        progress.setMaximumSize(new Dimension(Integer.MAX_VALUE, 12));
+        resultsSection.add(Ui.gap(8));
+        resultsSection.add(progress);
+        summary = Ui.para("", 14, Ui.TEXT);
+        resultsSection.add(summary);
+        resultsList = Ui.column();
+        resultsSection.add(resultsList);
+        card.add(Ui.gap(32));
+        card.add(resultsSection);
+
+        loadForm();
+        for (javax.swing.text.JTextComponent t : List.of(urlList, sitemapUrl, sitemapInput, patternInput, flagsInput)) {
+            Ui.onChange(t, () -&gt; { updateCount(); saveForm(); });
+        }
+        updateCount();
+        Ui.show(frame, page.root());
+    }
+
+    // --- The form --------------------------------------------------------------------
+
+    private void setSource(boolean isSitemap) {
+        sitemap = isSitemap;
+        listPanel.setVisible(!isSitemap);
+        sitemapPanel.setVisible(isSitemap);
+        listTab.style(isSitemap ? Ui.Style.OUTLINE : Ui.Style.PRIMARY);
+        sitemapTab.style(isSitemap ? Ui.Style.PRIMARY : Ui.Style.OUTLINE);
+        listPanel.getParent().revalidate();
+        updateCount();
+        saveForm();
+    }
+
+    private void saveForm() {
+        if (restoring) return;
+        Map&lt;String, Object&gt; form = new LinkedHashMap&lt;&gt;();
+        form.put("source", sitemap ? "sitemap" : "list");
+        form.put("url-list", urlList.getText());
+        form.put("sitemap", sitemapInput.getText());
+        form.put("sitemap-url", sitemapUrl.getText());
+        form.put("pattern", patternInput.getText());
+        form.put("flags", flagsInput.getText());
+        form.put("search-in", searchIn.getSelectedIndex());
+        form.put("limit", limitSelect.getSelectedIndex());
+        prefs.put("form", Json.write(form));
+    }
+
+    private void loadForm() {
+        restoring = true;
+        try {
+            Map&lt;String, Object&gt; data = Json.object(prefs.get("form", "{}"));
+            if (!data.isEmpty()) {
+                urlList.setText(Json.s(data, "url-list", ""));
+                sitemapInput.setText(Json.s(data, "sitemap", ""));
+                sitemapUrl.setText(Json.s(data, "sitemap-url", ""));
+                patternInput.setText(Json.s(data, "pattern", ""));
+                flagsInput.setText(Json.s(data, "flags", "i"));
+                searchIn.setSelectedIndex(Json.i(data, "search-in", 0));
+                limitSelect.setSelectedIndex(Json.i(data, "limit", 0));
+                setSource(Json.s(data, "source", "").equals("sitemap"));
+            }
+        } catch (Exception e) {
+            // A broken saved form: start with the defaults.
+        }
+        restoring = false;
+    }
+
+    // --- Reading the page list ------------------------------------------------------------
+
+    /** The full http(s) URLs in the text, split on spaces, newlines and commas; and the parts that are not URLs. */
+    private static List&lt;List&lt;String&gt;&gt; parseUrlList(String text) {
+        List&lt;String&gt; urls = new ArrayList&lt;&gt;(), bad = new ArrayList&lt;&gt;();
+        for (String part : text.split("[\\s,]+")) {
+            if (part.isEmpty()) continue;
+            try {
+                URI u = new URI(part);
+                if (!"http".equals(u.getScheme()) &amp;&amp; !"https".equals(u.getScheme()) || u.getHost() == null) throw new Exception();
+                if (!urls.contains(part)) urls.add(part);
+            } catch (Exception e) {
+                bad.add(part);
+            }
+        }
+        return List.of(urls, bad);
+    }
+
+    /** The &amp;lt;loc&amp;gt; addresses in a sitemap. In a sitemap index they are other sitemaps. */
+    private static Sitemap parseSitemap(String xml) throws Exception {
+        Document doc;
+        try {
+            DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+            f.setNamespaceAware(true);
+            doc = f.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new Exception("This is not valid XML.");
+        }
+        NodeList locs = doc.getElementsByTagNameNS("*", "loc");
+        List&lt;String&gt; found = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; locs.getLength(); i++) {
+            String t = locs.item(i).getTextContent().trim();
+            if (!t.isEmpty()) found.add(t);
+        }
+        boolean isIndex = doc.getDocumentElement().getLocalName().equals("sitemapindex");
+        return new Sitemap(isIndex ? List.of() : found, isIndex ? found : List.of());
+    }
+
+    /** Download a page: its HTTP status and its text. */
+    private Object[] fetchText(String url) throws Exception {
+        if (stopped) throw new Stopped();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
+            .header("User-Agent", "Mozilla/5.0 (Java) PageSearch").build();
+        HttpResponse&lt;String&gt; r = client.send(request, HttpResponse.BodyHandlers.ofString());
+        return new Object[]{r.statusCode(), r.body()};
+    }
+
+    private String fetchOk(String url) throws Exception {
+        Object[] r = fetchText(url);
+        if ((int) r[0] &gt;= 400) throw new Exception("HTTP " + r[0]);
+        return (String) r[1];
+    }
+
+    private List&lt;String&gt; urlsFromSitemap(String xml, List&lt;String&gt; notes) throws Exception {
+        Sitemap parsed = parseSitemap(xml);
+        List&lt;String&gt; urls = new ArrayList&lt;&gt;(parsed.urls());
+        for (String address : parsed.sitemaps().subList(0, Math.min(MAX_SITEMAPS, parsed.sitemaps().size()))) {
+            try {
+                Sitemap inner = parseSitemap(fetchOk(address));
+                urls.addAll(inner.urls());
+                if (!inner.sitemaps().isEmpty()) notes.add(address + " is a sitemap index inside an index, it was skipped.");
+            } catch (Stopped e) {
+                throw e;
+            } catch (Exception e) {
+                notes.add("Could not read " + address + ": " + readError(e));
+            }
+        }
+        if (parsed.sitemaps().size() &gt; MAX_SITEMAPS) notes.add("Only the first " + MAX_SITEMAPS + " sitemaps in the index were read.");
+        return parseUrlList(String.join("\n", urls)).get(0);
+    }
+
+    private void updateCount() {
+        if (!sitemap) {
+            List&lt;List&lt;String&gt;&gt; p = parseUrlList(urlList.getText());
+            List&lt;String&gt; urls = p.get(0), bad = p.get(1);
+            urlCount.setText(urls.isEmpty() ? "" : urls.size() + (urls.size() == 1 ? " page" : " pages")
+                + (bad.isEmpty() ? "" : ", not a URL: " + String.join(" ", bad.subList(0, Math.min(3, bad.size()))) + (bad.size() &gt; 3 ? " …" : "")));
+            return;
+        }
+        if (sitemapInput.getText().isBlank()) {
+            urlCount.setText("");
+            return;
+        }
+        try {
+            Sitemap p = parseSitemap(sitemapInput.getText());
+            urlCount.setText(!p.sitemaps().isEmpty() ? "A sitemap index with " + p.sitemaps().size() + " sitemaps. They are read when you search."
+                : p.urls().size() + (p.urls().size() == 1 ? " page" : " pages"));
+        } catch (Exception e) {
+            urlCount.setText(e.getMessage());
+        }
+    }
+
+    private void loadSitemap() {
+        formError.setVisible(false);
+        String address = sitemapUrl.getText().trim();
+        if (address.isEmpty()) {
+            showFormError("Write the address of a sitemap, like https://example.com/sitemap.xml.");
+            return;
+        }
+        loadSitemapButton.setEnabled(false);
+        stopped = false;
+        Ui.background(() -&gt; fetchOk(address), xml -&gt; {
+            loadSitemapButton.setEnabled(true);
+            sitemapInput.setText(xml);
+            updateCount();
+            saveForm();
+        }, e -&gt; {
+            loadSitemapButton.setEnabled(true);
+            showFormError("Could not load the sitemap: " + readError(e));
+        });
+    }
+
+    private static String readError(Throwable e) {
+        if (e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException) return "the server could not be reached.";
+        if (e instanceof java.net.http.HttpTimeoutException) return "the server did not answer in time.";
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    private void showFormError(String message) {
+        formError.setText(message);
+        formError.setVisible(true);
+    }
+
+    // --- Searching ---------------------------------------------------------------------
+
+    // JavaScript flags into Java's: i ignore case, m multiline, s dot matches newlines, u unicode.
+    private Pattern buildRegex() throws Exception {
+        String flags = flagsInput.getText().replaceAll("\\s", "");
+        if (!flags.matches("^[imsuvdg]*$")) throw new Exception("Flags can only be i, m, s and u.");
+        int f = 0;
+        if (flags.contains("i")) f |= Pattern.CASE_INSENSITIVE;
+        if (flags.contains("m")) f |= Pattern.MULTILINE;
+        if (flags.contains("s")) f |= Pattern.DOTALL;
+        if (flags.contains("u") || flags.contains("v")) f |= Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
+        return Pattern.compile(patternInput.getText(), f);
+    }
+
+    // Count every match, and how many times each different text matched.
+    private static Found findMatches(String text, Pattern regex) {
+        LinkedHashMap&lt;String, Integer&gt; counts = new LinkedHashMap&lt;&gt;();
+        int total = 0;
+        Matcher m = regex.matcher(text);
+        int from = 0;
+        while (from &lt;= text.length() &amp;&amp; m.find(from)) {
+            total++;
+            String key = m.group().length() &gt; 200 ? m.group().substring(0, 200) : m.group();
+            counts.merge(key, 1, Integer::sum);
+            if (total &gt;= MAX_MATCHES) break;
+            from = m.end() == m.start() ? m.end() + 1 : m.end();
+        }
+        return new Found(total, counts);
+    }
+
+    // The text a person sees: no scripts or styles, and the spaces squeezed. Swing's HTML parser reads it.
+    static String textOf(String html) throws Exception {
+        StringBuilder out = new StringBuilder();
+        new ParserDelegator().parse(new StringReader(html), new HTMLEditorKit.ParserCallback() {
+            int hidden = 0;
+
+            @Override public void handleStartTag(HTML.Tag t, MutableAttributeSet a, int pos) {
+                if (t == HTML.Tag.SCRIPT || t == HTML.Tag.STYLE || t == HTML.Tag.HEAD) hidden++;
+                else out.append(' ');
+            }
+
+            @Override public void handleEndTag(HTML.Tag t, int pos) {
+                if (t == HTML.Tag.SCRIPT || t == HTML.Tag.STYLE || t == HTML.Tag.HEAD) hidden = Math.max(0, hidden - 1);
+                else out.append(' ');
+            }
+
+            @Override public void handleText(char[] data, int pos) {
+                if (hidden == 0) out.append(data);
+            }
+        }, true);
+        return out.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    /** One row of results: the page, and how its search went. */
+    private static final class ResultRow {
+        final JPanel view;
+        final JLabel status;
+        String kind = "pending";
+
+        ResultRow(JPanel view, JLabel status) {
+            this.view = view;
+            this.status = status;
+        }
+    }
+
+    private final List&lt;ResultRow&gt; rows = new ArrayList&lt;&gt;();
+
+    private ResultRow makeResultRow(String url) {
+        JPanel li = Ui.column();
+        li.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xeeeeee)),
+            new EmptyBorder(8, 4, 8, 4)));
+        JLabel link = Ui.link(url.length() &gt; 44 ? url.substring(0, 43) + "…" : url, url);
+        link.setFont(Ui.mono(13));
+        link.setHorizontalAlignment(SwingConstants.LEFT);
+        JLabel status = Ui.label("waiting", 13, Ui.PRIMARY, true);
+        li.add(Ui.weighted(new Component[]{link, status}, new double[]{4, 1.3}, 8));
+        resultsList.add(li);
+        ResultRow r = new ResultRow(li, status);
+        rows.add(r);
+        return r;
+    }
+
+    private static Ui.Text detail(String text) {
+        return Ui.para(text, 13, Ui.MUTED);
+    }
+
+    private void showResult(ResultRow row, Found found, Integer http) {
+        row.kind = found.total() &gt; 0 ? "match" : "no-match";
+        row.status.setForeground(found.total() &gt; 0 ? Ui.SUCCESS : Ui.MUTED);
+        row.status.setText(found.total() == 0 ? "no match"
+            : found.total() + (found.total() &gt;= MAX_MATCHES ? "+" : "") + (found.total() == 1 ? " match" : " matches"));
+        if (http != null &amp;&amp; http &gt;= 400) row.view.add(detail("The server answered HTTP " + http + "."));
+        if (found.total() &gt; 0) {
+            JPanel chips = Ui.flow(4, false);
+            int n = 0;
+            for (Map.Entry&lt;String, Integer&gt; e : found.counts().entrySet()) {
+                if (n++ &gt;= MAX_SHOWN) break;
+                String text = e.getKey().isEmpty() ? "(empty match)" : e.getKey().replace("&amp;", "&amp;amp;").replace("&lt;", "&amp;lt;");
+                JLabel chip = new JLabel("&lt;html&gt;" + text + (e.getValue() &gt; 1 ? " &lt;font color='#997404'&gt;×" + e.getValue() + "&lt;/font&gt;" : "") + "&lt;/html&gt;");
+                chip.setFont(Ui.mono(12));
+                chip.setOpaque(true);
+                chip.setBackground(new Color(0xfff3cd));
+                chip.setBorder(new EmptyBorder(1, 8, 1, 8));
+                chips.add(chip);
+            }
+            if (found.counts().size() &gt; MAX_SHOWN) chips.add(Ui.label("… " + (found.counts().size() - MAX_SHOWN) + " more", 13, Ui.MUTED, false));
+            row.view.add(chips);
+        }
+        row.view.revalidate();
+    }
+
+    private void showFailed(ResultRow row, String message) {
+        row.kind = "failed";
+        row.status.setForeground(Ui.DANGER);
+        row.status.setText("failed");
+        row.view.add(detail(Character.toUpperCase(message.charAt(0)) + message.substring(1)));
+        row.view.revalidate();
+    }
+
+    private void filterResults() {
+        for (ResultRow r : rows) r.view.setVisible(!onlyMatches.isSelected() || r.kind.equals("match"));
+        resultsList.revalidate();
+        resultsList.repaint();
+    }
+
+    private void updateSummary(int done, int total, int pages, int failed, int matches, boolean finished) {
+        progress.setValue(total &gt; 0 ? Math.round(done * 100f / total) : 100);
+        summary.setText((finished ? "Searched " : "Searching… ") + done + " of " + total + (total == 1 ? " page" : " pages")
+            + " · " + pages + " with matches" + (failed &gt; 0 ? " · " + failed + " failed" : "")
+            + " · " + matches + (matches == 1 ? " match" : " matches") + " in all");
+    }
+
+    private void setRunning(boolean r) {
+        running = r;
+        startButton.setText(r ? "Stop" : "Search");
+        startButton.style(r ? Ui.Style.DANGER : Ui.Style.PRIMARY);
+    }
+
+    private void search() {
+        formError.setVisible(false);
+        if (patternInput.getText().isEmpty()) {
+            showFormError("Write a regular expression to search for.");
+            return;
+        }
+        Pattern regex;
+        try {
+            regex = buildRegex();
+        } catch (Exception e) {
+            showFormError("The regular expression is not valid: " + e.getMessage());
+            return;
+        }
+        saveForm();
+        stopped = false;
+        setRunning(true);
+        resultsList.removeAll();
+        rows.clear();
+        results.clear();
+        resultsSection.setVisible(true);
+        summary.setText(sitemap ? "Reading the sitemap…" : "");
+        progress.setValue(0);
+
+        boolean isSitemap = sitemap;
+        String listText = urlList.getText(), sitemapText = sitemapInput.getText(), sitemapAddress = sitemapUrl.getText().trim();
+        String limit = limits.get(limitSelect.getSelectedIndex());
+        boolean html = searchIn.getSelectedIndex() == 1;
+
+        // The searching is done on a thread of its own; every change to the window goes back to Swing's thread.
+        Thread worker = new Thread(() -&gt; {
+            List&lt;String&gt; notes = new ArrayList&lt;&gt;();
+            List&lt;String&gt; urls;
+            try {
+                if (isSitemap) {
+                    String xml = sitemapText;
+                    if (xml.isBlank() &amp;&amp; !sitemapAddress.isEmpty()) {
+                        String loaded = fetchOk(sitemapAddress);
+                        xml = loaded;
+                        SwingUtilities.invokeLater(() -&gt; sitemapInput.setText(loaded));
+                    }
+                    if (xml.isBlank()) throw new Exception("Load or paste a sitemap first.");
+                    urls = urlsFromSitemap(xml, notes);
+                } else {
+                    urls = parseUrlList(listText).get(0);
+                }
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -&gt; {
+                    if (!(e instanceof Stopped)) showFormError(isSitemap ? "Could not read the sitemap: " + readError(e) : String.valueOf(e.getMessage()));
+                    resultsSection.setVisible(false);
+                    setRunning(false);
+                });
+                return;
+            }
+            if (urls.isEmpty()) {
+                SwingUtilities.invokeLater(() -&gt; {
+                    showFormError(isSitemap ? "There are no pages in the sitemap." : "Write at least one URL.");
+                    resultsSection.setVisible(false);
+                    setRunning(false);
+                });
+                return;
+            }
+            if (!limit.equals("all")) urls = urls.subList(0, Math.min(urls.size(), Integer.parseInt(limit)));
+            List&lt;String&gt; pages = urls;
+            List&lt;ResultRow&gt; made = new ArrayList&lt;&gt;();
+            try {
+                SwingUtilities.invokeAndWait(() -&gt; {
+                    for (String n : notes) resultsList.add(detail(n));
+                    for (String u : pages) made.add(makeResultRow(u));
+                    updateSummary(0, pages.size(), 0, 0, 0, false);
+                    resultsList.revalidate();
+                });
+            } catch (Exception e) {
+                return;
+            }
+            int done = 0, withMatches = 0, failed = 0, matches = 0;
+            for (int i = 0; i &lt; pages.size(); i++) {
+                if (stopped) break;
+                ResultRow row = made.get(i);
+                SwingUtilities.invokeLater(() -&gt; row.status.setText("searching…"));
+                try {
+                    Object[] r = fetchText(pages.get(i));
+                    Integer http = (Integer) r[0];
+                    String content = html ? (String) r[1] : textOf((String) r[1]);
+                    Found found = findMatches(content, regex);
+                    if (found.total() &gt; 0) withMatches++;
+                    matches += found.total();
+                    results.add(new Row(pages.get(i), found.total() &gt; 0 ? "match" : "no match", http, found.total(),
+                        new ArrayList&lt;&gt;(found.counts().keySet()), ""));
+                    SwingUtilities.invokeLater(() -&gt; { showResult(row, found, http); filterResults(); });
+                } catch (Stopped e) {
+                    break;
+                } catch (Exception e) {
+                    failed++;
+                    results.add(new Row(pages.get(i), "failed", null, 0, List.of(), readError(e)));
+                    SwingUtilities.invokeLater(() -&gt; { showFailed(row, readError(e)); filterResults(); });
+                }
+                done++;
+                int d = done, p = withMatches, f = failed, m = matches;
+                SwingUtilities.invokeLater(() -&gt; updateSummary(d, pages.size(), p, f, m, false));
+            }
+            int d = done, p = withMatches, f = failed, m = matches;
+            SwingUtilities.invokeLater(() -&gt; {
+                for (ResultRow r : made.subList(d, made.size())) {
+                    r.kind = "no-match";
+                    r.status.setForeground(Ui.MUTED);
+                    r.status.setText("not searched");
+                }
+                updateSummary(d, pages.size(), p, f, m, true);
+                if (stopped) summary.setText(summary.getText() + " · stopped");
+                setRunning(false);
+                filterResults();
+            });
+        });
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    // --- CSV -----------------------------------------------------------------------------
+
+    private static String csvCell(Object value) {
+        String text = value == null ? "" : value.toString();
+        return text.matches("(?s).*[\",\n\r].*") ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+    }
+
+    private void saveCsv() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("page-search-results.csv"));
+        if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        StringBuilder csv = new StringBuilder("url,result,http status,matches,different matches,error\r\n");
+        synchronized (results) {
+            for (Row r : results) {
+                csv.append(String.join(",", csvCell(r.url()), csvCell(r.result()), csvCell(r.http()), csvCell(r.total()),
+                    csvCell(String.join(" | ", r.matches())), csvCell(r.error()))).append("\r\n");
+            }
+        }
+        try {
+            Files.writeString(chooser.getSelectedFile().toPath(), csv.toString());
+            Ui.toast(startButton, "Saved");
+        } catch (Exception e) {
+            Ui.toast(startButton, "Couldn't save: " + e.getMessage());
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(PageSearch::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Search several pages at a time, with an <code>ExecutorService</code> of four threads.</li>
+    <li>Show a bit of text around each match.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/page-search/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/page-search/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

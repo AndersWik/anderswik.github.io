@@ -1,0 +1,607 @@
+---
+layout: default
+title: "Craps"
+permalink: /tutorials/java/craps/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "dice", "craps", "come-out", "point", "Integer", "null", "switch expression", "Map", "HashSet", "JSON", "Preferences", "Ui.animate", "easing", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Craps</h1>
+<p>Craps, the casino dice game: bet on the Pass line, Don't pass and the Field, and roll two dice. The first roll is the come-out: 7 or 11 wins for Pass, 2, 3 or 12 is craps and loses. Any other total becomes the <em>point</em>, and the dice are rolled until the point comes again (Pass wins) or a 7 comes first (Don't pass wins). The game is saved, point and chips too.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/craps/menu.webp" alt="The menu of Craps" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/craps/game.webp" alt="Craps running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>craps</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Craps.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>Dice.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>DieView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Craps</code></pre>
+
+  <h2>Step 2: The state</h2>
+<pre><code class="language-java">private int coins = START_COINS;  // coins in your hand, not on the table
+private int bet = 10;             // the size of a chip
+private final Map&lt;String, Integer&gt; bets = new LinkedHashMap&lt;&gt;(Map.of("pass", 0, "dontPass", 0, "field", 0));
+private Integer point = null;
+private boolean rolling = false;
+private int[] dice = {3, 4};
+private Set&lt;String&gt; winners = new HashSet&lt;&gt;();
+private String status = "Put a chip on the Pass line, and press Roll.";</code></pre>
+  <p>The point is an <code>Integer</code>, which is <code>null</code> before it is set: there is no point on the come-out roll. The chips on the table are a map from each bet to how much is on it.</p>
+<pre><code class="language-java">private void load() {
+    try {
+        Map&lt;String, Object&gt; saved = Json.object(prefs.get("game", ""));
+        coins = Json.i(saved.get("coins"));
+        bet = Json.i(saved.get("bet"));
+        Map&lt;String, Object&gt; b = Json.map(saved.get("bets"));
+        for (String k : List.of("pass", "dontPass", "field")) bets.put(k, Json.i(b, k, 0));
+        point = saved.get("point") == null ? null : Json.i(saved.get("point"));
+    } catch (Exception e) {
+        // A new game.
+    }
+}</code></pre>
+<pre><code class="language-java">private void save() {
+    Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+    o.put("coins", coins);
+    o.put("bet", bet);
+    o.put("bets", bets);
+    o.put("point", point);
+    prefs.put("game", Json.write(o));
+}</code></pre>
+  <p>Everything is saved as one JSON object. <code>Json.write</code> writes the map of bets as a JSON object of its own, and <code>null</code> as <code>null</code>.</p>
+
+  <h2>Step 3: Putting chips down</h2>
+<pre><code class="language-java">private void clickArea(String id) {
+    if (rolling) return;
+    String name = betNames.get(id);
+    if (point != null &amp;&amp; (id.equals("pass") || id.equals("dontPass"))) {
+        status = "The point is " + point + ": " + name + " bets can't be put on or taken back until it is decided.";
+    } else if (bets.get(id) &gt; 0) {
+        coins += bets.get(id);
+        bets.put(id, 0);
+        status = "You took your chip back from " + name + ".";
+    } else if (coins == 0) {
+        status = "You have no coins left to bet.";
+    } else {
+        int amount = Math.min(bet, coins);
+        coins -= amount;
+        bets.put(id, amount);
+        status = amount + " on " + name + ". Press Roll!";
+    }
+    save();
+    showNumbers();
+}</code></pre>
+  <p>Clicking an area puts a chip on it, and clicking it again takes the chip back, except the Pass bets while there is a point: in a casino they stay until the point is decided.</p>
+
+  <h2>Step 4: Rolling</h2>
+<pre><code class="language-java">private void roll() {
+    if (coins == 0 &amp;&amp; onTable() == 0) {
+        coins = START_COINS;
+        point = null;
+        save();
+        status = "You have " + START_COINS + " new coins. Good luck!";
+        showNumbers();
+        return;
+    }
+    if (onTable() == 0) {
+        status = "Put a chip on the table first.";
+        showNumbers();
+        return;
+    }
+    rolling = true;
+    dice = new int[]{1 + random.nextInt(6), 1 + random.nextInt(6)};
+    winners = new HashSet&lt;&gt;();
+    status = "Rolling...";
+    showNumbers();
+    // The dice are thrown in from the left, tumbling.
+    for (int k = 0; k &lt; 2; k++) {
+        int i = k;
+        double rest = random.nextDouble() * 16 - 8;
+        Ui.animate(ROLL_TIME - i * 100, t -&gt; {
+            double e = 1 - (1 - t) * (1 - t);  // slowing down
+            diceArea.dx[i] = e &lt; 0.5 ? -160 + 172 * e * 2 : 12 - 12 * (e - 0.5) * 2;
+            diceArea.tilt[i] = e &lt; 0.5 ? -540 + 560 * e * 2 : 20 + (rest - 20) * (e - 0.5) * 2;
+            diceArea.repaint();
+        }, null);
+    }
+    Sound.Tone[] tones = new Sound.Tone[6];
+    for (int k = 0; k &lt; 6; k++) {
+        tones[k] = Sound.Tone.of(600 + random.nextDouble() * 900, 40, Sound.Wave.SQUARE, 0.06).to(250).delay(300 + k * 70).attack(1);
+    }
+    Sound.play(tones);
+    settleTimer = Ui.later(ROLL_TIME, this::settle);
+}</code></pre>
+  <p>The two dice are thrown in from the left with <code>Ui.animate</code>, turning as they go: the first half of the time they fly and spin fast, the second half they settle. <code>1 - (1 - t) * (1 - t)</code> makes them slow down. Six random clicks are the dice hitting the table.</p>
+
+  <h2>Step 5: Who wins</h2>
+<pre><code class="language-java">private void settle() {
+    rolling = false;
+    int total = dice[0] + dice[1];
+    String text = "";
+    // The Field: one roll only.
+    if (bets.get("field") &gt; 0) {
+        text += switch (total) {
+            case 2, 12 -&gt; win("field", 2);
+            case 3, 4, 9, 10, 11 -&gt; win("field", 1);
+            default -&gt; lose("field");
+        };
+    }
+    Integer p = point;
+    if (p == null) {
+        if (total == 7 || total == 11) {
+            text = "Come-out roll: " + total + "! " + text;
+            if (bets.get("pass") &gt; 0) text += win("pass", 1);
+            if (bets.get("dontPass") &gt; 0) text += lose("dontPass");
+        } else if (total == 2 || total == 3 || total == 12) {
+            text = "Come-out roll: " + total + ", craps! " + text;
+            if (bets.get("pass") &gt; 0) text += lose("pass");
+            if (bets.get("dontPass") &gt; 0) text += total == 12 ? "Don't pass is a draw. " : win("dontPass", 1);
+        } else {
+            point = total;
+            text = "The point is " + total + ". Roll " + total + " again before a 7! " + text;
+        }
+    } else if (total == p) {
+        text = "You rolled the point, " + total + "! " + text;
+        if (bets.get("pass") &gt; 0) text += win("pass", 1);
+        if (bets.get("dontPass") &gt; 0) text += lose("dontPass");
+        point = null;
+    } else if (total == 7) {
+        text = "Seven out! " + text;
+        if (bets.get("pass") &gt; 0) text += lose("pass");
+        if (bets.get("dontPass") &gt; 0) text += win("dontPass", 1);
+        point = null;
+    } else {
+        text = "Rolled " + total + ". The point is still " + p + ". " + text;
+    }
+    if (coins == 0 &amp;&amp; onTable() == 0) text += "You are out of coins.";
+    if (!winners.isEmpty()) Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+    status = text.trim();
+    save();
+    showNumbers();
+}</code></pre>
+  <p>The rules in code read like the rules in words. A <code>switch</code> with arrows gives a value: the Field pays double on 2 and 12, even money on 3, 4, 9, 10 and 11, and loses on the rest. Then the Pass bets: on the come-out, or with a point.</p>
+<pre><code class="language-java">private String win(String id, int times) {
+    coins += bets.get(id) * times;
+    winners.add(id);
+    return betNames.get(id) + " wins " + bets.get(id) * times + ". ";
+}</code></pre>
+<pre><code class="language-java">private String lose(String id) {
+    bets.put(id, 0);
+    return betNames.get(id) + " loses. ";
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Bet on Pass and roll until a point is set: the puck goes ON over that number.</li>
+    <li>Roll until the point comes again, or a 7: Pass wins, or loses.</li>
+    <li>Try to take back a Pass chip while there is a point: not allowed.</li>
+    <li>Close the app with a point set, and open it: the point is still there.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Craps.java</strong></p>
+<pre><code class="language-java">// Craps: two dice, the Pass line, Don't pass and the Field.
+//
+// The first roll is the "come-out": 7 or 11 wins for the Pass line, 2, 3
+// or 12 is "craps" and loses. Any other total becomes the point, and the
+// shooter rolls until the point comes again (Pass wins) or a 7 comes first
+// (Don't pass wins). The Field is a bet on one roll only.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Craps extends Game {
+    static final int START_COINS = 100;
+    static final int BET_STEP = 5;
+    static final int MAX_BET = 50;
+    static final int ROLL_TIME = 900;  // ms, as long as the throw
+
+    private final List&lt;Integer&gt; pointNumbers = List.of(4, 5, 6, 8, 9, 10);
+    private final Map&lt;String, String&gt; betNames = Map.of("pass", "Pass line", "dontPass", "Don't pass", "field", "Field");
+    private final Random random = new Random();
+
+    private int coins = START_COINS;  // coins in your hand, not on the table
+    private int bet = 10;             // the size of a chip
+    private final Map&lt;String, Integer&gt; bets = new LinkedHashMap&lt;&gt;(Map.of("pass", 0, "dontPass", 0, "field", 0));
+    private Integer point = null;
+    private boolean rolling = false;
+    private int[] dice = {3, 4};
+    private Set&lt;String&gt; winners = new HashSet&lt;&gt;();
+    private String status = "Put a chip on the Pass line, and press Roll.";
+    private Timer settleTimer;
+
+    private PointsRow pointsRow;
+    private DiceArea diceArea;
+    private final Map&lt;String, Area&gt; areas = new LinkedHashMap&lt;&gt;();
+    private Ui.Text statusText;
+    private JLabel betText, coinsText;
+    private Ui.Button betMinus, betPlus, rollButton;
+
+    public Craps() {
+        super("Craps");
+    }
+
+    @Override protected boolean canContinue() { return true; }
+
+    @Override protected void onNewGame() { load(); }
+
+    @Override protected void onLeaveGame() {
+        if (settleTimer != null) settleTimer.stop();
+        if (rolling) settle();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Craps"));
+        Ui.Felt felt = new Ui.Felt();
+        felt.setBorder(new EmptyBorder(18, 14, 16, 14));
+        pointsRow = new PointsRow();
+        felt.add(pointsRow);
+        diceArea = new DiceArea();
+        felt.add(Ui.gap(8));
+        felt.add(diceArea);
+        felt.add(Ui.gap(8));
+
+        areas.clear();
+        Area field = new Area("field", "2 3 4 9 10 11 12 win · 2 and 12 pay double");
+        Area dont = new Area("dontPass", "2 and 3 win on the first roll");
+        Area pass = new Area("pass", "7 and 11 win on the first roll");
+        areas.put("field", field);
+        areas.put("dontPass", dont);
+        areas.put("pass", pass);
+        JPanel top = new JPanel(new GridLayout(1, 2, 6, 0));
+        top.setOpaque(false);
+        top.add(field);
+        top.add(dont);
+        top.setPreferredSize(new Dimension(300, 110));
+        top.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
+        felt.add(top);
+        pass.setPreferredSize(new Dimension(300, 100));
+        pass.setMaximumSize(new Dimension(Integer.MAX_VALUE, 100));
+        felt.add(Ui.gap(6));
+        felt.add(pass);
+        statusText = Ui.text(status, 17, Color.WHITE, true);
+        felt.add(Ui.gap(10));
+        felt.add(statusText);
+        card.add(felt);
+
+        betMinus = Ui.roundButton("−", () -&gt; changeBet(-BET_STEP)).edge(new Color(0x6b4423), 3);
+        betPlus = Ui.roundButton("+", () -&gt; changeBet(BET_STEP)).edge(new Color(0x6b4423), 3);
+        betMinus.size(44, 44);
+        betPlus.size(44, 44);
+        betText = Ui.label("", 24, Ui.TEXT, true);
+        betText.setPreferredSize(new Dimension(40, 32));
+        betText.setHorizontalAlignment(SwingConstants.CENTER);
+        coinsText = Ui.label("", 18, Ui.TEXT, true);
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.setOpaque(false);
+        controls.add(Ui.inline(6, Ui.label("Chip", 18, Ui.TEXT, true), betMinus, betText, betPlus), BorderLayout.WEST);
+        controls.add(coinsText, BorderLayout.EAST);
+        controls.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        card.add(Ui.gap(16));
+        card.add(controls);
+        card.add(Ui.gap(12));
+        rollButton = Ui.mainButton("Roll", this::roll);
+        card.add(rollButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Click a box on the table to put a chip on it, and click it again to take the chip back. You can bet on more than one box. Then press Roll.",
+            "Pass line: on the first roll, 7 or 11 wins and 2, 3 or 12 loses. Any other total becomes the point, and the white ON puck marks it. Now you roll until the point comes again, and win, or a 7 comes first, and lose.",
+            "Don't pass is the other way round: 2 or 3 on the first roll wins, 7 or 11 loses, and 12 is a draw. Once there is a point, a 7 before the point wins.",
+            "Field is for one roll only: 3, 4, 9, 10 or 11 pay as much as you bet, 2 and 12 twice as much, and 5, 6, 7 and 8 lose.",
+            "Pass line and Don't pass bets can only be put on before the first roll, and stay until they win or lose. A bet that wins stays on the table for the next roll; you can take it back.",
+            "Your coins are saved. If they run out, you can start over with 100.")));
+        if (point != null) status = "The point is " + point + ". Press Roll!";
+        showNumbers();
+        return page.root();
+    }
+
+    /** The round puck: white ON marks the point, black OFF says there is none. */
+    private static void puck(Graphics2D g, String label, Color ink, Color fill, double cx, double cy) {
+        g.setColor(new Color(0, 0, 0, 0x50));
+        g.fill(new Ellipse2D.Double(cx - 15, cy - 13, 30, 30));
+        g.setColor(fill);
+        g.fill(new Ellipse2D.Double(cx - 15, cy - 15, 30, 30));
+        g.setColor(new Color(0x888888));
+        g.setStroke(new BasicStroke(3));
+        g.draw(new Ellipse2D.Double(cx - 13.5, cy - 13.5, 27, 27));
+        g.setColor(ink);
+        g.setFont(Ui.font(10, true));
+        Ui.centerText(g, label, cx, cy);
+    }
+
+    // Break a text into lines no wider than [width].
+    private static List&lt;String&gt; wrap(Graphics2D g, String text, double width) {
+        List&lt;String&gt; lines = new ArrayList&lt;&gt;();
+        String line = "";
+        for (String word : text.split(" ")) {
+            String next = line.isEmpty() ? word : line + " " + word;
+            if (!line.isEmpty() &amp;&amp; g.getFontMetrics().stringWidth(next) &gt; width) {
+                lines.add(line);
+                line = word;
+            } else {
+                line = next;
+            }
+        }
+        if (!line.isEmpty()) lines.add(line);
+        return lines;
+    }
+
+    /** The six point numbers along the top. The ON puck sits on the point. */
+    final class PointsRow extends JComponent {
+        PointsRow() {
+            setPreferredSize(new Dimension(300, 72));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 72));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double w = (getWidth() - 4.0 * 6) / 6;
+            for (int i = 0; i &lt; 6; i++) {
+                int n = pointNumbers.get(i);
+                double x = 2 + i * (w + 4);
+                g.setColor(new Color(255, 255, 255, 0xb3));
+                g.setStroke(new BasicStroke(2));
+                g.draw(new RoundRectangle2D.Double(x, 1, w, 70, 16, 16));
+                g.setColor(Color.WHITE);
+                g.setFont(Ui.font(22, true));
+                Ui.centerText(g, String.valueOf(n), x + w / 2, 18);
+                if (point != null &amp;&amp; n == point) puck(g, "ON", new Color(0x1d1d1d), Color.WHITE, x + w / 2, 72 - 4 - 15);
+            }
+            g.dispose();
+        }
+    }
+
+    /** Where the dice land. They are thrown in from the left, tumbling. */
+    final class DiceArea extends JComponent {
+        double[] dx = {0, 0}, tilt = {0, 0};
+
+        DiceArea() {
+            setPreferredSize(new Dimension(300, 70));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            if (point == null) puck(g, "OFF", Color.WHITE, new Color(0x1d1d1d), 8 + 15, 6 + 15);
+            double size = 52 * 0.86;
+            for (int i = 0; i &lt; 2; i++) {
+                double x = getWidth() / 2.0 - 64 + i * 64 + (52 - size) / 2 + dx[i];
+                // Red casino dice with white pips.
+                Dice.draw(g, 6, dice[i], x, 9, size, tilt[i], true, Color.WHITE, new Color(0xe8424f), new Color(0xa5121e));
+            }
+            g.dispose();
+        }
+    }
+
+    /** A box on the table to bet on: its name and rules, the chip on it, and a gold edge when it won. */
+    final class Area extends JComponent {
+        final String id, small;
+
+        Area(String id, String small) {
+            this.id = id;
+            this.small = small;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(betNames.get(id));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { clickArea(id); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            boolean won = winners.contains(id);
+            g.setColor(won ? new Color(0xf6d77a) : new Color(255, 255, 255, 0xb3));
+            g.setStroke(new BasicStroke(won ? 3 : 2));
+            g.draw(new RoundRectangle2D.Double(1.5, 1.5, w - 3, h - 3, 20, 20));
+            g.setColor(Color.WHITE);
+            g.setFont(Ui.font(18, true));
+            Ui.centerText(g, betNames.get(id), w / 2.0, 20);
+            g.setFont(Ui.font(11, true));
+            double y = 40;
+            for (String line : wrap(g, small, w - 16)) {
+                Ui.centerText(g, line, w / 2.0, y);
+                y += 14;
+            }
+            int amount = bets.get(id);
+            if (amount &gt; 0) Ui.paintChip(g, String.valueOf(amount), w / 2.0, h - 6 - 17, 34);
+            g.dispose();
+        }
+    }
+
+    // --- Saving --------------------------------------------------------------------------
+
+    private void load() {
+        try {
+            Map&lt;String, Object&gt; saved = Json.object(prefs.get("game", ""));
+            coins = Json.i(saved.get("coins"));
+            bet = Json.i(saved.get("bet"));
+            Map&lt;String, Object&gt; b = Json.map(saved.get("bets"));
+            for (String k : List.of("pass", "dontPass", "field")) bets.put(k, Json.i(b, k, 0));
+            point = saved.get("point") == null ? null : Json.i(saved.get("point"));
+        } catch (Exception e) {
+            // A new game.
+        }
+    }
+
+    private void save() {
+        Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+        o.put("coins", coins);
+        o.put("bet", bet);
+        o.put("bets", bets);
+        o.put("point", point);
+        prefs.put("game", Json.write(o));
+    }
+
+    // --- The table -----------------------------------------------------------------------
+
+    private int onTable() {
+        return bets.values().stream().mapToInt(Integer::intValue).sum();
+    }
+
+    private void showNumbers() {
+        if (betText == null) return;
+        betText.setText(String.valueOf(bet));
+        coinsText.setText("Coins " + coins);
+        Ui.enabled(betMinus, bet &gt; BET_STEP);
+        Ui.enabled(betPlus, bet &lt; MAX_BET);
+        rollButton.setText(coins == 0 &amp;&amp; onTable() == 0 ? "Start over" : "Roll");
+        Ui.enabled(rollButton, !rolling);
+        statusText.setText(status);
+        for (Area a : areas.values()) a.repaint();
+        pointsRow.repaint();
+        diceArea.repaint();
+    }
+
+    private void clickArea(String id) {
+        if (rolling) return;
+        String name = betNames.get(id);
+        if (point != null &amp;&amp; (id.equals("pass") || id.equals("dontPass"))) {
+            status = "The point is " + point + ": " + name + " bets can't be put on or taken back until it is decided.";
+        } else if (bets.get(id) &gt; 0) {
+            coins += bets.get(id);
+            bets.put(id, 0);
+            status = "You took your chip back from " + name + ".";
+        } else if (coins == 0) {
+            status = "You have no coins left to bet.";
+        } else {
+            int amount = Math.min(bet, coins);
+            coins -= amount;
+            bets.put(id, amount);
+            status = amount + " on " + name + ". Press Roll!";
+        }
+        save();
+        showNumbers();
+    }
+
+    private void roll() {
+        if (coins == 0 &amp;&amp; onTable() == 0) {
+            coins = START_COINS;
+            point = null;
+            save();
+            status = "You have " + START_COINS + " new coins. Good luck!";
+            showNumbers();
+            return;
+        }
+        if (onTable() == 0) {
+            status = "Put a chip on the table first.";
+            showNumbers();
+            return;
+        }
+        rolling = true;
+        dice = new int[]{1 + random.nextInt(6), 1 + random.nextInt(6)};
+        winners = new HashSet&lt;&gt;();
+        status = "Rolling...";
+        showNumbers();
+        // The dice are thrown in from the left, tumbling.
+        for (int k = 0; k &lt; 2; k++) {
+            int i = k;
+            double rest = random.nextDouble() * 16 - 8;
+            Ui.animate(ROLL_TIME - i * 100, t -&gt; {
+                double e = 1 - (1 - t) * (1 - t);  // slowing down
+                diceArea.dx[i] = e &lt; 0.5 ? -160 + 172 * e * 2 : 12 - 12 * (e - 0.5) * 2;
+                diceArea.tilt[i] = e &lt; 0.5 ? -540 + 560 * e * 2 : 20 + (rest - 20) * (e - 0.5) * 2;
+                diceArea.repaint();
+            }, null);
+        }
+        Sound.Tone[] tones = new Sound.Tone[6];
+        for (int k = 0; k &lt; 6; k++) {
+            tones[k] = Sound.Tone.of(600 + random.nextDouble() * 900, 40, Sound.Wave.SQUARE, 0.06).to(250).delay(300 + k * 70).attack(1);
+        }
+        Sound.play(tones);
+        settleTimer = Ui.later(ROLL_TIME, this::settle);
+    }
+
+    private String win(String id, int times) {
+        coins += bets.get(id) * times;
+        winners.add(id);
+        return betNames.get(id) + " wins " + bets.get(id) * times + ". ";
+    }
+
+    private String lose(String id) {
+        bets.put(id, 0);
+        return betNames.get(id) + " loses. ";
+    }
+
+    private void settle() {
+        rolling = false;
+        int total = dice[0] + dice[1];
+        String text = "";
+        // The Field: one roll only.
+        if (bets.get("field") &gt; 0) {
+            text += switch (total) {
+                case 2, 12 -&gt; win("field", 2);
+                case 3, 4, 9, 10, 11 -&gt; win("field", 1);
+                default -&gt; lose("field");
+            };
+        }
+        Integer p = point;
+        if (p == null) {
+            if (total == 7 || total == 11) {
+                text = "Come-out roll: " + total + "! " + text;
+                if (bets.get("pass") &gt; 0) text += win("pass", 1);
+                if (bets.get("dontPass") &gt; 0) text += lose("dontPass");
+            } else if (total == 2 || total == 3 || total == 12) {
+                text = "Come-out roll: " + total + ", craps! " + text;
+                if (bets.get("pass") &gt; 0) text += lose("pass");
+                if (bets.get("dontPass") &gt; 0) text += total == 12 ? "Don't pass is a draw. " : win("dontPass", 1);
+            } else {
+                point = total;
+                text = "The point is " + total + ". Roll " + total + " again before a 7! " + text;
+            }
+        } else if (total == p) {
+            text = "You rolled the point, " + total + "! " + text;
+            if (bets.get("pass") &gt; 0) text += win("pass", 1);
+            if (bets.get("dontPass") &gt; 0) text += lose("dontPass");
+            point = null;
+        } else if (total == 7) {
+            text = "Seven out! " + text;
+            if (bets.get("pass") &gt; 0) text += lose("pass");
+            if (bets.get("dontPass") &gt; 0) text += win("dontPass", 1);
+            point = null;
+        } else {
+            text = "Rolled " + total + ". The point is still " + p + ". " + text;
+        }
+        if (coins == 0 &amp;&amp; onTable() == 0) text += "You are out of coins.";
+        if (!winners.isEmpty()) Sound.melody(new double[]{659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        status = text.trim();
+        save();
+        showNumbers();
+    }
+
+    private void changeBet(int change) {
+        bet = Math.max(BET_STEP, Math.min(MAX_BET, bet + change));
+        save();
+        showNumbers();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Craps().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add odds bets behind the Pass line, paying true odds: 2 to 1 on 4 and 10, 3 to 2 on 5 and 9, 6 to 5 on 6 and 8.</li>
+    <li>Count how often each total comes, and draw a bar chart: 7 should be the tallest.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/craps/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/craps/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,494 @@
+---
+layout: default
+title: "Nim"
+permalink: /tutorials/java/nim/
+chapter: "07"
+chapter_title: "Board games"
+keywords: ["java", "swing", "nim", "game theory", "binary", "XOR", "nim sum", "bitwise operators", "mis\u00e8re", "winning strategy", "Timer", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Nim</h1>
+<p>The old match game Nim: take turns taking matches, as many as you like but all from one row. Whoever takes the last match loses (or wins, if you like). There is a perfect strategy, found in 1901, and it uses binary numbers: the hard computer plays it, and the app can show you the trick.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/nim/menu.webp" alt="The menu of Nim" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/nim/game.webp" alt="Nim running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>nim</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Nim.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Nim</code></pre>
+
+  <h2>Step 2: The nim sum</h2>
+<pre><code class="language-java">private static int nimSum(List&lt;Integer&gt; list) {
+    int s = 0;
+    for (int n : list) s ^= n;
+    return s;
+}</code></pre>
+  <p>Write each row's count in binary, and XOR them together: <code>^</code> is Java's XOR, which compares two numbers bit by bit and gives 1 where they differ. This is the <strong>nim sum</strong>. If it is 0, the player to move is losing: whatever they take, the other player can make it 0 again, and the last move goes to the one who keeps it at 0.</p>
+
+  <h2>Step 3: The best move</h2>
+<pre><code class="language-java">// The move that wins {row, count}, or null if every move loses against perfect play.
+private static int[] bestMove(List&lt;Integer&gt; list, boolean lastLoses) {
+    int big = (int) list.stream().filter(n -&gt; n &gt; 1).count();
+    if (lastLoses &amp;&amp; big &lt;= 1) {
+        // Only rows of one, and at most one bigger row: leave an odd number of single matches.
+        int ones = (int) list.stream().filter(n -&gt; n == 1).count();
+        if (big == 1) {
+            int row = 0;
+            while (list.get(row) &lt;= 1) row++;
+            int keep = ones % 2 == 0 ? 1 : 0;
+            return new int[]{row, list.get(row) - keep};
+        }
+        return ones % 2 == 0 ? new int[]{list.indexOf(1), 1} : null;
+    }
+    int sum = nimSum(list);
+    if (sum == 0) return null;
+    for (int row = 0; row &lt; list.size(); row++) {
+        int target = list.get(row) ^ sum;
+        if (target &lt; list.get(row)) return new int[]{row, list.get(row) - target};
+    }
+    return null;
+}</code></pre>
+  <p>To make the nim sum 0, find a row whose count XOR the sum is smaller than the count, and take the difference. When the last match loses (the <em>misère</em> game), the same holds until there is at most one row bigger than one match: then you want to leave an odd number of single matches.</p>
+<pre><code class="language-java">private int[] computerMove() {
+    int[] best = bestMove(rows, lastLoses);
+    return best != null &amp;&amp; random.nextDouble() &lt; levels.get(mode) ? best : randomMove(rows);
+}</code></pre>
+  <p>The levels mix the best move with random ones: easy plays the best move a fifth of the time, hard always.</p>
+
+  <h2>Step 4: Taking matches</h2>
+<pre><code class="language-java">private void take() {
+    if (pickedRow &lt; 0 || over) return;
+    rows.set(pickedRow, rows.get(pickedRow) - pickedCount);
+    pickedRow = -1;
+    Sound.play(Sound.Tone.of(2400, 60, Sound.Wave.NOISE, 0.15).attack(1));
+    String who = turn;
+    if (rows.stream().allMatch(n -&gt; n == 0)) {
+        over = true;
+        String winner = lastLoses ? other(who) : who;
+        if (winner.equals("you")) scoreYou++;
+        else scoreThem++;
+        showScore();
+        String w = name(winner);
+        status = (name(who).equals("You") ? "You took" : name(who) + " took") + " the last match: "
+            + (w.equals("You") ? "you win!" : w.toLowerCase() + " wins.");
+        if (w.equals("You")) Sound.melody(new double[]{523, 659, 784}, 110, Sound.Wave.TRIANGLE, 0.12);
+        show();
+        statusText.setText(status);
+        return;
+    }
+    turn = other(turn);
+    show();
+    nextTurn();
+}</code></pre>
+<pre><code class="language-java">private void nextTurn() {
+    if (computerPlays() &amp;&amp; turn.equals("them")) {
+        status = "The computer is thinking…";
+        statusText.setText(status);
+        int[] move = computerMove();
+        // First show which matches it picks, then take them.
+        later(500, () -&gt; {
+            pickedRow = move[0];
+            pickedCount = move[1];
+            show();
+            later(COMPUTER_PAUSE, this::take);
+        });
+        return;
+    }
+    String n = name(turn);
+    status = (n.equals("You") ? "Your" : n + "'s") + " turn: pick matches from one row.";
+    statusText.setText(status);
+}</code></pre>
+  <p>The computer first shows which matches it picks, and takes them a moment later, so you can follow it.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Start with rows of 1, 3, 5 and 7: their nim sum is 0, so whoever starts loses against perfect play.</li>
+    <li>Play hard: it never makes a mistake when it can win.</li>
+    <li>Open "Show the maths": the rows in binary, and the nim sum.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Nim.java</strong></p>
+<pre><code class="language-java">// Nim: take matches, as many as you like, but all from one row.
+//
+// The trick: write each row's count in binary and XOR them together (the
+// "nim sum"). If it is 0, the player to move is losing: whatever they take,
+// the other player can make it 0 again. The hard computer always moves to a
+// nim sum of 0 when it can. In the misère game (the last match loses) that
+// holds until only rows of one are left, where the counting turns round.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class Nim extends Game {
+    static final int COMPUTER_PAUSE = 900;  // ms the computer shows which matches it takes
+    static final int ROW_H = 84, MATCH_W = 28;
+
+    private final List&lt;String&gt; modes = List.of("easy", "medium", "hard", "pvp");
+    private final Map&lt;String, Double&gt; levels = Map.of("easy", 0.2, "medium", 0.6, "hard", 1.0);
+    private final List&lt;String&gt; starts = List.of("1,3,5,7", "3,4,5", "random");
+    private final Random random = new Random();
+
+    private String mode = "hard";
+    private boolean lastLoses = true;
+    private String start = "1,3,5,7";
+    private List&lt;Integer&gt; rows = new ArrayList&lt;&gt;();
+    private String turn = "you";      // "you" or "them": the computer, or your friend
+    private String starter = "them";  // who started the last game: the next one is the other
+    private int pickedRow = -1, pickedCount = 0;
+    private boolean over = false;
+    private int scoreYou = 0, scoreThem = 0, game = 0;
+    private String status = "";
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private JLabel scoreText;
+    private Board board;
+    private Ui.Text statusText;
+    private Ui.Button takeButton;
+    private JPanel binaryBox;
+
+    public Nim() {
+        super("Nim");
+    }
+
+    @Override protected boolean canContinue() { return !rows.isEmpty() &amp;&amp; !over; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "hard");
+        lastLoses = prefs.getBoolean("lastLoses", true);
+        start = prefs.get("start", "1,3,5,7");
+        menu.add(choice("Play against", List.of("Easy", "Medium", "Hard", "A friend"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+            if (!modes.get(i).equals(mode)) {
+                scoreYou = 0;
+                scoreThem = 0;
+            }
+            mode = modes.get(i);
+            prefs.put("mode", mode);
+        }));
+        menu.add(choice("The last match", List.of("loses", "wins"), lastLoses ? 0 : 1, i -&gt; {
+            lastLoses = i == 0;
+            prefs.putBoolean("lastLoses", lastLoses);
+        }));
+        menu.add(choice("Rows", List.of("1, 3, 5, 7", "3, 4, 5", "Random"), Math.max(0, starts.indexOf(start)), i -&gt; {
+            start = starts.get(i);
+            prefs.put("start", start);
+        }));
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        rows = startRows();
+        pickedRow = -1;
+        over = false;
+        starter = other(starter);
+        turn = starter;
+        status = "";
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Nim"));
+        scoreText = Ui.label("", 18, Ui.INK, true);
+        scoreText.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(scoreText);
+        card.add(Ui.gap(16));
+        board = new Board();
+        card.add(board);
+        statusText = Ui.text(" ", 17, Ui.TEXT);
+        card.add(Ui.gap(16));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        takeButton = Ui.button("Take", Ui.Style.DARK, 16, this::take).compact();
+        Ui.Button restart = Ui.button("New game", Ui.Style.DARK, 16, () -&gt; {
+            onNewGame();
+            showGame();
+        }).compact();
+        card.add(Ui.inline(10, takeButton, restart));
+        binaryBox = Ui.column();
+        card.add(Ui.gap(20));
+        card.add(Ui.accordion("Show the maths", body -&gt; {
+            body.add(Ui.gap(8));
+            body.add(Ui.para("Write each row's number of matches in binary, and count the ones in each column. If every column has an even number of ones, the player to move is in trouble: whatever they take, the other player can make the columns even again.",
+                15, Ui.TEXT));
+            body.add(Ui.gap(8));
+            body.add(binaryBox);
+        }));
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Take turns taking matches. On your turn, take as many as you like, one or more, but all from the same row.",
+            "Click a match: it and the matches after it in its row are picked. Then press Take, or click them again.",
+            "In the usual game the player who has to take the last match loses. Choose \"wins\" in the menu for the other version.",
+            "The hard computer never makes a mistake, but it can't win from a bad position. You start every other game, and the trick under \"Show the maths\" tells you when you can win.")));
+        showScore();
+        show();
+        if (status.isEmpty()) nextTurn();
+        else if (!over &amp;&amp; computerPlays() &amp;&amp; turn.equals("them")) nextTurn();
+        statusText.setText(status);
+        return page.root();
+    }
+
+    private boolean computerPlays() {
+        return !mode.equals("pvp");
+    }
+
+    private String name(String side) {
+        return computerPlays() ? (side.equals("you") ? "You" : "The computer") : (side.equals("you") ? "Player 1" : "Player 2");
+    }
+
+    private static String other(String side) {
+        return side.equals("you") ? "them" : "you";
+    }
+
+    private static int nimSum(List&lt;Integer&gt; list) {
+        int s = 0;
+        for (int n : list) s ^= n;
+        return s;
+    }
+
+    // The move that wins {row, count}, or null if every move loses against perfect play.
+    private static int[] bestMove(List&lt;Integer&gt; list, boolean lastLoses) {
+        int big = (int) list.stream().filter(n -&gt; n &gt; 1).count();
+        if (lastLoses &amp;&amp; big &lt;= 1) {
+            // Only rows of one, and at most one bigger row: leave an odd number of single matches.
+            int ones = (int) list.stream().filter(n -&gt; n == 1).count();
+            if (big == 1) {
+                int row = 0;
+                while (list.get(row) &lt;= 1) row++;
+                int keep = ones % 2 == 0 ? 1 : 0;
+                return new int[]{row, list.get(row) - keep};
+            }
+            return ones % 2 == 0 ? new int[]{list.indexOf(1), 1} : null;
+        }
+        int sum = nimSum(list);
+        if (sum == 0) return null;
+        for (int row = 0; row &lt; list.size(); row++) {
+            int target = list.get(row) ^ sum;
+            if (target &lt; list.get(row)) return new int[]{row, list.get(row) - target};
+        }
+        return null;
+    }
+
+    private int[] randomMove(List&lt;Integer&gt; list) {
+        List&lt;Integer&gt; left = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; list.size(); i++) if (list.get(i) &gt; 0) left.add(i);
+        int row = left.get(random.nextInt(left.size()));
+        return new int[]{row, 1 + random.nextInt(Math.min(3, list.get(row)))};
+    }
+
+    private int[] computerMove() {
+        int[] best = bestMove(rows, lastLoses);
+        return best != null &amp;&amp; random.nextDouble() &lt; levels.get(mode) ? best : randomMove(rows);
+    }
+
+    private List&lt;Integer&gt; startRows() {
+        List&lt;Integer&gt; r = new ArrayList&lt;&gt;();
+        if (start.equals("random")) {
+            int n = 3 + random.nextInt(2);
+            for (int i = 0; i &lt; n; i++) r.add(1 + random.nextInt(7));
+        } else {
+            for (String s : start.split(",")) r.add(Integer.parseInt(s));
+        }
+        return r;
+    }
+
+    private void nextTurn() {
+        if (computerPlays() &amp;&amp; turn.equals("them")) {
+            status = "The computer is thinking…";
+            statusText.setText(status);
+            int[] move = computerMove();
+            // First show which matches it picks, then take them.
+            later(500, () -&gt; {
+                pickedRow = move[0];
+                pickedCount = move[1];
+                show();
+                later(COMPUTER_PAUSE, this::take);
+            });
+            return;
+        }
+        String n = name(turn);
+        status = (n.equals("You") ? "Your" : n + "'s") + " turn: pick matches from one row.";
+        statusText.setText(status);
+    }
+
+    private void take() {
+        if (pickedRow &lt; 0 || over) return;
+        rows.set(pickedRow, rows.get(pickedRow) - pickedCount);
+        pickedRow = -1;
+        Sound.play(Sound.Tone.of(2400, 60, Sound.Wave.NOISE, 0.15).attack(1));
+        String who = turn;
+        if (rows.stream().allMatch(n -&gt; n == 0)) {
+            over = true;
+            String winner = lastLoses ? other(who) : who;
+            if (winner.equals("you")) scoreYou++;
+            else scoreThem++;
+            showScore();
+            String w = name(winner);
+            status = (name(who).equals("You") ? "You took" : name(who) + " took") + " the last match: "
+                + (w.equals("You") ? "you win!" : w.toLowerCase() + " wins.");
+            if (w.equals("You")) Sound.melody(new double[]{523, 659, 784}, 110, Sound.Wave.TRIANGLE, 0.12);
+            show();
+            statusText.setText(status);
+            return;
+        }
+        turn = other(turn);
+        show();
+        nextTurn();
+    }
+
+    private void showScore() {
+        scoreText.setText(name("you") + "  " + scoreYou + " – " + scoreThem + "  " + (computerPlays() ? "Computer" : name("them")));
+    }
+
+    private boolean yourTurn() {
+        return !over &amp;&amp; !(computerPlays() &amp;&amp; turn.equals("them"));
+    }
+
+    private void show() {
+        if (board == null) return;
+        board.revalidate();
+        board.repaint();
+        boolean canTake = pickedRow &gt;= 0 &amp;&amp; yourTurn();
+        Ui.enabled(takeButton, canTake);
+        takeButton.setText(canTake ? "Take " + pickedCount : "Take");
+        takeButton.style(canTake ? Ui.Style.GOLD : Ui.Style.DARK);
+        showBinary();
+    }
+
+    private void clickMatch(int row, int k) {
+        if (!yourTurn()) return;
+        int count = rows.get(row) - k;
+        if (pickedRow == row &amp;&amp; pickedCount == count) {
+            take();
+            return;
+        }
+        pickedRow = row;
+        pickedCount = count;
+        show();
+    }
+
+    private void showBinary() {
+        binaryBox.removeAll();
+        double[] weights = {1.6, 0.6, 0.6, 0.6};
+        binaryBox.add(Ui.tableRow(List.of("", "4", "2", "1"), false, false, weights, 15));
+        for (int row = 0; row &lt; rows.size(); row++) {
+            int n = rows.get(row);
+            JPanel r = Ui.tableRow(List.of("Row " + (row + 1) + ": " + n, (n &amp; 4) != 0 ? "1" : "0", (n &amp; 2) != 0 ? "1" : "0", (n &amp; 1) != 0 ? "1" : "0"),
+                false, false, weights, 15);
+            for (int i = 1; i &lt; 4; i++) r.getComponent(i).setFont(Ui.mono(15));
+            binaryBox.add(r);
+        }
+        int[] ones = new int[3];
+        int[] bits = {4, 2, 1};
+        for (int i = 0; i &lt; 3; i++) for (int n : rows) if ((n &amp; bits[i]) != 0) ones[i]++;
+        JPanel last = Ui.tableRow(List.of("Ones", String.valueOf(ones[0]), String.valueOf(ones[1]), String.valueOf(ones[2])), true, false, weights, 15);
+        for (int i = 0; i &lt; 3; i++) last.getComponent(i + 1).setForeground(ones[i] % 2 == 0 ? new Color(0x1f8a4c) : new Color(0xc0392b));
+        binaryBox.add(last);
+        binaryBox.revalidate();
+    }
+
+    /** The table with the rows of matches. A match is a light wooden stick with a red head; picked ones rise and glow. */
+    final class Board extends JComponent {
+        Board() {
+            setAlignmentX(CENTER_ALIGNMENT);
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    for (int row = 0; row &lt; rows.size(); row++) {
+                        int count = rows.get(row);
+                        double y = 28 + row * ROW_H, x0 = getWidth() / 2.0 - count * MATCH_W / 2.0;
+                        if (e.getY() &lt; y || e.getY() &gt; y + ROW_H) continue;
+                        int k = (int) Math.floor((e.getX() - x0) / MATCH_W);
+                        if (k &gt;= 0 &amp;&amp; k &lt; count) clickMatch(row, k);
+                    }
+                }
+            });
+        }
+
+        @Override public Dimension getPreferredSize() {
+            return new Dimension(300, 56 + Math.max(1, rows.size()) * ROW_H);
+        }
+
+        @Override public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            g.setColor(new Color(0x5a3a1e));
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 24, 24));
+            g.setColor(new Color(0x2f6b4f));
+            g.fill(new RoundRectangle2D.Double(6, 6, w - 12, h - 12, 16, 16));
+            for (int row = 0; row &lt; rows.size(); row++) {
+                int count = rows.get(row);
+                double y = 28 + row * ROW_H, x0 = w / 2.0 - count * MATCH_W / 2.0;
+                for (int k = 0; k &lt; count; k++) {
+                    boolean picked = pickedRow == row &amp;&amp; k &gt;= count - pickedCount;
+                    match(g, x0 + k * MATCH_W + (MATCH_W - 12) / 2.0, y + (picked ? 0 : 8), picked);
+                }
+            }
+            g.dispose();
+        }
+
+        private void match(Graphics2D g, double left, double top, boolean picked) {
+            double mw = 12, bottom = top + 70;
+            if (picked) {
+                g.setColor(new Color(0xffd23f));
+                g.setStroke(new BasicStroke(3));
+                g.draw(new RoundRectangle2D.Double(left - 2, top - 6, mw + 4, bottom - top + 8, 8, 8));
+            }
+            g.setColor(new Color(0, 0, 0, 0x40));
+            g.fill(new RoundRectangle2D.Double(left + 1, top + 2, mw, bottom - top, 6, 6));
+            g.setPaint(new LinearGradientPaint((float) left, 0, (float) (left + mw), 0, new float[]{0, 0.45f, 1},
+                new Color[]{new Color(0xe9cf98), new Color(0xf6e3b8), new Color(0xd4b06e)}));
+            g.fill(new RoundRectangle2D.Double(left, top, mw, bottom - top, 6, 6));
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(left + 4, top + 1), 9, new float[]{0, 1},
+                new Color[]{new Color(0xff7a5c), new Color(0xb3261e)}));
+            g.fill(new Ellipse2D.Double(left - 2, top - 4, mw + 4, 16));
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Nim().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Limit how many matches can be taken at once, to 3: then the strategy is about counts modulo 4.</li>
+    <li>Show a hint for your best move.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/nim/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/nim/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

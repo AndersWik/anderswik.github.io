@@ -1,0 +1,430 @@
+---
+layout: default
+title: "Clock Solitaire"
+permalink: /tutorials/java/clock-solitaire/
+chapter: "08"
+chapter_title: "Solitaire"
+keywords: ["java", "swing", "solitaire", "patience", "clock", "angles", "trigonometry", "cos", "sin", "Preferences", "statistics", "Timer", "auto play", "CanvasView", "Graphics2D", "RadialGradientPaint"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Clock Solitaire</h1>
+<p>The patience game Clock: thirteen piles round a clock face, one for each hour and the kings in the middle. Turn over a card and put it under its hour, then turn over the top card of that pile, and so on. The game ends when the fourth king comes up; you win if every card is face up by then. There are no choices to make, so the app can play it for you too.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/clock-solitaire/menu.webp" alt="The menu of Clock Solitaire" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/clock-solitaire/game.webp" alt="Clock Solitaire running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>clock-solitaire</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ClockSolitaire.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ClockSolitaire</code></pre>
+
+  <h2>Step 2: The piles</h2>
+<pre><code class="language-java">private static final class Pile {
+    final List&lt;PlayingCard&gt; down;
+    final List&lt;PlayingCard&gt; up = new ArrayList&lt;&gt;();
+
+    Pile(List&lt;PlayingCard&gt; down) { this.down = down; }
+}</code></pre>
+<pre><code class="language-java">private void newGame() {
+    stopAuto();
+    List&lt;PlayingCard&gt; deck = Cards.deck();
+    piles = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; 13; i++) {
+        List&lt;PlayingCard&gt; down = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt; 4; k++) down.add(deck.remove(0));
+        piles.add(new Pile(down));
+    }
+    turned = 0;
+    over = false;
+    hand = null;
+    turnOver(KINGS);
+    status = "Click the pile at the card's hour.";
+}</code></pre>
+  <p>Each pile has its face-down cards, and the face-up cards put under it. The deck is dealt into thirteen piles of four, and the first card is turned over from the middle.</p>
+<pre><code class="language-java">private static int pileFor(PlayingCard c) {
+    return c.rank() - 1;  // the ace's pile is 0, the king's 12
+}</code></pre>
+  <p>The ace goes to 1 o'clock, the queen to 12, and the king to the middle: pile <code>rank - 1</code>.</p>
+
+  <h2>Step 3: Playing</h2>
+<pre><code class="language-java">private void turnOver(int pile) {
+    List&lt;PlayingCard&gt; down = piles.get(pile).down;
+    if (down.isEmpty()) {
+        endGame();
+        return;
+    }
+    hand = down.remove(down.size() - 1);
+    turned++;
+    render();
+}</code></pre>
+<pre><code class="language-java">private void place(int pile) {
+    PlayingCard c = hand;
+    if (c == null || over) return;
+    if (pile != pileFor(c)) {
+        String name = switch (c.rank()) {
+            case 1 -&gt; "an ace";
+            case 11 -&gt; "a jack";
+            case 12 -&gt; "a queen";
+            case 13 -&gt; "a king";
+            default -&gt; "a " + c.rank();
+        };
+        status = "That's " + name + ": it goes to " + hourName(pileFor(c)) + ".";
+        board.shake(pile);
+        render();
+        return;
+    }
+    piles.get(pile).up.add(c);
+    hand = null;
+    status = "";
+    turnOver(pile);
+}</code></pre>
+  <p>A click on the wrong pile shakes it and says where the card goes. The right one takes the card, and the next card comes from that pile. When the pile to turn from is empty, the game is over; that can only happen in the middle, after the fourth king.</p>
+<pre><code class="language-java">private void endGame() {
+    over = true;
+    hand = null;
+    stopAuto();
+    int left = piles.stream().mapToInt(p -&gt; p.down.size()).sum();
+    int games = prefs.getInt("games", 0) + 1;
+    int wins = prefs.getInt("wins", 0) + (left == 0 ? 1 : 0);
+    prefs.putInt("games", games);
+    prefs.putInt("wins", wins);
+    String stats = "You have won " + wins + " of " + games + (games == 1 ? " game" : " games");
+    status = left == 0 ? "You won! Every card came up before the last king. (" + stats + ")"
+        : "The fourth king came up with " + left + (left == 1 ? " card" : " cards") + " still face down. Better luck with the next deal! (" + stats + ")";
+    render();
+}</code></pre>
+  <p>Games and wins are kept in <code>Preferences</code>. You win about one game in thirteen.</p>
+
+  <h2>Step 4: Playing itself</h2>
+<pre><code class="language-java">private void autoStep() {
+    if (over || hand == null) {
+        stopAuto();
+        return;
+    }
+    place(pileFor(hand));
+}</code></pre>
+<pre><code class="language-java">private void toggleAuto() {
+    if (auto) {
+        stopAuto();
+        return;
+    }
+    if (over) newGame();
+    auto = true;
+    autoButton.setText("Stop");
+    autoTimer = Ui.every(AUTO_DELAY, this::autoStep);
+}</code></pre>
+
+  <h2>Step 5: The clock</h2>
+<pre><code class="language-java">private double[] position(int pile) {
+    if (pile == KINGS) return new double[]{0, 0};
+    double angle = Math.toRadians((pile + 1) * 30 - 90);
+    return new double[]{Math.cos(angle) * RADIUS, Math.sin(angle) * RADIUS};
+}</code></pre>
+  <p>Pile <code>p</code> sits at hour <code>p + 1</code>, 30 degrees for each hour, minus 90 so that 12 o'clock is straight up: on a screen, angle 0 points right, and the angles go clockwise because y grows downwards.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Click the wrong pile: it shakes, and the message says the right hour.</li>
+    <li>Press "Play it for me": the game plays itself to the end.</li>
+    <li>Play many games: the count of wins is kept.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ClockSolitaire.java</strong></p>
+<pre><code class="language-java">// Clock Solitaire.
+//
+// The cards are dealt in 13 piles of 4: twelve round a clock (the ace at
+// 1 o'clock, the queen at 12) and the kings' pile in the middle. Turn over
+// the top card of the middle pile and put it under the pile at its hour,
+// face up; then turn over the top card of that pile, and so on. The game
+// ends when the fourth king comes up. You win if every card is face up.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.*;
+
+public class ClockSolitaire extends Game {
+    static final int KINGS = 12;         // the middle pile: piles[12]
+    static final double RADIUS = 13;     // em from the middle of the clock to the middle of a pile
+    static final double PEEK = 0.5;      // em each face-up card peeks out from under its pile
+    static final double LABEL = 4.6;     // em from a pile's middle to its hour, towards the clock's middle
+    static final double HAND_X = 6.6;    // em right of the middle where the card in the hand is shown
+    static final int AUTO_DELAY = 300;   // ms between cards when the game plays itself
+    static final double EM = 10;         // the board is drawn 37 em across, plus a rim
+    static final double SIZE = 37 * EM + 16;
+
+    private static final class Pile {
+        final List&lt;PlayingCard&gt; down;
+        final List&lt;PlayingCard&gt; up = new ArrayList&lt;&gt;();
+
+        Pile(List&lt;PlayingCard&gt; down) { this.down = down; }
+    }
+
+    private List&lt;Pile&gt; piles = new ArrayList&lt;&gt;();
+    private PlayingCard hand = null;  // the card turned over, waiting to be put in place
+    private int turned = 0;
+    private boolean over = false, auto = false;
+    private String status = "";
+    private Timer autoTimer;
+
+    private ClockView board;
+    private JLabel turnedText;
+    private Ui.Text statusText;
+    private Ui.Button autoButton;
+
+    public ClockSolitaire() {
+        super("Clock Solitaire");
+    }
+
+    @Override protected boolean canContinue() { return !piles.isEmpty() &amp;&amp; !over; }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() { stopAuto(); }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Clock Solitaire"));
+        turnedText = Ui.label("", 18, Ui.TEXT, false);
+        autoButton = Ui.button("Play it for me", Ui.Style.BLACK, 14, this::toggleAuto).compact();
+        Ui.Button restart = Ui.button("New game", Ui.Style.BLACK, 14, () -&gt; {
+            newGame();
+            render();
+        }).compact();
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setOpaque(false);
+        bar.add(turnedText, BorderLayout.WEST);
+        bar.add(Ui.inline(6, autoButton, restart), BorderLayout.EAST);
+        bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
+        card.add(bar);
+        card.add(Ui.gap(10));
+        board = new ClockView();
+        card.add(board);
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(10));
+        card.add(statusText);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "The cards are dealt in 13 piles of 4: twelve round a clock, with the ace at 1 o'clock, the 2 at 2 o'clock and so on to the queen at 12 o'clock. The kings' pile is in the middle.",
+            "The top card of the middle pile is turned over. Click the pile at its hour: a 7 goes to 7 o'clock, a jack to 11 and a queen to 12. A king goes back to the middle.",
+            "The card goes under that pile, face up, and the top card of that pile is turned over next.",
+            "The game ends when the fourth king is turned over. You win if every card is face up by then.",
+            "There are no choices to make: the deal decides if you win. You win about one game in 13.")));
+        render();
+        return page.root();
+    }
+
+    private static int pileFor(PlayingCard c) {
+        return c.rank() - 1;  // the ace's pile is 0, the king's 12
+    }
+
+    private static String hourName(int pile) {
+        return pile == KINGS ? "the middle" : (pile + 1) + " o'clock";
+    }
+
+    private void newGame() {
+        stopAuto();
+        List&lt;PlayingCard&gt; deck = Cards.deck();
+        piles = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 13; i++) {
+            List&lt;PlayingCard&gt; down = new ArrayList&lt;&gt;();
+            for (int k = 0; k &lt; 4; k++) down.add(deck.remove(0));
+            piles.add(new Pile(down));
+        }
+        turned = 0;
+        over = false;
+        hand = null;
+        turnOver(KINGS);
+        status = "Click the pile at the card's hour.";
+    }
+
+    private void turnOver(int pile) {
+        List&lt;PlayingCard&gt; down = piles.get(pile).down;
+        if (down.isEmpty()) {
+            endGame();
+            return;
+        }
+        hand = down.remove(down.size() - 1);
+        turned++;
+        render();
+    }
+
+    private void place(int pile) {
+        PlayingCard c = hand;
+        if (c == null || over) return;
+        if (pile != pileFor(c)) {
+            String name = switch (c.rank()) {
+                case 1 -&gt; "an ace";
+                case 11 -&gt; "a jack";
+                case 12 -&gt; "a queen";
+                case 13 -&gt; "a king";
+                default -&gt; "a " + c.rank();
+            };
+            status = "That's " + name + ": it goes to " + hourName(pileFor(c)) + ".";
+            board.shake(pile);
+            render();
+            return;
+        }
+        piles.get(pile).up.add(c);
+        hand = null;
+        status = "";
+        turnOver(pile);
+    }
+
+    private void endGame() {
+        over = true;
+        hand = null;
+        stopAuto();
+        int left = piles.stream().mapToInt(p -&gt; p.down.size()).sum();
+        int games = prefs.getInt("games", 0) + 1;
+        int wins = prefs.getInt("wins", 0) + (left == 0 ? 1 : 0);
+        prefs.putInt("games", games);
+        prefs.putInt("wins", wins);
+        String stats = "You have won " + wins + " of " + games + (games == 1 ? " game" : " games");
+        status = left == 0 ? "You won! Every card came up before the last king. (" + stats + ")"
+            : "The fourth king came up with " + left + (left == 1 ? " card" : " cards") + " still face down. Better luck with the next deal! (" + stats + ")";
+        render();
+    }
+
+    private void autoStep() {
+        if (over || hand == null) {
+            stopAuto();
+            return;
+        }
+        place(pileFor(hand));
+    }
+
+    private void toggleAuto() {
+        if (auto) {
+            stopAuto();
+            return;
+        }
+        if (over) newGame();
+        auto = true;
+        autoButton.setText("Stop");
+        autoTimer = Ui.every(AUTO_DELAY, this::autoStep);
+    }
+
+    private void stopAuto() {
+        auto = false;
+        if (autoTimer != null) autoTimer.stop();
+        if (autoButton != null) autoButton.setText("Play it for me");
+    }
+
+    private void render() {
+        if (board == null) return;
+        turnedText.setText("Turned " + turned + " of 52");
+        statusText.setText(status.isEmpty() ? " " : status);
+        board.repaint();
+    }
+
+    /** The round table with the clock of piles, 37 em across like the web version. */
+    final class ClockView extends CanvasView {
+        private int shakePile = -1;
+        private long shakeStart = 0;
+
+        ClockView() {
+            super(SIZE, SIZE);
+        }
+
+        void shake(int pile) {
+            shakePile = pile;
+            shakeStart = System.currentTimeMillis();
+            Ui.animate(300, t -&gt; repaint(), null);
+        }
+
+        private double[] position(int pile) {
+            if (pile == KINGS) return new double[]{0, 0};
+            double angle = Math.toRadians((pile + 1) * 30 - 90);
+            return new double[]{Math.cos(angle) * RADIUS, Math.sin(angle) * RADIUS};
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            double c = SIZE / 2;
+            // The round felt with its wooden rim.
+            g.setColor(new Color(0x6b4423));
+            g.fill(new Ellipse2D.Double(0, 0, SIZE, SIZE));
+            g.setPaint(new RadialGradientPaint(new Point.Double(c, c - SIZE * 0.05), (float) (SIZE * 0.45),
+                new float[]{0, 1}, new Color[]{new Color(0x2f8a5b), new Color(0x1b5a3a)}));
+            g.fill(new Ellipse2D.Double(8, 8, SIZE - 16, SIZE - 16));
+
+            double cw = 4.6 * EM, ch = 6.6 * EM;
+            boolean shaking = System.currentTimeMillis() - shakeStart &lt; 300;
+            for (int i = 0; i &lt; piles.size(); i++) {
+                Pile pile = piles.get(i);
+                double[] p = position(i);
+                double x = c + p[0] * EM, y = c + p[1] * EM;
+                if (i == shakePile &amp;&amp; shaking) x += Math.sin((System.currentTimeMillis() - shakeStart) / 300.0 * Math.PI * 6) * 5;
+                // The face-up cards peek out from under the pile, away from the middle.
+                double outX = i == KINGS ? 0 : p[0] / RADIUS, outY = i == KINGS ? 1 : p[1] / RADIUS;
+                for (int n = 0; n &lt; pile.up.size(); n++) {
+                    double shift = (pile.up.size() - n) * PEEK * EM;
+                    Cards.draw(g, new Rectangle2D.Double(x - cw / 2 + outX * shift, y - ch / 2 + outY * shift, cw, ch), pile.up.get(n), true);
+                }
+                Rectangle2D r = new Rectangle2D.Double(x - cw / 2, y - ch / 2, cw, ch);
+                if (!pile.down.isEmpty()) {
+                    Cards.draw(g, r, null, false);
+                    // How many cards are face down.
+                    g.setColor(new Color(0, 0, 0, 0x40));
+                    g.fill(new RoundRectangle2D.Double(r.getMaxX() - 1.4 * EM, r.getY() - 0.4 * EM + 1, 1.8 * EM, 1.4 * EM, 2 * EM, 2 * EM));
+                    g.setColor(new Color(0xf6d77a));
+                    g.fill(new RoundRectangle2D.Double(r.getMaxX() - 1.4 * EM, r.getY() - 0.4 * EM, 1.8 * EM, 1.4 * EM, 2 * EM, 2 * EM));
+                    g.setColor(new Color(0x222222));
+                    g.setFont(Ui.font((float) (EM * 0.99), true));
+                    Ui.centerText(g, String.valueOf(pile.down.size()), r.getMaxX() - 0.5 * EM, r.getY() + 0.3 * EM);
+                } else if (pile.up.isEmpty()) {
+                    g.setColor(new Color(255, 255, 255, 0x4d));
+                    g.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{6, 4}, 0));
+                    g.draw(new RoundRectangle2D.Double(r.getX(), r.getY(), cw, ch, 12, 12));
+                }
+                // The hour, towards the middle of the clock.
+                g.setColor(new Color(255, 255, 255, 0x8c));
+                g.setFont(new Font(Font.SERIF, Font.BOLD, (int) Math.round(1.32 * EM)));
+                Ui.centerText(g, i == KINGS ? "K" : Cards.rankLabel(i + 1), x - outX * LABEL * EM, y - outY * LABEL * EM);
+            }
+            // The card in the hand, beside the middle, with a gold edge.
+            if (hand != null) {
+                double x = c + HAND_X * EM;
+                Rectangle2D r = new Rectangle2D.Double(x - cw / 2, c - ch / 2, cw, ch);
+                g.setColor(new Color(0, 0, 0, 0x50));
+                g.fill(new RoundRectangle2D.Double(r.getX() + 1, r.getY() + 6, cw, ch, 12, 12));
+                Cards.draw(g, r, hand, true, true, new Color(0xf6d77a), Cards.BACK);
+            }
+        }
+
+        @Override protected void onPointer(int action, double px, double py, int id) {
+            if (action != UP || auto) return;
+            double c = SIZE / 2;
+            for (int i = 0; i &lt; piles.size(); i++) {
+                double[] p = position(i);
+                double x = c + p[0] * EM, y = c + p[1] * EM;
+                if (Math.abs(px - x) &lt; 2.6 * EM &amp;&amp; Math.abs(py - y) &lt; 3.6 * EM) {
+                    place(i);
+                    return;
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ClockSolitaire().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Work out the chance of winning by playing 100 000 games without showing them.</li>
+    <li>Animate the card moving from the hand to its pile.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/clock-solitaire/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/clock-solitaire/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

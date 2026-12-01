@@ -1,0 +1,1156 @@
+---
+layout: default
+title: "Mini Golf"
+permalink: /tutorials/java/mini-golf/
+chapter: "10"
+chapter_title: "Table sport"
+keywords: ["java", "swing", "mini golf", "physics", "collision", "line segments", "closest point", "bounce", "friction", "moving obstacles", "windmill", "JSON", "levels", "resources", "records", "rotation", "CanvasView", "Ctx", "translate", "rotate"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Mini Golf</h1>
+<p>Twenty holes of mini golf, with walls, sand, water, bumpers, moving gates and windmills. Putt like a slingshot, and keep your best round. The holes are a JSON file, and every wall, the edge of every block and the blade of every windmill is a line segment with a thickness that the ball bounces off.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/mini-golf/menu.webp" alt="The menu of Mini Golf" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/mini-golf/game.webp" alt="Mini Golf running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>mini-golf</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/MiniGolf.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>mini-golf-levels.json</code> from <code>res/</code>, a folder next to <code>src</code> that is on the class path when the app runs.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res MiniGolf</code></pre>
+
+  <h2>Step 2: The holes</h2>
+<pre><code class="language-java">record Level(String name, int par, double[] start, double[] hole, List&lt;double[]&gt; course, List&lt;double[]&gt; blocks,
+             List&lt;double[]&gt; walls, List&lt;double[]&gt; bumpers, List&lt;double[]&gt; sand, List&lt;double[]&gt; water, List&lt;Mover&gt; movers,
+             List&lt;Windmill&gt; windmills, List&lt;Segment&gt; segments) {}</code></pre>
+<pre><code class="language-java">private static List&lt;Level&gt; loadLevels() {
+    String text;
+    try (InputStream in = MiniGolf.class.getResourceAsStream("/mini-golf-levels.json")) {
+        text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (Exception e) {
+        throw new IllegalStateException("mini-golf-levels.json is missing from the class path", e);
+    }
+    List&lt;Level&gt; result = new ArrayList&lt;&gt;();
+    for (Object item : Json.array(text)) {
+        Map&lt;String, Object&gt; o = Json.map(item);
+        List&lt;Mover&gt; movers = new ArrayList&lt;&gt;();
+        if (o.get("movers") != null) for (Object m : Json.list(o.get("movers"))) {
+            Map&lt;String, Object&gt; mm = Json.map(m);
+            movers.add(new Mover(numbers(mm.get("rect")), Json.s(mm.get("axis")), Json.d(mm.get("range")), Json.d(mm.get("speed")),
+                mm.get("phase") == null ? 0 : Json.d(mm.get("phase"))));
+        }
+        List&lt;Windmill&gt; windmills = new ArrayList&lt;&gt;();
+        if (o.get("windmills") != null) for (Object w : Json.list(o.get("windmills"))) {
+            Map&lt;String, Object&gt; ww = Json.map(w);
+            windmills.add(new Windmill(Json.d(ww.get("x")), Json.d(ww.get("y")), Json.d(ww.get("radius")), Json.i(ww.get("blades")),
+                Json.d(ww.get("speed"))));
+        }
+        List&lt;double[]&gt; course = rects(o, "course"), blocks = rects(o, "blocks"), walls = rects(o, "walls");
+        List&lt;Segment&gt; segments = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt; course.size(); k++) {
+            double[] c = course.get(k), n = course.get((k + 1) % course.size());
+            segments.add(new Segment(c[0], c[1], n[0], n[1], WALL_HALF));
+        }
+        for (double[] w : walls) segments.add(new Segment(w[0], w[1], w[2], w[3], WALL_HALF));
+        for (double[] b : blocks) segments.addAll(rectSegments(b, 0));
+        result.add(new Level(Json.s(o.get("name")), Json.i(o.get("par")), numbers(o.get("start")), numbers(o.get("hole")), course,
+            blocks, walls, rects(o, "bumpers"), rects(o, "sand"), rects(o, "water"), movers, windmills, segments));
+    }
+    return result;
+}</code></pre>
+  <p>The holes come from <code>res/mini-golf-levels.json</code>, the same levels as the web version, read with the kit's <code>Json</code>. Each hole has its par, the start and the hole, the outline of the course, and lists of blocks, walls, bumpers, sand, water, gates and windmills, some of them missing: <code>o.get("movers") != null</code>. Once read, every edge the ball can hit is collected as a <code>Segment</code>.</p>
+
+  <h2>Step 3: Bouncing off a segment</h2>
+<pre><code class="language-java">private static void bounceOffSegment(Ball b, Segment seg, Velocity velocityAt) {
+    double abx = seg.bx() - seg.ax(), aby = seg.by() - seg.ay();
+    double lengthSquared = abx * abx + aby * aby;
+    double t = lengthSquared == 0 ? 0 : ((b.x - seg.ax()) * abx + (b.y - seg.ay()) * aby) / lengthSquared;
+    t = Math.max(0, Math.min(1, t));
+    double cx = seg.ax() + abx * t, cy = seg.ay() + aby * t;
+    double dx = b.x - cx, dy = b.y - cy;
+    double distance = Math.hypot(dx, dy);
+    double minimum = BALL_RADIUS + seg.half();
+    if (distance &gt;= minimum || distance == 0) return;
+    double nx = dx / distance, ny = dy / distance;
+    b.x = cx + nx * minimum;
+    b.y = cy + ny * minimum;
+    double[] w = velocityAt.at(cx, cy);
+    double into = (b.vx - w[0]) * nx + (b.vy - w[1]) * ny;
+    if (into &lt; 0) {
+        b.vx -= (1 + WALL_BOUNCE) * into * nx;
+        b.vy -= (1 + WALL_BOUNCE) * into * ny;
+        tone(500, 300, 50, Sound.Wave.SQUARE, Math.min(0.12, -into * 0.015), 0);  // a wooden clack
+    }
+}</code></pre>
+  <p>The closest point of a segment to the ball: project the ball onto the line, <code>t</code> along it, clamped to the segment's ends. If the ball is closer to that point than its radius plus the wall's half thickness, it touches: push it out along the normal, and turn round the part of its speed going into the wall, a little slower. A moving gate or a turning blade has a speed of its own, given by <code>velocityAt</code>, and the bounce is worked out relative to it, so a blade swats the ball away.</p>
+<pre><code class="language-java">private static void bounceOffBumper(Ball b, double[] bumper) {
+    double x = bumper[0], y = bumper[1], radius = bumper[2];
+    double dx = b.x - x, dy = b.y - y;
+    double distance = Math.hypot(dx, dy);
+    double minimum = BALL_RADIUS + radius;
+    if (distance &gt;= minimum || distance == 0) return;
+    double nx = dx / distance, ny = dy / distance;
+    b.x = x + nx * minimum;
+    b.y = y + ny * minimum;
+    double into = b.vx * nx + b.vy * ny;
+    if (into &lt; 0) {
+        b.vx -= (1 + BUMPER_BOUNCE) * into * nx;
+        b.vy -= (1 + BUMPER_BOUNCE) * into * ny;
+        tone(220, 520, 120, Sound.Wave.SINE, Math.min(0.3, -into * 0.04), 0);  // boing
+    }
+}</code></pre>
+
+  <h2>Step 4: Moving things</h2>
+<pre><code class="language-java">private static double[] moverRect(Mover m, double t) {
+    double o = Math.sin(t * m.speed() + m.phase()) * m.range();
+    double[] r = m.rect();
+    return m.axis().equals("x") ? new double[]{r[0] + o, r[1], r[2] + o, r[3]} : new double[]{r[0], r[1] + o, r[2], r[3] + o};
+}</code></pre>
+<pre><code class="language-java">private static double[] moverVelocity(Mover m, double t) {
+    double speed = Math.cos(t * m.speed() + m.phase()) * m.range() * m.speed();
+    return m.axis().equals("x") ? new double[]{speed, 0} : new double[]{0, speed};
+}</code></pre>
+<pre><code class="language-java">private static List&lt;Segment&gt; bladeSegments(Windmill w, double t) {
+    List&lt;Segment&gt; list = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; w.blades(); i++) {
+        double angle = t * w.speed() + i * Math.PI / w.blades();
+        double dx = Math.cos(angle) * w.radius(), dy = Math.sin(angle) * w.radius();
+        list.add(new Segment(w.x() - dx, w.y() - dy, w.x() + dx, w.y() + dy, BLADE_HALF));
+    }
+    return list;
+}</code></pre>
+  <p>A gate slides back and forth with <code>sin</code> of the time, so its speed is the <code>cos</code>: the derivative. A windmill's blades are segments through its middle, turned by the time; the speed of a point on a blade is the turning speed times its distance from the middle, sideways.</p>
+
+  <h2>Step 5: Rolling</h2>
+<pre><code class="language-java">// One update: "water", "sunk", "stopped", or null while rolling (or lying still).
+private static String rollStep(Ball b, Level l, int t) {
+    Velocity still = (x, y) -&gt; new double[]{0, 0};
+    for (int s = 0; s &lt; SUBSTEPS; s++) {
+        double now = t + (double) s / SUBSTEPS;
+        b.x += b.vx / SUBSTEPS;
+        b.y += b.vy / SUBSTEPS;
+        for (Segment seg : l.segments()) bounceOffSegment(b, seg, still);
+        for (Mover m : l.movers()) {
+            double[] v = moverVelocity(m, now);
+            for (Segment seg : rectSegments(moverRect(m, now), 0)) bounceOffSegment(b, seg, (x, y) -&gt; v);
+        }
+        for (Windmill w : l.windmills()) {
+            for (Segment seg : bladeSegments(w, now)) {
+                bounceOffSegment(b, seg, (x, y) -&gt; new double[]{-w.speed() * (y - w.y()), w.speed() * (x - w.x())});
+            }
+        }
+        for (double[] bumper : l.bumpers()) bounceOffBumper(b, bumper);
+        for (double[] r : l.water()) if (inside(b, r)) return "water";
+        if (distanceToHole(b, l) &lt; HOLE_RADIUS &amp;&amp; Math.hypot(b.vx, b.vy) &lt; SINK_SPEED) return "sunk";
+    }
+    double speed = Math.hypot(b.vx, b.vy);
+    if (speed == 0) return null;  // lying still
+    boolean inSand = false;
+    for (double[] r : l.sand()) if (inside(b, r)) inSand = true;
+    double newSpeed = inSand ? speed * SAND_FRICTION - 0.08 : speed * FRICTION - 0.02;
+    newSpeed = Math.min(newSpeed, MAX_SPEED);  // bumpers can't make it faster than a full putt
+    if (newSpeed &lt; STOP_SPEED) {
+        b.vx = 0;
+        b.vy = 0;
+        return distanceToHole(b, l) &lt; HOLE_RADIUS + 3 ? "sunk" : "stopped";
+    }
+    b.vx *= newSpeed / speed;
+    b.vy *= newSpeed / speed;
+    return null;
+}</code></pre>
+  <p>The ball moves in four small steps each update, so it can't jump through a thin wall at full speed. Grass and sand slow it down differently; water costs a stroke and puts the ball back; and it drops into the hole only if it is slow enough.</p>
+
+  <h2>Step 6: Putting</h2>
+<pre><code class="language-java">private Putt puttFromDrag() {
+    double pullX = dragStartX - dragX, pullY = dragStartY - dragY;
+    double pull = Math.hypot(pullX, pullY);
+    return new Putt(pull == 0 ? 0 : pullX / pull, pull == 0 ? 0 : pullY / pull, Math.min(1, pull / MAX_PULL));
+}</code></pre>
+<pre><code class="language-java">private void putt() {
+    Putt p = puttFromDrag();
+    dragging = false;
+    if (p.power() &lt; 0.03) return;  // a click, not a drag
+    lastSpot = new Ball(ball.x, ball.y);
+    ball.vx = p.dx() * p.power() * MAX_SPEED;
+    ball.vy = p.dy() * p.power() * MAX_SPEED;
+    strokes++;
+    tone(1100, 700, 40, Sound.Wave.TRIANGLE, 0.1 + p.power() * 0.2, 0);  // the putter's tick
+    showCard();
+}</code></pre>
+  <p>Drag back from anywhere and let go: the putt goes the other way, harder the further you dragged, like a slingshot.</p>
+
+  <h2>Step 7: A course turned upright</h2>
+<pre><code class="language-java">// From the turned canvas to the course.
+@Override protected void onPointer(int action, double x, double y, int id) {
+    double cx = y, cy = COURSE_H - x;
+    switch (action) {
+        case DOWN -&gt; {
+            if (paused) {
+                paused = false;
+                return;
+            }
+            if (screen.equals("holeDone")) {
+                startHole(holeIndex + 1);
+                return;
+            }
+            if (screen.equals("finished")) {
+                onNewGame();
+                return;
+            }
+            if (!ballStill()) return;  // wait until the ball has stopped
+            dragging = true;
+            dragStartX = cx;
+            dragStartY = cy;
+            dragX = cx;
+            dragY = cy;
+        }
+        case MOVE -&gt; {
+            if (dragging) {
+                dragX = cx;
+                dragY = cy;
+            }
+        }
+        case UP -&gt; {
+            if (dragging &amp;&amp; screen.equals("playing") &amp;&amp; ballStill()) putt();
+            dragging = false;
+        }
+        default -&gt; dragging = false;
+    }
+}</code></pre>
+<pre><code class="language-java">@Override protected void draw(Ctx ctx) {
+    ctx.save();
+    ctx.translate(COURSE_H, 0);
+    ctx.rotate(Math.PI / 2);  // the course's x runs down the canvas, its y from right to left
+    drawCourse(ctx);
+    drawBall(ctx);
+    if (screen.equals("playing")) drawAim(ctx);
+    ctx.restore();
+    if (screen.equals("playing")) drawHud(ctx);
+    if (screen.equals("holeDone")) {
+        int taken = scores.get(scores.size() - 1);
+        message(ctx, scoreName(taken, level().par()), List.of(
+            "Hole " + (holeIndex + 1) + " in " + taken + (taken == 1 ? " stroke" : " strokes") + ", par " + level().par(),
+            "Total " + toParText(totalToPar()),
+            "Click for the next hole"));
+    } else if (screen.equals("finished")) {
+        int total = scores.stream().mapToInt(Integer::intValue).sum();
+        message(ctx, "Round done!", List.of(
+            "Total: " + total + " strokes (" + toParText(totalToPar()) + ")",
+            total == best() ? "That's your best!" : "Your best: " + best(),
+            "Your scorecard is under the course.",
+            "Click to play again"));
+    }
+    if (paused &amp;&amp; screen.equals("playing")) message(ctx, "Pause", List.of("Click to go on"));
+}</code></pre>
+  <p>The courses are 800 × 400, wide, but the window is tall. So the course is drawn turned a quarter: <code>translate</code> and <code>rotate(Math.PI / 2)</code>, and everything is drawn in the course's own coordinates. The mouse goes the other way: a point on the canvas (x, y) is (y, 400 − x) on the course.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Hole 1: a gentle straight putt goes in.</li>
+    <li>Putt hard at the hole: the ball rolls over it.</li>
+    <li>Find the water on a later hole: one stroke more, and back.</li>
+    <li>Get stuck behind a windmill: wait for the gap.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/MiniGolf.java</strong></p>
+{% raw %}<pre><code class="language-java">// Mini Golf: 20 holes with walls, sand, water, bumpers, moving gates and
+// windmills.
+//
+// The holes are in res/mini-golf-levels.json (made from the web version's
+// levels.js). Each course is 800 x 400, as on the web, but the window is
+// tall, so the course is drawn turned a quarter clockwise on a canvas of
+// 400 x 800: the start is at the top and the hole further down. Putts are
+// drags, so the turn makes no difference to how it plays.
+//
+// The ball moves in 4 small steps each update, so it can't jump through a
+// wall. Walls, the edges of blocks and the blades of the windmills are line
+// segments with a thickness; the ball bounces off them, with the speed of a
+// moving gate or blade added.
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.geom.Rectangle2D;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class MiniGolf extends Game {
+    static final double STEP = 1.0 / 60;
+    static final int SUBSTEPS = 4;           // the ball moves in 4 small steps, so it can't jump through a wall
+    static final double BALL_RADIUS = 8;
+    static final double HOLE_RADIUS = 12;
+    static final double WALL_HALF = 4;       // half the thickness of a drawn wall
+    static final double BLADE_HALF = 3;      // half the thickness of a windmill blade
+    static final double MAX_SPEED = 16;      // pixels a step at full power
+    static final double MAX_PULL = 150;      // drag this far for full power
+    static final double FRICTION = 0.985;    // speed kept each step on grass
+    static final double SAND_FRICTION = 0.92;  // ... and in sand
+    static final double STOP_SPEED = 0.05;   // slower than this and the ball stops
+    static final double SINK_SPEED = 6;      // faster than this and the ball rolls over the hole
+    static final double WALL_BOUNCE = 0.75;  // speed kept when bouncing off a wall
+    static final double BUMPER_BOUNCE = 1.15;  // bumpers give a little extra
+    static final int MAX_STROKES = 10;       // the hole ends after this many
+    static final double COURSE_W = 800;      // the course...
+    static final double COURSE_H = 400;
+    static final double VIEW_W = 400;        // ...turned a quarter on the canvas
+    static final double VIEW_H = 800;
+
+    record Segment(double ax, double ay, double bx, double by, double half) {}
+    record Mover(double[] rect, String axis, double range, double speed, double phase) {}
+    record Windmill(double x, double y, double radius, int blades, double speed) {}
+    record Putt(double dx, double dy, double power) {}
+
+    record Level(String name, int par, double[] start, double[] hole, List&lt;double[]&gt; course, List&lt;double[]&gt; blocks,
+                 List&lt;double[]&gt; walls, List&lt;double[]&gt; bumpers, List&lt;double[]&gt; sand, List&lt;double[]&gt; water, List&lt;Mover&gt; movers,
+                 List&lt;Windmill&gt; windmills, List&lt;Segment&gt; segments) {}
+
+    static final class Ball {
+        double x, y, vx = 0, vy = 0;
+
+        Ball(double x, double y) {
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    interface Velocity {
+        double[] at(double x, double y);
+    }
+
+    private final List&lt;Level&gt; levels = loadLevels();
+
+    private String screen = "playing";   // "playing", "holeDone", "finished"
+    private int holeIndex = 0;
+    private Ball ball = new Ball(0, 0);
+    private Ball lastSpot = new Ball(0, 0);
+    private int strokes = 0;
+    private final List&lt;Integer&gt; scores = new ArrayList&lt;&gt;();
+    private int time = 0;                // steps since the hole started, for movers and windmills
+    private int steps = 0;               // steps since the game started, for the flag and the water
+    private boolean dragging = false;
+    private double dragStartX, dragStartY, dragX, dragY;
+    private String notice = "";
+    private int noticeSteps = 0;
+    private boolean started = false, paused = false;
+    private final double[][] tufts = new double[140][];
+
+    private CourseView courseView;
+    private JLabel holeText, parText, strokesText, totalText;
+    private ScoreCard card;
+
+    public MiniGolf() {
+        super("Mini Golf");
+        Random random = new Random();
+        for (int i = 0; i &lt; tufts.length; i++) tufts[i] = new double[]{random.nextDouble() * 800, random.nextDouble() * 400};
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !screen.equals("finished"); }
+
+    @Override protected void onNewGame() {
+        scores.clear();
+        started = true;
+        startHole(0);
+    }
+
+    @Override protected void onLeaveGame() { paused = true; }
+
+    @Override protected JComponent buildGame() {
+        paused = false;
+        Ui.Page page = Ui.page();
+        JPanel box = page.card();
+        box.add(Ui.title("Mini Golf"));
+        holeText = statValue();
+        parText = statValue();
+        strokesText = statValue();
+        totalText = statValue();
+        box.add(Ui.weighted(new java.awt.Component[]{stat("Hole", holeText), stat("Par", parText), stat("Strokes", strokesText),
+            stat("Total", totalText)}, new double[]{2.4, 1, 1, 1}, 4));
+        box.add(Ui.gap(8));
+        courseView = new CourseView();
+        // The course is tall: make it fit in the window.
+        courseView.setPreferredSize(new Dimension(300, 600));
+        box.add(courseView);
+        box.add(Ui.gap(12));
+        card = new ScoreCard();
+        box.add(card);
+        box.add(Ui.gap(12));
+        box.add(Ui.inline(0, Ui.button("New game", Ui.Style.BLACK, 16, this::onNewGame).compact()));
+        box.add(Ui.rules(List.of(
+            "Drag back with the mouse from anywhere on the course and let go to putt, like a slingshot. The further you drag, the harder the putt.",
+            "Get the ball in the hole in as few strokes as you can. Par is what a good player needs.",
+            "Water costs a stroke, and the ball goes back to where you putted from. Sand slows the ball down, and red bumpers bounce it hard.",
+            "Mind the moving gates and the windmills. After 10 strokes the hole ends.",
+            "20 holes. Your best round is saved. Go back to the menu to pause.")));
+        showCard();
+        courseView.startLoop();
+        return page.root();
+    }
+
+    private static JLabel statValue() {
+        JLabel l = Ui.label("", 16, Ui.INK, true);
+        l.setHorizontalAlignment(SwingConstants.CENTER);
+        return l;
+    }
+
+    private static JComponent stat(String label, JLabel value) {
+        JLabel name = Ui.label(label, 12, Ui.MUTED, false);
+        name.setHorizontalAlignment(SwingConstants.CENTER);
+        JPanel p = new JPanel(new java.awt.GridLayout(2, 1));
+        p.setOpaque(false);
+        p.add(name);
+        p.add(value);
+        return p;
+    }
+
+    // --- The holes -------------------------------------------------------------------------
+
+    private static double[] numbers(Object v) {
+        List&lt;Object&gt; list = Json.list(v);
+        double[] a = new double[list.size()];
+        for (int i = 0; i &lt; a.length; i++) a[i] = Json.d(list.get(i));
+        return a;
+    }
+
+    private static List&lt;double[]&gt; rects(Map&lt;String, Object&gt; o, String key) {
+        List&lt;double[]&gt; result = new ArrayList&lt;&gt;();
+        if (o.get(key) != null) for (Object r : Json.list(o.get(key))) result.add(numbers(r));
+        return result;
+    }
+
+    private static List&lt;Level&gt; loadLevels() {
+        String text;
+        try (InputStream in = MiniGolf.class.getResourceAsStream("/mini-golf-levels.json")) {
+            text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IllegalStateException("mini-golf-levels.json is missing from the class path", e);
+        }
+        List&lt;Level&gt; result = new ArrayList&lt;&gt;();
+        for (Object item : Json.array(text)) {
+            Map&lt;String, Object&gt; o = Json.map(item);
+            List&lt;Mover&gt; movers = new ArrayList&lt;&gt;();
+            if (o.get("movers") != null) for (Object m : Json.list(o.get("movers"))) {
+                Map&lt;String, Object&gt; mm = Json.map(m);
+                movers.add(new Mover(numbers(mm.get("rect")), Json.s(mm.get("axis")), Json.d(mm.get("range")), Json.d(mm.get("speed")),
+                    mm.get("phase") == null ? 0 : Json.d(mm.get("phase"))));
+            }
+            List&lt;Windmill&gt; windmills = new ArrayList&lt;&gt;();
+            if (o.get("windmills") != null) for (Object w : Json.list(o.get("windmills"))) {
+                Map&lt;String, Object&gt; ww = Json.map(w);
+                windmills.add(new Windmill(Json.d(ww.get("x")), Json.d(ww.get("y")), Json.d(ww.get("radius")), Json.i(ww.get("blades")),
+                    Json.d(ww.get("speed"))));
+            }
+            List&lt;double[]&gt; course = rects(o, "course"), blocks = rects(o, "blocks"), walls = rects(o, "walls");
+            List&lt;Segment&gt; segments = new ArrayList&lt;&gt;();
+            for (int k = 0; k &lt; course.size(); k++) {
+                double[] c = course.get(k), n = course.get((k + 1) % course.size());
+                segments.add(new Segment(c[0], c[1], n[0], n[1], WALL_HALF));
+            }
+            for (double[] w : walls) segments.add(new Segment(w[0], w[1], w[2], w[3], WALL_HALF));
+            for (double[] b : blocks) segments.addAll(rectSegments(b, 0));
+            result.add(new Level(Json.s(o.get("name")), Json.i(o.get("par")), numbers(o.get("start")), numbers(o.get("hole")), course,
+                blocks, walls, rects(o, "bumpers"), rects(o, "sand"), rects(o, "water"), movers, windmills, segments));
+        }
+        return result;
+    }
+
+    private static List&lt;Segment&gt; rectSegments(double[] r, double half) {
+        return List.of(new Segment(r[0], r[1], r[2], r[1], half), new Segment(r[2], r[1], r[2], r[3], half),
+            new Segment(r[2], r[3], r[0], r[3], half), new Segment(r[0], r[3], r[0], r[1], half));
+    }
+
+    private Level level() { return levels.get(holeIndex); }
+
+    private static double[] moverRect(Mover m, double t) {
+        double o = Math.sin(t * m.speed() + m.phase()) * m.range();
+        double[] r = m.rect();
+        return m.axis().equals("x") ? new double[]{r[0] + o, r[1], r[2] + o, r[3]} : new double[]{r[0], r[1] + o, r[2], r[3] + o};
+    }
+
+    private static double[] moverVelocity(Mover m, double t) {
+        double speed = Math.cos(t * m.speed() + m.phase()) * m.range() * m.speed();
+        return m.axis().equals("x") ? new double[]{speed, 0} : new double[]{0, speed};
+    }
+
+    private static List&lt;Segment&gt; bladeSegments(Windmill w, double t) {
+        List&lt;Segment&gt; list = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; w.blades(); i++) {
+            double angle = t * w.speed() + i * Math.PI / w.blades();
+            double dx = Math.cos(angle) * w.radius(), dy = Math.sin(angle) * w.radius();
+            list.add(new Segment(w.x() - dx, w.y() - dy, w.x() + dx, w.y() + dy, BLADE_HALF));
+        }
+        return list;
+    }
+
+    // --- The ball --------------------------------------------------------------------------
+
+    private static void bounceOffSegment(Ball b, Segment seg, Velocity velocityAt) {
+        double abx = seg.bx() - seg.ax(), aby = seg.by() - seg.ay();
+        double lengthSquared = abx * abx + aby * aby;
+        double t = lengthSquared == 0 ? 0 : ((b.x - seg.ax()) * abx + (b.y - seg.ay()) * aby) / lengthSquared;
+        t = Math.max(0, Math.min(1, t));
+        double cx = seg.ax() + abx * t, cy = seg.ay() + aby * t;
+        double dx = b.x - cx, dy = b.y - cy;
+        double distance = Math.hypot(dx, dy);
+        double minimum = BALL_RADIUS + seg.half();
+        if (distance &gt;= minimum || distance == 0) return;
+        double nx = dx / distance, ny = dy / distance;
+        b.x = cx + nx * minimum;
+        b.y = cy + ny * minimum;
+        double[] w = velocityAt.at(cx, cy);
+        double into = (b.vx - w[0]) * nx + (b.vy - w[1]) * ny;
+        if (into &lt; 0) {
+            b.vx -= (1 + WALL_BOUNCE) * into * nx;
+            b.vy -= (1 + WALL_BOUNCE) * into * ny;
+            tone(500, 300, 50, Sound.Wave.SQUARE, Math.min(0.12, -into * 0.015), 0);  // a wooden clack
+        }
+    }
+
+    private static void bounceOffBumper(Ball b, double[] bumper) {
+        double x = bumper[0], y = bumper[1], radius = bumper[2];
+        double dx = b.x - x, dy = b.y - y;
+        double distance = Math.hypot(dx, dy);
+        double minimum = BALL_RADIUS + radius;
+        if (distance &gt;= minimum || distance == 0) return;
+        double nx = dx / distance, ny = dy / distance;
+        b.x = x + nx * minimum;
+        b.y = y + ny * minimum;
+        double into = b.vx * nx + b.vy * ny;
+        if (into &lt; 0) {
+            b.vx -= (1 + BUMPER_BOUNCE) * into * nx;
+            b.vy -= (1 + BUMPER_BOUNCE) * into * ny;
+            tone(220, 520, 120, Sound.Wave.SINE, Math.min(0.3, -into * 0.04), 0);  // boing
+        }
+    }
+
+    private static void tone(double from, double to, int ms, Sound.Wave wave, double loudness, int delayMs) {
+        if (loudness &gt;= 0.005) Sound.play(Sound.Tone.of(from, ms, wave, loudness).to(to).delay(delayMs));
+    }
+
+    private static boolean inside(Ball b, double[] r) { return b.x &gt; r[0] &amp;&amp; b.x &lt; r[2] &amp;&amp; b.y &gt; r[1] &amp;&amp; b.y &lt; r[3]; }
+    private static double distanceToHole(Ball b, Level l) { return Math.hypot(b.x - l.hole()[0], b.y - l.hole()[1]); }
+
+    // One update: "water", "sunk", "stopped", or null while rolling (or lying still).
+    private static String rollStep(Ball b, Level l, int t) {
+        Velocity still = (x, y) -&gt; new double[]{0, 0};
+        for (int s = 0; s &lt; SUBSTEPS; s++) {
+            double now = t + (double) s / SUBSTEPS;
+            b.x += b.vx / SUBSTEPS;
+            b.y += b.vy / SUBSTEPS;
+            for (Segment seg : l.segments()) bounceOffSegment(b, seg, still);
+            for (Mover m : l.movers()) {
+                double[] v = moverVelocity(m, now);
+                for (Segment seg : rectSegments(moverRect(m, now), 0)) bounceOffSegment(b, seg, (x, y) -&gt; v);
+            }
+            for (Windmill w : l.windmills()) {
+                for (Segment seg : bladeSegments(w, now)) {
+                    bounceOffSegment(b, seg, (x, y) -&gt; new double[]{-w.speed() * (y - w.y()), w.speed() * (x - w.x())});
+                }
+            }
+            for (double[] bumper : l.bumpers()) bounceOffBumper(b, bumper);
+            for (double[] r : l.water()) if (inside(b, r)) return "water";
+            if (distanceToHole(b, l) &lt; HOLE_RADIUS &amp;&amp; Math.hypot(b.vx, b.vy) &lt; SINK_SPEED) return "sunk";
+        }
+        double speed = Math.hypot(b.vx, b.vy);
+        if (speed == 0) return null;  // lying still
+        boolean inSand = false;
+        for (double[] r : l.sand()) if (inside(b, r)) inSand = true;
+        double newSpeed = inSand ? speed * SAND_FRICTION - 0.08 : speed * FRICTION - 0.02;
+        newSpeed = Math.min(newSpeed, MAX_SPEED);  // bumpers can't make it faster than a full putt
+        if (newSpeed &lt; STOP_SPEED) {
+            b.vx = 0;
+            b.vy = 0;
+            return distanceToHole(b, l) &lt; HOLE_RADIUS + 3 ? "sunk" : "stopped";
+        }
+        b.vx *= newSpeed / speed;
+        b.vy *= newSpeed / speed;
+        return null;
+    }
+
+    // --- Holes and strokes -----------------------------------------------------------------
+
+    private int best() { return prefs.getInt("best", 0); }
+
+    private void startHole(int index) {
+        holeIndex = index;
+        Level l = level();
+        ball = new Ball(l.start()[0], l.start()[1]);
+        lastSpot = new Ball(ball.x, ball.y);
+        strokes = 0;
+        time = 0;
+        dragging = false;
+        notice = "";
+        screen = "playing";
+        showCard();
+    }
+
+    private boolean ballStill() { return ball.vx == 0 &amp;&amp; ball.vy == 0; }
+
+    private Putt puttFromDrag() {
+        double pullX = dragStartX - dragX, pullY = dragStartY - dragY;
+        double pull = Math.hypot(pullX, pullY);
+        return new Putt(pull == 0 ? 0 : pullX / pull, pull == 0 ? 0 : pullY / pull, Math.min(1, pull / MAX_PULL));
+    }
+
+    private void putt() {
+        Putt p = puttFromDrag();
+        dragging = false;
+        if (p.power() &lt; 0.03) return;  // a click, not a drag
+        lastSpot = new Ball(ball.x, ball.y);
+        ball.vx = p.dx() * p.power() * MAX_SPEED;
+        ball.vy = p.dy() * p.power() * MAX_SPEED;
+        strokes++;
+        tone(1100, 700, 40, Sound.Wave.TRIANGLE, 0.1 + p.power() * 0.2, 0);  // the putter's tick
+        showCard();
+    }
+
+    private void showNotice(String text) {
+        notice = text;
+        noticeSteps = 120;  // two seconds
+    }
+
+    private void finishHole() {
+        scores.add(Math.min(strokes, MAX_STROKES));
+        dragging = false;
+        if (holeIndex == levels.size() - 1) {
+            int total = scores.stream().mapToInt(Integer::intValue).sum();
+            if (best() == 0 || total &lt; best()) prefs.putInt("best", total);
+            screen = "finished";
+            double[] notes = {523, 659, 784, 1047};
+            for (int i = 0; i &lt; notes.length; i++) tone(notes[i], notes[i], i == 3 ? 600 : 150, Sound.Wave.TRIANGLE, 0.25, 400 + i * 150);
+        } else {
+            screen = "holeDone";
+        }
+        showCard();
+    }
+
+    private int totalToPar() {
+        int n = 0;
+        for (int i = 0; i &lt; scores.size(); i++) n += scores.get(i) - levels.get(i).par();
+        return n;
+    }
+
+    private static String toParText(int n) { return n == 0 ? "even" : n &gt; 0 ? "+" + n : String.valueOf(n); }
+
+    private static String scoreName(int taken, int par) {
+        if (taken == 1) return "Hole in one!";
+        return switch (taken - par) {
+            case -3 -&gt; "Albatross!";
+            case -2 -&gt; "Eagle!";
+            case -1 -&gt; "Birdie!";
+            case 0 -&gt; "Par";
+            case 1 -&gt; "Bogey";
+            case 2 -&gt; "Double bogey";
+            default -&gt; toParText(taken - par) + " over par";
+        };
+    }
+
+    private void update() {
+        time++;
+        if (noticeSteps &gt; 0) noticeSteps--;
+        boolean wasStill = ballStill();
+        String result = rollStep(ball, level(), time);
+        if (wasStill &amp;&amp; !ballStill()) dragging = false;  // pushed by a gate or a blade
+        if ("sunk".equals(result)) {
+            double[] pitches = {1600, 1400, 1250};
+            for (int i = 0; i &lt; pitches.length; i++) tone(pitches[i], pitches[i] * 0.9, 50, Sound.Wave.TRIANGLE, 0.12, i * 70);
+            tone(300, 120, 200, Sound.Wave.SINE, 0.3, 240);
+            finishHole();
+        } else if ("water".equals(result)) {
+            tone(1200, 1200, 500, Sound.Wave.NOISE, 0.5, 0);
+            strokes++;
+            ball = new Ball(lastSpot.x, lastSpot.y);
+            showNotice("Splash! One stroke penalty.");
+            if (strokes &gt;= MAX_STROKES) finishHole();
+            else showCard();
+        } else if ("stopped".equals(result) &amp;&amp; strokes &gt;= MAX_STROKES) {
+            showNotice("That's " + MAX_STROKES + " strokes. On to the next hole.");
+            finishHole();
+        }
+    }
+
+    private void showCard() {
+        if (card == null) return;
+        Level l = level();
+        holeText.setText((holeIndex + 1) + " · " + l.name());
+        parText.setText(String.valueOf(l.par()));
+        strokesText.setText(String.valueOf(strokes));
+        totalText.setText(toParText(totalToPar()));
+        card.repaint();
+    }
+
+    // The scorecard: two rows of ten holes, with the par and your strokes.
+    final class ScoreCard extends JComponent {
+        static final int ROW_H = 20;
+
+        ScoreCard() {
+            setAlignmentX(0.5f);
+        }
+
+        @Override public Dimension getPreferredSize() { return new Dimension(380, ROW_H * 6 + 9); }
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double width = getWidth() - 1;
+            double labelW = width * 1.5 / 11.5, cellW = width / 11.5;
+            g.setStroke(new BasicStroke(1));
+            String[] names = {"Hole", "Par", "You"};
+            for (int half = 0; half &lt; 2; half++) {
+                for (int r = 0; r &lt; 3; r++) {
+                    double top = (half * 3 + r) * ROW_H + (half == 1 ? 8 : 0);
+                    Rectangle2D label = new Rectangle2D.Double(0, top, labelW, ROW_H);
+                    g.setColor(new Color(0xf4f4f4));
+                    g.fill(label);
+                    g.setColor(new Color(0xdddddd));
+                    g.draw(label);
+                    g.setColor(Ui.INK);
+                    g.setFont(Ui.font(12, true));
+                    g.drawString(names[r], 4, (float) (top + ROW_H * 0.7));
+                    for (int i = 0; i &lt; 10; i++) {
+                        int hole = half * 10 + i;
+                        String value = switch (r) {
+                            case 0 -&gt; String.valueOf(hole + 1);
+                            case 1 -&gt; String.valueOf(levels.get(hole).par());
+                            default -&gt; hole &lt; scores.size() ? String.valueOf(scores.get(hole)) : "";
+                        };
+                        boolean now = hole == holeIndex &amp;&amp; scores.size() &lt;= hole;
+                        Rectangle2D cell = new Rectangle2D.Double(labelW + i * cellW, top, cellW, ROW_H);
+                        g.setColor(now ? new Color(0xfff2c4) : Color.WHITE);
+                        g.fill(cell);
+                        g.setColor(new Color(0xdddddd));
+                        g.draw(cell);
+                        Color color = Ui.TEXT;
+                        if (r == 2 &amp;&amp; !value.isEmpty()) {
+                            int v = Integer.parseInt(value), par = levels.get(hole).par();
+                            color = v &lt; par ? new Color(0x2e7d32) : v &gt; par ? new Color(0xc62828) : Ui.TEXT;
+                        }
+                        g.setColor(color);
+                        g.setFont(Ui.font(12, r == 2));
+                        Ui.centerText(g, value, cell.getCenterX(), cell.getCenterY());
+                    }
+                }
+            }
+            g.dispose();
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    final class CourseView extends CanvasView {
+        private double leftover = 0;
+
+        CourseView() {
+            super(VIEW_W, VIEW_H);
+        }
+
+        @Override protected void update(double dt) {
+            if (paused) return;
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                steps++;
+                if (screen.equals("playing")) MiniGolf.this.update();
+                leftover -= STEP;
+            }
+        }
+
+        // From the turned canvas to the course.
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            double cx = y, cy = COURSE_H - x;
+            switch (action) {
+                case DOWN -&gt; {
+                    if (paused) {
+                        paused = false;
+                        return;
+                    }
+                    if (screen.equals("holeDone")) {
+                        startHole(holeIndex + 1);
+                        return;
+                    }
+                    if (screen.equals("finished")) {
+                        onNewGame();
+                        return;
+                    }
+                    if (!ballStill()) return;  // wait until the ball has stopped
+                    dragging = true;
+                    dragStartX = cx;
+                    dragStartY = cy;
+                    dragX = cx;
+                    dragY = cy;
+                }
+                case MOVE -&gt; {
+                    if (dragging) {
+                        dragX = cx;
+                        dragY = cy;
+                    }
+                }
+                case UP -&gt; {
+                    if (dragging &amp;&amp; screen.equals("playing") &amp;&amp; ballStill()) putt();
+                    dragging = false;
+                }
+                default -&gt; dragging = false;
+            }
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            ctx.save();
+            ctx.translate(COURSE_H, 0);
+            ctx.rotate(Math.PI / 2);  // the course's x runs down the canvas, its y from right to left
+            drawCourse(ctx);
+            drawBall(ctx);
+            if (screen.equals("playing")) drawAim(ctx);
+            ctx.restore();
+            if (screen.equals("playing")) drawHud(ctx);
+            if (screen.equals("holeDone")) {
+                int taken = scores.get(scores.size() - 1);
+                message(ctx, scoreName(taken, level().par()), List.of(
+                    "Hole " + (holeIndex + 1) + " in " + taken + (taken == 1 ? " stroke" : " strokes") + ", par " + level().par(),
+                    "Total " + toParText(totalToPar()),
+                    "Click for the next hole"));
+            } else if (screen.equals("finished")) {
+                int total = scores.stream().mapToInt(Integer::intValue).sum();
+                message(ctx, "Round done!", List.of(
+                    "Total: " + total + " strokes (" + toParText(totalToPar()) + ")",
+                    total == best() ? "That's your best!" : "Your best: " + best(),
+                    "Your scorecard is under the course.",
+                    "Click to play again"));
+            }
+            if (paused &amp;&amp; screen.equals("playing")) message(ctx, "Pause", List.of("Click to go on"));
+        }
+
+        private void text(Ctx ctx, String text, double x, double y, int size, String color) {
+            ctx.fillStyle(color);
+            ctx.font("bold " + size + "px Ubuntu");
+            ctx.textAlign("center");
+            ctx.fillText(text, x, y);
+        }
+
+        private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+            ctx.fillStyle("rgba(10, 30, 20, 0.7)");
+            ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+            text(ctx, title, VIEW_W / 2, VIEW_H / 2 - 50, 36, "#e8b455");
+            for (int i = 0; i &lt; lines.size(); i++) text(ctx, lines.get(i), VIEW_W / 2, VIEW_H / 2 + i * 28, 16, "rgba(255, 255, 255, 0.9)");
+        }
+
+        private void rectPath(Ctx ctx, double[] r) {
+            ctx.beginPath();
+            ctx.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+        }
+
+        private void outlinePath(Ctx ctx, Level l) {
+            ctx.beginPath();
+            for (int i = 0; i &lt; l.course().size(); i++) {
+                double[] c = l.course().get(i);
+                if (i == 0) ctx.moveTo(c[0], c[1]);
+                else ctx.lineTo(c[0], c[1]);
+            }
+            ctx.closePath();
+        }
+
+        private void castShadow(Ctx ctx) {
+            ctx.shadowColor("rgba(0, 0, 0, 0.35)");
+            ctx.shadowBlur(6);
+            ctx.shadowOffsetX(3);
+            ctx.shadowOffsetY(4);
+        }
+
+        private void noShadow(Ctx ctx) {
+            ctx.shadowColor("rgba(0,0,0,0)");
+            ctx.shadowBlur(0);
+            ctx.shadowOffsetX(0);
+            ctx.shadowOffsetY(0);
+        }
+
+        private void line(Ctx ctx, double ax, double ay, double bx, double by) {
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by);
+            ctx.stroke();
+        }
+
+        private void drawWood(Ctx ctx, double[] r) {
+            castShadow(ctx);
+            Ctx.Gradient wood = ctx.createLinearGradient(r[0], r[1], r[0], r[3]);
+            wood.addColorStop(0, "#b07a4a");
+            wood.addColorStop(1, "#7a4e2a");
+            ctx.fillStyle(wood);
+            rectPath(ctx, r);
+            ctx.fill();
+            noShadow(ctx);
+            ctx.strokeStyle("#4e2f17");
+            ctx.lineWidth(1.5);
+            ctx.stroke();
+        }
+
+        private void drawCourse(Ctx ctx) {
+            Level l = level();
+            ctx.fillStyle("#2d6a34");  // the rough round the course
+            ctx.fillRect(0, 0, COURSE_W, COURSE_H);
+            ctx.strokeStyle("rgba(20, 60, 25, 0.6)");
+            ctx.lineWidth(1.5);
+            for (double[] t : tufts) {
+                ctx.beginPath();
+                ctx.moveTo(t[0] - 3, t[1] + 3);
+                ctx.lineTo(t[0], t[1] - 3);
+                ctx.lineTo(t[0] + 3, t[1] + 3);
+                ctx.stroke();
+            }
+            outlinePath(ctx, l);
+            ctx.save();
+            ctx.clip();
+            for (double x = 0; x &lt; COURSE_W; x += 40) {  // mown stripes
+                ctx.fillStyle((int) (x / 40) % 2 == 0 ? "#6cc070" : "#61b866");
+                ctx.fillRect(x, 0, 40, COURSE_H);
+            }
+            Ctx.Gradient light = ctx.createRadialGradient(COURSE_W / 2, COURSE_H / 2, 50, COURSE_W / 2, COURSE_H / 2, COURSE_W * 0.6);
+            light.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+            light.addColorStop(1, "rgba(0, 0, 0, 0.12)");
+            ctx.fillStyle(light);
+            ctx.fillRect(0, 0, COURSE_W, COURSE_H);
+            for (double[] r : l.sand()) {
+                Ctx.Gradient sand = ctx.createLinearGradient(r[0], r[1], r[0], r[3]);
+                sand.addColorStop(0, "#f1dfad");
+                sand.addColorStop(1, "#dcc187");
+                ctx.fillStyle(sand);
+                rectPath(ctx, r);
+                ctx.fill();
+                ctx.fillStyle("rgba(150, 110, 60, 0.3)");
+                int n = (int) ((r[2] - r[0]) * (r[3] - r[1]) / 120);
+                for (int i = 0; i &lt; n; i++) ctx.fillRect(r[0] + (i * 37) % (r[2] - r[0]), r[1] + (i * 53) % (r[3] - r[1]), 2, 2);
+            }
+            for (double[] r : l.water()) {
+                Ctx.Gradient water = ctx.createLinearGradient(r[0], r[1], r[0], r[3]);
+                water.addColorStop(0, "#4fb3e8");
+                water.addColorStop(1, "#2b7fbf");
+                ctx.fillStyle(water);
+                rectPath(ctx, r);
+                ctx.fill();
+                ctx.save();
+                rectPath(ctx, r);
+                ctx.clip();
+                ctx.strokeStyle("rgba(255, 255, 255, 0.45)");
+                ctx.lineWidth(2);
+                double drift = (steps * 0.3) % 40;
+                for (double wy = r[1] + 15; wy &lt; r[3]; wy += 25) {
+                    for (double wx = r[0] - 40 + drift; wx &lt; r[2]; wx += 40) {
+                        ctx.beginPath();
+                        ctx.arc(wx + 6, wy, 6, Math.PI * 1.1, Math.PI * 1.9);
+                        ctx.stroke();
+                    }
+                }
+                ctx.restore();
+            }
+            outlinePath(ctx, l);
+            ctx.strokeStyle("rgba(0, 0, 0, 0.18)");
+            ctx.lineWidth(18);
+            ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle("rgba(20, 70, 30, 0.35)");  // the tee
+            ctx.beginPath();
+            ctx.roundRect(l.start()[0] - 18, l.start()[1] - 18, 36, 36, 6);
+            ctx.fill();
+            ctx.lineJoin("round");
+            ctx.lineCap("round");
+            castShadow(ctx);
+            ctx.strokeStyle("#8a5a32");
+            ctx.lineWidth(WALL_HALF * 2);
+            outlinePath(ctx, l);
+            ctx.stroke();
+            for (double[] w : l.walls()) line(ctx, w[0], w[1], w[2], w[3]);
+            noShadow(ctx);
+            ctx.strokeStyle("rgba(255, 220, 170, 0.45)");
+            ctx.lineWidth(2);
+            outlinePath(ctx, l);
+            ctx.stroke();
+            for (double[] w : l.walls()) line(ctx, w[0], w[1], w[2], w[3]);
+            for (double[] b : l.blocks()) drawWood(ctx, b);
+            for (double[] bumper : l.bumpers()) {
+                double bx = bumper[0], by = bumper[1], r = bumper[2];
+                castShadow(ctx);
+                Ctx.Gradient rubber = ctx.createRadialGradient(bx - r * 0.35, by - r * 0.35, 1, bx, by, r);
+                rubber.addColorStop(0, "#ff8a80");
+                rubber.addColorStop(0.5, "#e53935");
+                rubber.addColorStop(1, "#8e1c1a");
+                ctx.fillStyle(rubber);
+                ctx.beginPath();
+                ctx.arc(bx, by, r, 0, Math.PI * 2);
+                ctx.fill();
+                noShadow(ctx);
+                ctx.lineWidth(3);
+                ctx.strokeStyle("rgba(255, 255, 255, 0.85)");
+                ctx.beginPath();
+                ctx.arc(bx, by, r * 0.6, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            drawHole(ctx, l.hole());
+            for (Mover m : l.movers()) {
+                double[] r = moverRect(m, time);
+                castShadow(ctx);
+                ctx.fillStyle("#ffc107");
+                rectPath(ctx, r);
+                ctx.fill();
+                noShadow(ctx);
+                ctx.save();
+                rectPath(ctx, r);
+                ctx.clip();
+                ctx.strokeStyle("#222222");  // warning stripes
+                ctx.lineWidth(5);
+                for (double d = -40; d &lt; 80; d += 12) line(ctx, r[0] + d, r[1], r[0] + d + 40, r[1] + 40);
+                ctx.restore();
+                ctx.strokeStyle("#4e2f17");
+                ctx.lineWidth(1.5);
+                rectPath(ctx, r);
+                ctx.stroke();
+            }
+            for (Windmill w : l.windmills()) {
+                castShadow(ctx);
+                for (Segment seg : bladeSegments(w, time)) {
+                    ctx.strokeStyle("#5a3a22");
+                    ctx.lineWidth(BLADE_HALF * 2 + 2);
+                    line(ctx, seg.ax(), seg.ay(), seg.bx(), seg.by());
+                }
+                noShadow(ctx);
+                for (Segment seg : bladeSegments(w, time)) {
+                    ctx.strokeStyle("#f7f3e8");
+                    ctx.lineWidth(BLADE_HALF * 2 - 1);
+                    line(ctx, seg.ax(), seg.ay(), seg.bx(), seg.by());
+                }
+                ctx.beginPath();
+                ctx.arc(w.x(), w.y(), 8, 0, Math.PI * 2);
+                ctx.fillStyle("#8a5a32");
+                ctx.fill();
+                ctx.strokeStyle("#4e2f17");
+                ctx.lineWidth(2);
+                ctx.stroke();
+            }
+            ctx.lineCap("butt");
+        }
+
+        private void drawHole(Ctx ctx, double[] hole) {
+            double x = hole[0], y = hole[1];
+            ctx.beginPath();
+            ctx.arc(x, y, HOLE_RADIUS, 0, Math.PI * 2);
+            ctx.fillStyle("#e9f5e4");
+            ctx.fill();
+            Ctx.Gradient cup = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, HOLE_RADIUS - 1);
+            cup.addColorStop(0, "#000000");
+            cup.addColorStop(1, "#2a2a2a");
+            ctx.fillStyle(cup);
+            ctx.beginPath();
+            ctx.arc(x, y, HOLE_RADIUS - 2, 0, Math.PI * 2);
+            ctx.fill();
+            // The flag stands up on the screen, so it points the other way on the turned course.
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(-Math.PI / 2);
+            ctx.strokeStyle("rgba(0, 0, 0, 0.25)");
+            ctx.lineWidth(2);
+            line(ctx, 0, 0, 14, -30);
+            ctx.strokeStyle("#eeeeee");
+            line(ctx, 0, 0, 0, -40);
+            double wave = Math.sin(steps / 8.0) * 3;
+            ctx.fillStyle("#e53935");
+            ctx.beginPath();
+            ctx.moveTo(0, -40);
+            ctx.quadraticCurveTo(11, -40 + wave, 22, -34 + wave);
+            ctx.quadraticCurveTo(11, -28 - wave, 0, -28);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        private void drawBall(Ctx ctx) {
+            double r = BALL_RADIUS;
+            ctx.beginPath();
+            ctx.arc(ball.x + 2, ball.y + 3, r, 0, Math.PI * 2);
+            ctx.fillStyle("rgba(0, 0, 0, 0.3)");
+            ctx.fill();
+            Ctx.Gradient shine = ctx.createRadialGradient(ball.x - r * 0.4, ball.y - r * 0.4, 1, ball.x, ball.y, r);
+            shine.addColorStop(0, "#ffffff");
+            shine.addColorStop(1, "#d8d8d8");
+            ctx.fillStyle(shine);
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle("rgba(0, 0, 0, 0.08)");  // dimples
+            int[][] dimples = {{-2, 2}, {2, 1}, {0, -2}, {3, -3}, {-3, -1}};
+            for (int[] d : dimples) {
+                ctx.beginPath();
+                ctx.arc(ball.x + d[0], ball.y + d[1], 1, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        private String powerColor(double power) {
+            return "hsl(" + Math.round(120 - 120 * power) + ", 85%, 50%)";
+        }
+
+        private void drawAim(Ctx ctx) {
+            if (!dragging) return;
+            Putt p = puttFromDrag();
+            if (p.power() == 0) return;
+            double length = 30 + 170 * p.power();
+            double endX = ball.x + p.dx() * length, endY = ball.y + p.dy() * length;
+            ctx.strokeStyle(powerColor(p.power()));
+            ctx.lineWidth(3);
+            ctx.setLineDash(8, 6);
+            line(ctx, ball.x, ball.y, endX, endY);
+            ctx.setLineDash();
+            double angle = Math.atan2(p.dy(), p.dx());
+            ctx.beginPath();
+            ctx.moveTo(endX - Math.cos(angle - 0.5) * 12, endY - Math.sin(angle - 0.5) * 12);
+            ctx.lineTo(endX, endY);
+            ctx.lineTo(endX - Math.cos(angle + 0.5) * 12, endY - Math.sin(angle + 0.5) * 12);
+            ctx.stroke();
+        }
+
+        // The power bar and notices, upright on the screen.
+        private void drawHud(Ctx ctx) {
+            if (dragging) {
+                double power = puttFromDrag().power();
+                ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+                ctx.beginPath();
+                ctx.roundRect(VIEW_W / 2 - 82, VIEW_H - 26, 164, 14, 7);
+                ctx.fill();
+                ctx.fillStyle(powerColor(power));
+                ctx.beginPath();
+                ctx.roundRect(VIEW_W / 2 - 82, VIEW_H - 26, Math.max(1, 164 * power), 14, 7);
+                ctx.fill();
+            } else if (holeIndex == 0 &amp;&amp; strokes == 0) {
+                text(ctx, "Drag back from anywhere and let go to putt", VIEW_W / 2, VIEW_H - 14, 15, "rgba(255, 255, 255, 0.85)");
+            }
+            if (noticeSteps &gt; 0) {
+                ctx.font("bold 20px Ubuntu");
+                double width = ctx.measureText(notice).width() + 40;
+                ctx.fillStyle("rgba(10, 30, 20, 0.75)");
+                ctx.beginPath();
+                ctx.roundRect(VIEW_W / 2 - width / 2, VIEW_H / 2 - 26, width, 40, 20);
+                ctx.fill();
+                text(ctx, notice, VIEW_W / 2, VIEW_H / 2 + 2, 20, "#e8b455");
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new MiniGolf().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make your own hole: add it to the JSON file.</li>
+    <li>Add slopes: an area that pushes the ball one way every step.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/mini-golf/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/mini-golf/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

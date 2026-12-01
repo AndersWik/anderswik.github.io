@@ -1,0 +1,408 @@
+---
+layout: default
+title: "Hi-Lo counter"
+permalink: /tutorials/java/hi-lo-counter/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "card counting", "Hi-Lo", "blackjack", "Collections.shuffle", "record", "Timer", "Ui.later", "menu options", "choice", "state machine", "phase"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Hi-Lo counter</h1>
+<p>Practice counting cards the way blackjack card counters do. Cards are shown one at a time, and you keep a running count in your head: 2 to 6 add one, 7 to 9 nothing, 10s, picture cards and aces take one away. After each round, say what the count is. On Hard, the count runs on from round to round, as at a real table.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/hi-lo-counter/menu.webp" alt="The menu of Hi-Lo Counter" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/hi-lo-counter/game.webp" alt="Hi-Lo Counter running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>hi-lo-counter</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/HiLoCounter.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res HiLoCounter</code></pre>
+
+  <h2>Step 2: The menu</h2>
+<pre><code class="language-java">@Override protected void menuOptions(JPanel menu) {
+    mode = prefs.get("mode", "easy");
+    rounds = prefs.getInt("rounds", 5);
+    speed = prefs.getDouble("speed", 2.0);
+    menu.add(choice("Mode", List.of("Easy: new count", "Hard: running"), mode.equals("hard") ? 1 : 0, i -&gt; {
+        mode = i == 1 ? "hard" : "easy";
+        prefs.put("mode", mode);
+    }));
+    menu.add(choice("Rounds", roundChoices.stream().map(String::valueOf).toList(), Math.max(0, roundChoices.indexOf(rounds)), i -&gt; {
+        rounds = roundChoices.get(i);
+        prefs.putInt("rounds", rounds);
+    }));
+    menu.add(choice("Seconds a card", speeds.stream().map(s -&gt; Ui.jsNumber(s) + " s").toList(), Math.max(0, speeds.indexOf(speed)), i -&gt; {
+        speed = speeds.get(i);
+        prefs.putDouble("speed", speed);
+    }));
+}</code></pre>
+  <p>A game can put options on its menu by overriding <code>menuOptions</code>. <code>choice</code> from <code>Game</code> makes a row of buttons, one of them picked, and calls back with the index you click. Each choice is saved in <code>prefs</code>.</p>
+
+  <h2>Step 3: Counting</h2>
+<pre><code class="language-java">private static int hiLo(PlayingCard c) {
+    int r = c.rank();
+    return r &gt;= 2 &amp;&amp; r &lt;= 6 ? 1 : r &gt;= 7 &amp;&amp; r &lt;= 9 ? 0 : -1;
+}</code></pre>
+<pre><code class="language-java">private static List&lt;PlayingCard&gt; newDeck(int decks) {
+    List&lt;PlayingCard&gt; d = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; decks; i++) d.addAll(Cards.deck());
+    Collections.shuffle(d);
+    return d;
+}</code></pre>
+  <p>On Hard, two decks are shuffled together, so ten rounds never run out of cards.</p>
+
+  <h2>Step 4: A round</h2>
+<pre><code class="language-java">private void nextRound() {
+    round++;
+    if (mode.equals("easy")) {
+        deck = newDeck(1);
+        count = 0;
+    }
+    countBefore = count;
+    int amount = MIN_CARDS + random.nextInt(MAX_CARDS - MIN_CARDS + 1);
+    List&lt;PlayingCard&gt; c = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; amount; i++) c.add(deck.remove(0));
+    cards = c;
+    for (PlayingCard p : cards) count += hiLo(p);
+    guess = countBefore;
+    shown = 0;
+    phase = "deal";
+}</code></pre>
+  <p>The count is worked out as soon as the cards are picked, before you see them, so checking your answer is just a comparison.</p>
+<pre><code class="language-java">// One card at a time, each shown for "speed" seconds.
+private void showCard() {
+    if (!phase.equals("deal")) return;
+    if (shown == cards.size()) {
+        phase = "guess";
+        show();
+        return;
+    }
+    show();
+    shown++;
+    timer = Ui.later((int) (speed * 1000), this::showCard);
+}</code></pre>
+  <p>The game is in one <em>phase</em> at a time: dealing, guessing, reviewing, or the end. <code>showCard</code> shows the next card and calls itself again a little later with <code>Ui.later</code>, until all are shown and it is time to guess. The timer is kept in a field, so leaving the game can stop it.</p>
+<pre><code class="language-java">private void check() {
+    history.add(new Round(guess, count, cards, guess == count));
+    phase = "review";
+    show();
+}</code></pre>
+<pre><code class="language-java">private void next() {
+    if (round &lt; rounds) {
+        nextRound();
+        show();
+        timer = Ui.later(300, this::showCard);
+    } else {
+        phase = "end";
+        show();
+    }
+}</code></pre>
+<pre><code class="language-java">private record Round(int guess, int count, List&lt;PlayingCard&gt; cards, boolean right) {}</code></pre>
+  <p>Every round is kept as a record, so the end can show which ones you got right, with their cards.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Easy: count 2, 5, K, 7, A: +1 +1 −1 0 −1 = 0.</li>
+    <li>Slow the cards down in the menu while you learn, then speed them up.</li>
+    <li>Hard: the count before a round is where the last one ended.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/HiLoCounter.java</strong></p>
+<pre><code class="language-java">// Hi-Lo Counter: practice counting cards.
+//
+// Every card has a Hi-Lo value: 2-6 count +1, 7-9 count 0, and 10, J, Q,
+// K and A count -1. The count is the sum of the values of the cards seen.
+// A round shows 5 to 10 cards, one at a time, and then asks for the count.
+//
+// Easy: every round is a new deck and starts at 0.
+// Hard: the count keeps running from round to round, like at a real table.
+
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class HiLoCounter extends Game {
+    static final int MIN_CARDS = 5;
+    static final int MAX_CARDS = 10;
+    static final int HARD_DECKS = 2;  // 104 cards: enough for 10 rounds of 10 cards
+
+    private record Round(int guess, int count, List&lt;PlayingCard&gt; cards, boolean right) {}
+
+    private final List&lt;Double&gt; speeds = List.of(0.5, 1.0, 2.0, 5.0);
+    private final List&lt;Integer&gt; roundChoices = List.of(5, 8, 10);
+    private final Random random = new Random();
+
+    private String mode = "easy";
+    private int rounds = 5;
+    private double speed = 2.0;
+    private List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    private int round = 0;
+    private List&lt;PlayingCard&gt; cards = List.of();
+    private int countBefore = 0, count = 0, guess = 0;
+    private final List&lt;Round&gt; history = new ArrayList&lt;&gt;();
+    private String phase = "deal";  // "deal", "guess", "review", "end"
+    private int shown = 0;          // cards shown so far this round
+    private Timer timer;
+
+    private JPanel content;
+
+    public HiLoCounter() {
+        super("Hi-Lo Counter");
+    }
+
+    @Override protected boolean canContinue() { return round &gt; 0 &amp;&amp; !phase.equals("end"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        rounds = prefs.getInt("rounds", 5);
+        speed = prefs.getDouble("speed", 2.0);
+        menu.add(choice("Mode", List.of("Easy: new count", "Hard: running"), mode.equals("hard") ? 1 : 0, i -&gt; {
+            mode = i == 1 ? "hard" : "easy";
+            prefs.put("mode", mode);
+        }));
+        menu.add(choice("Rounds", roundChoices.stream().map(String::valueOf).toList(), Math.max(0, roundChoices.indexOf(rounds)), i -&gt; {
+            rounds = roundChoices.get(i);
+            prefs.putInt("rounds", rounds);
+        }));
+        menu.add(choice("Seconds a card", speeds.stream().map(s -&gt; Ui.jsNumber(s) + " s").toList(), Math.max(0, speeds.indexOf(speed)), i -&gt; {
+            speed = speeds.get(i);
+            prefs.putDouble("speed", speed);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimer();
+        deck = newDeck(mode.equals("hard") ? HARD_DECKS : 1);
+        history.clear();
+        round = 0;
+        count = 0;
+        nextRound();
+    }
+
+    @Override protected void onLeaveGame() { stopTimer(); }
+
+    private void stopTimer() {
+        if (timer != null) timer.stop();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Hi-Lo Counter"));
+        content = Ui.column();
+        card.add(content);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Cards are shown one at a time. Keep a count in your head, with the Hi-Lo values below. When the cards stop, say what the count is.",
+            "Easy: every round starts at 0, with a new deck.",
+            "Hard: the count keeps running from round to round, like at a real table. Say the total so far.",
+            "Card counters use the count in blackjack: a high count means many tens and aces are left, which is good for the player.",
+            "2, 3, 4, 5, 6 count +1. 7, 8, 9 count 0. 10, J, Q, K, A count −1.")));
+        show();
+        // Back in the middle of a round: go on showing the cards.
+        if (phase.equals("deal")) timer = Ui.later(300, this::showCard);
+        return page.root();
+    }
+
+    private static List&lt;PlayingCard&gt; newDeck(int decks) {
+        List&lt;PlayingCard&gt; d = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; decks; i++) d.addAll(Cards.deck());
+        Collections.shuffle(d);
+        return d;
+    }
+
+    private static int hiLo(PlayingCard c) {
+        int r = c.rank();
+        return r &gt;= 2 &amp;&amp; r &lt;= 6 ? 1 : r &gt;= 7 &amp;&amp; r &lt;= 9 ? 0 : -1;
+    }
+
+    private static String signed(int n) {
+        return n &gt; 0 ? "+" + n : n &lt; 0 ? "−" + Math.abs(n) : "0";
+    }
+
+    private void nextRound() {
+        round++;
+        if (mode.equals("easy")) {
+            deck = newDeck(1);
+            count = 0;
+        }
+        countBefore = count;
+        int amount = MIN_CARDS + random.nextInt(MAX_CARDS - MIN_CARDS + 1);
+        List&lt;PlayingCard&gt; c = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; amount; i++) c.add(deck.remove(0));
+        cards = c;
+        for (PlayingCard p : cards) count += hiLo(p);
+        guess = countBefore;
+        shown = 0;
+        phase = "deal";
+    }
+
+    // One card at a time, each shown for "speed" seconds.
+    private void showCard() {
+        if (!phase.equals("deal")) return;
+        if (shown == cards.size()) {
+            phase = "guess";
+            show();
+            return;
+        }
+        show();
+        shown++;
+        timer = Ui.later((int) (speed * 1000), this::showCard);
+    }
+
+    private void show() {
+        content.removeAll();
+        if (phase.equals("end")) {
+            showEnd();
+        } else {
+            Ui.Felt felt = new Ui.Felt();
+            felt.setBorder(new EmptyBorder(18, 16, 18, 16));
+            felt.add(Ui.text("ROUND " + round + " OF " + rounds, 14, new Color(255, 255, 255, 0xd9)));
+            felt.add(Ui.gap(8));
+            switch (phase) {
+                case "deal" -&gt; {
+                    JPanel box = Ui.flow(0, true);
+                    box.setPreferredSize(new Dimension(200, 170));
+                    if (shown &lt; cards.size()) {
+                        CardView v = new CardView(cards.get(shown), false).size(104, 150);
+                        box.add(v);
+                        int anim = (int) Math.min(450, speed * 400);
+                        v.deal(0);
+                        v.turn(true, anim * 4 / 10, null);
+                    }
+                    felt.add(box);
+                    felt.add(Ui.gap(10));
+                    felt.add(Ui.text(mode.equals("hard") &amp;&amp; round &gt; 1 ? "Keep counting from where you were." : "Count the cards.", 16, Color.WHITE));
+                }
+                case "guess" -&gt; {
+                    felt.add(Ui.gap(10));
+                    felt.add(Ui.text("What is the count?", 20, Color.WHITE, true));
+                    felt.add(Ui.gap(10));
+                    JLabel value = new JLabel(signed(guess), SwingConstants.CENTER);
+                    value.setFont(Ui.font(28, true));
+                    value.setForeground(Ui.INK);
+                    value.setOpaque(true);
+                    value.setBackground(Color.WHITE);
+                    value.setBorder(BorderFactory.createCompoundBorder(new Ui.Rounded(new Color(0x6b4423), 8), new EmptyBorder(6, 8, 6, 8)));
+                    value.setPreferredSize(new Dimension(96, 52));
+                    Ui.Button less = Ui.roundButton("−", () -&gt; {
+                        guess--;
+                        value.setText(signed(guess));
+                    }).size(56, 56);
+                    less.setFont(Ui.font(28));
+                    Ui.Button more = Ui.roundButton("+", () -&gt; {
+                        guess++;
+                        value.setText(signed(guess));
+                    }).size(56, 56);
+                    more.setFont(Ui.font(28));
+                    felt.add(Ui.inline(10, less, value, more));
+                    felt.add(Ui.gap(14));
+                    felt.add(Ui.mainButton("Check", this::check).compact());
+                }
+                default -&gt; {  // "review"
+                    Round last = history.get(history.size() - 1);
+                    felt.add(Ui.gap(6));
+                    felt.add(Ui.text(last.right() ? "Right! The count is " + signed(count) + "."
+                            : "Not quite: you said " + signed(last.guess()) + ", the count is " + signed(count) + ".",
+                        20, last.right() ? new Color(0x9be6a8) : new Color(0xffb3b3), true));
+                    felt.add(Ui.gap(10));
+                    JPanel list = Ui.flow(8, true);
+                    for (PlayingCard c : cards) {
+                        JPanel item = Ui.column();
+                        CardView v = new CardView(c, true).size(50, 72);
+                        v.setAlignmentX(Component.CENTER_ALIGNMENT);
+                        item.add(v);
+                        JLabel value = Ui.label(signed(hiLo(c)), 15, new Color(0xf6d77a), true);
+                        value.setAlignmentX(Component.CENTER_ALIGNMENT);
+                        item.add(value);
+                        list.add(item);
+                    }
+                    felt.add(list);
+                    felt.add(Ui.gap(10));
+                    felt.add(Ui.text(mode.equals("hard")
+                        ? "The count was " + signed(countBefore) + " before this round, and these cards add " + signed(count - countBefore) + "."
+                        : "These cards add up to " + signed(count) + ".", 15, Color.WHITE));
+                    felt.add(Ui.gap(10));
+                    felt.add(Ui.button(round &lt; rounds ? "Next round" : "See how you did", Ui.Style.BLACK, 16, this::next).compact());
+                }
+            }
+            content.add(felt);
+        }
+        content.revalidate();
+        content.repaint();
+    }
+
+    private void check() {
+        history.add(new Round(guess, count, cards, guess == count));
+        phase = "review";
+        show();
+    }
+
+    private void next() {
+        if (round &lt; rounds) {
+            nextRound();
+            show();
+            timer = Ui.later(300, this::showCard);
+        } else {
+            phase = "end";
+            show();
+        }
+    }
+
+    private void showEnd() {
+        long right = history.stream().filter(Round::right).count();
+        long percent = Math.round(right * 100.0 / history.size());
+        content.add(Ui.gap(20));
+        content.add(Ui.text(right + " of " + history.size() + " right (" + percent + "%)", 30, Ui.INK, true));
+        content.add(Ui.gap(8));
+        int totalMiss = 0, streak = 0, best = 0;
+        for (Round h : history) {
+            totalMiss += Math.abs(h.guess() - h.count());
+            streak = h.right() ? streak + 1 : 0;
+            best = Math.max(best, streak);
+        }
+        for (String line : List.of(
+            String.format("Average miss: %.1f", totalMiss / (double) history.size()),
+            "Best streak: " + best + " right in a row",
+            "Mode: " + (mode.equals("hard") ? "hard, running count" : "easy, new count every round") + ", " + Ui.jsNumber(speed) + " s a card")) {
+            content.add(Ui.text(line, 15, new Color(0x555555)));
+        }
+        double[] weights = {1, 1, 1.2, 1, 0.6};
+        JPanel table = Ui.column();
+        table.add(Ui.tableRow(List.of("Round", "Cards", "You said", "Count", ""), true, false, weights, 14));
+        for (int i = 0; i &lt; history.size(); i++) {
+            Round h = history.get(i);
+            JPanel r = Ui.tableRow(List.of(String.valueOf(i + 1), String.valueOf(h.cards().size()), signed(h.guess()), signed(h.count()),
+                h.right() ? "✓" : "✗"), false, i % 2 == 0, weights, 14);
+            JComponent mark = (JComponent) r.getComponent(4);
+            mark.setForeground(h.right() ? new Color(0x2e9e4f) : new Color(0xd93a3a));
+            mark.setFont(Ui.font(14, true));
+            table.add(r);
+        }
+        content.add(Ui.gap(12));
+        content.add(table);
+        content.add(Ui.gap(20));
+        content.add(Ui.button("Play again", Ui.Style.BLACK, 16, this::showMenu).compact());
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new HiLoCounter().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the <em>true count</em> too: the running count divided by the decks left.</li>
+    <li>Time how long you take to answer.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/hi-lo-counter/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/hi-lo-counter/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

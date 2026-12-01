@@ -1,0 +1,1094 @@
+---
+layout: default
+title: "Texas Hold'em"
+permalink: /tutorials/java/texas-holdem/
+chapter: "06"
+chapter_title: "Casino games"
+keywords: ["java", "swing", "poker", "Texas Hold'em", "hand ranking", "Comparator", "thenComparing", "List compare", "combinations", "Monte Carlo", "simulation", "Thread", "invokeLater", "side pots", "record", "Predicate", "Timer", "CanvasView", "JSON", "Preferences"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Texas Hold'em</h1>
+<p>No-limit Texas Hold'em against one, three or five computer players, each with a style of their own. Blinds, two cards each, the flop, the turn and the river, with betting in between, and side pots when somebody goes all in. The computer players judge their cards by playing the rest of the hand out hundreds of times at random: a Monte Carlo simulation. It is the biggest card game here, but each part is small.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/texas-holdem/menu.webp" alt="The menu of Texas Hold'em" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/texas-holdem/game.webp" alt="Texas Hold'em running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>texas-holdem</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/TexasHoldem.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res TexasHoldem</code></pre>
+
+  <h2>Step 2: Scoring a hand</h2>
+<pre><code class="language-java">private static List&lt;Integer&gt; score5(List&lt;PlayingCard&gt; cards) {
+    List&lt;Integer&gt; ranks = new ArrayList&lt;&gt;();
+    for (PlayingCard c : cards) ranks.add(rank(c));
+    ranks.sort(Collections.reverseOrder());
+    boolean flush = cards.stream().allMatch(c -&gt; c.suit().equals(cards.get(0).suit()));
+    // Groups of the same rank, the biggest (then highest) first: {count, rank}.
+    Map&lt;Integer, Integer&gt; counts = new TreeMap&lt;&gt;();
+    for (int r : ranks) counts.merge(r, 1, Integer::sum);
+    List&lt;int[]&gt; groups = new ArrayList&lt;&gt;();
+    for (Map.Entry&lt;Integer, Integer&gt; e : counts.entrySet()) groups.add(new int[]{e.getValue(), e.getKey()});
+    groups.sort(Comparator.comparingInt((int[] g) -&gt; -g[0]).thenComparingInt(g -&gt; -g[1]));
+    List&lt;Integer&gt; byGroup = new ArrayList&lt;&gt;();
+    for (int[] g : groups) byGroup.add(g[1]);
+    int straight = 0;
+    if (groups.size() == 5) {
+        if (ranks.get(0) - ranks.get(4) == 4) straight = ranks.get(0);
+        else if (ranks.equals(List.of(14, 5, 4, 3, 2))) straight = 5;  // the ace counts low
+    }
+    List&lt;Integer&gt; score = new ArrayList&lt;&gt;();
+    if (straight &gt; 0 &amp;&amp; flush) { score.add(8); score.add(straight); }
+    else if (groups.get(0)[0] == 4) { score.add(7); score.addAll(byGroup); }
+    else if (groups.get(0)[0] == 3 &amp;&amp; groups.get(1)[0] == 2) { score.add(6); score.addAll(byGroup); }
+    else if (flush) { score.add(5); score.addAll(ranks); }
+    else if (straight &gt; 0) { score.add(4); score.add(straight); }
+    else if (groups.get(0)[0] == 3) { score.add(3); score.addAll(byGroup); }
+    else if (groups.get(0)[0] == 2 &amp;&amp; groups.get(1)[0] == 2) { score.add(2); score.addAll(byGroup); }
+    else if (groups.get(0)[0] == 2) { score.add(1); score.addAll(byGroup); }
+    else { score.add(0); score.addAll(ranks); }
+    return score;
+}</code></pre>
+  <p>A hand is scored as a list of numbers, compared from the first: the kind of hand, from 0 for high card to 8 for a straight flush, then the ranks that decide between two hands of the same kind. Two pair, kings and fives with a 9, is <code>[2, 13, 5, 9]</code>. The ranks are put in groups, the biggest first and then the highest, with a <code>Comparator</code> made of two parts: <code>comparingInt(...).thenComparingInt(...)</code>. A minus sign makes it sort from big to small.</p>
+<pre><code class="language-java">private static int compare(List&lt;Integer&gt; a, List&lt;Integer&gt; b) {
+    for (int i = 0; i &lt; Math.max(a.size(), b.size()); i++) {
+        int diff = (i &lt; a.size() ? a.get(i) : 0) - (i &lt; b.size() ? b.get(i) : 0);
+        if (diff != 0) return diff;
+    }
+    return 0;
+}</code></pre>
+  <p>Comparing two scores is then like comparing words in a dictionary: the first number that differs decides.</p>
+<pre><code class="language-java">// The best five of seven cards: try leaving out every pair of two.
+private static List&lt;Integer&gt; bestScore(List&lt;PlayingCard&gt; cards) {
+    List&lt;Integer&gt; best = null;
+    for (int i = 0; i &lt; cards.size(); i++) {
+        for (int j = i + 1; j &lt; cards.size(); j++) {
+            List&lt;PlayingCard&gt; five = new ArrayList&lt;&gt;(5);
+            for (int k = 0; k &lt; cards.size(); k++) if (k != i &amp;&amp; k != j) five.add(cards.get(k));
+            List&lt;Integer&gt; score = score5(five);
+            if (best == null || compare(score, best) &gt; 0) best = score;
+        }
+    }
+    return best;
+}</code></pre>
+  <p>A player has seven cards to make the best five from. Leaving out two of seven can be done in 21 ways, so we just try them all.</p>
+
+  <h2>Step 3: How good are my cards?</h2>
+<pre><code class="language-java">// How often these cards win against the other players, by playing the rest out at random.
+private static double chanceToWin(List&lt;PlayingCard&gt; cards, int others, List&lt;PlayingCard&gt; middle0) {
+    List&lt;PlayingCard&gt; known = new ArrayList&lt;&gt;(cards);
+    known.addAll(middle0);
+    List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(Cards.deck());
+    rest.removeIf(c -&gt; known.stream().anyMatch(k -&gt; k.rank() == c.rank() &amp;&amp; k.suit().equals(c.suit())));
+    Random random = new Random();
+    double wins = 0;
+    for (int s = 0; s &lt; SIMULATIONS; s++) {
+        Collections.shuffle(rest, random);
+        int next = 0;
+        List&lt;PlayingCard&gt; middle = new ArrayList&lt;&gt;(middle0);
+        while (middle.size() &lt; 5) middle.add(rest.get(next++));
+        List&lt;PlayingCard&gt; mineCards = new ArrayList&lt;&gt;(cards);
+        mineCards.addAll(middle);
+        List&lt;Integer&gt; mine = bestScore(mineCards);
+        boolean beaten = false;
+        int ties = 0;
+        for (int o = 0; o &lt; others &amp;&amp; !beaten; o++) {
+            List&lt;PlayingCard&gt; theirs = new ArrayList&lt;&gt;(List.of(rest.get(next++), rest.get(next++)));
+            theirs.addAll(middle);
+            int result = compare(bestScore(theirs), mine);
+            if (result &gt; 0) beaten = true;
+            else if (result == 0) ties++;
+        }
+        if (!beaten) wins += 1.0 / (ties + 1);
+    }
+    return wins / SIMULATIONS;
+}</code></pre>
+  <p>Nobody can work out the exact chance of winning a poker hand in their head, and the computer doesn't either. It deals the rest of the hand at random, 300 times: the cards still to come in the middle, and two cards for every other player. It counts how often its hand is best, with a tie counted as a share. That is a <strong>Monte Carlo</strong> simulation: guessing a chance by trying it many times.</p>
+<pre><code class="language-java">private String botChoice(Player p, double chance) {
+    long others = players.stream().filter(o -&gt; o != p &amp;&amp; inHand(o)).count();
+    int toCall = currentBet - p.bet;
+    int pot = potTotal();
+    double odds = toCall / (double) (pot + toCall);
+    double strength = chance * (others + 1);
+    BotStyle style = p.style;
+    boolean strong = strength &gt; 1.4 + style.careful() * 0.6;
+    boolean bluff = random.nextDouble() &lt; style.bold() * 0.1;
+    if ((strong || bluff) &amp;&amp; p.raises &lt; 2) {
+        int raise = Math.max(minRaise, roundToBlind(pot * (0.5 + style.bold() * 0.6)));
+        int to = Math.min(currentBet + raise, p.bet + p.chips);
+        if (to &gt; currentBet) return String.valueOf(to);
+    }
+    if (toCall == 0) return "check";
+    if (chance &gt;= odds + style.careful() * 0.08 || toCall &lt;= bigBlind() / 2) return "call";
+    return "fold";
+}</code></pre>
+  <p>Then it compares its chance with the <em>pot odds</em>: if calling costs 20 to win a pot of 80, a call pays off when it wins more than 20 % of the time. A strong hand raises, sometimes a weak one bluffs, and each style is a record of two numbers: how careful, and how bold.</p>
+
+  <h2>Step 4: Thinking on a thread</h2>
+<pre><code class="language-java">private void prompt() {
+    Player p = players.get(current);
+    if (!p.isHuman) {
+        show(null);
+        int thisGame = game;
+        int others = (int) players.stream().filter(o -&gt; o != p &amp;&amp; inHand(o)).count();
+        List&lt;PlayingCard&gt; cards = p.cards, middle = new ArrayList&lt;&gt;(board);
+        // The thinking is done on its own thread, so the window doesn't stop.
+        Thread thinker = new Thread(() -&gt; {
+            double chance = chanceToWin(cards, others, middle);
+            SwingUtilities.invokeLater(() -&gt; later(BOT_DELAY, () -&gt; {
+                if (thisGame == game &amp;&amp; players.get(current) == p &amp;&amp; !handOver) act(p, botChoice(p, chance));
+            }));
+        });
+        thinker.setDaemon(true);
+        thinker.start();
+        return;
+    }
+    raiseTo = Math.min(currentBet + minRaise, p.bet + p.chips);
+    show(null);
+}</code></pre>
+  <p>300 simulations, each scoring 21 hands for every player, take a moment. That runs on a thread of its own, and the answer comes back to Swing's thread with <code>invokeLater</code>. A short pause makes it feel like a person thinking.</p>
+<pre><code class="language-java">private void later(int ms, Runnable r) {
+    int thisGame = game;
+    timers.add(Ui.later(ms, () -&gt; {
+        if (thisGame == game) r.run();
+    }));
+}</code></pre>
+  <p>Every pause is a timer kept in a list, and each one checks <code>game</code>: a new game, or leaving to the menu, makes old timers do nothing.</p>
+
+  <h2>Step 5: Betting</h2>
+<pre><code class="language-java">// choice: "fold", "check", "call", or the amount to raise to.
+private void act(Player p, String choice) {
+    if (handOver) return;
+    int toCall = currentBet - p.bet;
+    if (choice.equals("fold")) {
+        p.folded = true;
+        p.said = "Fold";
+    } else if (choice.equals("check") || (choice.equals("call") &amp;&amp; toCall == 0)) {
+        p.said = "Check";
+    } else if (choice.equals("call")) {
+        putIn(p, toCall);
+        p.said = p.allIn ? "All in" : "Call " + p.bet;
+    } else {
+        int to = Integer.parseInt(choice);
+        String word = currentBet == 0 ? "Bet " : "Raise to ";
+        int raise = to - currentBet;
+        putIn(p, to - p.bet);
+        if (raise &gt;= minRaise) minRaise = raise;
+        currentBet = Math.max(currentBet, p.bet);
+        p.raises++;
+        p.said = p.allIn ? "All in" : word + p.bet;
+        for (Player o : players) if (o != p) o.acted = false;  // everyone must answer the raise
+    }
+    p.acted = true;
+    nextTurn();
+}</code></pre>
+<pre><code class="language-java">private void nextTurn() {
+    List&lt;Player&gt; left = players.stream().filter(TexasHoldem::inHand).toList();
+    if (left.size() == 1) {
+        winWithoutShowdown(left.get(0));
+        return;
+    }
+    // The round is done when everyone who can act has, and has bet as much as the others.
+    if (players.stream().allMatch(p -&gt; !canAct(p) || (p.acted &amp;&amp; p.bet == currentBet))) {
+        endRound();
+        return;
+    }
+    current = nextSeat(current, p -&gt; canAct(p) &amp;&amp; !(p.acted &amp;&amp; p.bet == currentBet));
+    prompt();
+}</code></pre>
+  <p>A betting round is over when everyone who can still act has acted and put in as much as the others. A raise means everyone else must answer it, so their <code>acted</code> is cleared.</p>
+<pre><code class="language-java">private void endRound() {
+    for (Player p : players) {
+        p.bet = 0;
+        p.acted = false;
+        p.raises = 0;
+        if (!p.allIn &amp;&amp; !p.folded) p.said = "";
+    }
+    currentBet = 0;
+    minRaise = bigBlind();
+    if (street.equals("river")) {
+        showdown();
+        return;
+    }
+    int count = street.equals("preflop") ? 3 : 1;
+    street = switch (street) {
+        case "preflop" -&gt; "flop";
+        case "flop" -&gt; "turn";
+        default -&gt; "river";
+    };
+    deck.remove(deck.size() - 1);  // a card is "burned", put aside, before each new card, as in a casino
+    List&lt;PlayingCard&gt; newCards = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; count; i++) newCards.add(deck.remove(deck.size() - 1));
+    board.addAll(newCards);
+    table.dealt(newCards);
+    // Nobody can bet any more: deal the next cards after a pause.
+    if (players.stream().filter(TexasHoldem::canAct).count() &lt;= 1) {
+        show(null);
+        later(STREET_DELAY, this::endRound);
+        return;
+    }
+    current = dealer;
+    nextTurn();
+}</code></pre>
+  <p>Then the next cards come: three for the flop, one for the turn, one for the river, with a card <em>burned</em> before each, as in a casino.</p>
+
+  <h2>Step 6: Side pots</h2>
+<pre><code class="language-java">// Side pots: a player who is all in can only win as much from each player as they put in.
+// The pot is split in layers, and each layer goes to the best hand among those in it.
+private List&lt;Pot&gt; sharePots() {
+    int[] left = new int[players.size()];
+    for (int i = 0; i &lt; players.size(); i++) left[i] = players.get(i).total;
+    List&lt;Pot&gt; pots = new ArrayList&lt;&gt;();
+    while (true) {
+        List&lt;Player&gt; contenders = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; players.size(); i++) if (inHand(players.get(i)) &amp;&amp; left[i] &gt; 0) contenders.add(players.get(i));
+        if (contenders.isEmpty()) break;
+        int layer = Integer.MAX_VALUE;
+        for (Player p : contenders) layer = Math.min(layer, left[players.indexOf(p)]);
+        int amount = 0;
+        for (int i = 0; i &lt; players.size(); i++) {
+            int take = Math.min(left[i], layer);
+            amount += take;
+            left[i] -= take;
+        }
+        List&lt;Integer&gt; best = null;
+        List&lt;Player&gt; winners = new ArrayList&lt;&gt;();
+        for (Player p : contenders) {
+            int result = best == null ? 1 : compare(p.best, best);
+            if (result &gt; 0) {
+                best = p.best;
+                winners = new ArrayList&lt;&gt;(List.of(p));
+            } else if (result == 0) {
+                winners.add(p);
+            }
+        }
+        int share = amount / winners.size();
+        for (Player w : winners) {
+            w.chips += share;
+            w.won += share;
+        }
+        winners.get(0).chips += amount - share * winners.size();
+        winners.get(0).won += amount - share * winners.size();
+        pots.add(new Pot(amount, winners));
+    }
+    return pots;
+}</code></pre>
+  <p>A player who is all in can only win as much from each player as they put in themselves. So the pot is cut in layers: the smallest amount anyone in the hand has in, from everyone; then the next, from those who put in more; and so on. Each layer goes to the best hand among the players in it, shared on a tie.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Play a hand to the end: the best hand is named, and the chips move.</li>
+    <li>Go all in with few chips against a big stack: a side pot shows.</li>
+    <li>Watch the blinds go up every ten hands.</li>
+    <li>Go to the menu in the middle of a hand, and Continue: it is where you left it.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/TexasHoldem.java</strong></p>
+{% raw %}<pre><code class="language-java">// Texas Hold'em, no limit, against computer players.
+//
+// A hand: the blinds are put in, everyone gets two cards, and there is a
+// round of betting. Then three cards are put in the middle (the flop), one
+// more (the turn) and one more (the river), with a round of betting after
+// each. The best five of a player's two cards and the five in the middle win.
+//
+// A hand is scored as a list of numbers, compared from the first: the kind
+// of hand (0 high card ... 8 straight flush), then the ranks that decide
+// between two hands of the same kind.
+//
+// The computer players play the hand out SIMULATIONS times at random to see
+// how often their cards win, and bet by that and by their style.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.function.Predicate;
+import javax.swing.*;
+
+public class TexasHoldem extends Game {
+    static final int START_CHIPS = 300;
+    static final int HANDS_PER_LEVEL = 10;  // the blinds go up every 10 hands
+    static final int SIMULATIONS = 300;     // hands the computer plays out to judge its cards
+    static final int BOT_DELAY = 900;       // ms before a computer player acts
+    static final int STREET_DELAY = 900;    // ms between new cards when nobody can bet
+    static final Color GOLD = new Color(0xf6d77a);
+
+    private record BotStyle(String name, double careful, double bold) {}
+
+    private static final class Player {
+        final String name;
+        final boolean isHuman;
+        final BotStyle style;
+        int chips = START_CHIPS;
+        boolean out = false;
+        List&lt;PlayingCard&gt; cards = List.of();
+        int bet = 0, total = 0, raises = 0, won = 0;
+        boolean folded = false, allIn = false, acted = false, show = false;
+        String said = "";
+        List&lt;Integer&gt; best = null;
+
+        Player(String name, boolean isHuman, BotStyle style) {
+            this.name = name;
+            this.isHuman = isHuman;
+            this.style = style;
+        }
+    }
+
+    private final List&lt;String&gt; handNames = List.of("High card", "Pair", "Two pair", "Three of a kind", "Straight", "Flush",
+        "Full house", "Four of a kind", "Straight flush");
+    private final int[][] blinds = {{5, 10}, {10, 20}, {15, 30}, {25, 50}, {50, 100}, {100, 200}};
+    private final List&lt;BotStyle&gt; bots = List.of(new BotStyle("Astrid", 0.6, 0.35), new BotStyle("Bo", 0.3, 0.7),
+        new BotStyle("Saga", 0.5, 0.5), new BotStyle("Erik", 0.75, 0.2), new BotStyle("Liv", 0.35, 0.45));
+    // Where each seat is round the table, in percent: the seat, then its bet.
+    private final Map&lt;Integer, int[][]&gt; seatPlaces = Map.of(
+        2, new int[][]{{50, 83, 50, 62}, {50, 15, 50, 33}},
+        4, new int[][]{{50, 83, 50, 62}, {17, 52, 17, 30}, {50, 15, 50, 33}, {83, 52, 83, 30}},
+        6, new int[][]{{50, 83, 50, 62}, {17, 68, 26, 52}, {17, 30, 27, 44}, {50, 13, 50, 31}, {83, 30, 73, 44}, {83, 68, 74, 52}});
+    private final Random random = new Random();
+
+    private int opponents = 3;
+    private List&lt;Player&gt; players = new ArrayList&lt;&gt;();
+    private int dealer = 0, handNumber = 0;
+    private List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    private List&lt;PlayingCard&gt; board = new ArrayList&lt;&gt;();
+    private String street = "";
+    private int current = 0, currentBet = 0, minRaise = 0, raiseTo = 0;
+    private boolean handOver = true;
+    private String status = "";
+    private int game = 0;  // goes up with every new game, to stop old timers
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private TableView table;
+    private Ui.Text statusText;
+    private JPanel actions;
+    private Ui.Button foldButton, callButton, raiseButton, raiseMinus, raisePlus, allInButton, nextButton;
+
+    public TexasHoldem() {
+        super("Texas Hold'em");
+    }
+
+    @Override protected boolean canContinue() { return !players.isEmpty(); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        opponents = prefs.getInt("opponents", 3);
+        List&lt;Integer&gt; choices = List.of(1, 3, 5);
+        menu.add(choice("Players against you", List.of("1", "3", "5"), Math.max(0, choices.indexOf(opponents)), i -&gt; {
+            opponents = choices.get(i);
+            prefs.putInt("opponents", opponents);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        newGame(false);
+        load();
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Texas Hold'em"));
+        table = new TableView();
+        card.add(table);
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(10));
+        card.add(statusText);
+        card.add(Ui.gap(6));
+
+        actions = Ui.column();
+        foldButton = Ui.button("Fold", Ui.Style.BLACK, 16, () -&gt; act(players.get(0), "fold"));
+        callButton = Ui.button("Check", Ui.Style.BLACK, 16, () -&gt; act(players.get(0), "call"));
+        actions.add(Ui.grid(2, 8, foldButton, callButton));
+        actions.add(Ui.gap(6));
+        raiseMinus = Ui.roundButton("−", () -&gt; changeRaise(-bigBlind())).size(44, 44);
+        raiseButton = Ui.button("Raise", Ui.Style.BLACK, 16, () -&gt; act(players.get(0), String.valueOf(raiseTo)));
+        raisePlus = Ui.roundButton("+", () -&gt; changeRaise(bigBlind())).size(44, 44);
+        JPanel row2 = new JPanel(new BorderLayout(8, 0));
+        row2.setOpaque(false);
+        row2.add(raiseMinus, BorderLayout.WEST);
+        row2.add(raiseButton, BorderLayout.CENTER);
+        row2.add(raisePlus, BorderLayout.EAST);
+        row2.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        actions.add(row2);
+        actions.add(Ui.gap(6));
+        allInButton = Ui.button("All in", Ui.Style.BLACK, 16, () -&gt; {
+            Player you = players.get(0);
+            int most = you.bet + you.chips;
+            act(you, most &gt; currentBet ? String.valueOf(most) : "call");
+        });
+        actions.add(allInButton);
+        card.add(actions);
+        nextButton = Ui.mainButton("Deal", () -&gt; {
+            if (gameIsOver() &amp;&amp; handNumber &gt; 0) newGame(true);
+            startHand();
+        });
+        card.add(nextButton);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 15, () -&gt; {
+            newGame(true);
+            show(null);
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Everyone starts with 300 chips. You get two cards that only you see. Five cards are put in the middle of the table, for everyone to use: three (the flop), then one (the turn), then one more (the river).",
+            "Before the cards and after each new card, there is a round of betting. Fold to give up the hand, Check to bet nothing if nobody has bet, Call to bet as much as the others, or Raise to bet more. Choose how much with − and +.",
+            "The two players after the dealer button (D) must bet the blinds before the cards are dealt, so there is always something to play for. The blinds go up every 10 hands.",
+            "When the betting is done after the river, the players who are left show their cards. The best five cards out of your two and the five in the middle win the pot.",
+            "The hands, from best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card.",
+            "A player who has bet all their chips is all in, and can only win as much from each player as they put in themselves.",
+            "You win when you have all the chips. The game is saved between hands.")));
+        show(null);
+        // Back in the middle of a hand: a computer may be about to act.
+        if (!handOver &amp;&amp; !players.get(current).isHuman) prompt();
+        return page.root();
+    }
+
+    // --- Hands ---------------------------------------------------------------------------
+
+    private static int rank(PlayingCard c) {
+        return c.rank() == 1 ? 14 : c.rank();
+    }
+
+    private static List&lt;Integer&gt; score5(List&lt;PlayingCard&gt; cards) {
+        List&lt;Integer&gt; ranks = new ArrayList&lt;&gt;();
+        for (PlayingCard c : cards) ranks.add(rank(c));
+        ranks.sort(Collections.reverseOrder());
+        boolean flush = cards.stream().allMatch(c -&gt; c.suit().equals(cards.get(0).suit()));
+        // Groups of the same rank, the biggest (then highest) first: {count, rank}.
+        Map&lt;Integer, Integer&gt; counts = new TreeMap&lt;&gt;();
+        for (int r : ranks) counts.merge(r, 1, Integer::sum);
+        List&lt;int[]&gt; groups = new ArrayList&lt;&gt;();
+        for (Map.Entry&lt;Integer, Integer&gt; e : counts.entrySet()) groups.add(new int[]{e.getValue(), e.getKey()});
+        groups.sort(Comparator.comparingInt((int[] g) -&gt; -g[0]).thenComparingInt(g -&gt; -g[1]));
+        List&lt;Integer&gt; byGroup = new ArrayList&lt;&gt;();
+        for (int[] g : groups) byGroup.add(g[1]);
+        int straight = 0;
+        if (groups.size() == 5) {
+            if (ranks.get(0) - ranks.get(4) == 4) straight = ranks.get(0);
+            else if (ranks.equals(List.of(14, 5, 4, 3, 2))) straight = 5;  // the ace counts low
+        }
+        List&lt;Integer&gt; score = new ArrayList&lt;&gt;();
+        if (straight &gt; 0 &amp;&amp; flush) { score.add(8); score.add(straight); }
+        else if (groups.get(0)[0] == 4) { score.add(7); score.addAll(byGroup); }
+        else if (groups.get(0)[0] == 3 &amp;&amp; groups.get(1)[0] == 2) { score.add(6); score.addAll(byGroup); }
+        else if (flush) { score.add(5); score.addAll(ranks); }
+        else if (straight &gt; 0) { score.add(4); score.add(straight); }
+        else if (groups.get(0)[0] == 3) { score.add(3); score.addAll(byGroup); }
+        else if (groups.get(0)[0] == 2 &amp;&amp; groups.get(1)[0] == 2) { score.add(2); score.addAll(byGroup); }
+        else if (groups.get(0)[0] == 2) { score.add(1); score.addAll(byGroup); }
+        else { score.add(0); score.addAll(ranks); }
+        return score;
+    }
+
+    private static int compare(List&lt;Integer&gt; a, List&lt;Integer&gt; b) {
+        for (int i = 0; i &lt; Math.max(a.size(), b.size()); i++) {
+            int diff = (i &lt; a.size() ? a.get(i) : 0) - (i &lt; b.size() ? b.get(i) : 0);
+            if (diff != 0) return diff;
+        }
+        return 0;
+    }
+
+    // The best five of seven cards: try leaving out every pair of two.
+    private static List&lt;Integer&gt; bestScore(List&lt;PlayingCard&gt; cards) {
+        List&lt;Integer&gt; best = null;
+        for (int i = 0; i &lt; cards.size(); i++) {
+            for (int j = i + 1; j &lt; cards.size(); j++) {
+                List&lt;PlayingCard&gt; five = new ArrayList&lt;&gt;(5);
+                for (int k = 0; k &lt; cards.size(); k++) if (k != i &amp;&amp; k != j) five.add(cards.get(k));
+                List&lt;Integer&gt; score = score5(five);
+                if (best == null || compare(score, best) &gt; 0) best = score;
+            }
+        }
+        return best;
+    }
+
+    private String handName(List&lt;Integer&gt; score) {
+        return score.get(0) == 8 &amp;&amp; score.get(1) == 14 ? "Royal flush" : handNames.get(score.get(0));
+    }
+
+    // How often these cards win against the other players, by playing the rest out at random.
+    private static double chanceToWin(List&lt;PlayingCard&gt; cards, int others, List&lt;PlayingCard&gt; middle0) {
+        List&lt;PlayingCard&gt; known = new ArrayList&lt;&gt;(cards);
+        known.addAll(middle0);
+        List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(Cards.deck());
+        rest.removeIf(c -&gt; known.stream().anyMatch(k -&gt; k.rank() == c.rank() &amp;&amp; k.suit().equals(c.suit())));
+        Random random = new Random();
+        double wins = 0;
+        for (int s = 0; s &lt; SIMULATIONS; s++) {
+            Collections.shuffle(rest, random);
+            int next = 0;
+            List&lt;PlayingCard&gt; middle = new ArrayList&lt;&gt;(middle0);
+            while (middle.size() &lt; 5) middle.add(rest.get(next++));
+            List&lt;PlayingCard&gt; mineCards = new ArrayList&lt;&gt;(cards);
+            mineCards.addAll(middle);
+            List&lt;Integer&gt; mine = bestScore(mineCards);
+            boolean beaten = false;
+            int ties = 0;
+            for (int o = 0; o &lt; others &amp;&amp; !beaten; o++) {
+                List&lt;PlayingCard&gt; theirs = new ArrayList&lt;&gt;(List.of(rest.get(next++), rest.get(next++)));
+                theirs.addAll(middle);
+                int result = compare(bestScore(theirs), mine);
+                if (result &gt; 0) beaten = true;
+                else if (result == 0) ties++;
+            }
+            if (!beaten) wins += 1.0 / (ties + 1);
+        }
+        return wins / SIMULATIONS;
+    }
+
+    private String botChoice(Player p, double chance) {
+        long others = players.stream().filter(o -&gt; o != p &amp;&amp; inHand(o)).count();
+        int toCall = currentBet - p.bet;
+        int pot = potTotal();
+        double odds = toCall / (double) (pot + toCall);
+        double strength = chance * (others + 1);
+        BotStyle style = p.style;
+        boolean strong = strength &gt; 1.4 + style.careful() * 0.6;
+        boolean bluff = random.nextDouble() &lt; style.bold() * 0.1;
+        if ((strong || bluff) &amp;&amp; p.raises &lt; 2) {
+            int raise = Math.max(minRaise, roundToBlind(pot * (0.5 + style.bold() * 0.6)));
+            int to = Math.min(currentBet + raise, p.bet + p.chips);
+            if (to &gt; currentBet) return String.valueOf(to);
+        }
+        if (toCall == 0) return "check";
+        if (chance &gt;= odds + style.careful() * 0.08 || toCall &lt;= bigBlind() / 2) return "call";
+        return "fold";
+    }
+
+    private int roundToBlind(double amount) {
+        return Math.max(bigBlind(), (int) Math.round(amount / bigBlind()) * bigBlind());
+    }
+
+    // --- Betting -------------------------------------------------------------------------
+
+    private static boolean inHand(Player p) { return !p.out &amp;&amp; !p.folded; }
+
+    private static boolean canAct(Player p) { return inHand(p) &amp;&amp; !p.allIn; }
+
+    private static boolean alive(Player p) { return !p.out; }
+
+    private int potTotal() { return players.stream().mapToInt(p -&gt; p.total).sum(); }
+
+    private int level() { return Math.min(blinds.length - 1, Math.max(0, handNumber - 1) / HANDS_PER_LEVEL); }
+
+    private int bigBlind() { return blinds[level()][1]; }
+
+    private int nextSeat(int from, Predicate&lt;Player&gt; test) {
+        for (int step = 1; step &lt;= players.size(); step++) {
+            int seat = (from + step) % players.size();
+            if (test.test(players.get(seat))) return seat;
+        }
+        return from;
+    }
+
+    private static void putIn(Player p, int amount0) {
+        int amount = Math.min(amount0, p.chips);
+        p.chips -= amount;
+        p.bet += amount;
+        p.total += amount;
+        if (p.chips == 0) p.allIn = true;
+    }
+
+    private void startHand() {
+        stopTimers();
+        for (Player p : players) if (p.chips == 0) p.out = true;
+        if (gameIsOver()) {
+            show(null);
+            return;
+        }
+        handNumber++;
+        deck = Cards.deck();
+        board = new ArrayList&lt;&gt;();
+        for (Player p : players) {
+            p.cards = List.of();
+            p.bet = p.total = p.raises = p.won = 0;
+            p.folded = p.allIn = p.acted = p.show = false;
+            p.said = "";
+            p.best = null;
+        }
+        dealer = nextSeat(dealer, TexasHoldem::alive);
+        int small = blinds[level()][0], big = blinds[level()][1];
+        // With two players the dealer puts in the small blind.
+        boolean headsUp = players.stream().filter(TexasHoldem::alive).count() == 2;
+        int smallSeat = headsUp ? dealer : nextSeat(dealer, TexasHoldem::alive);
+        int bigSeat = nextSeat(smallSeat, TexasHoldem::alive);
+        putIn(players.get(smallSeat), small);
+        putIn(players.get(bigSeat), big);
+        players.get(smallSeat).said = "Small blind";
+        players.get(bigSeat).said = "Big blind";
+        List&lt;PlayingCard&gt; dealt = new ArrayList&lt;&gt;();
+        for (Player p : players) {
+            if (!alive(p)) continue;
+            p.cards = List.of(deck.remove(deck.size() - 1), deck.remove(deck.size() - 1));
+            dealt.addAll(p.cards);
+        }
+        table.dealt(dealt);
+        street = "preflop";
+        currentBet = big;
+        minRaise = big;
+        handOver = false;
+        current = bigSeat;
+        nextTurn();
+    }
+
+    private void nextTurn() {
+        List&lt;Player&gt; left = players.stream().filter(TexasHoldem::inHand).toList();
+        if (left.size() == 1) {
+            winWithoutShowdown(left.get(0));
+            return;
+        }
+        // The round is done when everyone who can act has, and has bet as much as the others.
+        if (players.stream().allMatch(p -&gt; !canAct(p) || (p.acted &amp;&amp; p.bet == currentBet))) {
+            endRound();
+            return;
+        }
+        current = nextSeat(current, p -&gt; canAct(p) &amp;&amp; !(p.acted &amp;&amp; p.bet == currentBet));
+        prompt();
+    }
+
+    private void endRound() {
+        for (Player p : players) {
+            p.bet = 0;
+            p.acted = false;
+            p.raises = 0;
+            if (!p.allIn &amp;&amp; !p.folded) p.said = "";
+        }
+        currentBet = 0;
+        minRaise = bigBlind();
+        if (street.equals("river")) {
+            showdown();
+            return;
+        }
+        int count = street.equals("preflop") ? 3 : 1;
+        street = switch (street) {
+            case "preflop" -&gt; "flop";
+            case "flop" -&gt; "turn";
+            default -&gt; "river";
+        };
+        deck.remove(deck.size() - 1);  // a card is "burned", put aside, before each new card, as in a casino
+        List&lt;PlayingCard&gt; newCards = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; count; i++) newCards.add(deck.remove(deck.size() - 1));
+        board.addAll(newCards);
+        table.dealt(newCards);
+        // Nobody can bet any more: deal the next cards after a pause.
+        if (players.stream().filter(TexasHoldem::canAct).count() &lt;= 1) {
+            show(null);
+            later(STREET_DELAY, this::endRound);
+            return;
+        }
+        current = dealer;
+        nextTurn();
+    }
+
+    private void prompt() {
+        Player p = players.get(current);
+        if (!p.isHuman) {
+            show(null);
+            int thisGame = game;
+            int others = (int) players.stream().filter(o -&gt; o != p &amp;&amp; inHand(o)).count();
+            List&lt;PlayingCard&gt; cards = p.cards, middle = new ArrayList&lt;&gt;(board);
+            // The thinking is done on its own thread, so the window doesn't stop.
+            Thread thinker = new Thread(() -&gt; {
+                double chance = chanceToWin(cards, others, middle);
+                SwingUtilities.invokeLater(() -&gt; later(BOT_DELAY, () -&gt; {
+                    if (thisGame == game &amp;&amp; players.get(current) == p &amp;&amp; !handOver) act(p, botChoice(p, chance));
+                }));
+            });
+            thinker.setDaemon(true);
+            thinker.start();
+            return;
+        }
+        raiseTo = Math.min(currentBet + minRaise, p.bet + p.chips);
+        show(null);
+    }
+
+    // choice: "fold", "check", "call", or the amount to raise to.
+    private void act(Player p, String choice) {
+        if (handOver) return;
+        int toCall = currentBet - p.bet;
+        if (choice.equals("fold")) {
+            p.folded = true;
+            p.said = "Fold";
+        } else if (choice.equals("check") || (choice.equals("call") &amp;&amp; toCall == 0)) {
+            p.said = "Check";
+        } else if (choice.equals("call")) {
+            putIn(p, toCall);
+            p.said = p.allIn ? "All in" : "Call " + p.bet;
+        } else {
+            int to = Integer.parseInt(choice);
+            String word = currentBet == 0 ? "Bet " : "Raise to ";
+            int raise = to - currentBet;
+            putIn(p, to - p.bet);
+            if (raise &gt;= minRaise) minRaise = raise;
+            currentBet = Math.max(currentBet, p.bet);
+            p.raises++;
+            p.said = p.allIn ? "All in" : word + p.bet;
+            for (Player o : players) if (o != p) o.acted = false;  // everyone must answer the raise
+        }
+        p.acted = true;
+        nextTurn();
+    }
+
+    private void winWithoutShowdown(Player winner) {
+        int pot = potTotal();
+        winner.chips += pot;
+        winner.won = pot;
+        endHand((winner.isHuman ? "Everyone else folded. You win " : "Everyone else folded. " + winner.name + " wins ") + pot + ".");
+    }
+
+    private record Pot(int amount, List&lt;Player&gt; winners) {}
+
+    // Side pots: a player who is all in can only win as much from each player as they put in.
+    // The pot is split in layers, and each layer goes to the best hand among those in it.
+    private List&lt;Pot&gt; sharePots() {
+        int[] left = new int[players.size()];
+        for (int i = 0; i &lt; players.size(); i++) left[i] = players.get(i).total;
+        List&lt;Pot&gt; pots = new ArrayList&lt;&gt;();
+        while (true) {
+            List&lt;Player&gt; contenders = new ArrayList&lt;&gt;();
+            for (int i = 0; i &lt; players.size(); i++) if (inHand(players.get(i)) &amp;&amp; left[i] &gt; 0) contenders.add(players.get(i));
+            if (contenders.isEmpty()) break;
+            int layer = Integer.MAX_VALUE;
+            for (Player p : contenders) layer = Math.min(layer, left[players.indexOf(p)]);
+            int amount = 0;
+            for (int i = 0; i &lt; players.size(); i++) {
+                int take = Math.min(left[i], layer);
+                amount += take;
+                left[i] -= take;
+            }
+            List&lt;Integer&gt; best = null;
+            List&lt;Player&gt; winners = new ArrayList&lt;&gt;();
+            for (Player p : contenders) {
+                int result = best == null ? 1 : compare(p.best, best);
+                if (result &gt; 0) {
+                    best = p.best;
+                    winners = new ArrayList&lt;&gt;(List.of(p));
+                } else if (result == 0) {
+                    winners.add(p);
+                }
+            }
+            int share = amount / winners.size();
+            for (Player w : winners) {
+                w.chips += share;
+                w.won += share;
+            }
+            winners.get(0).chips += amount - share * winners.size();
+            winners.get(0).won += amount - share * winners.size();
+            pots.add(new Pot(amount, winners));
+        }
+        return pots;
+    }
+
+    private void showdown() {
+        for (Player p : players) {
+            if (!inHand(p)) continue;
+            p.show = true;
+            List&lt;PlayingCard&gt; seven = new ArrayList&lt;&gt;(p.cards);
+            seven.addAll(board);
+            p.best = bestScore(seven);
+        }
+        List&lt;Pot&gt; pots = sharePots();
+        List&lt;String&gt; texts = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; pots.size(); i++) {
+            Pot pot = pots.get(i);
+            List&lt;String&gt; names = pot.winners().stream().map(w -&gt; w.isHuman ? "You" : w.name).toList();
+            String what = (pots.size() &gt; 1 ? (i == 0 ? "the main pot" : "a side pot") + " of " : "") + pot.amount();
+            texts.add(String.join(" and ", names) + (names.size() &gt; 1 ? " split " : names.get(0).equals("You") ? " win " : " wins ")
+                + what + " with " + handName(pot.winners().get(0).best).toLowerCase());
+        }
+        endHand(String.join(". ", texts) + ".");
+    }
+
+    private void endHand(String text) {
+        handOver = true;
+        for (Player p : players) p.bet = 0;
+        save();
+        show(text);
+    }
+
+    private boolean gameIsOver() {
+        return players.get(0).out || players.stream().filter(TexasHoldem::alive).count() == 1;
+    }
+
+    private void changeRaise(int change) {
+        Player you = players.get(0);
+        raiseTo = Math.max(currentBet + minRaise, Math.min(you.bet + you.chips, raiseTo + change));
+        showButtons();
+    }
+
+    // --- Showing it ----------------------------------------------------------------------
+
+    private void showButtons() {
+        Player you = players.get(0);
+        boolean yourTurn = !handOver &amp;&amp; current == 0 &amp;&amp; canAct(you);
+        actions.setVisible(yourTurn);
+        nextButton.setVisible(handOver);
+        if (handOver) nextButton.setText(gameIsOver() &amp;&amp; handNumber &gt; 0 ? "Start over" : "Deal");
+        if (!yourTurn) return;
+        int toCall = currentBet - you.bet;
+        int most = you.bet + you.chips;     // the most you can raise to: all in
+        int least = currentBet + minRaise;  // the least you may raise to
+        Ui.enabled(foldButton, toCall != 0);  // no need to fold when you can check
+        callButton.setText(toCall == 0 ? "Check" : toCall &gt;= you.chips ? "Call all in" : "Call " + toCall);
+        raiseButton.setText((currentBet == 0 ? "Bet " : "Raise to ") + raiseTo);
+        Ui.enabled(raiseButton, most &gt;= least);  // not enough for a full raise: only all in
+        Ui.enabled(raiseMinus, most &gt;= least &amp;&amp; raiseTo &gt; least);
+        Ui.enabled(raisePlus, most &gt;= least &amp;&amp; raiseTo &lt; most);
+        allInButton.setText("All in (" + you.chips + ")");
+        Ui.enabled(allInButton, !(most &lt;= currentBet &amp;&amp; toCall &gt;= you.chips));
+    }
+
+    private void show(String text) {
+        if (table == null) return;
+        table.repaint();
+        showButtons();
+        if (text != null) status = text;
+        else if (handOver) {
+            status = gameIsOver() &amp;&amp; handNumber &gt; 0
+                ? (players.get(0).out ? "You are out of chips. Game over!" : "You have all the chips. You win the game!")
+                : "Press Deal to start a hand.";
+        } else if (current == 0 &amp;&amp; canAct(players.get(0))) {
+            int toCall = currentBet - players.get(0).bet;
+            status = "Your turn" + (toCall &gt; 0 ? ": " + toCall + " to call." : ".");
+        } else if (canAct(players.get(current))) {
+            status = players.get(current).name + " is thinking...";
+        }
+        statusText.setText(status);
+    }
+
+    // --- Saving --------------------------------------------------------------------------
+
+    private void save() {
+        Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+        o.put("chips", players.stream().map(p -&gt; p.chips).toList());
+        o.put("dealer", dealer);
+        o.put("hand", handNumber);
+        prefs.put("game", Json.write(o));
+    }
+
+    private void load() {
+        try {
+            Map&lt;String, Object&gt; saved = Json.object(prefs.get("game", ""));
+            List&lt;Object&gt; chips = Json.list(saved.get("chips"));
+            if (chips.size() != players.size()) return;
+            for (int i = 0; i &lt; players.size(); i++) {
+                players.get(i).chips = Json.i(chips.get(i));
+                players.get(i).out = players.get(i).chips == 0;
+            }
+            dealer = Json.i(saved.get("dealer"));
+            handNumber = Json.i(saved.get("hand"));
+            if (gameIsOver()) newGame(false);
+        } catch (Exception e) {
+            // A new game.
+        }
+    }
+
+    private void newGame(boolean clear) {
+        stopTimers();
+        game++;
+        players = new ArrayList&lt;&gt;();
+        players.add(new Player("You", true, null));
+        for (int i = 0; i &lt; opponents; i++) players.add(new Player(bots.get(i).name(), false, bots.get(i)));
+        dealer = random.nextInt(players.size());
+        handNumber = 0;
+        board = new ArrayList&lt;&gt;();
+        handOver = true;
+        if (clear) prefs.remove("game");
+    }
+
+    /** The oval table with the seats round it and the five cards in the middle. 34 em wide, a tall oval. */
+    final class TableView extends CanvasView {
+        static final double EM = 10;
+        private final Map&lt;PlayingCard, Long&gt; dealtAt = new HashMap&lt;&gt;();  // when each new card was dealt, to slide it in
+
+        TableView() {
+            super(34 * EM, 34 * EM * 1.22);
+        }
+
+        void dealt(List&lt;PlayingCard&gt; cards) {
+            long now = System.currentTimeMillis();
+            for (int i = 0; i &lt; cards.size(); i++) dealtAt.put(cards.get(i), now + i * 80L);
+            startLoop();
+        }
+
+        private boolean animating;
+
+        @Override protected void update(double dt) {
+            if (!animating) stopLoop();
+        }
+
+        private void card(Graphics2D g, PlayingCard c, boolean faceUp, double x, double y, double cw, long now) {
+            double ch = cw * 6.6 / 4.6, dy = 0, a = 1;
+            Long t = dealtAt.get(c);
+            if (t != null) {
+                double p = Math.max(0, Math.min(1, (now - t) / 300.0));
+                if (p &lt; 1) {
+                    animating = true;
+                    dy = -40 * (1 - p);
+                    a = p;
+                }
+            }
+            if (a &lt;= 0) return;
+            Graphics2D cg = (Graphics2D) g.create();
+            cg.setComposite(AlphaComposite.SrcOver.derive((float) a * ((AlphaComposite) g.getComposite()).getAlpha()));
+            Cards.draw(cg, new Rectangle2D.Double(x, y + dy, cw, ch), c, faceUp);
+            cg.dispose();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            double w = this.w, h = this.h, em = EM;
+            animating = false;
+            long now = System.currentTimeMillis();
+            // The table: an oval of felt with a wooden rim.
+            g.setColor(new Color(0x6b4423));
+            g.fill(new Ellipse2D.Double(0, 0, w, h));
+            g.setPaint(new RadialGradientPaint(new Point.Double(w / 2, h * 0.45), (float) (w * 0.55), new float[]{0, 1},
+                new Color[]{new Color(0x2f8a5b), new Color(0x1b5a3a)}));
+            g.fill(new Ellipse2D.Double(8, 8, w - 16, h - 16));
+
+            // The five cards in the middle, and the pot under them.
+            double cw = 4.0 * em, ch = cw * 6.6 / 4.6;
+            double bx = w / 2 - (5 * cw + 4 * 0.4 * em) / 2, by = h * 0.45 - ch / 2 - em;
+            for (int i = 0; i &lt; 5; i++) {
+                double x = bx + i * (cw + 0.4 * em);
+                if (i &lt; board.size()) {
+                    card(g, board.get(i), true, x, by, cw, now);
+                } else {
+                    g.setColor(new Color(255, 255, 255, 0x40));
+                    g.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{5, 4}, 0));
+                    g.draw(new RoundRectangle2D.Double(x, by, cw, ch, 12, 12));
+                }
+            }
+            g.setColor(Color.WHITE);
+            g.setFont(Ui.font((float) (1.3 * em), true));
+            Ui.centerText(g, "Pot " + potTotal(), w / 2, by + ch + 1.4 * em);
+            if (handNumber &gt; 0) {
+                g.setFont(Ui.font((float) (0.95 * em)));
+                Ui.centerText(g, "hand " + handNumber + ", blinds " + blinds[level()][0] + "/" + blinds[level()][1], w / 2, by + ch + 2.9 * em);
+            }
+
+            // The seats.
+            int[][] places = seatPlaces.get(players.size());
+            if (places == null) return;
+            for (int i = 0; i &lt; players.size(); i++) {
+                Player p = players.get(i);
+                double x = places[i][0] / 100.0 * w, y = places[i][1] / 100.0 * h;
+                double betX = places[i][2] / 100.0 * w, betY = places[i][3] / 100.0 * h;
+                boolean faded = p.folded || p.out;
+                Graphics2D sg = (Graphics2D) g.create();
+                if (faded) sg.setComposite(AlphaComposite.SrcOver.derive(115 / 255f));
+                // The two cards, over the name plate.
+                double small = p.isHuman ? 3.6 * em : 2.8 * em, sch = small * 6.6 / 4.6;
+                if (!p.folded &amp;&amp; !p.out) {
+                    for (int k = 0; k &lt; p.cards.size(); k++) {
+                        card(sg, p.cards.get(k), p.isHuman || p.show, x - small - 0.1 * em + k * (small + 0.2 * em), y - sch - 0.4 * em, small, now);
+                    }
+                }
+                // The plate: name, chips, what they said, and the hand at the showdown.
+                double pw = 7.6 * em, ph = 2.9 * em;
+                if (!p.said.isEmpty() &amp;&amp; !p.out) ph += 1.4 * em;
+                if (p.show &amp;&amp; p.best != null) ph += 1.2 * em;
+                RoundRectangle2D plate = new RoundRectangle2D.Double(x - pw / 2, y, pw, ph, 1.2 * em, 1.2 * em);
+                boolean turn = !handOver &amp;&amp; i == current, winner = handOver &amp;&amp; p.won &gt; 0;
+                if (turn) {
+                    for (int k = 4; k &gt;= 1; k--) {
+                        sg.setColor(new Color(0xf6, 0xd7, 0x7a, 30));
+                        sg.fill(new RoundRectangle2D.Double(x - pw / 2 - k * 1.5, y - k * 1.5, pw + k * 3, ph + k * 3, 1.2 * em + k * 3, 1.2 * em + k * 3));
+                    }
+                }
+                sg.setColor(winner ? new Color(0x78, 0x5a, 0x0a, 0xbf) : new Color(0, 0, 0, 0x8c));
+                sg.fill(plate);
+                sg.setStroke(new BasicStroke(2));
+                sg.setColor(turn || winner ? GOLD : new Color(255, 255, 255, 0x40));
+                sg.draw(plate);
+                sg.setColor(Color.WHITE);
+                sg.setFont(Ui.font((float) (1.05 * em), true));
+                Ui.centerText(sg, p.isHuman ? "You" : p.name, x, y + 0.85 * em);
+                sg.setFont(Ui.font((float) (1.05 * em)));
+                Ui.centerText(sg, p.out ? "out" : String.valueOf(p.chips), x, y + 2.05 * em);
+                double ly = y + 2.9 * em;
+                if (!p.said.isEmpty() &amp;&amp; !p.out) {
+                    sg.setFont(Ui.font((float) (0.9 * em), true));
+                    double tw = sg.getFontMetrics().stringWidth(p.said) + em;
+                    sg.setColor(Color.WHITE);
+                    sg.fill(new RoundRectangle2D.Double(x - tw / 2, ly, tw, 1.2 * em, 1.2 * em, 1.2 * em));
+                    sg.setColor(new Color(0x222222));
+                    Ui.centerText(sg, p.said, x, ly + 0.6 * em);
+                    ly += 1.4 * em;
+                }
+                if (p.show &amp;&amp; p.best != null) {
+                    sg.setColor(GOLD);
+                    sg.setFont(Ui.font((float) (0.9 * em)));
+                    Ui.centerText(sg, handName(p.best), x, ly + 0.55 * em);
+                }
+                if (i == dealer &amp;&amp; !p.out) {
+                    double r = 0.85 * em, px = x + pw / 2, py = y;
+                    sg.setColor(new Color(0, 0, 0, 0x60));
+                    sg.fill(new Ellipse2D.Double(px - r, py - r + 1, 2 * r, 2 * r));
+                    sg.setColor(Color.WHITE);
+                    sg.fill(new Ellipse2D.Double(px - r, py - r, 2 * r, 2 * r));
+                    sg.setColor(new Color(0x222222));
+                    sg.setFont(Ui.font((float) (0.9 * em), true));
+                    Ui.centerText(sg, "D", px, py);
+                }
+                sg.dispose();
+                // The bet in front of the seat, with a chip.
+                if (p.bet &gt; 0) {
+                    g.setFont(Ui.font((float) em, true));
+                    double tw = g.getFontMetrics().stringWidth(String.valueOf(p.bet));
+                    double cx = betX - tw / 2 - 0.4 * em, cy = betY - 0.35 * em;
+                    g.setColor(new Color(0x2f6fd6));
+                    g.fill(new Ellipse2D.Double(cx - 0.55 * em, cy - 0.55 * em, 1.1 * em, 1.1 * em));
+                    g.setColor(Color.WHITE);
+                    g.setStroke(new BasicStroke((float) (0.18 * em), BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10,
+                        new float[]{(float) (0.25 * em), (float) (0.2 * em)}, 0));
+                    g.draw(new Ellipse2D.Double(cx - 0.45 * em, cy - 0.45 * em, 0.9 * em, 0.9 * em));
+                    g.drawString(String.valueOf(p.bet), (float) (cx + 0.8 * em), (float) betY);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new TexasHoldem().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show your own chance to win, with <code>chanceToWin</code>, as a hint.</li>
+    <li>Give the computer players more simulations on Hard: watch how much better they bet.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/texas-holdem/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/texas-holdem/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

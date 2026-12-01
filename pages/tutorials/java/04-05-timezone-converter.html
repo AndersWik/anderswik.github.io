@@ -1,0 +1,451 @@
+---
+layout: default
+title: "Time zone converter"
+permalink: /tutorials/java/timezone-converter/
+chapter: "04"
+chapter_title: "Timers and dates"
+keywords: ["java", "swing", "time zones", "TimeZone", "getOffset", "Calendar", "DateFormat", "Locale", "UTC", "summer time", "daylight saving time", "record", "JComboBox", "editable", "DefaultComboBoxModel", "Preferences"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Time zone converter</h1>
+<p>When it is 9 in the morning in Stockholm, what time is it in New York? Pick a time and two time zones, and see the time in the other place, how far ahead or behind it is, and whether it is already tomorrow there. Summer time makes this harder than it looks: the difference changes during the year, and on one night a year an hour doesn't exist.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/timezone-converter/app.webp" alt="Time Zone Converter" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>timezone-converter</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/TimezoneConverter.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res TimezoneConverter</code></pre>
+
+  <h2>Step 2: Wall time and instants</h2>
+<pre><code class="language-java">/** A time on a wall clock: what the clock shows, without saying where. */
+private record Wall(int year, int month, int day, int hour, int minute, int second) {}</code></pre>
+  <p>Two kinds of time. An <strong>instant</strong> is a moment, the same everywhere: milliseconds since 1970, in UTC. A <strong>wall time</strong> is what a clock on the wall shows in one place: a date and a time, which mean a different instant in every time zone. A record holds a wall time.</p>
+<pre><code class="language-java">private static Wall wallTime(String zone, long instant) {
+    Calendar c = Calendar.getInstance(java.util.TimeZone.getTimeZone(zone));
+    c.setTimeInMillis(instant);
+    return new Wall(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
+        c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND));
+}</code></pre>
+<pre><code class="language-java">private static long utc(int year, int month, int day, int hour, int minute) {
+    Calendar c = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+    c.clear();
+    c.set(year, month - 1, day, hour, minute, 0);
+    return c.getTimeInMillis();
+}</code></pre>
+  <p>A <code>Calendar</code> in a time zone turns an instant into the wall time there, and back. Its months count from 0, so January is 0: <code>+ 1</code> and <code>- 1</code> fix that. <code>c.clear()</code> empties every field first, so no milliseconds from now are left in it.</p>
+
+  <h2>Step 3: The offset</h2>
+<pre><code class="language-java">// How many minutes the zone is ahead of UTC at an instant: 60 for
+// Stockholm in winter, 120 in summer, -300 for New York in winter.
+private static int offsetMinutes(String zone, long instant) {
+    return java.util.TimeZone.getTimeZone(zone).getOffset(instant) / 60000;
+}</code></pre>
+  <p>How far ahead of UTC a zone is, at an instant: <code>getOffset</code> knows the summer time rules of every zone, back in history too. Time zones have names like <code>Europe/Stockholm</code>, from the tz database that every computer shares.</p>
+<pre><code class="language-java">// The instant when the wall clock in a zone shows this time. We guess and correct:
+//   1. Pretend the time is UTC. That is wrong by the zone's offset.
+//   2. Take away the offset at that guess.
+//   3. Near a summer time change the offset at the guess can be the
+//      wrong one, so take away the offset at the new instant instead.
+private static long wallTimeToInstant(Wall w, String zone) {
+    long guess = utc(w.year(), w.month(), w.day(), w.hour(), w.minute());
+    long first = guess - offsetMinutes(zone, guess) * 60000L;
+    return guess - offsetMinutes(zone, first) * 60000L;
+}</code></pre>
+  <p>The other way is harder: which instant shows a wall time in a zone? We guess and correct. Treat the time as if it were UTC, then take away the zone's offset. Near a summer time change the offset at the guess may be the wrong one, so we take away the offset at the corrected instant instead.</p>
+
+  <h2>Step 4: Converting</h2>
+<pre><code class="language-java">private void convert() {
+    if (!ready) return;
+    String from = text(fromInput), to = text(toInput);
+    Wall w = wall();
+    // A red edge for a time zone we don't know.
+    for (JComboBox&lt;String&gt; box : List.of(fromInput, toInput)) {
+        box.setBorder(isZone(text(box)) ? null : BorderFactory.createLineBorder(Ui.DANGER, 2));
+    }
+    if (!isZone(from) || !isZone(to)) {
+        toTimeText.setText("--:--");
+        toDateText.setText("");
+        fromText.setText("");
+        differenceText.setText("Choose a time zone from the list.");
+        noteText.setVisible(false);
+        return;
+    }
+    prefs.put("from", from);
+    prefs.put("to", to);
+
+    long instant = wallTimeToInstant(w, from);
+    int fromOffset = offsetMinutes(from, instant), toOffset = offsetMinutes(to, instant);
+    fromText.setText(formatTime(instant, from) + " in " + placeName(from) + " (" + offsetText(fromOffset) + ") is");
+    toTimeText.setText(formatTime(instant, to));
+    toDateText.setText(formatDate(instant, to) + " in " + placeName(to) + " (" + offsetText(toOffset) + ")");
+
+    // How far ahead or behind, and if it is another day there.
+    int ahead = toOffset - fromOffset;
+    String difference = ahead == 0 ? "The same time in both places."
+        : placeName(to) + " is " + durationText(Math.abs(ahead)) + (ahead &gt; 0 ? " ahead of " : " behind ") + placeName(from) + ".";
+    Wall fromDay = wallTime(from, instant), toDay = wallTime(to, instant);
+    long dayChange = Math.round((utc(toDay.year(), toDay.month(), toDay.day(), 0, 0)
+        - utc(fromDay.year(), fromDay.month(), fromDay.day(), 0, 0)) / 86400000.0);
+    if (dayChange == 1) difference += " It is the next day there.";
+    else if (dayChange == -1) difference += " It is the day before there.";
+    differenceText.setText(difference);
+
+    // When the clocks jump forward for summer time, an hour is skipped.
+    // A time in that hour doesn't exist, and the instant we found shows
+    // another time on the clock.
+    if (fromDay.hour() != w.hour() || fromDay.minute() != w.minute()) {
+        noteText.setText(String.format("%d-%02d-%02d %02d:%02d", w.year(), w.month(), w.day(), w.hour(), w.minute())
+            + " doesn't exist in " + placeName(from) + ": the clocks jump forward that night. It is shown as "
+            + formatTime(instant, from) + ".");
+        noteText.setVisible(true);
+    } else {
+        noteText.setVisible(false);
+    }
+}</code></pre>
+  <p>Find the instant for the wall time in the first zone, and write it in the second. If the wall times on the two sides are on different dates, it is the next day, or the day before, there. And if the instant we found shows another time on the clock than the one asked for, that time doesn't exist: it is in the hour that is skipped when the clocks jump forward.</p>
+<pre><code class="language-java">// The time and the date the way this computer's language writes them.
+private static String formatTime(long instant, String zone) {
+    DateFormat f = DateFormat.getTimeInstance(DateFormat.SHORT);
+    f.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+    return f.format(new Date(instant));
+}</code></pre>
+<pre><code class="language-java">// 90 -&gt; "UTC+01:30", -300 -&gt; "UTC-05:00", 0 -&gt; "UTC"
+private static String offsetText(int minutes) {
+    if (minutes == 0) return "UTC";
+    int m = Math.abs(minutes);
+    return "UTC" + (minutes &gt; 0 ? "+" : "-") + String.format("%02d:%02d", m / 60, m % 60);
+}</code></pre>
+  <p><code>DateFormat.getTimeInstance</code> writes a time the way the computer's language does, 9:00 AM or 09:00. <code>%02d</code> fills with 0 to two digits.</p>
+
+  <h2>Step 5: Finding a zone</h2>
+<pre><code class="language-java">/** A box to type a time zone in, with a list of the zones that match what is typed. */
+private JComboBox&lt;String&gt; zoneInput() {
+    JComboBox&lt;String&gt; box = new JComboBox&lt;&gt;(zones.toArray(new String[0]));
+    box.setEditable(true);
+    box.setFont(Ui.font(18));
+    box.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+    box.setAlignmentX(Component.CENTER_ALIGNMENT);
+    JTextComponent editor = (JTextComponent) box.getEditor().getEditorComponent();
+    Ui.onChange(editor, () -&gt; SwingUtilities.invokeLater(() -&gt; {
+        if (!editor.hasFocus()) {
+            convert();
+            return;
+        }
+        // Show the zones that contain what is typed.
+        String typed = editor.getText();
+        List&lt;String&gt; matching = new ArrayList&lt;&gt;();
+        for (String z : zones) if (z.toLowerCase().contains(typed.toLowerCase().replace(' ', '_'))) matching.add(z);
+        if (!matching.isEmpty() &amp;&amp; !typed.isEmpty() &amp;&amp; !matching.equals(List.of(typed))) {
+            box.setModel(new DefaultComboBoxModel&lt;&gt;(matching.toArray(new String[0])));
+            editor.setText(typed);
+            box.showPopup();
+        }
+        convert();
+    }));
+    box.addActionListener(e -&gt; convert());
+    return box;
+}</code></pre>
+  <p>There are about 600 zones. The combo box is <em>editable</em>: you can type in it, and as you do, its list is swapped for a <code>DefaultComboBoxModel</code> of only the zones with the text in them, and opened. A zone that isn't real gets a red edge.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>12:00 in Europe/Stockholm in January is 06:00 in America/New_York: 6 hours behind.</li>
+    <li>The same in late March: for a few weeks it is only 5 hours, because the USA changes to summer time earlier.</li>
+    <li>23:00 in Asia/Tokyo is the day before in Europe/London.</li>
+    <li>02:30 on the last Sunday of March in Europe/Stockholm: the note says it doesn't exist.</li>
+    <li>Press ⇄: the zones swap.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/TimezoneConverter.java</strong></p>
+<pre><code class="language-java">import java.awt.*;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.text.JTextComponent;
+
+/** What time is it there, when it is this time here? */
+public class TimezoneConverter {
+    static final String DEFAULT_TO = "America/New_York";
+    static final Color GOLD = new Color(0xc98a00), RED = new Color(0xd63a2f);
+
+    /** A time on a wall clock: what the clock shows, without saying where. */
+    private record Wall(int year, int month, int day, int hour, int minute, int second) {}
+
+    private final JFrame frame = Ui.frame("Time Zone Converter");
+    private final Preferences prefs = Ui.prefs(TimezoneConverter.class);
+    private final List&lt;String&gt; zones = Arrays.stream(java.util.TimeZone.getAvailableIDs())
+        .filter(z -&gt; z.contains("/") || z.equals("UTC")).sorted().toList();
+
+    private final JSpinner whenPicker;
+    private final JComboBox&lt;String&gt; fromInput, toInput;
+    private final JLabel fromText, toTimeText, toDateText;
+    private final Ui.Text differenceText, noteText;
+    private boolean ready = false;
+
+    public TimezoneConverter() {
+        Ui.Page page = Ui.page(Ui.BG, false, true);
+        JPanel card = page.card();
+        card.add(Ui.title("Time Zone Converter"));
+        card.add(Ui.text("What time is it there, when it is this time here?", 15, Ui.MUTED));
+
+        card.add(gold("Date and time"));
+        whenPicker = new JSpinner(new SpinnerDateModel(new Date(), null, null, Calendar.MINUTE));
+        whenPicker.setEditor(new JSpinner.DateEditor(whenPicker, "yyyy-MM-dd HH:mm"));
+        whenPicker.setFont(Ui.font(18));
+        whenPicker.addChangeListener(e -&gt; convert());
+        card.add(Ui.weighted(new Component[]{whenPicker, Ui.button("Now", Ui.Style.SECONDARY, this::setNow)}, new double[]{2, 1}, 8));
+
+        card.add(gold("From time zone"));
+        fromInput = zoneInput();
+        card.add(fromInput);
+        card.add(Ui.gap(8));
+        Ui.Button swap = Ui.button("⇄", Ui.Style.OUTLINE, 24, this::swap);
+        swap.setToolTipText("Swap the time zones");
+        card.add(swap);
+        card.add(gold("To time zone"));
+        toInput = zoneInput();
+        card.add(toInput);
+
+        JPanel result = Ui.box();
+        result.setBorder(new EmptyBorder(20, 12, 20, 12));
+        fromText = Ui.label("", 15, Ui.MUTED, false);
+        toTimeText = Ui.label("--:--", 64, Ui.INK, true);
+        toDateText = Ui.label("", 18, Ui.TEXT, false);
+        differenceText = Ui.text("", 16, GOLD);
+        noteText = Ui.text("", 14, RED);
+        noteText.setVisible(false);
+        result.add(fromText);
+        result.add(toTimeText);
+        result.add(toDateText);
+        result.add(Ui.gap(12));
+        result.add(differenceText);
+        result.add(Ui.gap(8));
+        result.add(noteText);
+        card.add(Ui.gap(20));
+        card.add(result);
+        card.add(Ui.gap(20));
+        card.add(Ui.text("Type to search: \"Tokyo\", \"New_York\" or \"UTC\". Your computer's time zone is chosen at the start.",
+            13, Ui.MUTED));
+
+        // The saved zones, or this computer's zone and New York.
+        String savedFrom = prefs.get("from", null), savedTo = prefs.get("to", null);
+        fromInput.setSelectedItem(isZone(savedFrom) ? savedFrom : java.util.TimeZone.getDefault().getID());
+        toInput.setSelectedItem(isZone(savedTo) ? savedTo : DEFAULT_TO);
+        ready = true;
+        setNow();
+        Ui.show(frame, page.root());
+    }
+
+    private JLabel gold(String s) {
+        JLabel l = Ui.caption(s);
+        l.setForeground(GOLD);
+        return l;
+    }
+
+    /** A box to type a time zone in, with a list of the zones that match what is typed. */
+    private JComboBox&lt;String&gt; zoneInput() {
+        JComboBox&lt;String&gt; box = new JComboBox&lt;&gt;(zones.toArray(new String[0]));
+        box.setEditable(true);
+        box.setFont(Ui.font(18));
+        box.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        box.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JTextComponent editor = (JTextComponent) box.getEditor().getEditorComponent();
+        Ui.onChange(editor, () -&gt; SwingUtilities.invokeLater(() -&gt; {
+            if (!editor.hasFocus()) {
+                convert();
+                return;
+            }
+            // Show the zones that contain what is typed.
+            String typed = editor.getText();
+            List&lt;String&gt; matching = new ArrayList&lt;&gt;();
+            for (String z : zones) if (z.toLowerCase().contains(typed.toLowerCase().replace(' ', '_'))) matching.add(z);
+            if (!matching.isEmpty() &amp;&amp; !typed.isEmpty() &amp;&amp; !matching.equals(List.of(typed))) {
+                box.setModel(new DefaultComboBoxModel&lt;&gt;(matching.toArray(new String[0])));
+                editor.setText(typed);
+                box.showPopup();
+            }
+            convert();
+        }));
+        box.addActionListener(e -&gt; convert());
+        return box;
+    }
+
+    private String text(JComboBox&lt;String&gt; box) {
+        return ((JTextComponent) box.getEditor().getEditorComponent()).getText().trim();
+    }
+
+    // --- Time zones --------------------------------------------------------------
+
+    // Is this a time zone we know?
+    private boolean isZone(String name) {
+        return name != null &amp;&amp; !name.isEmpty() &amp;&amp; Arrays.asList(java.util.TimeZone.getAvailableIDs()).contains(name);
+    }
+
+    // "America/New_York" -&gt; "New York"
+    private static String placeName(String zone) {
+        String[] parts = zone.split("/");
+        return parts[parts.length - 1].replace('_', ' ');
+    }
+
+    // --- Wall time and instants ----------------------------------------------------
+
+    private static Wall wallTime(String zone, long instant) {
+        Calendar c = Calendar.getInstance(java.util.TimeZone.getTimeZone(zone));
+        c.setTimeInMillis(instant);
+        return new Wall(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
+            c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND));
+    }
+
+    private static long utc(int year, int month, int day, int hour, int minute) {
+        Calendar c = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        c.clear();
+        c.set(year, month - 1, day, hour, minute, 0);
+        return c.getTimeInMillis();
+    }
+
+    // How many minutes the zone is ahead of UTC at an instant: 60 for
+    // Stockholm in winter, 120 in summer, -300 for New York in winter.
+    private static int offsetMinutes(String zone, long instant) {
+        return java.util.TimeZone.getTimeZone(zone).getOffset(instant) / 60000;
+    }
+
+    // The instant when the wall clock in a zone shows this time. We guess and correct:
+    //   1. Pretend the time is UTC. That is wrong by the zone's offset.
+    //   2. Take away the offset at that guess.
+    //   3. Near a summer time change the offset at the guess can be the
+    //      wrong one, so take away the offset at the new instant instead.
+    private static long wallTimeToInstant(Wall w, String zone) {
+        long guess = utc(w.year(), w.month(), w.day(), w.hour(), w.minute());
+        long first = guess - offsetMinutes(zone, guess) * 60000L;
+        return guess - offsetMinutes(zone, first) * 60000L;
+    }
+
+    // --- Text ------------------------------------------------------------------------
+
+    // 90 -&gt; "UTC+01:30", -300 -&gt; "UTC-05:00", 0 -&gt; "UTC"
+    private static String offsetText(int minutes) {
+        if (minutes == 0) return "UTC";
+        int m = Math.abs(minutes);
+        return "UTC" + (minutes &gt; 0 ? "+" : "-") + String.format("%02d:%02d", m / 60, m % 60);
+    }
+
+    // 330 -&gt; "5 hours 30 minutes"
+    private static String durationText(int minutes) {
+        int hours = minutes / 60, rest = minutes % 60;
+        List&lt;String&gt; parts = new ArrayList&lt;&gt;();
+        if (hours &gt; 0) parts.add(hours + (hours == 1 ? " hour" : " hours"));
+        if (rest &gt; 0) parts.add(rest + " minutes");
+        return String.join(" ", parts);
+    }
+
+    // The time and the date the way this computer's language writes them.
+    private static String formatTime(long instant, String zone) {
+        DateFormat f = DateFormat.getTimeInstance(DateFormat.SHORT);
+        f.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+        return f.format(new Date(instant));
+    }
+
+    private static String formatDate(long instant, String zone) {
+        DateFormat f = DateFormat.getDateInstance(DateFormat.FULL);
+        f.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+        return f.format(new Date(instant));
+    }
+
+    /** The wall time the spinner shows. */
+    private Wall wall() {
+        Calendar c = Calendar.getInstance();
+        c.setTime((Date) whenPicker.getValue());
+        return new Wall(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH),
+            c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 0);
+    }
+
+    // --- Converting ------------------------------------------------------------------
+
+    private void convert() {
+        if (!ready) return;
+        String from = text(fromInput), to = text(toInput);
+        Wall w = wall();
+        // A red edge for a time zone we don't know.
+        for (JComboBox&lt;String&gt; box : List.of(fromInput, toInput)) {
+            box.setBorder(isZone(text(box)) ? null : BorderFactory.createLineBorder(Ui.DANGER, 2));
+        }
+        if (!isZone(from) || !isZone(to)) {
+            toTimeText.setText("--:--");
+            toDateText.setText("");
+            fromText.setText("");
+            differenceText.setText("Choose a time zone from the list.");
+            noteText.setVisible(false);
+            return;
+        }
+        prefs.put("from", from);
+        prefs.put("to", to);
+
+        long instant = wallTimeToInstant(w, from);
+        int fromOffset = offsetMinutes(from, instant), toOffset = offsetMinutes(to, instant);
+        fromText.setText(formatTime(instant, from) + " in " + placeName(from) + " (" + offsetText(fromOffset) + ") is");
+        toTimeText.setText(formatTime(instant, to));
+        toDateText.setText(formatDate(instant, to) + " in " + placeName(to) + " (" + offsetText(toOffset) + ")");
+
+        // How far ahead or behind, and if it is another day there.
+        int ahead = toOffset - fromOffset;
+        String difference = ahead == 0 ? "The same time in both places."
+            : placeName(to) + " is " + durationText(Math.abs(ahead)) + (ahead &gt; 0 ? " ahead of " : " behind ") + placeName(from) + ".";
+        Wall fromDay = wallTime(from, instant), toDay = wallTime(to, instant);
+        long dayChange = Math.round((utc(toDay.year(), toDay.month(), toDay.day(), 0, 0)
+            - utc(fromDay.year(), fromDay.month(), fromDay.day(), 0, 0)) / 86400000.0);
+        if (dayChange == 1) difference += " It is the next day there.";
+        else if (dayChange == -1) difference += " It is the day before there.";
+        differenceText.setText(difference);
+
+        // When the clocks jump forward for summer time, an hour is skipped.
+        // A time in that hour doesn't exist, and the instant we found shows
+        // another time on the clock.
+        if (fromDay.hour() != w.hour() || fromDay.minute() != w.minute()) {
+            noteText.setText(String.format("%d-%02d-%02d %02d:%02d", w.year(), w.month(), w.day(), w.hour(), w.minute())
+                + " doesn't exist in " + placeName(from) + ": the clocks jump forward that night. It is shown as "
+                + formatTime(instant, from) + ".");
+            noteText.setVisible(true);
+        } else {
+            noteText.setVisible(false);
+        }
+    }
+
+    // --- Buttons -----------------------------------------------------------------------
+
+    // The time now, as the wall clock shows it.
+    private void setNow() {
+        whenPicker.setValue(new Date(System.currentTimeMillis() / 60000 * 60000));
+        convert();
+    }
+
+    private void swap() {
+        String from = text(fromInput);
+        fromInput.setSelectedItem(text(toInput));
+        toInput.setSelectedItem(from);
+        convert();
+    }
+
+    public static void main(String[] args) {
+        Ui.start(TimezoneConverter::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Rewrite the conversion with <code>java.time</code>: <code>LocalDateTime.atZone(ZoneId.of(from)).withZoneSameInstant(ZoneId.of(to))</code>. It handles the skipped hour for you.</li>
+    <li>Show a row of clocks for several zones at once.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/timezone-converter/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/timezone-converter/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

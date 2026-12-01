@@ -1,0 +1,143 @@
+---
+layout: default
+title: "My IP"
+permalink: /tutorials/java/my-ip/
+chapter: "02"
+chapter_title: "Developer tools"
+keywords: ["java", "swing", "network", "HttpClient", "HttpRequest", "HttpResponse", "URI", "Duration", "JSON", "background thread", "Ui.background", "exceptions", "throws", "method reference"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>My IP</h1>
+<p>What is my IP address? Not the one your computer has on your home network, but the one the rest of the internet sees. Only a server out there can tell you, so this app asks one, the free ipify service, and shows the answer. It is the first app that goes online, and the first that has to wait for something without freezing.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/my-ip/app.webp" alt="My IP" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>my-ip</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/MyIp.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res MyIp</code></pre>
+
+  <h2>Step 2: Asking the server</h2>
+<pre><code class="language-java">static String fetchIp() throws Exception {
+    HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.ipify.org?format=json"))
+        .timeout(Duration.ofSeconds(10)).build();
+    HttpResponse&lt;String&gt; response = client.send(request, HttpResponse.BodyHandlers.ofString());
+    // If the service answers with an error, like 503, give up.
+    if (response.statusCode() != 200) throw new Exception("HTTP " + response.statusCode());
+    return Json.s(Json.object(response.body()).get("ip"));
+}</code></pre>
+  <p>Java has an HTTP client built in, in <code>java.net.http</code>. An <code>HttpClient</code> sends requests, an <code>HttpRequest</code> says where to and how, and the answer comes back as an <code>HttpResponse</code>, with the body as a <code>String</code> here. Both are made with a <strong>builder</strong>: you set what you need, in any order, and <code>build()</code> makes the object. The timeouts make sure we don't wait forever for a server that doesn't answer.</p>
+  <p>The service answers with a little JSON, <code>{"ip":"203.0.113.42"}</code>, and <code>Json.object</code> reads it. Anything that goes wrong, no network or an error from the service, throws an exception, and <code>throws Exception</code> passes it on to whoever called.</p>
+
+  <h2>Step 3: Not on Swing's thread</h2>
+<pre><code class="language-java">/** Ask the service on a background thread, so the window doesn't freeze while we wait. */
+private void showMyIp() {
+    ipText.setText("Loading...");
+    Ui.background(MyIp::fetchIp, ip -&gt; ipText.setText(ip),
+        error -&gt; ipText.setText("Could not get your IP")); // No network, or the service is down.
+}</code></pre>
+  <p><code>client.send</code> waits until the answer has come, which can take seconds. If it ran on Swing's thread, the window would freeze all that time: no repainting, no clicks. <code>Ui.background</code> runs <code>fetchIp</code> on a thread of its own, then calls one of the two lambdas back on Swing's thread: the first with the IP, the second with the exception. Only the code on Swing's thread touches the label.</p>
+<pre><code class="language-java">/**
+ * Do [work] on a background thread, so the window doesn't freeze; then
+ * [done] with its result, or [failed] with the error, on Swing's thread.
+ */
+public static &lt;T&gt; void background(Callable&lt;T&gt; work, Consumer&lt;T&gt; done, Consumer&lt;Exception&gt; failed) {
+    Thread t = new Thread(() -&gt; {
+        try {
+            T v = work.call();
+            SwingUtilities.invokeLater(() -&gt; done.accept(v));
+        } catch (Exception e) {
+            SwingUtilities.invokeLater(() -&gt; failed.accept(e));
+        }
+    });
+    t.setDaemon(true);
+    t.start();
+}</code></pre>
+
+  <h2>Step 4: The screen</h2>
+<pre><code class="language-java">public MyIp() {
+    Ui.Page page = Ui.page();
+    JPanel card = page.card();
+    card.add(Ui.title("My IP"));
+    ipText = Ui.label("000.000.000.000", 40, Ui.INK, false);
+    card.add(Ui.gap(8));
+    card.add(ipText);
+    card.add(Ui.gap(16));
+    card.add(Ui.button("Refresh", Ui.Style.SECONDARY, this::showMyIp));
+    card.add(Ui.gap(16));
+    card.add(Ui.link("Using: ipify-api", "https://github.com/rdegges/ipify-api"));
+    Ui.show(frame, page.root());
+    showMyIp();
+}</code></pre>
+  <p>The window is shown first, and then the question is asked, so you see "Loading..." while you wait.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Start the app: your IP shows after a moment.</li>
+    <li>Turn the network off and press Refresh: "Could not get your IP", and the window still works.</li>
+    <li>Click Using: the ipify page opens in your browser.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/MyIp.java</strong></p>
+<pre><code class="language-java">import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import javax.swing.*;
+
+/** Shows your public IP address, from the ipify web service. */
+public class MyIp {
+    private final JFrame frame = Ui.frame("My IP");
+    private final JLabel ipText;
+
+    public MyIp() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("My IP"));
+        ipText = Ui.label("000.000.000.000", 40, Ui.INK, false);
+        card.add(Ui.gap(8));
+        card.add(ipText);
+        card.add(Ui.gap(16));
+        card.add(Ui.button("Refresh", Ui.Style.SECONDARY, this::showMyIp));
+        card.add(Ui.gap(16));
+        card.add(Ui.link("Using: ipify-api", "https://github.com/rdegges/ipify-api"));
+        Ui.show(frame, page.root());
+        showMyIp();
+    }
+
+    /** Ask the service on a background thread, so the window doesn't freeze while we wait. */
+    private void showMyIp() {
+        ipText.setText("Loading...");
+        Ui.background(MyIp::fetchIp, ip -&gt; ipText.setText(ip),
+            error -&gt; ipText.setText("Could not get your IP")); // No network, or the service is down.
+    }
+
+    static String fetchIp() throws Exception {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.ipify.org?format=json"))
+            .timeout(Duration.ofSeconds(10)).build();
+        HttpResponse&lt;String&gt; response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        // If the service answers with an error, like 503, give up.
+        if (response.statusCode() != 200) throw new Exception("HTTP " + response.statusCode());
+        return Json.s(Json.object(response.body()).get("ip"));
+    }
+
+    public static void main(String[] args) {
+        Ui.start(MyIp::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Ask for the IPv6 address too, from <code>https://api64.ipify.org?format=json</code>.</li>
+    <li>Add a button that copies the IP with <code>Ui.copyToClipboard</code>.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/my-ip/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/my-ip/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
