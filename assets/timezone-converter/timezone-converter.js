@@ -51,6 +51,8 @@ function allZones() {
 // Is this a time zone the browser knows? Intl.DateTimeFormat throws an
 // error for a name it doesn't know, so we try it.
 function isZone(name) {
+    // Intl.DateTimeFormat takes a missing zone as "this computer's", so check first.
+    if (typeof name !== "string") return false;
     try {
         new Intl.DateTimeFormat("en", { timeZone: name });
         return name !== "";
