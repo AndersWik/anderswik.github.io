@@ -1,0 +1,1284 @@
+---
+layout: default
+title: Rock Blaster
+permalink: /tutorials/web/rock-blaster/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [javascript, game, canvas, keys held, wrap around, collision, circles, rotate, translate, power-ups, levels, shadowBlur, particles, globalAlpha, Web Audio, noise, BiquadFilter, exponentialRampToValueAtTime]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Rock Blaster</h1>
+  <p>Fly a small ship in space and shoot the rocks. Big rocks break into two medium ones, and medium ones into two small ones. Glowing rings are power-ups: fly into them for more bullets, speed or health. It looks and sounds like the arcade game from 1979: thin glowing lines, sparks when a rock breaks, and a booming explosion.</p>
+  <p>The new ideas are keys that are <strong>held down</strong>, things that <strong>wrap around</strong> the screen, and <strong>collisions between circles</strong>. It uses the same game loop, screens and game time as the <a href="/tutorials/web/tux-shooter/">Tux Shooter</a>.</p>
+  <p><a href="/assets/tutorials/rock-blaster.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>rock-blaster.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Again it is just a canvas, in the same TV frame as <a href="/tutorials/web/paddle/">Paddle</a>, with the keys under it:</p>
+  <pre><code class="language-html">&lt;div class="screen"&gt;
+  &lt;canvas id="gameCanvas" width="800" height="600"&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+&lt;p class="keys"&gt;← / → turn &amp;nbsp;·&amp;nbsp; ↑ thrust &amp;nbsp;·&amp;nbsp; Space shoot &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;</code></pre>
+  <pre><code class="language-css">body {
+    background: #111111;
+    color: #999999;
+    text-align: center;
+    font-family: "Courier New", monospace;
+    padding-block: 8px 16px;
+}
+
+/* The screen: a dark, rounded frame round the canvas, like an old TV. */
+.screen {
+    position: relative;
+    width: 800px;
+    max-width: calc(100% - 32px);
+    margin: 20px auto 0;
+    padding: 14px;
+    box-sizing: content-box;
+    background: #1c1c1c;
+    border-radius: 18px;
+    box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #000000;
+    border-radius: 6px;
+}
+
+/* Faint lines across the screen, and darker corners, laid over the canvas.
+   pointer-events: none lets clicks through to the canvas. */
+.screen::after {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border-radius: 6px;
+    pointer-events: none;
+    background:
+        repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+        radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+.keys {
+    margin: 14px 0 0;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}</code></pre>
+  <p>The faint lines across the screen are a <code>::after</code> box over the canvas, as explained in Paddle.</p>
+
+  <h2>Step 2: Everything is a moving circle</h2>
+  <p>The ship, the bullets, the rocks and the power-ups all have the same parts: <code>x</code> and <code>y</code> for the position, <code>dx</code> and <code>dy</code> for the speed per step, and a <code>radius</code>. Because they are alike, one function can move them all:</p>
+  <pre><code class="language-javascript">function move(thing) {
+    thing.x = (thing.x + thing.dx + WIDTH) % WIDTH;
+    thing.y = (thing.y + thing.dy + HEIGHT) % HEIGHT;
+}
+
+move(ship);
+bullets.forEach(move);
+rocks.forEach(move);
+powerUps.forEach(move);</code></pre>
+  <p><code>%</code> gives what is left after dividing, and it makes things <strong>wrap around</strong>. With a width of 800, x = 805 becomes 5, so something leaving on the right comes back on the left. Adding <code>WIDTH</code> first handles the other side: x = -3 becomes 797.</p>
+  <p>And one function checks if two of them touch. Two circles touch when the distance between their centers is less than their two radii together. <code>Math.hypot(a, b)</code> is Pythagoras, √(a² + b²):</p>
+  <pre><code class="language-javascript">function touching(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y) &lt; a.radius + b.radius;
+}</code></pre>
+
+  <h2>Step 3: Keys that are held down</h2>
+  <p>In the earlier games, every key press did one thing. Here you hold the arrow up to fly, and you can turn and shoot at the same time. A <code>keydown</code> event only says that a key went down, so we remember which keys are down right now:</p>
+  <pre><code class="language-javascript">const keys = {};
+
+document.addEventListener("keydown", function (event) {
+    keys[event.key] = true;
+    ...
+});
+
+document.addEventListener("keyup", function (event) {
+    keys[event.key] = false;
+});
+
+window.addEventListener("blur", function () {
+    for (const key in keys) {
+        keys[key] = false;
+    }
+});</code></pre>
+  <p><code>update()</code> then asks <code>keys.ArrowUp</code> every step. The <code>blur</code> part matters. If you switch to another window while holding a key, the page never gets the <code>keyup</code>, and the ship would fly on forever.</p>
+
+  <h2>Step 4: Flying</h2>
+  <pre><code class="language-javascript">function steerShip() {
+    if (keys.ArrowLeft) {
+        ship.angle -= TURN_SPEED;
+    }
+    if (keys.ArrowRight) {
+        ship.angle += TURN_SPEED;
+    }
+
+    const fast = gameTime &lt; ship.speedUntil;
+    if (keys.ArrowUp) {
+        const thrust = fast ? THRUST * 2 : THRUST;
+        ship.dx += Math.cos(ship.angle) * thrust;
+        ship.dy += Math.sin(ship.angle) * thrust;
+    }
+
+    ship.dx *= FRICTION;
+    ship.dy *= FRICTION;
+
+    const maxSpeed = fast ? MAX_SPEED * 1.5 : MAX_SPEED;
+    const speed = Math.hypot(ship.dx, ship.dy);
+    if (speed &gt; maxSpeed) {
+        ship.dx = ship.dx / speed * maxSpeed;
+        ship.dy = ship.dy / speed * maxSpeed;
+    }
+}</code></pre>
+  <ul>
+    <li>Thrust pushes in the direction the ship points: cos and sin of the angle, like the shot in <a href="/tutorials/web/artillery/">Artillery</a>.</li>
+    <li>Thrust <strong>adds</strong> to the speed, so the ship drifts on when you let go, like in space. Friction takes away 1% each step, so it slowly stops. Real space has no friction, but the game is easier to play with it.</li>
+    <li>To limit the speed, we work out the total speed with Pythagoras. If it is too high, we scale both parts down by the same amount, so the direction stays the same.</li>
+  </ul>
+
+  <h2>Step 5: Shooting</h2>
+  <p>Holding Space shoots a bullet every 200 ms. With a power-up, extra bullets fly out at small angles:</p>
+  <pre><code class="language-javascript">let angles = [0];
+if (gameTime &lt; ship.shotUntil &amp;&amp; ship.shotType === "triple") {
+    angles = [-0.15, 0, 0.15];
+} else if (gameTime &lt; ship.shotUntil &amp;&amp; ship.shotType === "five") {
+    angles = [-0.3, -0.15, 0, 0.15, 0.3];
+}
+
+angles.forEach(function (spread) {
+    const angle = ship.angle + spread;
+    bullets.push({
+        x: ship.x + Math.cos(angle) * 20,
+        y: ship.y + Math.sin(angle) * 20,
+        dx: Math.cos(angle) * BULLET_SPEED,
+        dy: Math.sin(angle) * BULLET_SPEED,
+        radius: 2,
+        hideTime: gameTime + BULLET_TIME
+    });
+});</code></pre>
+  <p>Bullets start 20 pixels in front of the ship, at its nose. Power-ups work with game time, like everything else: <code>shotUntil</code> is when the power-up ends. A pause doesn't use it up.</p>
+
+  <h2>Step 6: Breaking rocks</h2>
+  <p>Each bullet is checked against the rocks. A bullet that hits is removed, and so is the rock, which breaks into two smaller rocks:</p>
+  <pre><code class="language-javascript">bullets = bullets.filter(function (bullet) {
+    if (gameTime &gt; bullet.hideTime) {
+        return false;
+    }
+    const rock = rocks.find(function (r) { return touching(bullet, r); });
+    if (rock) {
+        rocks.splice(rocks.indexOf(rock), 1);
+        breakRock(rock);
+        return false;
+    }
+    ...
+    return true;
+});</code></pre>
+  <p><code>find</code> gives the first rock the bullet touches, or <code>undefined</code>. We remove the rock from the list <strong>right away</strong>. If we only marked it as broken, a second bullet in the same step could hit the same rock again and break it twice.</p>
+  <p>What a rock breaks into is looked up in a table, so no <code>if</code> chain is needed:</p>
+  <pre><code class="language-javascript">const ROCK_SIZES = { large: 50, medium: 30, small: 15 };
+const SPLITS_INTO = { large: "medium", medium: "small", small: null };</code></pre>
+  <p>A rock that comes in from the edge and a rock that breaks off another are made by the same function. Every rock gets its own shape: ten corners, each at a random distance from the middle, between 70% and 110% of its radius. It also gets a random way to turn, so some turn left and some right:</p>
+  <pre><code class="language-javascript">function drawRock(rock) {
+    ctx.beginPath();
+    rock.corners.forEach(function (distance, i) {
+        const angle = rock.turn + i / rock.corners.length * Math.PI * 2;
+        const x = rock.x + Math.cos(angle) * distance;
+        const y = rock.y + Math.sin(angle) * distance;
+        if (i === 0) {
+            ctx.moveTo(x, y);
+        } else {
+            ctx.lineTo(x, y);
+        }
+    });
+    ctx.closePath();
+    glow("rgba(200, 200, 200, 0.8)");
+    ctx.strokeStyle = "#c8c8c8";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p>To draw it, we go round the rock: corner number <code>i</code> is at the angle <code>i / 10</code> of a full turn, plus how far the rock has turned. <code>Math.cos</code> and <code>Math.sin</code> give the place at that angle and distance:</p>
+  <pre><code class="language-javascript">function drawRock(rock) {
+    ctx.beginPath();
+    rock.corners.forEach(function (distance, i) {
+        const angle = rock.turn + i / rock.corners.length * Math.PI * 2;
+        const x = rock.x + Math.cos(angle) * distance;
+        const y = rock.y + Math.sin(angle) * distance;
+        if (i === 0) {
+            ctx.moveTo(x, y);
+        } else {
+            ctx.lineTo(x, y);
+        }
+    });
+    ctx.closePath();
+    ctx.strokeStyle = "gray";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+}</code></pre>
+  <p>The rock is drawn in light grey with a glow round its lines, made by <code>glow</code> (step 10).</p>
+  <p>Hits are still tested with a circle of the rock's radius, as in step 2. The rock's edge goes a little in and out of that circle, which is close enough, and much simpler than testing a bumpy shape.</p>
+
+  <h2>Step 7: Bumping into rocks</h2>
+  <p>When the ship touches a rock, they bounce apart and the ship takes damage:</p>
+  <pre><code class="language-javascript">function crash(rock) {
+    // A line from the ship to the rock, made 1 long.
+    const distance = Math.hypot(rock.x - ship.x, rock.y - ship.y) || 1;
+    const nx = (rock.x - ship.x) / distance;
+    const ny = (rock.y - ship.y) / distance;
+
+    // Already moving apart? Then they bounced last step; do nothing.
+    if ((ship.dx - rock.dx) * nx + (ship.dy - rock.dy) * ny &lt; 0) {
+        return;
+    }
+    ship.dx -= nx;
+    ship.dy -= ny;
+    rock.dx += nx;
+    rock.dy += ny;
+
+    ship.health -= 5;
+    ship.hurtUntil = gameTime + 250;
+    tone(140, 50, 0.25, "square", 0.12);
+}</code></pre>
+  <p><code>(nx, ny)</code> points from the ship to the rock, with length 1. Pushing the ship the opposite way and the rock this way makes them bounce apart. The <code>if</code> checks whether they are already moving apart. They stay touching for a few steps after a bounce, and without the check the ship would take damage every one of those steps. <code>|| 1</code> avoids dividing by zero if the centers are exactly on top of each other. The last lines make the edges of the screen glow red for a quarter of a second, and play a low thud (step 11).</p>
+
+  <h2>Step 8: Levels and power-ups</h2>
+  <p>Each level sends <code>5 + level</code> large rocks, one at a time from a random edge, a bit faster on each level. The level is done when all of them have come and been destroyed. A new kind of power-up is added on each level: <code>POWER_UPS.slice(0, level)</code> is the list of the ones you can get so far.</p>
+  <p>Every level starts its clock, <code>gameTime</code>, at 0 again. Everything that remembers a time must start again too:</p>
+  <pre><code class="language-javascript">function startLevel() {
+    bullets = [];
+    rocks = [];
+    powerUps = [];
+    sparks = [];
+    rocksToSpawn = 5 + level;
+    gameTime = 0;
+    // The clock starts again at 0, so the ship's times must too. Otherwise
+    // lastShot is a time from the last level, later than any time in this
+    // one, and the ship can't shoot until the new clock gets that far.
+    ship.lastShot = -FIRE_DELAY;
+    ship.shotUntil = 0;
+    ship.speedUntil = 0;
+    ship.hurtUntil = 0;
+    nextRockTime = 0;
+    nextPowerUpTime = POWER_UP_DELAY;
+    screen = "playing";
+}</code></pre>
+  <p>The first version of this game forgot that, and after level 1 you couldn't shoot. Say the last shot in level 1 was at 40 000 ms. In level 2 the clock starts at 0, so <code>gameTime - ship.lastShot</code> is about -40 000, never more than <code>FIRE_DELAY</code>, and <code>shoot()</code> said no for 40 seconds. A power-up taken just before the end of a level would also have lasted far into the next one. <code>lastShot</code> starts at <code>-FIRE_DELAY</code>, so the first shot can come at once.</p>
+
+  <h2>Step 9: Drawing the ship</h2>
+  <p>The ship is a triangle pointing in its direction. Working out the turned corners with sin and cos is possible, but the canvas can do it for us. We move the canvas to the ship and turn the canvas. Then we draw a triangle pointing right, and it comes out turned:</p>
+  <pre><code class="language-javascript">ctx.save();
+ctx.translate(ship.x, ship.y);
+ctx.rotate(ship.angle);
+ctx.beginPath();
+ctx.moveTo(20, 0);
+ctx.lineTo(-15, -10);
+ctx.lineTo(-15, 10);
+ctx.closePath();
+ctx.stroke();
+ctx.restore();</code></pre>
+  <p><code>save()</code> and <code>restore()</code> put the canvas back afterwards, so everything drawn after the ship isn't turned too. While the arrow up is held, an orange flame is drawn behind the ship, a different length every frame, so it flickers.</p>
+
+  <h2>Step 10: The vector look</h2>
+  <p>The arcade games of 1979 had a special screen: instead of pixels, it drew lines, and they glowed. The canvas can make a line glow with a shadow that has no offset, only blur, in the same color as the line:</p>
+  <pre><code class="language-javascript">function glow(color) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = GLOW;
+}</code></pre>
+  <p>Everything drawn after <code>glow</code> gets a soft light round it, until <code>ctx.shadowBlur</code> is set back to 0. The ship, the rocks, the bullets and the power-ups all glow. The text is in capitals, in the plain typewriter font from Paddle, and only white text glows.</p>
+  <p>When a rock breaks, <strong>sparks</strong> fly out: a few small squares, more for a big rock, each in a random direction, that fade as they fly. Many small things that each live a short while are called <strong>particles</strong>:</p>
+  <pre><code class="language-javascript">function breakRock(rock) {
+    score += 10;
+    bang(rock.size);
+    // Sparks fly out in all directions, and fade.
+    for (let i = 0; i &lt; SPARKS[rock.size]; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1 + Math.random() * 2.5;
+        sparks.push({
+            x: rock.x, y: rock.y,
+            dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed,
+            life: 1   // from 1 down to 0
+        });
+    }
+    const smaller = SPLITS_INTO[rock.size];
+    if (smaller === null) {
+        return;
+    }
+    for (let i = 0; i &lt; 2; i++) {
+        rocks.push(newRock(rock.x, rock.y, Math.random() * 2 - 1, Math.random() * 2 - 1, smaller));
+    }
+}</code></pre>
+  <p>Every step, each spark moves and its <code>life</code> goes down from 1 towards 0. Sparks at 0 are taken out of the list, so it never grows for ever:</p>
+  <pre><code class="language-javascript">sparks.forEach(function (spark) {
+    spark.x += spark.dx;
+    spark.y += spark.dy;
+    spark.life -= 0.025;
+});
+sparks = sparks.filter(function (spark) { return spark.life &gt; 0; });</code></pre>
+  <pre><code class="language-javascript">function drawSparks() {
+    sparks.forEach(function (spark) {
+        ctx.fillStyle = "rgba(255, 255, 255, " + spark.life + ")";
+        ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+    });
+}</code></pre>
+  <p><code>life</code> is also how see-through a spark is, so it fades out as it dies.</p>
+  <p>Power-ups are rings in their color, with a letter inside: + for health, 3 and 5 for more bullets, S for speed. The letter is kept in the list with the rest:</p>
+  <pre><code class="language-javascript">const POWER_UPS = [
+    { type: "health", color: "#33ff66", letter: "+", text: "Repairs 10 health" },
+    { type: "triple", color: "#ff4444", letter: "3", text: "Shoots 3 bullets at once" },
+    { type: "five", color: "#ff44cc", letter: "5", text: "Shoots 5 bullets at once" },
+    { type: "speed", color: "#ffee33", letter: "S", text: "Faster ship" }
+];</code></pre>
+  <pre><code class="language-javascript">function drawPowerUp(powerUp) {
+    const kind = POWER_UPS.find(function (k) { return k.type === powerUp.type; });
+    const pulse = 0.65 + 0.35 * Math.sin(gameTime / 150);
+    ctx.globalAlpha = pulse;
+    glow(kind.color);
+    drawCircle(powerUp, kind.color, false);
+    ctx.fillStyle = kind.color;
+    ctx.font = "bold 13px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(kind.letter, powerUp.x, powerUp.y + 1);
+    ctx.textBaseline = "alphabetic";
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p><code>ctx.globalAlpha</code> makes everything drawn after it see-through. A sine of the time goes slowly up and down between -1 and 1, so <code>pulse</code> goes between 0.3 and 1, and the ring breathes.</p>
+  <p>When a rock hits the ship, a radial gradient makes the edges of the screen red, see-through in the middle:</p>
+  <pre><code class="language-javascript">function drawHurt() {
+    const edge = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.45, WIDTH / 2, HEIGHT / 2, WIDTH * 0.65);
+    edge.addColorStop(0, "rgba(255, 0, 0, 0)");
+    edge.addColorStop(1, "rgba(255, 0, 0, 0.4)");
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+}</code></pre>
+
+  <h2>Step 11: Sounds</h2>
+  <p>Shots, power-ups and bumps are <strong>tones that slide</strong>: an oscillator, as in the <a href="/tutorials/web/egg-clock/">Egg clock</a>, whose pitch moves from one frequency to another while the sound fades out. Down fast is a "pew", up is a happy pick-up sound, and very low is a thud:</p>
+  <pre><code class="language-javascript">function tone(from, to, seconds, type, loudness) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const oscillator = audio.createOscillator();
+    const volume = audio.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(from, audio.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(to, audio.currentTime + seconds);
+    volume.gain.setValueAtTime(loudness, audio.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+    oscillator.connect(volume).connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + seconds);
+}</code></pre>
+  <p><code>exponentialRampToValueAtTime</code> changes a value smoothly until a time. It can't go to exactly 0, so the volume goes to 0.001, which you can't hear.</p>
+  <p>An explosion is not a tone at all, it is <strong>noise</strong>: random numbers, played as sound. We make half a second of it once, and play it through a <strong>filter</strong> that takes away the high sounds. Taking away more makes it deeper, so big rocks boom and small ones crack:</p>
+  <pre><code class="language-javascript">function bang(size) {
+    if (!sound || audio === null) {
+        return;
+    }
+    if (noise === null) {
+        noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i = 0; i &lt; samples.length; i++) {
+            samples[i] = Math.random() * 2 - 1;
+        }
+    }
+    const pitch = { large: 400, medium: 800, small: 1600 }[size];
+    const seconds = { large: 0.5, medium: 0.35, small: 0.2 }[size];
+    const source = audio.createBufferSource();
+    const filter = audio.createBiquadFilter();
+    const volume = audio.createGain();
+    source.buffer = noise;
+    filter.type = "lowpass";
+    filter.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.4, audio.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+    source.connect(filter).connect(volume).connect(audio.destination);
+    source.start();
+    source.stop(audio.currentTime + seconds);
+}</code></pre>
+  <p>As in Paddle, the <code>AudioContext</code> is made at the first key press, because browsers don't allow sound before that, and <strong>M</strong> turns the sound off and on:</p>
+  <pre><code class="language-javascript">// Browsers only allow sound after the player has pressed something.
+if (audio === null &amp;&amp; window.AudioContext) {
+    audio = new AudioContext();
+}
+if (key === "m" || key === "M") {
+    sound = !sound;
+}</code></pre>
+
+  <h2>Step 12: Test it</h2>
+  <ul>
+    <li>Hold the arrow up. The ship speeds up to a top speed and drifts to a stop when you let go. Fly off an edge and come back on the other side.</li>
+    <li>Turn and shoot at the same time.</li>
+    <li>Shoot a big rock: it breaks into two, then four small ones, with sparks and a boom each time. Each hit gives 10 points.</li>
+    <li>Fly into a rock. The edges should glow red, with a thud.</li>
+    <li>Pause in the middle of a power-up and wait. The time left shouldn't go down.</li>
+    <li>Lose all health, press Enter, and check that the score and level start over.</li>
+    <li>Open the Power-ups screen from the menu. Press M, and the menu should say the sound is off.</li>
+  </ul>
+  <p>A test with an autopilot, which turned to the nearest rock and kept shooting, played for eight minutes: it got through ten levels, broke 769 rocks with one explosion each, and never had more than 77 sparks at once.</p>
+
+  <h2>The complete page</h2>
+  <p><strong>rock-blaster.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Rock Blaster&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
+    }
+
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #000000;
+        border-radius: 6px;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="screen"&gt;
+    &lt;canvas id="gameCanvas" width="800" height="600"&gt;&lt;/canvas&gt;
+  &lt;/div&gt;
+  &lt;p class="keys"&gt;← / → turn &amp;nbsp;·&amp;nbsp; ↑ thrust &amp;nbsp;·&amp;nbsp; Space shoot &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;
+
+  &lt;script&gt;
+    /*
+     * Rock Blaster: fly a small ship and shoot the rocks. Big rocks break into
+     * two medium ones, medium ones into two small ones. Colored balls are
+     * power-ups: fly into them to pick them up.
+     *
+     *   Arrow left/right   turn
+     *   Arrow up           thrust
+     *   Space              shoot (hold it down)
+     *   P / Esc            pause / menu
+     *   M                  sound on / off
+     *
+     * It looks like the arcade game from 1979, which drew with thin, glowing
+     * lines on a vector screen.
+     *
+     * Everything that moves is an object with x, y (position), dx, dy (speed
+     * per step) and radius. Things that fly off one side of the screen come
+     * back on the other side.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;         // one update step, in milliseconds
+    const TURN_SPEED = 0.08;        // radians per step
+    const THRUST = 0.15;
+    const MAX_SPEED = 6;
+    const FRICTION = 0.99;          // the ship slowly stops by itself
+    const BULLET_SPEED = 6;
+    const BULLET_TIME = 1500;       // ms a bullet flies
+    const FIRE_DELAY = 200;         // ms between shots
+    const POWER_UP_DELAY = 10000;   // ms between power-ups
+    const POWER_UP_TIME = 10000;    // ms a power-up lasts
+
+    const ROCK_SIZES = { large: 50, medium: 30, small: 15 };
+    const SPLITS_INTO = { large: "medium", medium: "small", small: null };
+    const SPARKS = { large: 16, medium: 11, small: 7 };   // sparks when a rock breaks
+    const GLOW = 8;                 // how far the light spreads round the lines
+
+    // A new kind of power-up is added on each level, in this order.
+    const POWER_UPS = [
+        { type: "health", color: "#33ff66", letter: "+", text: "Repairs 10 health" },
+        { type: "triple", color: "#ff4444", letter: "3", text: "Shoots 3 bullets at once" },
+        { type: "five", color: "#ff44cc", letter: "5", text: "Shoots 5 bullets at once" },
+        { type: "speed", color: "#ffee33", letter: "S", text: "Faster ship" }
+    ];
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // --- State ---------------------------------------------------------------
+
+    let screen = "menu";   // menu, controls, powerUps, playing, paused, levelDone, gameOver
+    let menuIndex = 0;
+    let gameStarted = false;
+
+    let ship;
+    let bullets = [];
+    let rocks = [];
+    let powerUps = [];
+    let sparks = [];       // bits flying out of a broken rock
+    let level = 1;
+    let score = 0;
+    let rocksToSpawn = 0;
+    let gameTime = 0;      // ms of playing time; stops while paused
+    let nextRockTime = 0;
+    let nextPowerUpTime = 0;
+
+    // Which keys are held down right now, e.g. keys["ArrowUp"] === true.
+    const keys = {};
+    let sound = true;      // M turns the sound off and on
+    let audio = null;      // the AudioContext, made at the first key press
+    let noise = null;      // half a second of noise, for the explosions
+
+    const MENU_ITEMS = ["Start", "Controls", "Power-ups"];
+
+    // The stars only twinkle, they never move.
+    const stars = [];
+    for (let i = 0; i &lt; 100; i++) {
+        stars.push({
+            x: Math.random() * WIDTH,
+            y: Math.random() * HEIGHT,
+            radius: Math.random() * 2,
+            brightness: Math.random()
+        });
+    }
+
+    // --- Starting ------------------------------------------------------------
+
+    function newShip() {
+        return {
+            x: WIDTH / 2, y: HEIGHT / 2, dx: 0, dy: 0,
+            angle: -Math.PI / 2,  // pointing up
+            radius: 15,
+            health: 100,
+            lastShot: -FIRE_DELAY,  // so the first shot can come right away
+            shotType: "single",
+            shotUntil: 0,
+            speedUntil: 0,
+            hurtUntil: 0
+        };
+    }
+
+    function newGame() {
+        ship = newShip();
+        level = 1;
+        score = 0;
+        gameStarted = true;
+        startLevel();
+    }
+
+    function startLevel() {
+        bullets = [];
+        rocks = [];
+        powerUps = [];
+        sparks = [];
+        rocksToSpawn = 5 + level;
+        gameTime = 0;
+        // The clock starts again at 0, so the ship's times must too. Otherwise
+        // lastShot is a time from the last level, later than any time in this
+        // one, and the ship can't shoot until the new clock gets that far.
+        ship.lastShot = -FIRE_DELAY;
+        ship.shotUntil = 0;
+        ship.speedUntil = 0;
+        ship.hurtUntil = 0;
+        nextRockTime = 0;
+        nextPowerUpTime = POWER_UP_DELAY;
+        screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another: "pew" for a shot, up for
+    // a power-up, a low thud when a rock hits the ship.
+    function tone(from, to, seconds, type, loudness) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, audio.currentTime);
+        oscillator.frequency.exponentialRampToValueAtTime(to, audio.currentTime + seconds);
+        volume.gain.setValueAtTime(loudness, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start();
+        oscillator.stop(audio.currentTime + seconds);
+    }
+
+    // An explosion is noise, random numbers, that fades out. A filter takes
+    // away the high sounds: more for a big rock, so it booms deeper and longer.
+    function bang(size) {
+        if (!sound || audio === null) {
+            return;
+        }
+        if (noise === null) {
+            noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            for (let i = 0; i &lt; samples.length; i++) {
+                samples[i] = Math.random() * 2 - 1;
+            }
+        }
+        const pitch = { large: 400, medium: 800, small: 1600 }[size];
+        const seconds = { large: 0.5, medium: 0.35, small: 0.2 }[size];
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const volume = audio.createGain();
+        source.buffer = noise;
+        filter.type = "lowpass";
+        filter.frequency.value = pitch;
+        volume.gain.setValueAtTime(0.4, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        source.stop(audio.currentTime + seconds);
+    }
+
+    // --- Helpers -------------------------------------------------------------
+
+    function randomItem(list) {
+        return list[Math.floor(Math.random() * list.length)];
+    }
+
+    // A place on a random edge of the screen, and a speed into the screen.
+    function fromRandomEdge() {
+        const side = Math.floor(Math.random() * 4);
+        const along = Math.random();
+        const inward = Math.random() * 2 + 1;   // 1 to 3
+        const sideways = Math.random() * 2 - 1; // -1 to 1
+
+        if (side === 0) return { x: 0, y: along * HEIGHT, dx: inward, dy: sideways };       // left
+        if (side === 1) return { x: WIDTH, y: along * HEIGHT, dx: -inward, dy: sideways };  // right
+        if (side === 2) return { x: along * WIDTH, y: 0, dx: sideways, dy: inward };        // top
+        return { x: along * WIDTH, y: HEIGHT, dx: sideways, dy: -inward };                  // bottom
+    }
+
+    // Move by the speed. Off one side of the screen: back on the other side.
+    function move(thing) {
+        thing.x = (thing.x + thing.dx + WIDTH) % WIDTH;
+        thing.y = (thing.y + thing.dy + HEIGHT) % HEIGHT;
+    }
+
+    // Two circles touch if the distance between the centers is less than
+    // the two radii added together (Pythagoras for the distance).
+    function touching(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y) &lt; a.radius + b.radius;
+    }
+
+    // --- Spawning ------------------------------------------------------------
+
+    // A rock with its own shape: ten corners, each at a random distance from
+    // the middle, as in Cave Flyer. It turns slowly as it flies. Hits are
+    // still tested with a circle of the rock's radius.
+    function newRock(x, y, dx, dy, size) {
+        const radius = ROCK_SIZES[size];
+        const corners = [];
+        for (let i = 0; i &lt; 10; i++) {
+            corners.push(radius * (0.7 + Math.random() * 0.4));
+        }
+        return {
+            x: x, y: y, dx: dx, dy: dy, size: size, radius: radius,
+            corners: corners,
+            turn: Math.random() * Math.PI * 2,      // how far it has turned
+            spin: (Math.random() - 0.5) * 0.04      // how fast it turns, either way
+        };
+    }
+
+    function spawnRock() {
+        const place = fromRandomEdge();
+        rocks.push(newRock(place.x, place.y, place.dx, place.dy, "large"));
+        rocksToSpawn--;
+        // Rocks come faster on higher levels, but not faster than every 0.5 s.
+        nextRockTime = gameTime + Math.max(500, 3000 - level * 100);
+    }
+
+    function spawnPowerUp() {
+        const place = fromRandomEdge();
+        const kind = randomItem(POWER_UPS.slice(0, level));
+        powerUps.push({
+            x: place.x, y: place.y, dx: place.dx, dy: place.dy, radius: 10,
+            type: kind.type, color: kind.color,
+            hideTime: gameTime + POWER_UP_TIME
+        });
+        nextPowerUpTime = gameTime + POWER_UP_DELAY;
+    }
+
+    function breakRock(rock) {
+        score += 10;
+        bang(rock.size);
+        // Sparks fly out in all directions, and fade.
+        for (let i = 0; i &lt; SPARKS[rock.size]; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 1 + Math.random() * 2.5;
+            sparks.push({
+                x: rock.x, y: rock.y,
+                dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed,
+                life: 1   // from 1 down to 0
+            });
+        }
+        const smaller = SPLITS_INTO[rock.size];
+        if (smaller === null) {
+            return;
+        }
+        for (let i = 0; i &lt; 2; i++) {
+            rocks.push(newRock(rock.x, rock.y, Math.random() * 2 - 1, Math.random() * 2 - 1, smaller));
+        }
+    }
+
+    // --- The ship ------------------------------------------------------------
+
+    function steerShip() {
+        if (keys.ArrowLeft) {
+            ship.angle -= TURN_SPEED;
+        }
+        if (keys.ArrowRight) {
+            ship.angle += TURN_SPEED;
+        }
+
+        const fast = gameTime &lt; ship.speedUntil;
+        if (keys.ArrowUp) {
+            // Push in the direction the ship points.
+            const thrust = fast ? THRUST * 2 : THRUST;
+            ship.dx += Math.cos(ship.angle) * thrust;
+            ship.dy += Math.sin(ship.angle) * thrust;
+        }
+
+        ship.dx *= FRICTION;
+        ship.dy *= FRICTION;
+
+        // Not faster than the top speed.
+        const maxSpeed = fast ? MAX_SPEED * 1.5 : MAX_SPEED;
+        const speed = Math.hypot(ship.dx, ship.dy);
+        if (speed &gt; maxSpeed) {
+            ship.dx = ship.dx / speed * maxSpeed;
+            ship.dy = ship.dy / speed * maxSpeed;
+        }
+    }
+
+    function shoot() {
+        if (!keys[" "] || gameTime - ship.lastShot &lt; FIRE_DELAY) {
+            return;
+        }
+        ship.lastShot = gameTime;
+        tone(900, 200, 0.12, "square", 0.04);
+
+        // Extra bullets go out at small angles to the sides.
+        let angles = [0];
+        if (gameTime &lt; ship.shotUntil &amp;&amp; ship.shotType === "triple") {
+            angles = [-0.15, 0, 0.15];
+        } else if (gameTime &lt; ship.shotUntil &amp;&amp; ship.shotType === "five") {
+            angles = [-0.3, -0.15, 0, 0.15, 0.3];
+        }
+
+        angles.forEach(function (spread) {
+            const angle = ship.angle + spread;
+            bullets.push({
+                x: ship.x + Math.cos(angle) * 20,
+                y: ship.y + Math.sin(angle) * 20,
+                dx: Math.cos(angle) * BULLET_SPEED,
+                dy: Math.sin(angle) * BULLET_SPEED,
+                radius: 2,
+                hideTime: gameTime + BULLET_TIME
+            });
+        });
+    }
+
+    function pickUp(powerUp) {
+        tone(400, 1200, 0.25, "triangle", 0.2);
+        if (powerUp.type === "health") {
+            ship.health = Math.min(100, ship.health + 10);
+        } else if (powerUp.type === "speed") {
+            ship.speedUntil = gameTime + POWER_UP_TIME;
+        } else {
+            ship.shotType = powerUp.type;
+            ship.shotUntil = gameTime + POWER_UP_TIME;
+        }
+    }
+
+    // The ship and a rock bounce off each other, and the ship takes damage.
+    function crash(rock) {
+        // A line from the ship to the rock, made 1 long.
+        const distance = Math.hypot(rock.x - ship.x, rock.y - ship.y) || 1;
+        const nx = (rock.x - ship.x) / distance;
+        const ny = (rock.y - ship.y) / distance;
+
+        // Already moving apart? Then they bounced last step; do nothing.
+        if ((ship.dx - rock.dx) * nx + (ship.dy - rock.dy) * ny &lt; 0) {
+            return;
+        }
+        ship.dx -= nx;
+        ship.dy -= ny;
+        rock.dx += nx;
+        rock.dy += ny;
+
+        ship.health -= 5;
+        ship.hurtUntil = gameTime + 250;
+        tone(140, 50, 0.25, "square", 0.12);
+    }
+
+    // --- Update --------------------------------------------------------------
+
+    function update() {
+        gameTime += STEP;
+
+        if (rocksToSpawn &gt; 0 &amp;&amp; gameTime &gt;= nextRockTime) {
+            spawnRock();
+        }
+        if (gameTime &gt;= nextPowerUpTime) {
+            spawnPowerUp();
+        }
+
+        steerShip();
+        shoot();
+
+        move(ship);
+        bullets.forEach(move);
+        rocks.forEach(move);
+        powerUps.forEach(move);
+        rocks.forEach(function (rock) {
+            rock.turn += rock.spin;
+        });
+        sparks.forEach(function (spark) {
+            spark.x += spark.dx;
+            spark.y += spark.dy;
+            spark.life -= 0.025;
+        });
+        sparks = sparks.filter(function (spark) { return spark.life &gt; 0; });
+
+        // Bullets that hit something are removed, and so is what they hit.
+        bullets = bullets.filter(function (bullet) {
+            if (gameTime &gt; bullet.hideTime) {
+                return false;
+            }
+            const rock = rocks.find(function (r) { return touching(bullet, r); });
+            if (rock) {
+                rocks.splice(rocks.indexOf(rock), 1);
+                breakRock(rock);
+                return false;
+            }
+            const powerUp = powerUps.find(function (p) { return touching(bullet, p); });
+            if (powerUp) {
+                powerUps.splice(powerUps.indexOf(powerUp), 1);
+                return false;
+            }
+            return true;
+        });
+
+        powerUps = powerUps.filter(function (powerUp) {
+            if (touching(ship, powerUp)) {
+                pickUp(powerUp);
+                return false;
+            }
+            return gameTime &lt; powerUp.hideTime;
+        });
+
+        rocks.forEach(function (rock) {
+            if (touching(ship, rock)) {
+                crash(rock);
+            }
+        });
+
+        if (ship.health &lt;= 0) {
+            ship.health = 0;
+            screen = "gameOver";
+        } else if (rocksToSpawn === 0 &amp;&amp; rocks.length === 0) {
+            level++;
+            screen = "levelDone";
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on colored or grey text the glow looks blurry.
+    function drawText(text, x, y, size, color, align) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = color ? 0 : GLOW;
+        ctx.fillStyle = color || "white";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
+        ctx.textAlign = align || "center";
+        ctx.fillText(String(text).toUpperCase(), x, y);
+        ctx.shadowBlur = 0;
+    }
+
+    function drawCircle(thing, color, filled) {
+        ctx.beginPath();
+        ctx.arc(thing.x, thing.y, thing.radius, 0, Math.PI * 2);
+        if (filled) {
+            ctx.fillStyle = color;
+            ctx.fill();
+        } else {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+    }
+
+    // Thin lines that glow, like on the vector screen of the arcade game. The
+    // glow is a shadow with no offset, only blur, in the same color.
+    function glow(color) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = GLOW;
+    }
+
+    function drawRock(rock) {
+        ctx.beginPath();
+        rock.corners.forEach(function (distance, i) {
+            const angle = rock.turn + i / rock.corners.length * Math.PI * 2;
+            const x = rock.x + Math.cos(angle) * distance;
+            const y = rock.y + Math.sin(angle) * distance;
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        });
+        ctx.closePath();
+        glow("rgba(200, 200, 200, 0.8)");
+        ctx.strokeStyle = "#c8c8c8";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawStars() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        stars.forEach(function (star) {
+            // Change the brightness a little, up or down, every frame.
+            star.brightness += (Math.random() - 0.5) * 0.05;
+            star.brightness = Math.min(1, Math.max(0.1, star.brightness));
+
+            ctx.fillStyle = "rgba(255, 255, 255, " + star.brightness + ")";
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    function drawShip() {
+        // Move and turn the canvas to the ship, then draw a triangle that
+        // points right. This is easier than working out turned corners.
+        ctx.save();
+        ctx.translate(ship.x, ship.y);
+        ctx.rotate(ship.angle);
+        glow("rgba(255, 255, 255, 0.9)");
+        ctx.beginPath();
+        ctx.moveTo(20, 0);
+        ctx.lineTo(-15, -10);
+        ctx.lineTo(-15, 10);
+        ctx.closePath();
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (keys.ArrowUp &amp;&amp; screen === "playing") {
+            // A flame behind the ship, a different length every frame, so it
+            // flickers.
+            const length = 22 + Math.random() * 12;
+            glow("orange");
+            ctx.beginPath();
+            ctx.moveTo(-15, -5);
+            ctx.lineTo(-length, 0);
+            ctx.lineTo(-15, 5);
+            ctx.strokeStyle = "orange";
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    // A power-up: a ring in its color with its letter inside, that slowly
+    // pulses, brighter and dimmer.
+    function drawPowerUp(powerUp) {
+        const kind = POWER_UPS.find(function (k) { return k.type === powerUp.type; });
+        const pulse = 0.65 + 0.35 * Math.sin(gameTime / 150);
+        ctx.globalAlpha = pulse;
+        glow(kind.color);
+        drawCircle(powerUp, kind.color, false);
+        ctx.fillStyle = kind.color;
+        ctx.font = "bold 13px 'Courier New', monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(kind.letter, powerUp.x, powerUp.y + 1);
+        ctx.textBaseline = "alphabetic";
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+    }
+
+    function drawSparks() {
+        sparks.forEach(function (spark) {
+            ctx.fillStyle = "rgba(255, 255, 255, " + spark.life + ")";
+            ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+        });
+    }
+
+    function drawHud() {
+        drawText("Score " + score, 20, 32, 20, null, "left");
+        drawText("Level " + level, 20, 56, 16, "#999999", "left");
+
+        // Health: a thin white frame, filled from red to green.
+        const red = Math.round(255 - ship.health * 2.55);
+        const green = Math.round(ship.health * 2.55);
+        ctx.fillStyle = "rgb(" + red + ", " + green + ", 60)";
+        ctx.fillRect(WIDTH - 122, 18, ship.health * 1.04, 10);
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(WIDTH - 124.5, 15.5, 109, 15);
+
+        // Seconds left of a power-up, in its own color.
+        let y = 52;
+        if (gameTime &lt; ship.shotUntil) {
+            const kind = POWER_UPS.find(function (k) { return k.type === ship.shotType; });
+            drawText(ship.shotType + " " + Math.ceil((ship.shotUntil - gameTime) / 1000), WIDTH - 16, y, 16, kind.color, "right");
+            y += 22;
+        }
+        if (gameTime &lt; ship.speedUntil) {
+            drawText("speed " + Math.ceil((ship.speedUntil - gameTime) / 1000), WIDTH - 16, y, 16, POWER_UPS[3].color, "right");
+        }
+    }
+
+    // A message over the game: the game is dimmed behind it.
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 60, 40);
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
+        });
+    }
+
+    // The chosen item is white, with an arrow; the others are grey.
+    function drawMenu() {
+        drawText("Rock Blaster", WIDTH / 2, HEIGHT / 2 - 60, 64);
+        MENU_ITEMS.forEach(function (item, index) {
+            const chosen = index === menuIndex;
+            drawText((chosen ? "&gt; " : "  ") + item + "  ", WIDTH / 2, HEIGHT / 2 + 20 + index * 50, 24, chosen ? null : "#777777");
+        });
+        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 60, 16, "#999999");
+        drawText((gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), WIDTH / 2, HEIGHT - 35, 16, "#999999");
+    }
+
+    function drawControls() {
+        drawText("Controls", WIDTH / 2, 150, 40);
+        const lines = [
+            ["Turn", "Arrow left / right"],
+            ["Thrust", "Arrow up"],
+            ["Shoot", "Space"],
+            ["Pause", "P"],
+            ["Menu", "Esc"],
+            ["Sound", "M"]
+        ];
+        lines.forEach(function (line, index) {
+            drawText(line[0], WIDTH / 2 - 120, 240 + index * 35, 20, "#999999");
+            drawText(line[1], WIDTH / 2 + 120, 240 + index * 35, 20);
+        });
+        drawText("Esc: back", WIDTH / 2, HEIGHT - 35, 16, "#999999");
+    }
+
+    function drawPowerUpHelp() {
+        drawText("Power-ups", WIDTH / 2, 150, 40);
+        POWER_UPS.forEach(function (kind, index) {
+            const y = 240 + index * 45;
+            drawPowerUp({ x: WIDTH / 2 - 230, y: y - 6, radius: 12, type: kind.type });
+            drawText(kind.text, WIDTH / 2 - 200, y, 18, null, "left");
+            drawText("level " + (index + 1), WIDTH / 2 + 230, y, 16, "#999999", "right");
+        });
+        drawText("Shot and speed power-ups last 10 seconds.", WIDTH / 2, 450, 16, "#bbbbbb");
+        drawText("Esc: back", WIDTH / 2, HEIGHT - 35, 16, "#999999");
+    }
+
+    // When a rock hits the ship, the edges of the screen glow red for a moment.
+    function drawHurt() {
+        const edge = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.45, WIDTH / 2, HEIGHT / 2, WIDTH * 0.65);
+        edge.addColorStop(0, "rgba(255, 0, 0, 0)");
+        edge.addColorStop(1, "rgba(255, 0, 0, 0.4)");
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+
+    function draw() {
+        drawStars();
+
+        if (screen === "menu") {
+            drawMenu();
+            return;
+        }
+        if (screen === "controls") {
+            drawControls();
+            return;
+        }
+        if (screen === "powerUps") {
+            drawPowerUpHelp();
+            return;
+        }
+
+        rocks.forEach(drawRock);
+        drawSparks();
+        powerUps.forEach(drawPowerUp);
+        glow("white");
+        bullets.forEach(function (bullet) {
+            drawCircle(bullet, "white", true);
+        });
+        ctx.shadowBlur = 0;
+        drawShip();
+        drawHud();
+
+        if (gameTime &lt; ship.hurtUntil) {
+            drawHurt();
+        }
+
+        if (screen === "paused") {
+            drawMessage("Pause", ["Press P to go on"]);
+        } else if (screen === "levelDone") {
+            drawMessage("Level " + (level - 1) + " done!", ["Press Enter for level " + level]);
+        } else if (screen === "gameOver") {
+            drawMessage("Game over", ["Score: " + score, "Press Enter to play again", "Press Esc for the menu"]);
+        }
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    // Run one update per 1/60 second, so the game has the same speed on
+    // every screen, then draw.
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+
+        while (leftover &gt;= STEP) {
+            if (screen === "playing") {
+                update();
+            }
+            leftover -= STEP;
+        }
+
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Keyboard ------------------------------------------------------------
+
+    document.addEventListener("keydown", function (event) {
+        const key = event.key;
+        keys[key] = true;
+
+        // Browsers only allow sound after the player has pressed something.
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
+
+        if (screen === "menu") {
+            if (key === "ArrowUp") {
+                menuIndex = (menuIndex + MENU_ITEMS.length - 1) % MENU_ITEMS.length;
+            } else if (key === "ArrowDown") {
+                menuIndex = (menuIndex + 1) % MENU_ITEMS.length;
+            } else if (key === "Enter") {
+                const item = MENU_ITEMS[menuIndex];
+                if (item === "Start") {
+                    newGame();
+                } else if (item === "Controls") {
+                    screen = "controls";
+                } else {
+                    screen = "powerUps";
+                }
+            } else if (key === "Escape" &amp;&amp; gameStarted) {
+                screen = "paused";
+            }
+        } else if (screen === "controls" || screen === "powerUps") {
+            if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "playing") {
+            if (key === "p" || key === "P") {
+                screen = "paused";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "paused") {
+            if (key === "p" || key === "P") {
+                screen = "playing";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "levelDone") {
+            if (key === "Enter") {
+                startLevel();
+            }
+        } else if (screen === "gameOver") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape") {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+    });
+
+    document.addEventListener("keyup", function (event) {
+        keys[event.key] = false;
+    });
+
+    // If the window loses focus while a key is held, we never get its keyup.
+    window.addEventListener("blur", function () {
+        for (const key in keys) {
+            keys[key] = false;
+        }
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    ship = newShip();
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let a large rock take two hits before it breaks, and draw it a little brighter after the first.</li>
+    <li>Add a high score saved in <code>localStorage</code>.</li>
+    <li>Bring back the enemy ships from the classic game: a ship that flies across the screen and shoots at you.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

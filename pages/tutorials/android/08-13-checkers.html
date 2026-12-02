@@ -1,0 +1,582 @@
+---
+layout: default
+title: "Checkers"
+permalink: /tutorials/android/checkers/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, checkers, draughts, CharArray, recursion, multi-jump, alpha-beta pruning, minimax, Thread, copyOf, custom view, onTouchEvent]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Checkers</h1>
+<p>Checkers, or draughts: move your pieces forward on the dark squares, jump over the other player's pieces to take them, and reach the far side to get a king, which can move backwards too. If you can jump, you must. The hard computer looks six moves ahead, with <strong>alpha-beta pruning</strong>.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/checkers/menu.webp" alt="The menu of Checkers" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/checkers/game.webp" alt="Checkers running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.checkers</code> and the app name <strong>Checkers</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.checkers</code>.</p>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-kotlin">private var board = CharArray(64) { '.' }
+private var player = 'r'</code></pre>
+<pre><code class="language-kotlin">private fun row(i: Int) = i / SIZE</code></pre>
+<pre><code class="language-kotlin">private fun col(i: Int) = i % SIZE</code></pre>
+<pre><code class="language-kotlin">private fun colorOf(p: Char) = when (p) { 'r', 'R' -&gt; 'r'; 'b', 'B' -&gt; 'b'; else -&gt; '.' }</code></pre>
+<pre><code class="language-kotlin">private fun isKing(p: Char) = p == 'R' || p == 'B'</code></pre>
+  <p>The board is 64 characters: <code>'.'</code> for empty, <code>'r'</code> and <code>'b'</code> for pieces, and <code>'R'</code> and <code>'B'</code> for kings. Square <code>i</code> is at row <code>i / 8</code>, column <code>i % 8</code>.</p>
+<pre><code class="language-kotlin">private fun directions(p: Char): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val up = listOf(-1 to -1, -1 to 1)
+    val down = listOf(1 to -1, 1 to 1)
+    return if (isKing(p)) up + down else if (colorOf(p) == 'r') up else down
+}</code></pre>
+<pre><code class="language-kotlin">private fun stepFrom(i: Int, d: Pair&lt;Int, Int&gt;, n: Int): Int {
+    val r = row(i) + d.first * n
+    val c = col(i) + d.second * n
+    return if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) r * SIZE + c else -1
+}</code></pre>
+<pre><code class="language-kotlin">private fun crowns(p: Char, i: Int) = !isKing(p) &amp;&amp; ((p == 'r' &amp;&amp; row(i) == 0) || (p == 'b' &amp;&amp; row(i) == SIZE - 1))</code></pre>
+
+  <h2>Step 3: Legal moves</h2>
+<pre><code class="language-kotlin">class Move(val path: List&lt;Int&gt;, val captured: List&lt;Int&gt;)</code></pre>
+<pre><code class="language-kotlin">private fun legalMoves(squares: CharArray, who: Char): List&lt;Move&gt; {
+    val jumps = mutableListOf&lt;Move&gt;()
+    val plain = mutableListOf&lt;Move&gt;()
+    for (i in squares.indices) {
+        val p = squares[i]
+        if (colorOf(p) != who) continue
+        findJumps(squares, p, listOf(i), emptyList(), jumps)
+        directions(p).forEach { d -&gt;
+            val to = stepFrom(i, d, 1)
+            if (to != -1 &amp;&amp; squares[to] == '.') plain += Move(listOf(i, to), emptyList())
+        }
+    }
+    return if (jumps.isNotEmpty()) jumps else plain
+}</code></pre>
+  <p>A move is a path of squares, and the pieces it takes on the way. If there is any jump, only jumps are legal.</p>
+<pre><code class="language-kotlin">private fun findJumps(squares: CharArray, p: Char, path: List&lt;Int&gt;, captured: List&lt;Int&gt;, found: MutableList&lt;Move&gt;) {
+    val at = path.last()
+    var jumped = false
+    directions(p).forEach { d -&gt;
+        val over = stepFrom(at, d, 1)
+        val to = stepFrom(at, d, 2)
+        if (to == -1) return@forEach
+        val enemy = colorOf(squares[over]) == other(colorOf(p))
+        val free = squares[to] == '.' || to == path[0]
+        if (!enemy || !free || over in captured) return@forEach
+        jumped = true
+        val nextPath = path + to
+        val nextCaptured = captured + over
+        if (crowns(p, to)) found += Move(nextPath, nextCaptured) else findJumps(squares, p, nextPath, nextCaptured, found)
+    }
+    if (!jumped &amp;&amp; captured.isNotEmpty()) found += Move(path, captured)
+}</code></pre>
+  <p>Jumps are found with <strong>recursion</strong>: after each jump, <code>findJumps</code> calls itself from the new square, with the path and the captured pieces so far. When the piece can't jump again, the path is a move. Reaching the far side ends the move, because the piece becomes a king. A piece can't be taken twice, and the jumping piece's own starting square counts as free.</p>
+<pre><code class="language-kotlin">private fun applyMove(squares: CharArray, m: Move): CharArray {
+    val next = squares.copyOf()
+    val from = m.path.first()
+    val to = m.path.last()
+    var p = next[from]
+    next[from] = '.'
+    m.captured.forEach { next[it] = '.' }
+    if (crowns(p, to)) p = p.uppercaseChar()
+    next[to] = p
+    return next
+}</code></pre>
+  <p><code>applyMove</code> gives a new board, and leaves the old one as it was: <code>copyOf</code> copies the array. The computer can try moves without undoing them.</p>
+
+  <h2>Step 4: Tapping a move</h2>
+<pre><code class="language-kotlin">// The moves that start with the selected piece and follow the squares tapped so far.
+private fun movesInProgress(): List&lt;Move&gt; {
+    val s = selected ?: return emptyList()
+    return legalMoves(board, player).filter { m -&gt; m.path[0] == s &amp;&amp; steps.withIndex().all { (n, sq) -&gt; m.path.getOrNull(n + 1) == sq } }
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickSquare(i: Int) {
+    if (over || isComputersTurn()) return
+    if (colorOf(board[i]) == player &amp;&amp; steps.isEmpty()) {
+        val canMove = legalMoves(board, player).any { it.path[0] == i }
+        selected = if (canMove) i else null
+        message = if (canMove) "" else {
+            val moves = legalMoves(board, player)
+            if (moves.isNotEmpty() &amp;&amp; moves[0].captured.isNotEmpty()) "You must jump: one of your pieces can take." else "That piece can't move."
+        }
+        show()
+        return
+    }
+    val fits = movesInProgress().filter { it.path.getOrNull(steps.size + 1) == i }
+    if (fits.isEmpty()) return
+    steps.add(i)
+    val done = fits.find { it.path.size == steps.size + 1 }
+    if (done != null) play(done) else show() // a jump with more steps: tap the next square
+}</code></pre>
+  <p>Tap a piece, then the squares of its path one by one. A jump that can go on several ways waits for the next tap. A tap on a piece that can't move says why: often, that another piece must jump.</p>
+<pre><code class="language-kotlin">private fun play(m: Move) {
+    val p = board[m.path.first()]
+    if (m.captured.isNotEmpty() || crowns(p, m.path.last())) quietMoves = 0 else quietMoves++
+    Sound.play(if (m.captured.isNotEmpty()) Tone(500.0, 120, Wave.TRIANGLE, 0.25, toFreq = 200.0) else Tone(700.0, 50, Wave.TRIANGLE, 0.15, attackMs = 1))
+    board = applyMove(board, m)
+    lastMove = m
+    selected = null
+    steps.clear()
+    player = other(player)
+    if (legalMoves(board, player).isEmpty()) {
+        over = true
+        message = "${names[other(player)]} wins! " + if (count(board, player) == 0) "${names[player]} has no pieces left." else "${names[player]} can't move."
+        if (mode == "pvp" || player == 'b') Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else if (quietMoves &gt;= DRAW_MOVES) {
+        over = true
+        message = "It's a draw: 40 moves each without a jump or a new king."
+    } else message = ""
+    show()
+    if (!over &amp;&amp; isComputersTurn()) computerMove()
+}</code></pre>
+  <p>Forty moves each without a jump or a new king is a draw, so two kings can't chase each other for ever.</p>
+
+  <h2>Step 5: Alpha-beta</h2>
+<pre><code class="language-kotlin">private fun alphaBeta(squares: CharArray, who: Char, depth: Int, alpha0: Int, beta0: Int): Int {
+    var alpha = alpha0
+    var beta = beta0
+    val moves = legalMoves(squares, who)
+    if (moves.isEmpty()) return if (who == 'b') -10000 - depth else 10000 + depth
+    if (depth == 0) return scoreBoard(squares)
+    if (who == 'b') {
+        var best = Int.MIN_VALUE
+        for (m in moves) {
+            best = maxOf(best, alphaBeta(applyMove(squares, m), 'r', depth - 1, alpha, beta))
+            alpha = maxOf(alpha, best)
+            if (alpha &gt;= beta) break // the human would never let it get here
+        }
+        return best
+    }
+    var best = Int.MAX_VALUE
+    for (m in moves) {
+        best = minOf(best, alphaBeta(applyMove(squares, m), 'b', depth - 1, alpha, beta))
+        beta = minOf(beta, best)
+        if (alpha &gt;= beta) break // the computer would never let it get here
+    }
+    return best
+}</code></pre>
+  <p>Alpha-beta is minimax that skips what doesn't matter. <code>alpha</code> is the best score the computer is already sure of, <code>beta</code> the best the human is sure of. If a move lets the human answer with something worse for the computer than <code>alpha</code>, the computer won't play it, so the rest of the human's answers needn't be looked at. With good moves found early, alpha-beta looks at far fewer positions, and gets the same answer.</p>
+<pre><code class="language-kotlin">// Pieces are worth 100, kings 160, and pieces get a little more the further they have come.
+private fun scoreBoard(squares: CharArray): Int {
+    var score = 0
+    squares.forEachIndexed { i, p -&gt;
+        if (p == '.') return@forEachIndexed
+        var value = if (isKing(p)) 160 else 100
+        if (p == 'b') value += row(i) * 3 + if (row(i) == 0) 8 else 0
+        else if (p == 'r') value += (SIZE - 1 - row(i)) * 3 + if (row(i) == SIZE - 1) 8 else 0
+        score += if (colorOf(p) == 'b') value else -value
+    }
+    return score
+}</code></pre>
+<pre><code class="language-kotlin">// The computer thinks on its own thread, so the screen doesn't stop.
+private fun computerMove() {
+    val thisGame = game
+    val squares = board.copyOf()
+    val hard = mode == "hard"
+    Thread {
+        val moves = legalMoves(squares, 'b')
+        var best = mutableListOf&lt;Move&gt;()
+        var bestScore = Double.NEGATIVE_INFINITY
+        moves.forEach { m -&gt;
+            val score = if (!hard) m.captured.size + Random.nextDouble() * 0.5
+            else alphaBeta(applyMove(squares, m), 'r', DEPTH - 1, Int.MIN_VALUE, Int.MAX_VALUE).toDouble()
+            if (score &gt; bestScore) { bestScore = score; best = mutableListOf(m) } else if (score == bestScore) best += m
+        }
+        val choice = best.random()
+        handler.postDelayed({ if (thisGame == game &amp;&amp; isComputersTurn() &amp;&amp; !over) play(choice) }, COMPUTER_DELAY)
+    }.start()
+}</code></pre>
+  <p>Six moves deep can take a moment, so the computer thinks on its own <code>Thread</code>, with a copy of the board, and posts its move back. <code>game</code> makes sure the move is not played in a new game.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>When you can jump, tap another piece: it says you must jump.</li>
+    <li>Set up a double jump: tap the first landing square, then the second.</li>
+    <li>Reach the far side: the piece gets a crown, and can move backwards.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/checkers/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.checkers
+
+// Checkers (draughts).
+//
+// The board is 64 squares, numbered row by row. A square holds '.', 'r'
+// or 'b' for a piece, and 'R' or 'B' for a king. A move is a path of
+// squares, and the pieces it captures on the way.
+//
+// If any jump is possible, only jumps are legal. A jump goes on as long as
+// the piece can jump again; reaching the far side (and becoming a king)
+// ends it. The hard computer searches six moves ahead with alpha-beta
+// pruning: it skips moves that can't change the outcome.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    class Move(val path: List&lt;Int&gt;, val captured: List&lt;Int&gt;)
+
+    private val modes = listOf("pvp", "easy", "hard")
+    private val names = mapOf('r' to "Red", 'b' to "Black")
+
+    private var mode = "easy"
+    private var board = CharArray(64) { '.' }
+    private var player = 'r'
+    private var over = false
+    private var quietMoves = 0 // moves since the last capture or new king
+    private var selected: Int? = null
+    private var steps = mutableListOf&lt;Int&gt;()
+    private var lastMove: Move? = null
+    private var message = ""
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val canContinue get() = !over &amp;&amp; lastMove != null
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        menu.addView(choice("Play against", listOf("A friend", "Computer (easy)", "Computer (hard)"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        board = CharArray(64) { i -&gt;
+            val dark = (row(i) + col(i)) % 2 == 1
+            if (dark &amp;&amp; row(i) &lt; 3) 'b' else if (dark &amp;&amp; row(i) &gt; 4) 'r' else '.'
+        }
+        player = 'r'; over = false; quietMoves = 0; selected = null; steps.clear(); lastMove = null; message = ""
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Checkers"))
+        boardView = BoardView(this)
+        card.addView(boardView, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text("", 18f, C.TEXT).margins(0, 16, 0, 4)
+        card.addView(statusText)
+        messageText = text("", 15f, C.MUTED).margins(0, 0, 0, 10)
+        card.addView(messageText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "You are red, at the bottom, and move first. Tap a piece, then tap where it should go: the dots show where it may move.",
+            "Pieces move one step diagonally forward, on the dark squares.",
+            "Jump over an opponent's piece to an empty square behind it, and the piece is taken. If you can jump, you must. If you can jump again from where you land, you must carry on: tap each square in turn.",
+            "A piece that reaches the far side becomes a king (♛). A king moves and jumps both forward and back. Becoming a king ends the turn.",
+            "You win when the other side has no pieces left, or can't move. If 40 moves each go by without a jump or a new king, it is a draw.",
+        )))
+        show()
+        if (!over &amp;&amp; isComputersTurn()) computerMove()
+        return page
+    }
+
+    private fun row(i: Int) = i / SIZE
+    private fun col(i: Int) = i % SIZE
+    private fun colorOf(p: Char) = when (p) { 'r', 'R' -&gt; 'r'; 'b', 'B' -&gt; 'b'; else -&gt; '.' }
+    private fun isKing(p: Char) = p == 'R' || p == 'B'
+    private fun other(who: Char) = if (who == 'r') 'b' else 'r'
+    private fun isComputersTurn() = mode != "pvp" &amp;&amp; player == 'b'
+
+    private fun directions(p: Char): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val up = listOf(-1 to -1, -1 to 1)
+        val down = listOf(1 to -1, 1 to 1)
+        return if (isKing(p)) up + down else if (colorOf(p) == 'r') up else down
+    }
+
+    private fun stepFrom(i: Int, d: Pair&lt;Int, Int&gt;, n: Int): Int {
+        val r = row(i) + d.first * n
+        val c = col(i) + d.second * n
+        return if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) r * SIZE + c else -1
+    }
+
+    private fun crowns(p: Char, i: Int) = !isKing(p) &amp;&amp; ((p == 'r' &amp;&amp; row(i) == 0) || (p == 'b' &amp;&amp; row(i) == SIZE - 1))
+
+    private fun legalMoves(squares: CharArray, who: Char): List&lt;Move&gt; {
+        val jumps = mutableListOf&lt;Move&gt;()
+        val plain = mutableListOf&lt;Move&gt;()
+        for (i in squares.indices) {
+            val p = squares[i]
+            if (colorOf(p) != who) continue
+            findJumps(squares, p, listOf(i), emptyList(), jumps)
+            directions(p).forEach { d -&gt;
+                val to = stepFrom(i, d, 1)
+                if (to != -1 &amp;&amp; squares[to] == '.') plain += Move(listOf(i, to), emptyList())
+            }
+        }
+        return if (jumps.isNotEmpty()) jumps else plain
+    }
+
+    private fun findJumps(squares: CharArray, p: Char, path: List&lt;Int&gt;, captured: List&lt;Int&gt;, found: MutableList&lt;Move&gt;) {
+        val at = path.last()
+        var jumped = false
+        directions(p).forEach { d -&gt;
+            val over = stepFrom(at, d, 1)
+            val to = stepFrom(at, d, 2)
+            if (to == -1) return@forEach
+            val enemy = colorOf(squares[over]) == other(colorOf(p))
+            val free = squares[to] == '.' || to == path[0]
+            if (!enemy || !free || over in captured) return@forEach
+            jumped = true
+            val nextPath = path + to
+            val nextCaptured = captured + over
+            if (crowns(p, to)) found += Move(nextPath, nextCaptured) else findJumps(squares, p, nextPath, nextCaptured, found)
+        }
+        if (!jumped &amp;&amp; captured.isNotEmpty()) found += Move(path, captured)
+    }
+
+    private fun applyMove(squares: CharArray, m: Move): CharArray {
+        val next = squares.copyOf()
+        val from = m.path.first()
+        val to = m.path.last()
+        var p = next[from]
+        next[from] = '.'
+        m.captured.forEach { next[it] = '.' }
+        if (crowns(p, to)) p = p.uppercaseChar()
+        next[to] = p
+        return next
+    }
+
+    private fun count(squares: CharArray, who: Char) = squares.count { colorOf(it) == who }
+
+    private fun play(m: Move) {
+        val p = board[m.path.first()]
+        if (m.captured.isNotEmpty() || crowns(p, m.path.last())) quietMoves = 0 else quietMoves++
+        Sound.play(if (m.captured.isNotEmpty()) Tone(500.0, 120, Wave.TRIANGLE, 0.25, toFreq = 200.0) else Tone(700.0, 50, Wave.TRIANGLE, 0.15, attackMs = 1))
+        board = applyMove(board, m)
+        lastMove = m
+        selected = null
+        steps.clear()
+        player = other(player)
+        if (legalMoves(board, player).isEmpty()) {
+            over = true
+            message = "${names[other(player)]} wins! " + if (count(board, player) == 0) "${names[player]} has no pieces left." else "${names[player]} can't move."
+            if (mode == "pvp" || player == 'b') Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else if (quietMoves &gt;= DRAW_MOVES) {
+            over = true
+            message = "It's a draw: 40 moves each without a jump or a new king."
+        } else message = ""
+        show()
+        if (!over &amp;&amp; isComputersTurn()) computerMove()
+    }
+
+    // The moves that start with the selected piece and follow the squares tapped so far.
+    private fun movesInProgress(): List&lt;Move&gt; {
+        val s = selected ?: return emptyList()
+        return legalMoves(board, player).filter { m -&gt; m.path[0] == s &amp;&amp; steps.withIndex().all { (n, sq) -&gt; m.path.getOrNull(n + 1) == sq } }
+    }
+
+    private fun clickSquare(i: Int) {
+        if (over || isComputersTurn()) return
+        if (colorOf(board[i]) == player &amp;&amp; steps.isEmpty()) {
+            val canMove = legalMoves(board, player).any { it.path[0] == i }
+            selected = if (canMove) i else null
+            message = if (canMove) "" else {
+                val moves = legalMoves(board, player)
+                if (moves.isNotEmpty() &amp;&amp; moves[0].captured.isNotEmpty()) "You must jump: one of your pieces can take." else "That piece can't move."
+            }
+            show()
+            return
+        }
+        val fits = movesInProgress().filter { it.path.getOrNull(steps.size + 1) == i }
+        if (fits.isEmpty()) return
+        steps.add(i)
+        val done = fits.find { it.path.size == steps.size + 1 }
+        if (done != null) play(done) else show() // a jump with more steps: tap the next square
+    }
+
+    // The computer thinks on its own thread, so the screen doesn't stop.
+    private fun computerMove() {
+        val thisGame = game
+        val squares = board.copyOf()
+        val hard = mode == "hard"
+        Thread {
+            val moves = legalMoves(squares, 'b')
+            var best = mutableListOf&lt;Move&gt;()
+            var bestScore = Double.NEGATIVE_INFINITY
+            moves.forEach { m -&gt;
+                val score = if (!hard) m.captured.size + Random.nextDouble() * 0.5
+                else alphaBeta(applyMove(squares, m), 'r', DEPTH - 1, Int.MIN_VALUE, Int.MAX_VALUE).toDouble()
+                if (score &gt; bestScore) { bestScore = score; best = mutableListOf(m) } else if (score == bestScore) best += m
+            }
+            val choice = best.random()
+            handler.postDelayed({ if (thisGame == game &amp;&amp; isComputersTurn() &amp;&amp; !over) play(choice) }, COMPUTER_DELAY)
+        }.start()
+    }
+
+    private fun alphaBeta(squares: CharArray, who: Char, depth: Int, alpha0: Int, beta0: Int): Int {
+        var alpha = alpha0
+        var beta = beta0
+        val moves = legalMoves(squares, who)
+        if (moves.isEmpty()) return if (who == 'b') -10000 - depth else 10000 + depth
+        if (depth == 0) return scoreBoard(squares)
+        if (who == 'b') {
+            var best = Int.MIN_VALUE
+            for (m in moves) {
+                best = maxOf(best, alphaBeta(applyMove(squares, m), 'r', depth - 1, alpha, beta))
+                alpha = maxOf(alpha, best)
+                if (alpha &gt;= beta) break // the human would never let it get here
+            }
+            return best
+        }
+        var best = Int.MAX_VALUE
+        for (m in moves) {
+            best = minOf(best, alphaBeta(applyMove(squares, m), 'b', depth - 1, alpha, beta))
+            beta = minOf(beta, best)
+            if (alpha &gt;= beta) break // the computer would never let it get here
+        }
+        return best
+    }
+
+    // Pieces are worth 100, kings 160, and pieces get a little more the further they have come.
+    private fun scoreBoard(squares: CharArray): Int {
+        var score = 0
+        squares.forEachIndexed { i, p -&gt;
+            if (p == '.') return@forEachIndexed
+            var value = if (isKing(p)) 160 else 100
+            if (p == 'b') value += row(i) * 3 + if (row(i) == 0) 8 else 0
+            else if (p == 'r') value += (SIZE - 1 - row(i)) * 3 + if (row(i) == SIZE - 1) 8 else 0
+            score += if (colorOf(p) == 'b') value else -value
+        }
+        return score
+    }
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        boardView.invalidate()
+        statusText.text = "Red ${count(board, 'r')} - Black ${count(board, 'b')}. " + when {
+            over -&gt; "Game over."
+            isComputersTurn() -&gt; "${names[player]} is thinking..."
+            else -&gt; "${names[player]}'s turn."
+        }
+        messageText.text = message
+    }
+
+    /** The wooden board. */
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(w, w)
+        }
+
+        private fun rim() = 8 * resources.displayMetrics.density
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val cell = (width - 2 * rim()) / SIZE
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff6b4423.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 6 * d, 6 * d, paint)
+            // While a jump with several steps is being tapped, show it half done.
+            var shown = board
+            var at = selected
+            val inProgress = movesInProgress()
+            if (steps.isNotEmpty() &amp;&amp; inProgress.isNotEmpty()) {
+                shown = applyMove(board, Move(listOf(selected!!) + steps, inProgress[0].captured.take(steps.size)))
+                at = steps.last()
+            }
+            val targets = inProgress.mapNotNull { it.path.getOrNull(steps.size + 1) }
+            val movable = if (over || isComputersTurn() || selected != null) emptyList() else legalMoves(board, player).map { it.path[0] }
+            for (i in 0 until 64) {
+                val x = rim() + col(i) * cell
+                val y = rim() + row(i) * cell
+                val dark = (row(i) + col(i)) % 2 == 1
+                val last = lastMove?.path?.contains(i) == true &amp;&amp; steps.isEmpty()
+                paint.color = if (!dark) 0xffecd9b0.toInt() else if (last) 0xffa8743c.toInt() else 0xff8b5a2b.toInt()
+                canvas.drawRect(x, y, x + cell, y + cell, paint)
+                val p = shown[i]
+                val cx = x + cell / 2
+                val cy = y + cell / 2
+                if (p != '.') {
+                    val r = cell * 0.4f
+                    val lifted = i == at
+                    val py = cy - if (lifted) 3 * d else 0f
+                    if (lifted || i in movable) {
+                        paint.color = if (lifted) 0xfff6d77a.toInt() else 0x8cf6d77a.toInt()
+                        canvas.drawCircle(cx, py, r + 3 * d, paint)
+                    }
+                    paint.setShadowLayer(4 * d, 0f, 3 * d, 0x73000000)
+                    paint.shader = if (colorOf(p) == 'r') RadialGradient(cx - r * 0.3f, py - r * 0.4f, r * 1.4f, 0xffef5350.toInt(), 0xffb71c1c.toInt(), Shader.TileMode.CLAMP)
+                    else RadialGradient(cx - r * 0.3f, py - r * 0.4f, r * 1.4f, 0xff555555.toInt(), 0xff111111.toInt(), Shader.TileMode.CLAMP)
+                    canvas.drawCircle(cx, py, r, paint)
+                    paint.shader = null
+                    paint.clearShadowLayer()
+                    // The rings that make it look like a checker.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 3 * d
+                    paint.color = 0x1fffffff
+                    canvas.drawCircle(cx, py, r - 2 * d, paint)
+                    paint.color = 0x2e000000
+                    canvas.drawCircle(cx, py, r - 5 * d, paint)
+                    paint.style = Paint.Style.FILL
+                    if (isKing(p)) {
+                        paint.color = 0xfff6d77a.toInt()
+                        paint.textAlign = Paint.Align.CENTER
+                        paint.textSize = r * 1.1f
+                        canvas.drawText("♛", cx, py + r * 0.38f, paint)
+                    }
+                }
+                if (i in targets) {
+                    paint.color = 0xd9ffe678.toInt()
+                    canvas.drawCircle(cx, cy, cell * 0.14f, paint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                performClick()
+                val cell = (width - 2 * rim()) / SIZE
+                val c = ((event.x - rim()) / cell).toInt()
+                val r = ((event.y - rim()) / cell).toInt()
+                if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) clickSquare(r * SIZE + c)
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 8
+        const val DEPTH = 6             // moves the hard computer looks ahead
+        const val COMPUTER_DELAY = 500L // ms before the computer moves
+        const val DRAW_MOVES = 80       // 40 moves each without a capture or a new king
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add "flying kings", as in international draughts: a king moves any number of squares.</li>
+    <li>Let the easy computer look two moves ahead.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/checkers/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

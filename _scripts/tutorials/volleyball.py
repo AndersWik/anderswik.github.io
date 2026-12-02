@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "volleyball", "number": "07", "title": "Volleyball",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "gravity", "jumping", "bounce", "circle", "reflection", "two players", "computer player", "gradients", "shadows", "strokeText", "quadraticCurveTo", "Web Audio"],
     "intro": [
         "Two players, one on each side of the net. Each player is a half circle that can move and jump. Bounce the ball over the net with your head. If the ball lands on your side, the other player gets the point and serves. First to five wins. Play against the computer or a friend on the same keyboard. It looks like a cartoon browser game from around the year 2000: a sunny beach, shiny players with eyes that follow the ball, and chunky outlined letters.",

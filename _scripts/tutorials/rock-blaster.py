@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "rock-blaster", "number": "02", "title": "Rock Blaster",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "keys held", "wrap around", "collision", "circles", "rotate", "translate", "power-ups", "levels", "shadowBlur", "particles", "globalAlpha", "Web Audio", "noise", "BiquadFilter", "exponentialRampToValueAtTime"],
     "intro": [
         "Fly a small ship in space and shoot the rocks. Big rocks break into two medium ones, and medium ones into two small ones. Glowing rings are power-ups: fly into them for more bullets, speed or health. It looks and sounds like the arcade game from 1979: thin glowing lines, sparks when a rock breaks, and a booming explosion.",

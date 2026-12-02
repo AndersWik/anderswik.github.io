@@ -3,7 +3,7 @@
 SPEC = {
     "slug": "artillery", "number": "08", "title": "Artillery",
     "game": "artillery-game",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "physics", "gravity", "wind", "trigonometry", "sin", "cos", "angle", "turns", "gradients", "strokeText", "particles", "screen shake", "Web Audio"],
     "intro": [
         "Two tanks take turns shooting at each other over a landscape. Set the angle and the power, think about the wind, and fire. Four hits and the other tank is out.",

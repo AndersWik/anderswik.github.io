@@ -1,0 +1,376 @@
+---
+layout: default
+title: "Snake"
+permalink: /tutorials/android/snake/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [kotlin, android, snake, arcade, swipe, gestures, game loop, CanvasView, Ctx, onPause, high score, queue of turns]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Snake</h1>
+<p>Snake: steer the snake to the food, and it grows. Hit a wall or your own tail, and the game is over. It gets a little faster for every piece of food. On a phone there are no arrow keys, so you steer with <strong>swipes</strong>.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/snake/menu.webp" alt="The menu of Snake" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/snake/game.webp" alt="Snake running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.snake</code> and the app name <strong>Snake</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.snake</code>.</p>
+
+  <h2>Step 2: The snake</h2>
+<pre><code class="language-kotlin">private class Square(val x: Int, val y: Int)</code></pre>
+<pre><code class="language-kotlin">private var screen = "ready"   // "ready", "playing", "paused", "gameOver"
+private var snake = mutableListOf&lt;Square&gt;() // the head first
+private var direction = "right"
+private var turns = mutableListOf&lt;String&gt;()  // turns asked for, not done yet
+private var food: Square? = null
+private var score = 0
+private var delay = START_DELAY
+private var sinceMove = 0f</code></pre>
+<pre><code class="language-kotlin">private fun newGame() {
+    val middle = CELLS / 2
+    snake = mutableListOf(Square(middle, middle), Square(middle - 1, middle), Square(middle - 2, middle))
+    direction = "right"
+    turns.clear()
+    score = 0
+    delay = START_DELAY
+    sinceMove = 0f
+    placeFood()
+    started = true
+}</code></pre>
+  <p>The snake is a list of squares with the head first. The screen is in one of four states: ready, playing, paused or game over, and a tap starts or goes on.</p>
+
+  <h2>Step 3: Moving</h2>
+<pre><code class="language-kotlin">val DIRECTIONS = mapOf("up" to (0 to -1), "down" to (0 to 1), "left" to (-1 to 0), "right" to (1 to 0))</code></pre>
+<pre><code class="language-kotlin">private fun step() {
+    if (turns.isNotEmpty()) direction = turns.removeAt(0)
+    val head = snake[0]
+    val (mx, my) = DIRECTIONS.getValue(direction)
+    val next = Square(head.x + mx, head.y + my)
+    val f = food
+    val eats = f != null &amp;&amp; next.x == f.x &amp;&amp; next.y == f.y
+    val body = if (eats) snake else snake.dropLast(1)
+    val hitWall = next.x &lt; 0 || next.x &gt;= CELLS || next.y &lt; 0 || next.y &gt;= CELLS
+    val hitSelf = body.any { it.x == next.x &amp;&amp; it.y == next.y }
+    if (hitWall || hitSelf) { gameOver(); return }
+    snake.add(0, next) // a new head in front...
+    if (eats) {
+        score++
+        delay = max(FASTEST, delay - SPEED_UP)
+        Sound.play(Tone(660.0, 60, Wave.SQUARE, 0.08), Tone(990.0, 80, Wave.SQUARE, 0.08, delayMs = 60))
+        placeFood()
+    } else {
+        snake.removeAt(snake.size - 1) // ...and the last square of the tail away
+    }
+}</code></pre>
+  <p>Every step, a new head goes in front, and the last square of the tail is taken away. When the snake eats, the tail stays, and the snake is one longer. Before checking whether the snake hits itself, the tail is left out, unless it eats: the tail moves away in the same step, so the head may move into the square where it was.</p>
+<pre><code class="language-kotlin">private fun placeFood() {
+    val free = mutableListOf&lt;Square&gt;()
+    for (y in 0 until CELLS) for (x in 0 until CELLS) if (!onSnake(x, y)) free.add(Square(x, y))
+    food = free.randomOrNull()
+}</code></pre>
+
+  <h2>Step 4: Timing</h2>
+<pre><code class="language-kotlin">override fun update(dt: Float) {
+    time += dt
+    if (screen != "playing") return
+    sinceMove += dt * 1000
+    while (sinceMove &gt;= delay &amp;&amp; screen == "playing") {
+        sinceMove -= delay
+        step()
+    }
+}</code></pre>
+  <p><code>update</code> is called every frame with the time since the last one. The time is added up in <code>sinceMove</code>, and the snake moves one square for every <code>delay</code> milliseconds in it. So the snake moves at the same speed on a fast phone and a slow one.</p>
+
+  <h2>Step 5: Swipes</h2>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            when (screen) {
+                "ready", "paused" -&gt; { screen = "playing"; return }
+                "gameOver" -&gt; { newGame(); screen = "playing"; return }
+            }
+            swipeX = x; swipeY = y; swiping = true
+        }
+        MotionEvent.ACTION_MOVE -&gt; {
+            if (!swiping || screen != "playing") return
+            val dx = x - swipeX
+            val dy = y - swipeY
+            if (max(abs(dx), abs(dy)) &lt; SWIPE) return
+            if (abs(dx) &gt; abs(dy)) turn(if (dx &gt; 0) "right" else "left") else turn(if (dy &gt; 0) "down" else "up")
+            swipeX = x; swipeY = y
+        }
+        else -&gt; swiping = false
+    }
+}</code></pre>
+  <p>When the finger has moved 30 units from where it started, it is a swipe: up or down if it moved more up or down than sideways, and left or right otherwise. Then the swipe starts again from there, so you can steer several times without lifting your finger.</p>
+<pre><code class="language-kotlin">private fun turn(to: String) {
+    val last = turns.lastOrNull() ?: direction
+    if (to == last || to == OPPOSITE[last] || turns.size &gt;= 3) return
+    turns.add(to)
+}</code></pre>
+  <p>Fast swipes come quicker than the snake moves, so they are kept in a short list, and the snake takes one each step. Without it, a quick right-then-down would lose the right. A turn back the way the snake came is ignored, since it would run into its own neck.</p>
+
+  <h2>Step 6: Pausing</h2>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    if (screen == "playing") screen = "paused"
+}</code></pre>
+  <p><code>onPause</code> is called when the app goes to the background: a phone call, or the home button. The game pauses, so you don't come back to a crashed snake.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Swipe right, then quickly down: the snake does both.</li>
+    <li>Swipe back the way you came: nothing happens.</li>
+    <li>Eat ten pieces of food: the snake is noticeably faster.</li>
+    <li>Press the home button while playing, and come back: the game is paused.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/snake/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.snake
+
+// Snake: eat the food and grow, and don't hit the walls or yourself.
+//
+// The board is 20 x 20 squares, drawn on a canvas of 480 x 480. The snake
+// moves one square every `delay` ms, a little faster for each piece of
+// food. Swipes are kept in a short list of turns, so quick swipes are not
+// lost between two moves.
+
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+class MainActivity : GameActivity() {
+
+    private class Square(val x: Int, val y: Int)
+
+    private var screen = "ready"   // "ready", "playing", "paused", "gameOver"
+    private var snake = mutableListOf&lt;Square&gt;() // the head first
+    private var direction = "right"
+    private var turns = mutableListOf&lt;String&gt;()  // turns asked for, not done yet
+    private var food: Square? = null
+    private var score = 0
+    private var delay = START_DELAY
+    private var sinceMove = 0f
+    private var started = false
+
+    private lateinit var board: BoardView
+
+    override val canContinue get() = started &amp;&amp; screen != "gameOver"
+
+    override fun onNewGame() {
+        newGame()
+        screen = "ready"
+    }
+
+    override fun onLeaveGame() {
+        if (screen == "playing") screen = "paused"
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (screen == "playing") screen = "paused"
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Snake"))
+        board = BoardView(this)
+        card.addView(board, lp())
+        card.addView(rules(listOf(
+            "Swipe on the board to turn the snake: up, down, left or right.",
+            "Eat the red food to grow one square longer. Every piece of food makes the snake a little faster.",
+            "Don't hit the walls, or yourself.",
+            "Press Back to pause the game.",
+        )).margins(0, 16, 0, 0))
+        board.startLoop()
+        return page
+    }
+
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun newGame() {
+        val middle = CELLS / 2
+        snake = mutableListOf(Square(middle, middle), Square(middle - 1, middle), Square(middle - 2, middle))
+        direction = "right"
+        turns.clear()
+        score = 0
+        delay = START_DELAY
+        sinceMove = 0f
+        placeFood()
+        started = true
+    }
+
+    private fun placeFood() {
+        val free = mutableListOf&lt;Square&gt;()
+        for (y in 0 until CELLS) for (x in 0 until CELLS) if (!onSnake(x, y)) free.add(Square(x, y))
+        food = free.randomOrNull()
+    }
+
+    private fun onSnake(x: Int, y: Int) = snake.any { it.x == x &amp;&amp; it.y == y }
+
+    private fun turn(to: String) {
+        val last = turns.lastOrNull() ?: direction
+        if (to == last || to == OPPOSITE[last] || turns.size &gt;= 3) return
+        turns.add(to)
+    }
+
+    private fun step() {
+        if (turns.isNotEmpty()) direction = turns.removeAt(0)
+        val head = snake[0]
+        val (mx, my) = DIRECTIONS.getValue(direction)
+        val next = Square(head.x + mx, head.y + my)
+        val f = food
+        val eats = f != null &amp;&amp; next.x == f.x &amp;&amp; next.y == f.y
+        val body = if (eats) snake else snake.dropLast(1)
+        val hitWall = next.x &lt; 0 || next.x &gt;= CELLS || next.y &lt; 0 || next.y &gt;= CELLS
+        val hitSelf = body.any { it.x == next.x &amp;&amp; it.y == next.y }
+        if (hitWall || hitSelf) { gameOver(); return }
+        snake.add(0, next) // a new head in front...
+        if (eats) {
+            score++
+            delay = max(FASTEST, delay - SPEED_UP)
+            Sound.play(Tone(660.0, 60, Wave.SQUARE, 0.08), Tone(990.0, 80, Wave.SQUARE, 0.08, delayMs = 60))
+            placeFood()
+        } else {
+            snake.removeAt(snake.size - 1) // ...and the last square of the tail away
+        }
+    }
+
+    private fun gameOver() {
+        if (score &gt; best()) prefs.edit().putInt("best", score).apply()
+        screen = "gameOver"
+        Sound.play(Tone(300.0, 500, Wave.SAWTOOTH, 0.12, toFreq = 60.0))
+    }
+
+    inner class BoardView(context: Context) : CanvasView(context, WIDTH, WIDTH) {
+        private var swipeX = 0f
+        private var swipeY = 0f
+        private var swiping = false
+        private var time = 0f
+
+        init {
+            contentDescription = "The board"
+            grabTouch = true
+        }
+
+        override fun update(dt: Float) {
+            time += dt
+            if (screen != "playing") return
+            sinceMove += dt * 1000
+            while (sinceMove &gt;= delay &amp;&amp; screen == "playing") {
+                sinceMove -= delay
+                step()
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    when (screen) {
+                        "ready", "paused" -&gt; { screen = "playing"; return }
+                        "gameOver" -&gt; { newGame(); screen = "playing"; return }
+                    }
+                    swipeX = x; swipeY = y; swiping = true
+                }
+                MotionEvent.ACTION_MOVE -&gt; {
+                    if (!swiping || screen != "playing") return
+                    val dx = x - swipeX
+                    val dy = y - swipeY
+                    if (max(abs(dx), abs(dy)) &lt; SWIPE) return
+                    if (abs(dx) &gt; abs(dy)) turn(if (dx &gt; 0) "right" else "left") else turn(if (dy &gt; 0) "down" else "up")
+                    swipeX = x; swipeY = y
+                }
+                else -&gt; swiping = false
+            }
+        }
+
+        private fun drawSquare(ctx: Ctx, s: Square, color: String) {
+            ctx.fillStyle = color
+            ctx.fillRect(s.x * SIZE + 1, s.y * SIZE + 1, SIZE - 2, SIZE - 2)
+        }
+
+        private fun text(ctx: Ctx, text: String, x: Float, y: Float, size: Int, color: String = "white") {
+            ctx.fillStyle = color
+            ctx.font = "${size}px Arial"
+            ctx.textAlign = "center"
+            ctx.fillText(text, x, y)
+        }
+
+        private fun message(ctx: Ctx, title: String, lines: List&lt;String&gt;) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.65)"
+            ctx.fillRect(0, 0, WIDTH, WIDTH)
+            text(ctx, title, WIDTH / 2, WIDTH / 2 - 50, 40)
+            lines.forEachIndexed { i, line -&gt; text(ctx, line, WIDTH / 2, WIDTH / 2 + i * 28, 18) }
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "#111111"
+            ctx.fillRect(0, 0, WIDTH, WIDTH)
+            ctx.fillStyle = "#161616"
+            for (y in 0 until CELLS) { var x = y % 2; while (x &lt; CELLS) { ctx.fillRect(x * SIZE, y * SIZE, SIZE, SIZE); x += 2 } }
+            food?.let { f -&gt;
+                ctx.fillStyle = "#e53935"
+                ctx.beginPath()
+                ctx.arc(f.x * SIZE + SIZE / 2, f.y * SIZE + SIZE / 2, SIZE / 2 - 3, 0, PI * 2)
+                ctx.fill()
+            }
+            snake.forEachIndexed { i, s -&gt;
+                val light = if (i == 0) 60 else 45 - min(20, i)
+                drawSquare(ctx, s, "hsl(120, 70%, $light%)")
+            }
+            snake.firstOrNull()?.let { head -&gt;
+                val (mx, my) = DIRECTIONS.getValue(direction)
+                val cx = head.x * SIZE + SIZE / 2 + mx * SIZE / 5
+                val cy = head.y * SIZE + SIZE / 2 + my * SIZE / 5
+                ctx.fillStyle = "black"
+                for (side in listOf(-1, 1)) {
+                    ctx.beginPath()
+                    ctx.arc(cx + my * side * SIZE / 5, cy + mx * side * SIZE / 5, SIZE / 10, 0, PI * 2)
+                    ctx.fill()
+                }
+            }
+            ctx.textAlign = "left"
+            ctx.fillStyle = "white"
+            ctx.font = "16px Arial"
+            ctx.fillText("Score: $score", 10, 22)
+            ctx.textAlign = "right"
+            ctx.fillStyle = "#888888"
+            ctx.fillText("Best: ${best()}", WIDTH - 10, 22)
+            val blink = (time * 2).toInt() % 2 == 0
+            when (screen) {
+                "ready" -&gt; message(ctx, "Snake", listOf("Swipe to turn.", if (blink) "Tap to start" else ""))
+                "paused" -&gt; message(ctx, "Pause", listOf(if (blink) "Tap to go on" else ""))
+                "gameOver" -&gt; message(ctx, "Game over", listOf("Score: $score   Best: ${best()}", "Tap to play again"))
+            }
+        }
+    }
+
+    companion object {
+        const val CELLS = 20            // the board is 20 x 20 squares
+        const val START_DELAY = 150f    // ms between two moves at the start
+        const val FASTEST = 60f         // never faster than this
+        const val SPEED_UP = 4f         // ms faster for each piece of food
+        const val SWIPE = 30f           // how far a finger must move to count as a swipe
+        const val WIDTH = 480f
+        const val SIZE = WIDTH / CELLS  // one square
+        val DIRECTIONS = mapOf("up" to (0 to -1), "down" to (0 to 1), "left" to (-1 to 0), "right" to (1 to 0))
+        val OPPOSITE = mapOf("up" to "down", "down" to "up", "left" to "right", "right" to "left")
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the snake go through the walls and come out on the other side.</li>
+    <li>Add a golden food that is only there for five seconds, and is worth five.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/snake/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

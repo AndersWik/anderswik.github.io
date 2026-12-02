@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "cave-flyer", "number": "12", "title": "Cave Flyer",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "side scroller", "scrolling", "random walk", "terrain", "interpolation", "collision", "levels", "keyboard", "shoot", "localStorage", "parallax", "particles", "shadowBlur", "Web Audio", "noise"],
     "intro": [
         "A side-scrolling space game. Your ship flies through a cave that scrolls past from right to left. The roof and the floor are mountains drawn with a single white line, and touching it ends the game. From level 2, rocks fly at you: shoot them, or fly round them. Every level is faster, with more rocks, and a narrower cave. It looks and sounds like an old arcade game: glowing lines, stars drifting past far away, and a ship that breaks into pieces when it crashes.",

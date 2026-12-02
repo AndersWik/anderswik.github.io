@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "rock-paper-scissors", "number": "01", "title": "Rock Paper Scissors",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "random", "objects", "lookup table", "data attributes", "images", "querySelectorAll"],
     "open": "<a href=\"/assets/rock-paper-scissors/standalone.html\">Open the finished game</a>",
     "finished": "assets/rock-paper-scissors/standalone.html",

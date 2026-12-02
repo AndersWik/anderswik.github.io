@@ -1,0 +1,575 @@
+---
+layout: default
+title: "Checkers"
+permalink: /tutorials/java/checkers/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "checkers", "draughts", "char array", "record", "recursion", "multiple jumps", "forced capture", "alpha-beta pruning", "minimax", "clone", "Thread", "invokeLater", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Checkers</h1>
+<p>Checkers (draughts) on an 8 × 8 board, with forced jumps, multiple jumps and kings. The rules have one tricky part, a jump that goes on as long as it can, which a recursive method handles neatly. The hard computer looks six moves ahead with alpha-beta pruning, a faster minimax that skips moves that can't change its choice.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/checkers/menu.webp" alt="The menu of Checkers" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/checkers/game.webp" alt="Checkers running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>checkers</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Checkers.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Checkers</code></pre>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-java">private char[] board = new char[64];
+private char player = 'r';</code></pre>
+  <p>The board is 64 <code>char</code>s, numbered row by row: <code>'.'</code> for empty, <code>'r'</code> and <code>'b'</code> for pieces, <code>'R'</code> and <code>'B'</code> for kings. <code>Character.toUpperCase</code> crowns a piece.</p>
+<pre><code class="language-java">record Move(List&lt;Integer&gt; path, List&lt;Integer&gt; captured) {}</code></pre>
+{% raw %}<pre><code class="language-java">private static int[][] directions(char p) {
+    int[][] up = {{-1, -1}, {-1, 1}}, down = {{1, -1}, {1, 1}};
+    if (isKing(p)) return new int[][]{up[0], up[1], down[0], down[1]};
+    return colorOf(p) == 'r' ? up : down;
+}</code></pre>{% endraw %}
+<pre><code class="language-java">private static int stepFrom(int i, int[] d, int n) {
+    int r = row(i) + d[0] * n, c = col(i) + d[1] * n;
+    return r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE ? r * SIZE + c : -1;
+}</code></pre>
+  <p>A move is a path of squares, and the squares it captured on the way. Pieces move diagonally forward; kings both ways.</p>
+
+  <h2>Step 3: Legal moves</h2>
+<pre><code class="language-java">static List&lt;Move&gt; legalMoves(char[] squares, char who) {
+    List&lt;Move&gt; jumps = new ArrayList&lt;&gt;(), plain = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; squares.length; i++) {
+        char p = squares[i];
+        if (colorOf(p) != who) continue;
+        findJumps(squares, p, List.of(i), List.of(), jumps);
+        for (int[] d : directions(p)) {
+            int to = stepFrom(i, d, 1);
+            if (to != -1 &amp;&amp; squares[to] == '.') plain.add(new Move(List.of(i, to), List.of()));
+        }
+    }
+    return jumps.isEmpty() ? plain : jumps;
+}</code></pre>
+  <p>If any jump is possible, only jumps are legal: the forced capture rule.</p>
+<pre><code class="language-java">private static void findJumps(char[] squares, char p, List&lt;Integer&gt; path, List&lt;Integer&gt; captured, List&lt;Move&gt; found) {
+    int at = path.get(path.size() - 1);
+    boolean jumped = false;
+    for (int[] d : directions(p)) {
+        int over = stepFrom(at, d, 1), to = stepFrom(at, d, 2);
+        if (to == -1) continue;
+        boolean enemy = colorOf(squares[over]) == other(colorOf(p));
+        boolean free = squares[to] == '.' || to == path.get(0);
+        if (!enemy || !free || captured.contains(over)) continue;
+        jumped = true;
+        List&lt;Integer&gt; nextPath = new ArrayList&lt;&gt;(path);
+        nextPath.add(to);
+        List&lt;Integer&gt; nextCaptured = new ArrayList&lt;&gt;(captured);
+        nextCaptured.add(over);
+        if (crowns(p, to)) found.add(new Move(nextPath, nextCaptured));
+        else findJumps(squares, p, nextPath, nextCaptured, found);
+    }
+    if (!jumped &amp;&amp; !captured.isEmpty()) found.add(new Move(path, captured));
+}</code></pre>
+  <p>A jump can go on: after jumping, the piece may jump again, and again. <code>findJumps</code> tries every jump from where the piece is, and calls itself from where it lands, with the path and captures so far. When it can't jump any further, the path is a move. A piece that reaches the far side is crowned, and that ends the move.</p>
+<pre><code class="language-java">static char[] applyMove(char[] squares, Move m) {
+    char[] next = squares.clone();
+    int from = m.path().get(0), to = m.path().get(m.path().size() - 1);
+    char p = next[from];
+    next[from] = '.';
+    for (int c : m.captured()) next[c] = '.';
+    if (crowns(p, to)) p = Character.toUpperCase(p);
+    next[to] = p;
+    return next;
+}</code></pre>
+  <p><code>clone()</code> copies the array, so the computer can try a move without changing the real board.</p>
+
+  <h2>Step 4: Alpha-beta</h2>
+<pre><code class="language-java">private static int alphaBeta(char[] squares, char who, int depth, int alpha, int beta) {
+    List&lt;Move&gt; moves = legalMoves(squares, who);
+    if (moves.isEmpty()) return who == 'b' ? -10000 - depth : 10000 + depth;
+    if (depth == 0) return scoreBoard(squares);
+    if (who == 'b') {
+        int best = Integer.MIN_VALUE;
+        for (Move m : moves) {
+            best = Math.max(best, alphaBeta(applyMove(squares, m), 'r', depth - 1, alpha, beta));
+            alpha = Math.max(alpha, best);
+            if (alpha &gt;= beta) break;  // the human would never let it get here
+        }
+        return best;
+    }
+    int best = Integer.MAX_VALUE;
+    for (Move m : moves) {
+        best = Math.min(best, alphaBeta(applyMove(squares, m), 'b', depth - 1, alpha, beta));
+        beta = Math.min(beta, best);
+        if (alpha &gt;= beta) break;  // the computer would never let it get here
+    }
+    return best;
+}</code></pre>
+  <p>Minimax, as in <a href="/tutorials/java/reversi/">Reversi</a>, with two numbers carried along: <code>alpha</code>, the best the computer is sure of so far, and <code>beta</code>, the best the human is sure of. If the computer finds a move that is better than <code>beta</code>, the human would never let the game come here, so there is no need to look at the rest: <code>break</code>. The answer is the same as minimax's, but it often looks at far fewer positions.</p>
+<pre><code class="language-java">// Pieces are worth 100, kings 160, and pieces get a little more the further they have come.
+private static int scoreBoard(char[] squares) {
+    int score = 0;
+    for (int i = 0; i &lt; squares.length; i++) {
+        char p = squares[i];
+        if (p == '.') continue;
+        int value = isKing(p) ? 160 : 100;
+        if (p == 'b') value += row(i) * 3 + (row(i) == 0 ? 8 : 0);
+        else if (p == 'r') value += (SIZE - 1 - row(i)) * 3 + (row(i) == SIZE - 1 ? 8 : 0);
+        score += colorOf(p) == 'b' ? value : -value;
+    }
+    return score;
+}</code></pre>
+<pre><code class="language-java">// The computer thinks on its own thread, so the window doesn't stop.
+private void computerMove() {
+    int thisGame = game;
+    char[] squares = board.clone();
+    boolean hard = mode.equals("hard");
+    Thread thinker = new Thread(() -&gt; {
+        List&lt;Move&gt; moves = legalMoves(squares, 'b');
+        List&lt;Move&gt; best = new ArrayList&lt;&gt;();
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (Move m : moves) {
+            double score = !hard ? m.captured().size() + random.nextDouble() * 0.5
+                : alphaBeta(applyMove(squares, m), 'r', DEPTH - 1, Integer.MIN_VALUE, Integer.MAX_VALUE);
+            if (score &gt; bestScore) {
+                bestScore = score;
+                best = new ArrayList&lt;&gt;(List.of(m));
+            } else if (score == bestScore) {
+                best.add(m);
+            }
+        }
+        Move choice = best.get(random.nextInt(best.size()));
+        SwingUtilities.invokeLater(() -&gt; computer = Ui.later(COMPUTER_DELAY, () -&gt; {
+            if (thisGame == game &amp;&amp; isComputersTurn() &amp;&amp; !over) play(choice);
+        }));
+    });
+    thinker.setDaemon(true);
+    thinker.start();
+}</code></pre>
+  <p>Six moves deep takes a moment, so the computer thinks on a thread of its own, with a copy of the board.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Set up a jump: you must take it, other moves are not allowed.</li>
+    <li>Jump twice in one move: click each landing square in turn.</li>
+    <li>Reach the far side: a king, which moves both ways.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Checkers.java</strong></p>
+{% raw %}<pre><code class="language-java">// Checkers (draughts).
+//
+// The board is 64 squares, numbered row by row. A square holds '.', 'r'
+// or 'b' for a piece, and 'R' or 'B' for a king. A move is a path of
+// squares, and the pieces it captures on the way.
+//
+// If any jump is possible, only jumps are legal. A jump goes on as long as
+// the piece can jump again; reaching the far side (and becoming a king)
+// ends it. The hard computer searches six moves ahead with alpha-beta
+// pruning: it skips moves that can't change the outcome.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class Checkers extends Game {
+    static final int SIZE = 8;
+    static final int DEPTH = 6;             // moves the hard computer looks ahead
+    static final int COMPUTER_DELAY = 500;  // ms before the computer moves
+    static final int DRAW_MOVES = 80;       // 40 moves each without a capture or a new king
+    static final double BOARD = 400, RIM = 8, CELL = (BOARD - 2 * RIM) / SIZE;
+
+    record Move(List&lt;Integer&gt; path, List&lt;Integer&gt; captured) {}
+
+    private final List&lt;String&gt; modes = List.of("pvp", "easy", "hard");
+    private final Map&lt;Character, String&gt; names = Map.of('r', "Red", 'b', "Black");
+    private final Random random = new Random();
+
+    private String mode = "easy";
+    private char[] board = new char[64];
+    private char player = 'r';
+    private boolean over = false;
+    private int quietMoves = 0;  // moves since the last capture or new king
+    private Integer selected = null;
+    private final List&lt;Integer&gt; steps = new ArrayList&lt;&gt;();
+    private Move lastMove = null;
+    private String message = "";
+    private int game = 0;
+    private Timer computer;
+
+    private BoardView boardView;
+    private Ui.Text statusText, messageText;
+
+    public Checkers() {
+        super("Checkers");
+    }
+
+    @Override protected boolean canContinue() { return !over &amp;&amp; lastMove != null; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        menu.add(choice("Play against", List.of("A friend", "Computer (easy)", "Computer (hard)"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+            mode = modes.get(i);
+            prefs.put("mode", mode);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        game++;
+        for (int i = 0; i &lt; 64; i++) {
+            boolean dark = (row(i) + col(i)) % 2 == 1;
+            board[i] = dark &amp;&amp; row(i) &lt; 3 ? 'b' : dark &amp;&amp; row(i) &gt; 4 ? 'r' : '.';
+        }
+        player = 'r';
+        over = false;
+        quietMoves = 0;
+        selected = null;
+        steps.clear();
+        lastMove = null;
+        message = "";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (board[0] == 0) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Checkers"));
+        boardView = new BoardView();
+        card.add(boardView);
+        statusText = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(16));
+        card.add(statusText);
+        messageText = Ui.text("", 15, Ui.MUTED);
+        card.add(Ui.gap(4));
+        card.add(messageText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "You are red, at the bottom, and move first. Click a piece, then click where it should go: the dots show where it may move.",
+            "Pieces move one step diagonally forward, on the dark squares.",
+            "Jump over an opponent's piece to an empty square behind it, and the piece is taken. If you can jump, you must. If you can jump again from where you land, you must carry on: click each square in turn.",
+            "A piece that reaches the far side becomes a king (♛). A king moves and jumps both forward and back. Becoming a king ends the turn.",
+            "You win when the other side has no pieces left, or can't move. If 40 moves each go by without a jump or a new king, it is a draw.")));
+        show();
+        if (!over &amp;&amp; isComputersTurn()) computerMove();
+        return page.root();
+    }
+
+    private static int row(int i) { return i / SIZE; }
+
+    private static int col(int i) { return i % SIZE; }
+
+    private static char colorOf(char p) {
+        return p == 'r' || p == 'R' ? 'r' : p == 'b' || p == 'B' ? 'b' : '.';
+    }
+
+    private static boolean isKing(char p) { return p == 'R' || p == 'B'; }
+
+    private static char other(char who) { return who == 'r' ? 'b' : 'r'; }
+
+    private boolean isComputersTurn() { return !mode.equals("pvp") &amp;&amp; player == 'b'; }
+
+    private static int[][] directions(char p) {
+        int[][] up = {{-1, -1}, {-1, 1}}, down = {{1, -1}, {1, 1}};
+        if (isKing(p)) return new int[][]{up[0], up[1], down[0], down[1]};
+        return colorOf(p) == 'r' ? up : down;
+    }
+
+    private static int stepFrom(int i, int[] d, int n) {
+        int r = row(i) + d[0] * n, c = col(i) + d[1] * n;
+        return r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE ? r * SIZE + c : -1;
+    }
+
+    private static boolean crowns(char p, int i) {
+        return !isKing(p) &amp;&amp; ((p == 'r' &amp;&amp; row(i) == 0) || (p == 'b' &amp;&amp; row(i) == SIZE - 1));
+    }
+
+    static List&lt;Move&gt; legalMoves(char[] squares, char who) {
+        List&lt;Move&gt; jumps = new ArrayList&lt;&gt;(), plain = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; squares.length; i++) {
+            char p = squares[i];
+            if (colorOf(p) != who) continue;
+            findJumps(squares, p, List.of(i), List.of(), jumps);
+            for (int[] d : directions(p)) {
+                int to = stepFrom(i, d, 1);
+                if (to != -1 &amp;&amp; squares[to] == '.') plain.add(new Move(List.of(i, to), List.of()));
+            }
+        }
+        return jumps.isEmpty() ? plain : jumps;
+    }
+
+    private static void findJumps(char[] squares, char p, List&lt;Integer&gt; path, List&lt;Integer&gt; captured, List&lt;Move&gt; found) {
+        int at = path.get(path.size() - 1);
+        boolean jumped = false;
+        for (int[] d : directions(p)) {
+            int over = stepFrom(at, d, 1), to = stepFrom(at, d, 2);
+            if (to == -1) continue;
+            boolean enemy = colorOf(squares[over]) == other(colorOf(p));
+            boolean free = squares[to] == '.' || to == path.get(0);
+            if (!enemy || !free || captured.contains(over)) continue;
+            jumped = true;
+            List&lt;Integer&gt; nextPath = new ArrayList&lt;&gt;(path);
+            nextPath.add(to);
+            List&lt;Integer&gt; nextCaptured = new ArrayList&lt;&gt;(captured);
+            nextCaptured.add(over);
+            if (crowns(p, to)) found.add(new Move(nextPath, nextCaptured));
+            else findJumps(squares, p, nextPath, nextCaptured, found);
+        }
+        if (!jumped &amp;&amp; !captured.isEmpty()) found.add(new Move(path, captured));
+    }
+
+    static char[] applyMove(char[] squares, Move m) {
+        char[] next = squares.clone();
+        int from = m.path().get(0), to = m.path().get(m.path().size() - 1);
+        char p = next[from];
+        next[from] = '.';
+        for (int c : m.captured()) next[c] = '.';
+        if (crowns(p, to)) p = Character.toUpperCase(p);
+        next[to] = p;
+        return next;
+    }
+
+    private static int count(char[] squares, char who) {
+        int n = 0;
+        for (char p : squares) if (colorOf(p) == who) n++;
+        return n;
+    }
+
+    private void play(Move m) {
+        char p = board[m.path().get(0)];
+        if (!m.captured().isEmpty() || crowns(p, m.path().get(m.path().size() - 1))) quietMoves = 0;
+        else quietMoves++;
+        Sound.play(!m.captured().isEmpty() ? Sound.Tone.of(500, 120, Sound.Wave.TRIANGLE, 0.25).to(200)
+            : Sound.Tone.of(700, 50, Sound.Wave.TRIANGLE, 0.15).attack(1));
+        board = applyMove(board, m);
+        lastMove = m;
+        selected = null;
+        steps.clear();
+        player = other(player);
+        if (legalMoves(board, player).isEmpty()) {
+            over = true;
+            message = names.get(other(player)) + " wins! " + (count(board, player) == 0 ? names.get(player) + " has no pieces left."
+                : names.get(player) + " can't move.");
+            if (mode.equals("pvp") || player == 'b') Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else if (quietMoves &gt;= DRAW_MOVES) {
+            over = true;
+            message = "It's a draw: 40 moves each without a jump or a new king.";
+        } else {
+            message = "";
+        }
+        show();
+        if (!over &amp;&amp; isComputersTurn()) computerMove();
+    }
+
+    // The moves that start with the selected piece and follow the squares clicked so far.
+    private List&lt;Move&gt; movesInProgress() {
+        if (selected == null) return List.of();
+        List&lt;Move&gt; list = new ArrayList&lt;&gt;();
+        for (Move m : legalMoves(board, player)) {
+            if (m.path().get(0) != (int) selected) continue;
+            boolean follows = true;
+            for (int n = 0; n &lt; steps.size(); n++) {
+                if (n + 1 &gt;= m.path().size() || !m.path().get(n + 1).equals(steps.get(n))) follows = false;
+            }
+            if (follows) list.add(m);
+        }
+        return list;
+    }
+
+    private void clickSquare(int i) {
+        if (over || isComputersTurn()) return;
+        if (colorOf(board[i]) == player &amp;&amp; steps.isEmpty()) {
+            List&lt;Move&gt; moves = legalMoves(board, player);
+            boolean canMove = moves.stream().anyMatch(m -&gt; m.path().get(0) == i);
+            selected = canMove ? i : null;
+            message = canMove ? "" : !moves.isEmpty() &amp;&amp; !moves.get(0).captured().isEmpty()
+                ? "You must jump: one of your pieces can take." : "That piece can't move.";
+            show();
+            return;
+        }
+        List&lt;Move&gt; fits = movesInProgress().stream().filter(m -&gt; m.path().size() &gt; steps.size() + 1 &amp;&amp; m.path().get(steps.size() + 1) == i).toList();
+        if (fits.isEmpty()) return;
+        steps.add(i);
+        Move done = fits.stream().filter(m -&gt; m.path().size() == steps.size() + 1).findFirst().orElse(null);
+        if (done != null) play(done);
+        else show();  // a jump with more steps: click the next square
+    }
+
+    // The computer thinks on its own thread, so the window doesn't stop.
+    private void computerMove() {
+        int thisGame = game;
+        char[] squares = board.clone();
+        boolean hard = mode.equals("hard");
+        Thread thinker = new Thread(() -&gt; {
+            List&lt;Move&gt; moves = legalMoves(squares, 'b');
+            List&lt;Move&gt; best = new ArrayList&lt;&gt;();
+            double bestScore = Double.NEGATIVE_INFINITY;
+            for (Move m : moves) {
+                double score = !hard ? m.captured().size() + random.nextDouble() * 0.5
+                    : alphaBeta(applyMove(squares, m), 'r', DEPTH - 1, Integer.MIN_VALUE, Integer.MAX_VALUE);
+                if (score &gt; bestScore) {
+                    bestScore = score;
+                    best = new ArrayList&lt;&gt;(List.of(m));
+                } else if (score == bestScore) {
+                    best.add(m);
+                }
+            }
+            Move choice = best.get(random.nextInt(best.size()));
+            SwingUtilities.invokeLater(() -&gt; computer = Ui.later(COMPUTER_DELAY, () -&gt; {
+                if (thisGame == game &amp;&amp; isComputersTurn() &amp;&amp; !over) play(choice);
+            }));
+        });
+        thinker.setDaemon(true);
+        thinker.start();
+    }
+
+    private static int alphaBeta(char[] squares, char who, int depth, int alpha, int beta) {
+        List&lt;Move&gt; moves = legalMoves(squares, who);
+        if (moves.isEmpty()) return who == 'b' ? -10000 - depth : 10000 + depth;
+        if (depth == 0) return scoreBoard(squares);
+        if (who == 'b') {
+            int best = Integer.MIN_VALUE;
+            for (Move m : moves) {
+                best = Math.max(best, alphaBeta(applyMove(squares, m), 'r', depth - 1, alpha, beta));
+                alpha = Math.max(alpha, best);
+                if (alpha &gt;= beta) break;  // the human would never let it get here
+            }
+            return best;
+        }
+        int best = Integer.MAX_VALUE;
+        for (Move m : moves) {
+            best = Math.min(best, alphaBeta(applyMove(squares, m), 'b', depth - 1, alpha, beta));
+            beta = Math.min(beta, best);
+            if (alpha &gt;= beta) break;  // the computer would never let it get here
+        }
+        return best;
+    }
+
+    // Pieces are worth 100, kings 160, and pieces get a little more the further they have come.
+    private static int scoreBoard(char[] squares) {
+        int score = 0;
+        for (int i = 0; i &lt; squares.length; i++) {
+            char p = squares[i];
+            if (p == '.') continue;
+            int value = isKing(p) ? 160 : 100;
+            if (p == 'b') value += row(i) * 3 + (row(i) == 0 ? 8 : 0);
+            else if (p == 'r') value += (SIZE - 1 - row(i)) * 3 + (row(i) == SIZE - 1 ? 8 : 0);
+            score += colorOf(p) == 'b' ? value : -value;
+        }
+        return score;
+    }
+
+    private void show() {
+        if (boardView == null) return;
+        boardView.repaint();
+        statusText.setText("Red " + count(board, 'r') + " - Black " + count(board, 'b') + ". "
+            + (over ? "Game over." : isComputersTurn() ? names.get(player) + " is thinking..." : names.get(player) + "'s turn."));
+        messageText.setText(message);
+    }
+
+    /** The wooden board. */
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(BOARD, BOARD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != UP) return;
+            int c = (int) ((x - RIM) / CELL), r = (int) ((y - RIM) / CELL);
+            if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE) clickSquare(r * SIZE + c);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            g.setColor(new Color(0x6b4423));
+            g.fill(new RoundRectangle2D.Double(0, 0, BOARD, BOARD, 12, 12));
+            // While a jump with several steps is being clicked, show it half done.
+            char[] shown = board;
+            Integer at = selected;
+            List&lt;Move&gt; inProgress = movesInProgress();
+            if (!steps.isEmpty() &amp;&amp; !inProgress.isEmpty()) {
+                List&lt;Integer&gt; path = new ArrayList&lt;&gt;();
+                path.add(selected);
+                path.addAll(steps);
+                shown = applyMove(board, new Move(path, inProgress.get(0).captured().subList(0, steps.size())));
+                at = steps.get(steps.size() - 1);
+            }
+            List&lt;Integer&gt; targets = new ArrayList&lt;&gt;();
+            for (Move m : inProgress) if (m.path().size() &gt; steps.size() + 1) targets.add(m.path().get(steps.size() + 1));
+            List&lt;Integer&gt; movable = new ArrayList&lt;&gt;();
+            if (!over &amp;&amp; !isComputersTurn() &amp;&amp; selected == null) for (Move m : legalMoves(board, player)) movable.add(m.path().get(0));
+            for (int i = 0; i &lt; 64; i++) {
+                double x = RIM + col(i) * CELL, y = RIM + row(i) * CELL;
+                boolean dark = (row(i) + col(i)) % 2 == 1;
+                boolean last = lastMove != null &amp;&amp; lastMove.path().contains(i) &amp;&amp; steps.isEmpty();
+                g.setColor(!dark ? new Color(0xecd9b0) : last ? new Color(0xa8743c) : new Color(0x8b5a2b));
+                g.fill(new Rectangle2D.Double(x, y, CELL + 0.5, CELL + 0.5));
+                char p = shown[i];
+                double cx = x + CELL / 2, cy = y + CELL / 2;
+                if (p != '.') {
+                    double r = CELL * 0.4;
+                    boolean lifted = at != null &amp;&amp; i == at;
+                    double py = cy - (lifted ? 3 : 0);
+                    if (lifted || movable.contains(i)) {
+                        g.setColor(lifted ? new Color(0xf6d77a) : new Color(0xf6, 0xd7, 0x7a, 0x8c));
+                        g.fill(new Ellipse2D.Double(cx - r - 3, py - r - 3, 2 * r + 6, 2 * r + 6));
+                    }
+                    g.setColor(new Color(0, 0, 0, 0x50));
+                    g.fill(new Ellipse2D.Double(cx - r, py - r + 3, 2 * r, 2 * r));
+                    Color[] colors = colorOf(p) == 'r' ? new Color[]{new Color(0xef5350), new Color(0xb71c1c)}
+                        : new Color[]{new Color(0x555555), new Color(0x111111)};
+                    g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - r * 0.3, py - r * 0.4), (float) (r * 1.4), new float[]{0, 1}, colors));
+                    g.fill(new Ellipse2D.Double(cx - r, py - r, 2 * r, 2 * r));
+                    // The rings that make it look like a checker.
+                    g.setStroke(new BasicStroke(3));
+                    g.setColor(new Color(255, 255, 255, 0x1f));
+                    g.draw(new Ellipse2D.Double(cx - r + 2, py - r + 2, 2 * r - 4, 2 * r - 4));
+                    g.setColor(new Color(0, 0, 0, 0x2e));
+                    g.draw(new Ellipse2D.Double(cx - r + 5, py - r + 5, 2 * r - 10, 2 * r - 10));
+                    if (isKing(p)) {
+                        g.setColor(new Color(0xf6d77a));
+                        g.setFont(Ui.font((float) (r * 1.1)));
+                        Ui.centerText(g, "♛", cx, py);
+                    }
+                }
+                if (targets.contains(i)) {
+                    g.setColor(new Color(0xff, 0xe6, 0x78, 0xd9));
+                    double d = CELL * 0.14;
+                    g.fill(new Ellipse2D.Double(cx - d, cy - d, 2 * d, 2 * d));
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Checkers().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the hard computer think deeper when there are few pieces left.</li>
+    <li>Add international draughts: 10 × 10, and kings that fly.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/checkers/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/checkers/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

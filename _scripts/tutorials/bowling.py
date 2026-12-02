@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "bowling", "number": "05", "title": "Bowling",
-    "chapter": "10", "chapter_title": "Table sport",
+    "chapter": "11", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "bowling", "ten-pin", "physics", "collisions", "mass",
                  "pointer events", "swipe", "hook", "scoring", "strike", "spare", "computer player", "grid"],
     "intro": [

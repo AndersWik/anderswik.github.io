@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "quiz", "number": "01", "title": "Quiz",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "quiz", "json", "fetch", "async", "await", "objects", "list of objects", "shuffle", "fisher-yates", "splice", "dataset", "setTimeout", "buttons", "hidden"],
     "keep_finished": True,
     "intro": [

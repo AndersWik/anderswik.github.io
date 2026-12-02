@@ -1,0 +1,689 @@
+---
+layout: default
+title: "Snakes and Ladders"
+permalink: /tutorials/java/snakes-and-ladders/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "snakes and ladders", "Map", "static initializer", "boustrophedon", "Bezier curve", "path", "animation", "legs", "record", "CanvasView", "update", "dice", "DieView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Snakes and Ladders</h1>
+<p>The old race up the board from 1 to 100: roll the die, climb the ladders and slide down the snakes, against the computer or friends. There are no choices to make, so the fun is in the moving: pieces hop square by square, climb ladders, and slide down the curvy body of a snake.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/snakes-and-ladders/menu.webp" alt="The menu of Snakes and Ladders" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/snakes-and-ladders/game.webp" alt="Snakes and Ladders running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>snakes-and-ladders</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/SnakesAndLadders.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>Dice.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>DieView.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res SnakesAndLadders</code></pre>
+
+  <h2>Step 2: Snakes and ladders</h2>
+<pre><code class="language-java">static final Map&lt;Integer, Integer&gt; LADDERS = new LinkedHashMap&lt;&gt;(), SNAKES = new LinkedHashMap&lt;&gt;();
+static {
+    int[] ladders = {1, 38, 4, 14, 9, 31, 21, 42, 28, 84, 36, 44, 51, 67, 71, 91, 80, 100};
+    for (int i = 0; i &lt; ladders.length; i += 2) LADDERS.put(ladders[i], ladders[i + 1]);
+    int[] snakes = {16, 6, 47, 26, 49, 11, 56, 53, 62, 19, 64, 60, 87, 24, 93, 73, 95, 75, 98, 78};
+    for (int i = 0; i &lt; snakes.length; i += 2) SNAKES.put(snakes[i], snakes[i + 1]);
+}</code></pre>
+  <p>A ladder goes from its foot to its top, and a snake from its head to its tail: two maps. They are filled from arrays of pairs in a static initializer.</p>
+
+  <h2>Step 3: Where the squares are</h2>
+<pre><code class="language-java">static Point squareCenter(int n) {
+    int row = (n - 1) / 10;           // 0 is the bottom row
+    int col = (n - 1) % 10;
+    if (row % 2 == 1) col = 9 - col;  // every other row goes left
+    return new Point(col * SQUARE + SQUARE / 2, (9 - row) * SQUARE + SQUARE / 2);
+}</code></pre>
+  <p>The squares go in a zig-zag: 1 to 10 left to right along the bottom, 11 to 20 right to left above it, and so on. Every other row goes backwards, so the column is turned round with <code>9 - col</code>. Row 0 is at the bottom of the board, which is <code>9 - row</code> squares down from the top.</p>
+
+  <h2>Step 4: A snake's body</h2>
+<pre><code class="language-java">// A snake's body: a curve with a bend, from its head to its tail.
+static List&lt;Point&gt; snakePath(int head, int tail, boolean bendLeft) {
+    Point a = squareCenter(head), b = squareCenter(tail);
+    double dx = b.x() - a.x(), dy = b.y() - a.y(), length = Math.sqrt(dx * dx + dy * dy);
+    double nx = -dy / length, ny = dx / length;
+    double bend = Math.min(45, length * 0.35) * (bendLeft ? 1 : -1);
+    Point c1 = new Point(a.x() + dx / 3 + nx * bend, a.y() + dy / 3 + ny * bend);
+    Point c2 = new Point(a.x() + dx * 2 / 3 - nx * bend, a.y() + dy * 2 / 3 - ny * bend);
+    List&lt;Point&gt; points = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt;= 40; i++) {
+        double t = i / 40.0, u = 1 - t;
+        points.add(new Point(u * u * u * a.x() + 3 * u * u * t * c1.x() + 3 * u * t * t * c2.x() + t * t * t * b.x(),
+            u * u * u * a.y() + 3 * u * u * t * c1.y() + 3 * u * t * t * c2.y() + t * t * t * b.y()));
+    }
+    return points;
+}</code></pre>
+  <p>A snake is a curve from its head to its tail, with an S-bend: a cubic <strong>Bezier curve</strong>, with two control points pushed out sideways, one each way. The sideways direction is the <em>normal</em> of the line from head to tail: turn <code>(dx, dy)</code> a quarter to <code>(-dy, dx)</code> and divide by the length. The curve is worked out as 41 points, used both to draw the snake and as the path a piece slides down.</p>
+
+  <h2>Step 5: Moving in legs</h2>
+<pre><code class="language-java">private record Leg(Point to, double time, boolean hop) {}</code></pre>
+<pre><code class="language-java">private static final class Moving {
+    final Player player;
+    final List&lt;Leg&gt; legs;
+    Point from;
+    final Runnable done;
+    int index = 0;
+    double t = 0;  // seconds into this leg
+
+    Moving(Player player, List&lt;Leg&gt; legs, Point from, Runnable done) {
+        this.player = player;
+        this.legs = legs;
+        this.from = from;
+        this.done = done;
+    }
+}</code></pre>
+<pre><code class="language-java">private void roll() {
+    if (winner != null || busy) return;
+    busy = true;
+    Player player = current();
+    int number = random.nextInt(6) + 1;
+    lastRoll = number;
+    die.tilt = random.nextDouble() * 30 - 15;
+    Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(500));
+    message = "";
+    List&lt;Leg&gt; legs = new ArrayList&lt;&gt;();
+    int square = player.square, direction = 1;
+    for (int i = 0; i &lt; number; i++) {
+        if (square == 100) direction = -1;  // too much: bounce back from 100
+        square += direction;
+        legs.add(new Leg(squareCenter(square), STEP_TIME, true));
+    }
+    String text = NAMES.get(player.color) + " rolled " + number + ".";
+    if (direction == -1) text += " Too much! Back to " + square + ".";
+    Integer ladder = LADDERS.get(square), snake = SNAKES.get(square);
+    Sound.Tone sound = null;
+    if (ladder != null) {
+        text += " A ladder, up to " + ladder + "!";
+        square = ladder;
+        legs.add(new Leg(squareCenter(square), LADDER_TIME, false));
+        sound = Sound.Tone.of(400, 600, Sound.Wave.TRIANGLE, 0.12).to(900).linear();
+    } else if (snake != null) {
+        text += " A snake, down to " + snake + "!";
+        List&lt;Point&gt; path = SNAKE_PATHS.get(square);
+        for (Point p : path) legs.add(new Leg(p, SNAKE_TIME / path.size(), false));
+        square = snake;
+        sound = Sound.Tone.of(900, 800, Sound.Wave.SAWTOOTH, 0.08).to(200).linear();
+    }
+    update();
+    int end = square;
+    String said = text;
+    Sound.Tone slide = sound;
+    later(DIE_TIME, () -&gt; {
+        Point from = restPosition(player);
+        player.x = from.x();
+        player.y = from.y();
+        moving = new Moving(player, legs, from, () -&gt; {
+            busy = false;
+            player.square = end;
+            message = said;
+            if (end == 100) {
+                winner = player;
+                Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            } else {
+                turnIndex = (turnIndex + 1) % players.size();
+            }
+            update();
+        });
+        if (slide != null) later((int) (number * STEP_TIME * 1000), () -&gt; Sound.play(slide));
+    });
+}</code></pre>
+  <p>A roll is worked out at once: the hops square by square (bouncing back from 100 if the roll is too much), then a ladder or a snake. Each part is a <em>leg</em>: where to go and how long it takes, and whether it is a hop. The board view plays the legs one after another.</p>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    Moving m = moving;
+    if (m == null) return;
+    Leg leg = m.legs.get(m.index);
+    m.t += dt;
+    double t = Math.min(1, m.t / leg.time());
+    m.player.x = m.from.x() + (leg.to().x() - m.from.x()) * t;
+    m.player.y = m.from.y() + (leg.to().y() - m.from.y()) * t;
+    if (leg.hop()) m.player.y -= Math.sin(Math.PI * t) * 14;
+    if (t == 1) {
+        if (leg.hop()) Sound.play(Sound.Tone.of(700, 40, Sound.Wave.TRIANGLE, 0.1).attack(1));
+        m.from = leg.to();
+        m.index++;
+        m.t = 0;
+        if (m.index == m.legs.size()) {
+            moving = null;
+            m.done.run();
+        }
+    }
+}</code></pre>
+  <p>Each frame moves the piece along its leg, from where the leg started to where it goes, by the part of the leg's time that has passed. A hop also rises and falls with <code>Math.sin(Math.PI * t)</code>. When a leg is done, the next starts, and after the last, <code>done</code> runs: the move is over.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Roll: the piece hops square by square.</li>
+    <li>Land on 1, 4 or 9: up a ladder.</li>
+    <li>Land on 98: all the way down the snake to 78.</li>
+    <li>On 97, roll a 5: up to 100 and back to 98, and down the snake.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/SnakesAndLadders.java</strong></p>
+{% raw %}<pre><code class="language-java">// Snakes and Ladders: roll the die and race up the board to 100.
+//
+// The board is drawn on a canvas of 500 x 550 (the same sizes as the web
+// version): 10 x 10 squares of 50, and a row under them where everyone
+// starts. A moving piece follows a list of "legs": a hop to the next
+// square, a climb up a ladder, or many short legs down a snake's body.
+
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class SnakesAndLadders extends Game {
+    static final double SQUARE = 50;        // pixels for one square; the board is 10 x 10
+    static final double START_Y = 525;      // the row under the board where everyone starts
+    static final double STEP_TIME = 0.17;   // seconds for one hop from square to square
+    static final double LADDER_TIME = 0.7;  // seconds to climb a ladder
+    static final double SNAKE_TIME = 0.9;   // seconds to slide down a snake
+    static final int COMPUTER_DELAY = 700;  // ms before a computer rolls
+    static final int DIE_TIME = 450;        // ms the die shows before the piece moves
+
+    static final List&lt;String&gt; NAMES = List.of("Red", "Blue", "Green", "Yellow");  // in turn order
+    static final Color[] PIECE_COLORS = {new Color(0xd93a3a), new Color(0x2f6fd6), new Color(0x2e9e4f), new Color(0xe8b923)};
+    static final Map&lt;Integer, Integer&gt; LADDERS = new LinkedHashMap&lt;&gt;(), SNAKES = new LinkedHashMap&lt;&gt;();
+    static {
+        int[] ladders = {1, 38, 4, 14, 9, 31, 21, 42, 28, 84, 36, 44, 51, 67, 71, 91, 80, 100};
+        for (int i = 0; i &lt; ladders.length; i += 2) LADDERS.put(ladders[i], ladders[i + 1]);
+        int[] snakes = {16, 6, 47, 26, 49, 11, 56, 53, 62, 19, 64, 60, 87, 24, 93, 73, 95, 75, 98, 78};
+        for (int i = 0; i &lt; snakes.length; i += 2) SNAKES.put(snakes[i], snakes[i + 1]);
+    }
+    static final List&lt;String&gt; SNAKE_COLORS = List.of("#3f9e3a", "#8e4fd0", "#e07b1a", "#2f9fb0", "#c8344a");
+    static final String[][] ROW_COLORS = {{"#fde9a9", "#fbd98a"}, {"#d8edbd", "#bfe0a0"}, {"#cbe8f5", "#a9d7ee"}, {"#f8d3dc", "#f1b8c6"}};
+    static final double[][] OFFSETS = {{-9, -6}, {9, -6}, {-9, 9}, {9, 9}};
+
+    private record Point(double x, double y) {}
+
+    private static final class Player {
+        final int color;
+        final String type;
+        int square = 0;
+        double x, y;
+
+        Player(int color, String type) {
+            this.color = color;
+            this.type = type;
+        }
+    }
+
+    private record Leg(Point to, double time, boolean hop) {}
+
+    private static final class Moving {
+        final Player player;
+        final List&lt;Leg&gt; legs;
+        Point from;
+        final Runnable done;
+        int index = 0;
+        double t = 0;  // seconds into this leg
+
+        Moving(Player player, List&lt;Leg&gt; legs, Point from, Runnable done) {
+            this.player = player;
+            this.legs = legs;
+            this.from = from;
+            this.done = done;
+        }
+    }
+
+    static Point squareCenter(int n) {
+        int row = (n - 1) / 10;           // 0 is the bottom row
+        int col = (n - 1) % 10;
+        if (row % 2 == 1) col = 9 - col;  // every other row goes left
+        return new Point(col * SQUARE + SQUARE / 2, (9 - row) * SQUARE + SQUARE / 2);
+    }
+
+    // A snake's body: a curve with a bend, from its head to its tail.
+    static List&lt;Point&gt; snakePath(int head, int tail, boolean bendLeft) {
+        Point a = squareCenter(head), b = squareCenter(tail);
+        double dx = b.x() - a.x(), dy = b.y() - a.y(), length = Math.sqrt(dx * dx + dy * dy);
+        double nx = -dy / length, ny = dx / length;
+        double bend = Math.min(45, length * 0.35) * (bendLeft ? 1 : -1);
+        Point c1 = new Point(a.x() + dx / 3 + nx * bend, a.y() + dy / 3 + ny * bend);
+        Point c2 = new Point(a.x() + dx * 2 / 3 - nx * bend, a.y() + dy * 2 / 3 - ny * bend);
+        List&lt;Point&gt; points = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt;= 40; i++) {
+            double t = i / 40.0, u = 1 - t;
+            points.add(new Point(u * u * u * a.x() + 3 * u * u * t * c1.x() + 3 * u * t * t * c2.x() + t * t * t * b.x(),
+                u * u * u * a.y() + 3 * u * u * t * c1.y() + 3 * u * t * t * c2.y() + t * t * t * b.y()));
+        }
+        return points;
+    }
+
+    static final Map&lt;Integer, List&lt;Point&gt;&gt; SNAKE_PATHS = new LinkedHashMap&lt;&gt;();
+    static {
+        int i = 0;
+        for (Map.Entry&lt;Integer, Integer&gt; e : SNAKES.entrySet()) SNAKE_PATHS.put(e.getKey(), snakePath(e.getKey(), e.getValue(), i++ % 2 == 0));
+    }
+
+    private final List&lt;String&gt; modeKeys = List.of("one", "three", "pvp", "pvp4");
+    private final Random random = new Random();
+    private String mode = "one";
+
+    private List&lt;Player&gt; players = new ArrayList&lt;&gt;();
+    private int turnIndex = 0, lastRoll = 6, game = 0;
+    private Player winner = null;
+    private Moving moving = null;
+    private boolean busy = false, started = false;
+    private String message = "";
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private BoardView boardView;
+    private DieView die;
+    private Ui.Button rollButton;
+    private Ui.Text statusText, messageText;
+
+    public SnakesAndLadders() {
+        super("Snakes and Ladders");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; winner == null; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "one");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play against", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("One computer", "Three computers", "A friend", "Three friends");
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(names.get(i), modeKeys.get(i).equals(mode) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.addActionListener(e -&gt; {
+                mode = modeKeys.get(index);
+                prefs.put("mode", mode);
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            buttons.add(b);
+            menu.add(b);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    // Who plays each color: "human", "computer", or null when it isn't in the game.
+    private String kind(int color) {
+        return switch (mode) {
+            case "one" -&gt; color == 0 ? "human" : color == 1 ? "computer" : null;
+            case "three" -&gt; color == 0 ? "human" : "computer";
+            case "pvp" -&gt; color == 0 || color == 2 ? "human" : null;
+            default -&gt; "human";
+        };
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        busy = false;
+        players = new ArrayList&lt;&gt;();
+        for (int c = 0; c &lt; 4; c++) if (kind(c) != null) players.add(new Player(c, kind(c)));
+        turnIndex = 0;
+        winner = null;
+        moving = null;
+        message = "";
+        lastRoll = 6;
+        started = true;
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+        // Finish a move that was under way at once.
+        if (moving != null) {
+            Moving m = moving;
+            moving = null;
+            m.done.run();
+        }
+        busy = false;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Snakes and Ladders"));
+        boardView = new BoardView();
+        card.add(boardView);
+        die = new DieView(6, lastRoll, 60);
+        rollButton = Ui.button("Roll", Ui.Style.BLACK, 18, this::roll).compact();
+        rollButton.setFont(Ui.font(18, true));
+        rollButton.setBorder(new EmptyBorder(10, 34, 10, 34));
+        card.add(Ui.gap(12));
+        card.add(Ui.inline(16, die, rollButton));
+        statusText = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        messageText = Ui.text(" ", 15, new Color(0xc25e00));
+        card.add(messageText);
+        card.add(Ui.gap(6));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            update();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Everyone starts below square 1. Red starts, and then it is the next player's turn.",
+            "Press Roll (or the space bar), and your piece moves as many squares as the die shows, along the numbers: right on the bottom row, left on the next, and so on, up to 100.",
+            "Stop at the bottom of a ladder, and you climb up it. Stop on the head of a snake, and you slide down to its tail.",
+            "You must land exactly on 100. If you roll too much, you go up to 100 and back again by the rest.",
+            "The first player on 100 wins.")));
+        card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_SPACE, 0), "roll");
+        card.getActionMap().put("roll", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (!current().type.equals("computer")) roll();
+            }
+        });
+        boardView.startLoop();
+        update();
+        return page.root();
+    }
+
+    private Player current() {
+        return players.get(turnIndex);
+    }
+
+    private Point restPosition(Player player) {
+        int index = players.indexOf(player);
+        if (player.square == 0) return new Point(30 + index * 34, START_Y);
+        List&lt;Player&gt; here = players.stream().filter(p -&gt; p.square == player.square).toList();
+        Point center = squareCenter(player.square);
+        if (here.size() == 1) return center;
+        double[] o = OFFSETS[here.indexOf(player)];
+        return new Point(center.x() + o[0], center.y() + o[1]);
+    }
+
+    private void roll() {
+        if (winner != null || busy) return;
+        busy = true;
+        Player player = current();
+        int number = random.nextInt(6) + 1;
+        lastRoll = number;
+        die.tilt = random.nextDouble() * 30 - 15;
+        Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(500));
+        message = "";
+        List&lt;Leg&gt; legs = new ArrayList&lt;&gt;();
+        int square = player.square, direction = 1;
+        for (int i = 0; i &lt; number; i++) {
+            if (square == 100) direction = -1;  // too much: bounce back from 100
+            square += direction;
+            legs.add(new Leg(squareCenter(square), STEP_TIME, true));
+        }
+        String text = NAMES.get(player.color) + " rolled " + number + ".";
+        if (direction == -1) text += " Too much! Back to " + square + ".";
+        Integer ladder = LADDERS.get(square), snake = SNAKES.get(square);
+        Sound.Tone sound = null;
+        if (ladder != null) {
+            text += " A ladder, up to " + ladder + "!";
+            square = ladder;
+            legs.add(new Leg(squareCenter(square), LADDER_TIME, false));
+            sound = Sound.Tone.of(400, 600, Sound.Wave.TRIANGLE, 0.12).to(900).linear();
+        } else if (snake != null) {
+            text += " A snake, down to " + snake + "!";
+            List&lt;Point&gt; path = SNAKE_PATHS.get(square);
+            for (Point p : path) legs.add(new Leg(p, SNAKE_TIME / path.size(), false));
+            square = snake;
+            sound = Sound.Tone.of(900, 800, Sound.Wave.SAWTOOTH, 0.08).to(200).linear();
+        }
+        update();
+        int end = square;
+        String said = text;
+        Sound.Tone slide = sound;
+        later(DIE_TIME, () -&gt; {
+            Point from = restPosition(player);
+            player.x = from.x();
+            player.y = from.y();
+            moving = new Moving(player, legs, from, () -&gt; {
+                busy = false;
+                player.square = end;
+                message = said;
+                if (end == 100) {
+                    winner = player;
+                    Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+                } else {
+                    turnIndex = (turnIndex + 1) % players.size();
+                }
+                update();
+            });
+            if (slide != null) later((int) (number * STEP_TIME * 1000), () -&gt; Sound.play(slide));
+        });
+    }
+
+    private String playerName(Player player) {
+        long humans = players.stream().filter(p -&gt; p.type.equals("human")).count();
+        return humans == 1 &amp;&amp; player.type.equals("human") ? "You" : NAMES.get(player.color);
+    }
+
+    private void update() {
+        if (boardView == null) return;
+        Player player = current();
+        die.value = lastRoll;
+        die.pipColor = PIECE_COLORS[player.color];
+        die.repaint();
+        rollButton.colors(player.color == 3 ? new Color(0xc99a0e) : PIECE_COLORS[player.color], Color.WHITE).edge(null, 0).radius(12);
+        messageText.setText(message.isEmpty() ? " " : message);
+        if (winner != null) {
+            String name = playerName(winner);
+            statusText.setText(name.equals("You") ? "You win!" : name + " wins!");
+            Ui.enabled(rollButton, false);
+            return;
+        }
+        Ui.enabled(rollButton, !busy &amp;&amp; !player.type.equals("computer"));
+        if (busy) return;
+        if (player.type.equals("computer")) {
+            statusText.setText(NAMES.get(player.color) + " is rolling...");
+            later(COMPUTER_DELAY, this::roll);
+        } else {
+            String name = playerName(player);
+            statusText.setText(name.equals("You") ? "Your turn: press Roll." : name + "'s turn: press Roll.");
+        }
+    }
+
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(500, 550);
+        }
+
+        @Override protected void update(double dt) {
+            Moving m = moving;
+            if (m == null) return;
+            Leg leg = m.legs.get(m.index);
+            m.t += dt;
+            double t = Math.min(1, m.t / leg.time());
+            m.player.x = m.from.x() + (leg.to().x() - m.from.x()) * t;
+            m.player.y = m.from.y() + (leg.to().y() - m.from.y()) * t;
+            if (leg.hop()) m.player.y -= Math.sin(Math.PI * t) * 14;
+            if (t == 1) {
+                if (leg.hop()) Sound.play(Sound.Tone.of(700, 40, Sound.Wave.TRIANGLE, 0.1).attack(1));
+                m.from = leg.to();
+                m.index++;
+                m.t = 0;
+                if (m.index == m.legs.size()) {
+                    moving = null;
+                    m.done.run();
+                }
+            }
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawSquares(ctx);
+            for (Map.Entry&lt;Integer, Integer&gt; e : LADDERS.entrySet()) drawLadder(ctx, e.getKey(), e.getValue());
+            int i = 0;
+            for (int head : SNAKES.keySet()) drawSnake(ctx, SNAKE_PATHS.get(head), SNAKE_COLORS.get(i++ % SNAKE_COLORS.size()));
+            Moving m = moving;
+            for (Player player : players) {
+                if (m == null || m.player != player) {
+                    Point spot = restPosition(player);
+                    drawPiece(ctx, spot.x(), spot.y(), PIECE_COLORS[player.color]);
+                }
+            }
+            if (m != null) drawPiece(ctx, m.player.x, m.player.y, PIECE_COLORS[m.player.color]);
+        }
+
+        private void drawSquares(Ctx ctx) {
+            for (int n = 1; n &lt;= 100; n++) {
+                Point center = squareCenter(n);
+                int row = (n - 1) / 10, col = (int) Math.floor(center.x() / SQUARE);
+                double x = center.x() - SQUARE / 2, y = center.y() - SQUARE / 2;
+                ctx.fillStyle(n == 100 ? "#f6d77a" : ROW_COLORS[row % 4][(row + col) % 2]);
+                ctx.fillRect(x, y, SQUARE, SQUARE);
+                ctx.fillStyle("rgba(60, 40, 20, 0.6)");
+                ctx.font("bold 12px Arial");
+                ctx.textAlign("left");
+                ctx.textBaseline("top");
+                ctx.fillText(n, x + 4, y + 4);
+            }
+            Point goal = squareCenter(100);
+            ctx.fillStyle("#c99a0e");
+            ctx.font("26px Arial");
+            ctx.textAlign("center");
+            ctx.textBaseline("middle");
+            ctx.fillText("★", goal.x(), goal.y() + 4);
+            ctx.fillStyle("#f3dfa8");
+            ctx.fillRect(0, 500, 500, 50);
+            ctx.fillStyle("rgba(60, 40, 20, 0.6)");
+            ctx.font("bold 14px Arial");
+            ctx.textAlign("right");
+            ctx.fillText("START →  1", 490, START_Y);
+        }
+
+        private void drawLadder(Ctx ctx, int from, int to) {
+            Point a = squareCenter(from), b = squareCenter(to);
+            double dx = b.x() - a.x(), dy = b.y() - a.y(), length = Math.sqrt(dx * dx + dy * dy);
+            double nx = -dy / length * 10, ny = dx / length * 10;  // half the width of the ladder, across it
+            ctx.lineCap("round");
+            ctx.strokeStyle("rgba(0, 0, 0, 0.2)");
+            ctx.lineWidth(6);
+            for (int side : new int[]{-1, 1}) {
+                ctx.beginPath();
+                ctx.moveTo(a.x() + nx * side + 4, a.y() + ny * side + 4);
+                ctx.lineTo(b.x() + nx * side + 4, b.y() + ny * side + 4);
+                ctx.stroke();
+            }
+            ctx.strokeStyle("#c98a4b");
+            ctx.lineWidth(4);
+            for (double d = 12; d &lt; length - 6; d += 16) {
+                double x = a.x() + dx * d / length, y = a.y() + dy * d / length;
+                ctx.beginPath();
+                ctx.moveTo(x - nx, y - ny);
+                ctx.lineTo(x + nx, y + ny);
+                ctx.stroke();
+            }
+            for (int side : new int[]{-1, 1}) {
+                ctx.strokeStyle("#6b4423");
+                ctx.lineWidth(7);
+                ctx.beginPath();
+                ctx.moveTo(a.x() + nx * side, a.y() + ny * side);
+                ctx.lineTo(b.x() + nx * side, b.y() + ny * side);
+                ctx.stroke();
+                ctx.strokeStyle("#a0652e");
+                ctx.lineWidth(4);
+                ctx.stroke();
+            }
+        }
+
+        private void drawSnake(Ctx ctx, List&lt;Point&gt; points, String color) {
+            ctx.lineCap("round");
+            int last = points.size() - 1;
+            for (int pass = 0; pass &lt; 3; pass++) {
+                for (int i = 0; i &lt; last; i++) {
+                    double width = 15 - 10.0 * i / last;
+                    if (pass == 2 &amp;&amp; (i / 2) % 3 != 0) continue;  // the stripes are only on some pieces
+                    ctx.strokeStyle(pass == 0 ? "rgba(30, 20, 10, 0.7)" : pass == 1 ? color : "rgba(0, 0, 0, 0.25)");
+                    ctx.lineWidth(pass == 0 ? width + 4 : width);
+                    ctx.beginPath();
+                    ctx.moveTo(points.get(i).x(), points.get(i).y());
+                    ctx.lineTo(points.get(i + 1).x(), points.get(i + 1).y());
+                    ctx.stroke();
+                }
+            }
+            Point head = points.get(0);
+            double angle = Math.atan2(head.y() - points.get(2).y(), head.x() - points.get(2).x());
+            ctx.save();
+            ctx.translate(head.x(), head.y());
+            ctx.rotate(angle);
+            ctx.strokeStyle("#d42020");  // the tongue
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.moveTo(10, 0);
+            ctx.lineTo(19, 0);
+            ctx.lineTo(23, -4);
+            ctx.moveTo(19, 0);
+            ctx.lineTo(23, 4);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.ellipse(2, 0, 12, 10, 0, 0, Math.PI * 2);
+            ctx.fillStyle(color);
+            ctx.fill();
+            ctx.strokeStyle("rgba(30, 20, 10, 0.7)");
+            ctx.stroke();
+            for (int side : new int[]{-1, 1}) {
+                ctx.fillStyle("white");
+                ctx.beginPath();
+                ctx.arc(5, side * 5, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("#111111");
+                ctx.beginPath();
+                ctx.arc(6, side * 5, 1.8, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        private void drawPiece(Ctx ctx, double x, double y, Color color) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.25)");
+            ctx.beginPath();
+            ctx.ellipse(x, y + 13, 11, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            Ctx.Gradient shine = ctx.createLinearGradient(x - 11, 0, x + 11, 0);
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.55)");
+            shine.addColorStop(0.4, "rgba(255, 255, 255, 0)");
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.25)");
+            ctx.beginPath();
+            ctx.moveTo(x - 11, y + 12);
+            ctx.quadraticCurveTo(x - 9, y + 2, x - 4, y - 3);
+            ctx.lineTo(x + 4, y - 3);
+            ctx.quadraticCurveTo(x + 9, y + 2, x + 11, y + 12);
+            ctx.closePath();
+            ctx.arc(x, y - 9, 7, 0, Math.PI * 2);
+            ctx.fillStyle(color);
+            ctx.fill();
+            ctx.fillStyle(shine);
+            ctx.fill();
+            ctx.strokeStyle("rgba(0, 0, 0, 0.6)");
+            ctx.lineWidth(1.5);
+            ctx.stroke();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new SnakesAndLadders().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let a 6 give another roll.</li>
+    <li>Make the board different every game: place the snakes and ladders at random, but never two on one square.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/snakes-and-ladders/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/snakes-and-ladders/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

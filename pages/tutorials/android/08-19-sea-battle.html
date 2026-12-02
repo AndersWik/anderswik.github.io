@@ -1,0 +1,718 @@
+---
+layout: default
+title: "Sea Battle"
+permalink: /tutorials/android/sea-battle/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, battleship, sea battle, placing ships, probability, hunt and target, density, DoubleArray, pow, nullable array, custom view, onTouchEvent]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sea Battle</h1>
+<p>Sea Battle: place your fleet on a 10 by 10 sea, then take turns with the computer shooting at each other's hidden ships. Ships may not touch, not even at the corners. The hard computer works out where your ships most likely are.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/sea-battle/menu.webp" alt="The menu of Sea Battle" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/sea-battle/game.webp" alt="Sea Battle running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.seabattle</code> and the app name <strong>Sea Battle</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.seabattle</code>.</p>
+
+  <h2>Step 2: Ships and seas</h2>
+<pre><code class="language-kotlin">private class Ship(val name: String, val size: Int, val cells: List&lt;Int&gt;, val across: Boolean, var hits: Int = 0) {
+    val sunk get() = hits == size
+}</code></pre>
+<pre><code class="language-kotlin">private class Sea {
+    var ships = mutableListOf&lt;Ship&gt;()
+    val shots = arrayOfNulls&lt;String&gt;(SIZE * SIZE) // null, "miss", "hit" or "empty"
+}</code></pre>
+<pre><code class="language-kotlin">private val FLEET = listOf(Kind("Carrier", 5), Kind("Battleship", 4), Kind("Cruiser", 3), Kind("Submarine", 3), Kind("Destroyer", 2))</code></pre>
+  <p>A ship knows its squares and how many hits it has taken. <code>sunk</code> is a property with a getter: it is worked out every time it is read. A sea has its ships, and what is known about each square: nothing yet, a miss, a hit, or "empty" when it can't hold a ship.</p>
+
+  <h2>Step 3: Placing ships</h2>
+<pre><code class="language-kotlin">private fun shipCells(start: Int, size: Int, across: Boolean): List&lt;Int&gt;? {
+    val cells = mutableListOf&lt;Int&gt;()
+    for (k in 0 until size) {
+        val r = start / SIZE + if (across) 0 else k
+        val c = start % SIZE + if (across) k else 0
+        if (r &gt;= SIZE || c &gt;= SIZE) return null
+        cells.add(r * SIZE + c)
+    }
+    return cells
+}</code></pre>
+<pre><code class="language-kotlin">private fun neighbors(i: Int): List&lt;Int&gt; {
+    val result = mutableListOf&lt;Int&gt;()
+    for (dr in -1..1) for (dc in -1..1) {
+        val r = i / SIZE + dr
+        val c = i % SIZE + dc
+        if ((dr != 0 || dc != 0) &amp;&amp; r in 0 until SIZE &amp;&amp; c in 0 until SIZE) result.add(r * SIZE + c)
+    }
+    return result
+}</code></pre>
+<pre><code class="language-kotlin">private fun shipAt(sea: Sea, i: Int) = sea.ships.firstOrNull { i in it.cells }</code></pre>
+<pre><code class="language-kotlin">// Ships may not touch, not even at the corners.
+private fun fits(sea: Sea, cells: List&lt;Int&gt;?) =
+    cells != null &amp;&amp; cells.all { i -&gt; shipAt(sea, i) == null &amp;&amp; neighbors(i).all { shipAt(sea, it) == null } }</code></pre>
+<pre><code class="language-kotlin">private fun randomFleet(): Sea {
+    while (true) {
+        val sea = Sea()
+        val placed = FLEET.all { kind -&gt;
+            var ok = false
+            for (tries in 0 until 200) {
+                val across = Random.nextBoolean()
+                val cells = shipCells(Random.nextInt(SIZE * SIZE), kind.size, across)
+                if (fits(sea, cells)) { sea.ships.add(Ship(kind.name, kind.size, cells!!, across)); ok = true; break }
+            }
+            ok
+        }
+        if (placed) return sea
+    }
+}</code></pre>
+  <p>The computer's fleet is placed at random: each ship gets 200 tries to find a place where it fits. If one doesn't, the whole fleet starts over.</p>
+<pre><code class="language-kotlin">private fun placeAt(i: Int) {
+    if (phase != "placing") return
+    val ship = shipAt(mySea, i)
+    if (ship != null) {
+        // Pick a placed ship up again.
+        mySea.ships.remove(ship)
+        toPlace.add(0, FLEET.first { it.name == ship.name })
+        horizontal = ship.across
+        show()
+        return
+    }
+    val kind = toPlace.firstOrNull() ?: return
+    val cells = shipCells(i, kind.size, horizontal)
+    if (fits(mySea, cells)) {
+        mySea.ships.add(Ship(kind.name, kind.size, cells!!, horizontal))
+        toPlace.removeAt(0)
+        Sound.play(Tone(500.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+    } else {
+        Sound.play(Tone(160.0, 120, Wave.SQUARE, 0.06))
+    }
+    show()
+}</code></pre>
+  <p>You place your ships one at a time, by tapping where they should start. Tap a placed ship to pick it up again.</p>
+
+  <h2>Step 4: Shooting</h2>
+<pre><code class="language-kotlin">// Shoot at square i: "miss", "hit" or "sunk", and the ship.
+private fun fire(sea: Sea, i: Int): Pair&lt;String, Ship?&gt; {
+    val ship = shipAt(sea, i)
+    if (ship == null) { sea.shots[i] = "miss"; return "miss" to null }
+    sea.shots[i] = "hit"
+    ship.hits++
+    if (!ship.sunk) return "hit" to ship
+    // Around a sunk ship there can't be another one.
+    for (cell in ship.cells) for (n in neighbors(cell)) if (sea.shots[n] == null) sea.shots[n] = "empty"
+    return "sunk" to ship
+}</code></pre>
+  <p>When a ship sinks, the squares round it are marked empty, since no ship can touch it.</p>
+<pre><code class="language-kotlin">private fun shootEnemy(i: Int) {
+    if (phase != "playing" || !yourTurn || enemySea.shots[i] != null) return
+    val (result, ship) = fire(enemySea, i)
+    lastEnemy = i
+    shotAt = SystemClock.uptimeMillis()
+    shotSound(result)
+    status = when (result) {
+        "miss" -&gt; "${squareName(i)}: a miss."
+        "hit" -&gt; "${squareName(i)}: a hit!"
+        else -&gt; "${squareName(i)}: you sank the ${ship!!.name.lowercase()}!"
+    }
+    if (fleetSunk(enemySea)) { gameOver(true); return }
+    yourTurn = false
+    show()
+    computerSoon()
+}</code></pre>
+<pre><code class="language-kotlin">private fun computerShoots() {
+    val i = if (level == "hard") hardShot(mySea) else easyShot(mySea)
+    val (result, ship) = fire(mySea, i)
+    lastMine = i
+    shotAt = SystemClock.uptimeMillis()
+    shotSound(result)
+    status += " The computer shoots at ${squareName(i)}" + when (result) {
+        "miss" -&gt; ": a miss."
+        "hit" -&gt; " and hits your ${ship!!.name.lowercase()}!"
+        else -&gt; " and sinks your ${ship!!.name.lowercase()}!"
+    }
+    if (fleetSunk(mySea)) { gameOver(false); return }
+    yourTurn = true
+    show()
+}</code></pre>
+
+  <h2>Step 5: The easy computer</h2>
+<pre><code class="language-kotlin">private fun openHits(sea: Sea) = sea.shots.indices.filter { sea.shots[it] == "hit" &amp;&amp; shipAt(sea, it)?.sunk == false }</code></pre>
+<pre><code class="language-kotlin">private fun easyShot(sea: Sea): Int {
+    val hits = openHits(sea)
+    if (hits.isNotEmpty()) {
+        val tries = mutableListOf&lt;Int&gt;()
+        val sameRow = hits.all { it / SIZE == hits[0] / SIZE }
+        val sameCol = hits.all { it % SIZE == hits[0] % SIZE }
+        for (h in hits) for ((dr, dc) in listOf(0 to 1, 0 to -1, 1 to 0, -1 to 0)) {
+            if (hits.size &gt; 1 &amp;&amp; ((sameRow &amp;&amp; dr != 0) || (sameCol &amp;&amp; dc != 0))) continue
+            val r = h / SIZE + dr
+            val c = h % SIZE + dc
+            if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE &amp;&amp; sea.shots[r * SIZE + c] == null) tries.add(r * SIZE + c)
+        }
+        if (tries.isNotEmpty()) return tries.random()
+    }
+    return unshot(sea).random()
+}</code></pre>
+  <p>It shoots at random until it hits, then next to the hit. With two hits in a row, it knows which way the ship lies, and only shoots along that line.</p>
+
+  <h2>Step 6: The hard computer</h2>
+<pre><code class="language-kotlin">private fun hardShot(sea: Sea): Int {
+    val hits = openHits(sea).toSet()
+    val counts = DoubleArray(SIZE * SIZE)
+    for (ship in sea.ships.filter { !it.sunk }) {
+        for (start in 0 until SIZE * SIZE) for (across in listOf(true, false)) {
+            val cells = shipCells(start, ship.size, across) ?: continue
+            if (!cells.all { sea.shots[it] == null || it in hits }) continue
+            val covered = cells.count { it in hits }
+            if (hits.isNotEmpty() &amp;&amp; covered == 0) continue
+            val weight = 20.0.pow(covered)
+            for (i in cells) if (sea.shots[i] == null) counts[i] += weight
+        }
+    }
+    val free = unshot(sea)
+    val top = free.maxOf { counts[it] }
+    return free.filter { counts[it] == top }.random()
+}</code></pre>
+  <p>For every ship still afloat, the hard computer tries every place it could lie: across and down, from every square. A place is possible if all its squares are unknown, or hits on a ship that isn't sunk. Each square gets a point for every possible place over it, and the computer shoots where there are most. Squares in the middle of a big empty area score high, and squares in a corner low.</p>
+  <p>A place that covers hits is much more likely, so it counts 20 times as much for every hit it covers. Once there is a hit, places that don't cover it aren't counted at all.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Try to place a ship touching another, even at a corner: you hear a low buzz, and it doesn't go there.</li>
+    <li>Sink a ship: the squares round it are marked.</li>
+    <li>Against the hard computer, watch where it shoots: rarely at the edges at first.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/seabattle/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.seabattle
+
+// Sea Battle: sink the computer's hidden fleet before it sinks yours.
+//
+// Each sea is 10 x 10 squares, numbered 0 to 99 row by row. The easy
+// computer shoots at random, and around a hit. The hard one counts, for
+// every square, how many ways the ships still afloat could lie over it
+// (much more for ways that cover a hit), and shoots where that is highest.
+//
+// On a phone the seas are shown one above the other: while you place your
+// ships only your own, and while you play the enemy's first.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.pow
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Kind(val name: String, val size: Int)
+    private class Ship(val name: String, val size: Int, val cells: List&lt;Int&gt;, val across: Boolean, var hits: Int = 0) {
+        val sunk get() = hits == size
+    }
+    private class Sea {
+        var ships = mutableListOf&lt;Ship&gt;()
+        val shots = arrayOfNulls&lt;String&gt;(SIZE * SIZE) // null, "miss", "hit" or "empty"
+    }
+
+    private var level = "hard"
+    private var mySea = Sea()
+    private var enemySea = Sea()
+    private var phase = "placing"          // "placing", "playing", "over"
+    private var yourTurn = true
+    private var toPlace = mutableListOf&lt;Kind&gt;()
+    private var horizontal = true
+    private var lastMine: Int? = null
+    private var lastEnemy: Int? = null
+    private var shotAt = 0L
+    private var status = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var myView: SeaView
+    private lateinit var enemyView: SeaView
+    private lateinit var myBox: LinearLayout
+    private lateinit var enemyBox: LinearLayout
+    private lateinit var myList: TextView
+    private lateinit var enemyList: TextView
+    private lateinit var placingBox: LinearLayout
+    private lateinit var startButton: Button
+    private lateinit var statusText: TextView
+    private lateinit var scoreText: TextView
+    private lateinit var seas: LinearLayout
+
+    override val canContinue get() = started &amp;&amp; phase != "over"
+
+    override fun menuOptions(menu: LinearLayout) {
+        level = prefs.getString("level", "hard")!!
+        menu.addView(choice("Computer", listOf("Easy", "Hard"), if (level == "easy") 0 else 1) {
+            level = if (it == 0) "easy" else "hard"; prefs.edit().putString("level", level).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        mySea = Sea()
+        enemySea = randomFleet()
+        phase = "placing"
+        yourTurn = true
+        toPlace = FLEET.toMutableList()
+        horizontal = true
+        lastMine = null
+        lastEnemy = null
+        status = ""
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Sea Battle"))
+        myView = SeaView(this, mine = true)
+        enemyView = SeaView(this, mine = false)
+        myList = text("", 13f, C.TEXT)
+        enemyList = text("", 13f, C.TEXT)
+        myBox = column(Gravity.CENTER_HORIZONTAL).apply {
+            addView(text("Your fleet", 17f, C.INK, bold = true).margins(0, 0, 0, 6))
+            addView(myView, lp())
+            addView(myList.margins(0, 6, 0, 0))
+        }
+        enemyBox = column(Gravity.CENTER_HORIZONTAL).apply {
+            addView(text("Enemy waters", 17f, C.INK, bold = true).margins(0, 0, 0, 6))
+            addView(enemyView, lp())
+            addView(enemyList.margins(0, 6, 0, 0))
+        }
+        seas = column(Gravity.CENTER_HORIZONTAL)
+        card.addView(seas, lp())
+        placingBox = row(Gravity.CENTER)
+        placingBox.addView(button("Rotate", Style.BLACK, 15f) { horizontal = !horizontal; show() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(6) })
+        placingBox.addView(button("Random", Style.BLACK, 15f) { mySea = randomFleet(); toPlace.clear(); show() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(6) })
+        startButton = button("Start", Style.GOLD, 15f) { startBattle() }.apply { typeface = Fonts.bold }
+        placingBox.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(placingBox, lp().apply { topMargin = dp(12) })
+        statusText = text("", 16f, C.TEXT).margins(0, 12, 0, 4)
+        statusText.minLines = 2
+        card.addView(statusText)
+        scoreText = text("", 14f, C.MUTED).margins(0, 0, 0, 10)
+        card.addView(scoreText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "You and the computer each have a fleet of five ships, hidden on a sea of 10 by 10 squares: a carrier (5 squares), a battleship (4), a cruiser (3), a submarine (3) and a destroyer (2).",
+            "First, place your ships on your sea: tap where a ship should go, and press Rotate to turn it. Tap a ship again to pick it up. Or press Random. Ships may not touch each other, not even at the corners.",
+            "Then take turns to shoot: tap a square in the enemy's waters. A white splash is a miss, fire is a hit. When every square of a ship is hit, it sinks, and the squares around it are marked: no other ship can be there.",
+            "Sink the whole enemy fleet before the computer sinks yours.",
+        )))
+        show()
+        if (phase == "playing" &amp;&amp; !yourTurn) computerSoon()
+        return page
+    }
+
+    // --- The seas --------------------------------------------------------------------------
+
+    private fun shipCells(start: Int, size: Int, across: Boolean): List&lt;Int&gt;? {
+        val cells = mutableListOf&lt;Int&gt;()
+        for (k in 0 until size) {
+            val r = start / SIZE + if (across) 0 else k
+            val c = start % SIZE + if (across) k else 0
+            if (r &gt;= SIZE || c &gt;= SIZE) return null
+            cells.add(r * SIZE + c)
+        }
+        return cells
+    }
+
+    private fun neighbors(i: Int): List&lt;Int&gt; {
+        val result = mutableListOf&lt;Int&gt;()
+        for (dr in -1..1) for (dc in -1..1) {
+            val r = i / SIZE + dr
+            val c = i % SIZE + dc
+            if ((dr != 0 || dc != 0) &amp;&amp; r in 0 until SIZE &amp;&amp; c in 0 until SIZE) result.add(r * SIZE + c)
+        }
+        return result
+    }
+
+    private fun shipAt(sea: Sea, i: Int) = sea.ships.firstOrNull { i in it.cells }
+
+    // Ships may not touch, not even at the corners.
+    private fun fits(sea: Sea, cells: List&lt;Int&gt;?) =
+        cells != null &amp;&amp; cells.all { i -&gt; shipAt(sea, i) == null &amp;&amp; neighbors(i).all { shipAt(sea, it) == null } }
+
+    private fun randomFleet(): Sea {
+        while (true) {
+            val sea = Sea()
+            val placed = FLEET.all { kind -&gt;
+                var ok = false
+                for (tries in 0 until 200) {
+                    val across = Random.nextBoolean()
+                    val cells = shipCells(Random.nextInt(SIZE * SIZE), kind.size, across)
+                    if (fits(sea, cells)) { sea.ships.add(Ship(kind.name, kind.size, cells!!, across)); ok = true; break }
+                }
+                ok
+            }
+            if (placed) return sea
+        }
+    }
+
+    // Shoot at square i: "miss", "hit" or "sunk", and the ship.
+    private fun fire(sea: Sea, i: Int): Pair&lt;String, Ship?&gt; {
+        val ship = shipAt(sea, i)
+        if (ship == null) { sea.shots[i] = "miss"; return "miss" to null }
+        sea.shots[i] = "hit"
+        ship.hits++
+        if (!ship.sunk) return "hit" to ship
+        // Around a sunk ship there can't be another one.
+        for (cell in ship.cells) for (n in neighbors(cell)) if (sea.shots[n] == null) sea.shots[n] = "empty"
+        return "sunk" to ship
+    }
+
+    private fun fleetSunk(sea: Sea) = sea.ships.all { it.sunk }
+    private fun openHits(sea: Sea) = sea.shots.indices.filter { sea.shots[it] == "hit" &amp;&amp; shipAt(sea, it)?.sunk == false }
+    private fun unshot(sea: Sea) = sea.shots.indices.filter { sea.shots[it] == null }
+
+    private fun easyShot(sea: Sea): Int {
+        val hits = openHits(sea)
+        if (hits.isNotEmpty()) {
+            val tries = mutableListOf&lt;Int&gt;()
+            val sameRow = hits.all { it / SIZE == hits[0] / SIZE }
+            val sameCol = hits.all { it % SIZE == hits[0] % SIZE }
+            for (h in hits) for ((dr, dc) in listOf(0 to 1, 0 to -1, 1 to 0, -1 to 0)) {
+                if (hits.size &gt; 1 &amp;&amp; ((sameRow &amp;&amp; dr != 0) || (sameCol &amp;&amp; dc != 0))) continue
+                val r = h / SIZE + dr
+                val c = h % SIZE + dc
+                if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE &amp;&amp; sea.shots[r * SIZE + c] == null) tries.add(r * SIZE + c)
+            }
+            if (tries.isNotEmpty()) return tries.random()
+        }
+        return unshot(sea).random()
+    }
+
+    private fun hardShot(sea: Sea): Int {
+        val hits = openHits(sea).toSet()
+        val counts = DoubleArray(SIZE * SIZE)
+        for (ship in sea.ships.filter { !it.sunk }) {
+            for (start in 0 until SIZE * SIZE) for (across in listOf(true, false)) {
+                val cells = shipCells(start, ship.size, across) ?: continue
+                if (!cells.all { sea.shots[it] == null || it in hits }) continue
+                val covered = cells.count { it in hits }
+                if (hits.isNotEmpty() &amp;&amp; covered == 0) continue
+                val weight = 20.0.pow(covered)
+                for (i in cells) if (sea.shots[i] == null) counts[i] += weight
+            }
+        }
+        val free = unshot(sea)
+        val top = free.maxOf { counts[it] }
+        return free.filter { counts[it] == top }.random()
+    }
+
+    private fun squareName(i: Int) = "${LETTERS[i % SIZE]}${i / SIZE + 1}"
+
+    // --- Playing ---------------------------------------------------------------------------
+
+    private fun placeAt(i: Int) {
+        if (phase != "placing") return
+        val ship = shipAt(mySea, i)
+        if (ship != null) {
+            // Pick a placed ship up again.
+            mySea.ships.remove(ship)
+            toPlace.add(0, FLEET.first { it.name == ship.name })
+            horizontal = ship.across
+            show()
+            return
+        }
+        val kind = toPlace.firstOrNull() ?: return
+        val cells = shipCells(i, kind.size, horizontal)
+        if (fits(mySea, cells)) {
+            mySea.ships.add(Ship(kind.name, kind.size, cells!!, horizontal))
+            toPlace.removeAt(0)
+            Sound.play(Tone(500.0, 60, Wave.TRIANGLE, 0.12, attackMs = 1))
+        } else {
+            Sound.play(Tone(160.0, 120, Wave.SQUARE, 0.06))
+        }
+        show()
+    }
+
+    private fun startBattle() {
+        if (toPlace.isNotEmpty()) return
+        phase = "playing"
+        yourTurn = true
+        status = "Fire! Tap a square in the enemy's waters."
+        show()
+    }
+
+    private fun shotSound(result: String) = when (result) {
+        "miss" -&gt; Sound.play(Tone(900.0, 200, Wave.SINE, 0.12, toFreq = 300.0))
+        "hit" -&gt; Sound.play(Tone(120.0, 300, Wave.SAWTOOTH, 0.2, toFreq = 50.0))
+        else -&gt; Sound.play(Tone(120.0, 300, Wave.SAWTOOTH, 0.2, toFreq = 50.0), Tone(80.0, 600, Wave.SAWTOOTH, 0.2, toFreq = 30.0, delayMs = 250))
+    }
+
+    private fun shootEnemy(i: Int) {
+        if (phase != "playing" || !yourTurn || enemySea.shots[i] != null) return
+        val (result, ship) = fire(enemySea, i)
+        lastEnemy = i
+        shotAt = SystemClock.uptimeMillis()
+        shotSound(result)
+        status = when (result) {
+            "miss" -&gt; "${squareName(i)}: a miss."
+            "hit" -&gt; "${squareName(i)}: a hit!"
+            else -&gt; "${squareName(i)}: you sank the ${ship!!.name.lowercase()}!"
+        }
+        if (fleetSunk(enemySea)) { gameOver(true); return }
+        yourTurn = false
+        show()
+        computerSoon()
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) computerShoots() }, COMPUTER_DELAY)
+    }
+
+    private fun computerShoots() {
+        val i = if (level == "hard") hardShot(mySea) else easyShot(mySea)
+        val (result, ship) = fire(mySea, i)
+        lastMine = i
+        shotAt = SystemClock.uptimeMillis()
+        shotSound(result)
+        status += " The computer shoots at ${squareName(i)}" + when (result) {
+            "miss" -&gt; ": a miss."
+            "hit" -&gt; " and hits your ${ship!!.name.lowercase()}!"
+            else -&gt; " and sinks your ${ship!!.name.lowercase()}!"
+        }
+        if (fleetSunk(mySea)) { gameOver(false); return }
+        yourTurn = true
+        show()
+    }
+
+    private fun gameOver(youWon: Boolean) {
+        phase = "over"
+        val key = if (youWon) "won-you" else "won-computer"
+        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
+        val shots = enemySea.shots.count { it == "miss" || it == "hit" }
+        status = if (youWon) "You sank the whole enemy fleet in $shots shots. You win! 🎉"
+            else "The computer sank your whole fleet. Its ships are shown now."
+        if (youWon) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        show()
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun fleetText(sea: Sea, placing: Boolean): CharSequence {
+        val b = android.text.SpannableStringBuilder()
+        FLEET.forEachIndexed { n, kind -&gt;
+            if (n &gt; 0) b.append("    ")
+            val ship = sea.ships.firstOrNull { it.name == kind.name }
+            val start = b.length
+            b.append("${kind.name} ${"■".repeat(kind.size)}")
+            if (ship != null &amp;&amp; ship.sunk) {
+                b.setSpan(android.text.style.StrikethroughSpan(), start, b.length, 0)
+                b.setSpan(android.text.style.ForegroundColorSpan(0xffaaaaaa.toInt()), start, b.length, 0)
+            } else if (placing &amp;&amp; toPlace.firstOrNull() == kind) {
+                b.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, b.length, 0)
+                b.setSpan(android.text.style.ForegroundColorSpan(0xff1a5f99.toInt()), start, b.length, 0)
+            }
+        }
+        return b
+    }
+
+    private fun show() {
+        if (!::seas.isInitialized) return
+        // Placing: only your sea. Playing: the enemy's waters first, and yours smaller under them.
+        seas.removeAllViews()
+        if (phase == "placing") {
+            seas.addView(myBox, lp())
+        } else {
+            seas.addView(enemyBox, lp())
+            seas.addView(myBox, LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.62f).toInt(), WRAP).apply { topMargin = dp(16) })
+        }
+        myList.text = fleetText(mySea, phase == "placing")
+        enemyList.text = fleetText(enemySea, false)
+        placingBox.visibility = if (phase == "placing") View.VISIBLE else View.GONE
+        startButton.enabled(toPlace.isEmpty())
+        if (phase == "placing") {
+            status = toPlace.firstOrNull()?.let { "Place your ${it.name.lowercase()} (${it.size} squares): tap on your sea." }
+                ?: "Your fleet is ready. Press Start!"
+        }
+        statusText.text = status
+        val you = prefs.getInt("won-you", 0)
+        val computer = prefs.getInt("won-computer", 0)
+        scoreText.text = if (you + computer &gt; 0) "Games won: you $you, the computer $computer." else ""
+        myView.invalidate()
+        enemyView.invalidate()
+        if (lastMine != null || lastEnemy != null) {
+            val thisGame = game
+            fun splash(n: Int) {
+                if (n &gt; 0) handler.postDelayed({ if (thisGame == game) { myView.invalidate(); enemyView.invalidate(); splash(n - 1) } }, 33)
+            }
+            splash(20)
+        }
+    }
+
+    inner class SeaView(context: Context, private val mine: Boolean) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var preview: Int? = null // the square your finger is on, while placing
+
+        init { contentDescription = if (mine) "Your fleet" else "Enemy waters" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        private fun pad() = dpf(4)
+        private fun step() = (width - 2 * pad()) / (SIZE + 1)
+
+        override fun onDraw(canvas: Canvas) {
+            val sea = if (mine) mySea else enemySea
+            val p = pad()
+            val s = step()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff0d3b66.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(8), dpf(8), paint)
+            // The letters along the top, and the numbers down the side.
+            paint.color = 0xbfffffff.toInt()
+            paint.typeface = Fonts.bold
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = s * 0.42f
+            for (k in 0 until SIZE) {
+                canvas.drawText(LETTERS[k].toString(), p + (k + 1.5f) * s, p + s * 0.5f + paint.textSize * 0.36f, paint)
+                canvas.drawText("${k + 1}", p + s * 0.5f, p + (k + 1.5f) * s + paint.textSize * 0.36f, paint)
+            }
+            val showShips = mine || phase == "over"
+            val previewCells = if (mine &amp;&amp; phase == "placing") preview?.let { i -&gt;
+                toPlace.firstOrNull()?.let { kind -&gt; val cells = shipCells(i, kind.size, horizontal); (cells ?: listOf(i)) to fits(mySea, cells) }
+            } else null
+            val last = if (mine) lastMine else lastEnemy
+            val open = !mine &amp;&amp; phase == "playing" &amp;&amp; yourTurn
+            for (i in 0 until SIZE * SIZE) {
+                val x = p + (i % SIZE + 1) * s
+                val y = p + (i / SIZE + 1) * s
+                val rect = RectF(x + 0.5f, y + 0.5f, x + s - 0.5f, y + s - 0.5f)
+                val ship = shipAt(sea, i)
+                val shot = sea.shots[i]
+                if (ship != null &amp;&amp; (showShips || ship.sunk)) {
+                    val place = ship.cells.indexOf(i)
+                    val round = s / 2
+                    val small = dpf(2)
+                    val first = place == 0
+                    val lastCell = place == ship.size - 1
+                    val radii = if (ship.across) floatArrayOf(
+                        if (first) round else small, if (first) round else small, if (lastCell) round else small, if (lastCell) round else small,
+                        if (lastCell) round else small, if (lastCell) round else small, if (first) round else small, if (first) round else small)
+                    else floatArrayOf(
+                        if (first) round else small, if (first) round else small, if (first) round else small, if (first) round else small,
+                        if (lastCell) round else small, if (lastCell) round else small, if (lastCell) round else small, if (lastCell) round else small)
+                    paint.shader = if (ship.sunk) LinearGradient(rect.left, rect.top, rect.right, rect.bottom, 0xff5a4a44.toInt(), 0xff2e2420.toInt(), Shader.TileMode.CLAMP)
+                        else LinearGradient(rect.left, rect.top, rect.right, rect.bottom, 0xffa7b0bb.toInt(), 0xff6b7480.toInt(), Shader.TileMode.CLAMP)
+                    canvas.drawPath(android.graphics.Path().apply { addRoundRect(rect, radii, android.graphics.Path.Direction.CW) }, paint)
+                    paint.shader = null
+                } else {
+                    paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, 0xff2a7fc0.toInt(), 0xff1a5f99.toInt(), Shader.TileMode.CLAMP)
+                    canvas.drawRoundRect(rect, dpf(2), dpf(2), paint)
+                    paint.shader = null
+                }
+                previewCells?.let { (cells, good) -&gt;
+                    if (i in cells) {
+                        paint.color = if (good) 0xd978e68c.toInt() else 0xd9f05a5a.toInt()
+                        canvas.drawRoundRect(rect, dpf(2), dpf(2), paint)
+                    }
+                }
+                when (shot) {
+                    "miss" -&gt; {
+                        paint.color = 0x4dffffff
+                        canvas.drawCircle(rect.centerX(), rect.centerY(), s * 0.16f + dpf(3), paint)
+                        paint.color = 0xd9ffffff.toInt()
+                        canvas.drawCircle(rect.centerX(), rect.centerY(), s * 0.16f, paint)
+                    }
+                    "empty" -&gt; {
+                        paint.color = 0x59ffffff
+                        canvas.drawCircle(rect.centerX(), rect.centerY(), s * 0.08f, paint)
+                    }
+                    "hit" -&gt; {
+                        val r = if (ship?.sunk == true) s * 0.18f else s * 0.32f
+                        paint.shader = if (ship?.sunk == true) RadialGradient(rect.centerX(), rect.centerY(), r, 0xffff8a50.toInt(), 0xff8b1d12.toInt(), Shader.TileMode.CLAMP)
+                            else RadialGradient(rect.centerX(), rect.centerY(), r, intArrayOf(0xfffff3a0.toInt(), 0xffff9a1f.toInt(), 0xffd4231a.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                        if (ship?.sunk != true) paint.setShadowLayer(dpf(4), 0f, 0f, 0xccff781e.toInt())
+                        canvas.drawCircle(rect.centerX(), rect.centerY(), r, paint)
+                        paint.shader = null
+                        paint.clearShadowLayer()
+                    }
+                }
+                // The latest shot: a ring that grows, like a splash.
+                if (i == last) {
+                    val t = ((SystemClock.uptimeMillis() - shotAt) / 600f).coerceIn(0f, 1f)
+                    if (t &lt; 1f) {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = dpf(2)
+                        paint.color = android.graphics.Color.argb(((1 - t) * 255).toInt(), 255, 255, 255)
+                        canvas.drawCircle(rect.centerX(), rect.centerY(), s * (0.3f + 0.5f * t), paint)
+                        paint.style = Paint.Style.FILL
+                    }
+                }
+                if (open &amp;&amp; shot == null &amp;&amp; i == preview) {
+                    paint.color = 0x665fa8e0
+                    canvas.drawRoundRect(rect, dpf(2), dpf(2), paint)
+                }
+            }
+        }
+
+        private fun squareAt(x: Float, y: Float): Int? {
+            val c = ((x - pad()) / step()).toInt() - 1
+            val r = ((y - pad()) / step()).toInt() - 1
+            return if (r in 0 until SIZE &amp;&amp; c in 0 until SIZE) r * SIZE + c else null
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -&gt; { preview = squareAt(event.x, event.y); invalidate() }
+                MotionEvent.ACTION_UP -&gt; {
+                    preview = null
+                    squareAt(event.x, event.y)?.let { if (mine) placeAt(it) else shootEnemy(it) }
+                    invalidate()
+                    performClick()
+                }
+                MotionEvent.ACTION_CANCEL -&gt; { preview = null; invalidate() }
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 10
+        const val LETTERS = "ABCDEFGHIJ"
+        const val COMPUTER_DELAY = 700L // ms before the computer shoots
+        private val FLEET = listOf(Kind("Carrier", 5), Kind("Battleship", 4), Kind("Cruiser", 3), Kind("Submarine", 3), Kind("Destroyer", 2))
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the hard computer's counts on your own sea as a heat map.</li>
+    <li>Add the "salvo" rule: one shot for each ship you have left.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/sea-battle/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

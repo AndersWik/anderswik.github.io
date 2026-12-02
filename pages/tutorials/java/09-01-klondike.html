@@ -1,0 +1,838 @@
+---
+layout: default
+title: "Klondike"
+permalink: /tutorials/java/klondike/
+chapter: "09"
+chapter_title: "Solitaire"
+keywords: ["java", "swing", "solitaire", "Klondike", "patience", "piles", "Map", "List", "subList", "drag and drop", "MouseListener", "Rectangle2D", "createIntersection", "undo", "JSON", "Preferences", "Timer", "CardView", "Cards.draw"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Klondike</h1>
+<p>Klondike, the classic solitaire: build the four suits from ace to king on the foundations, using the seven columns where cards go down in alternating colors. Drag the cards, or click one to send it where it fits best. Undo as far back as you like, and the game is saved, so you can come back to it.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/klondike/menu.webp" alt="The menu of Klondike" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/klondike/game.webp" alt="Klondike running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>klondike</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Klondike.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>, <a href="/tutorials/java/checklist/"><code>Json.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Klondike</code></pre>
+
+  <h2>Step 2: Piles with names</h2>
+<pre><code class="language-java">private final List&lt;String&gt; names = List.of("stock", "waste", "f0", "f1", "f2", "f3", "t0", "t1", "t2", "t3", "t4", "t5", "t6");</code></pre>
+<pre><code class="language-java">private List&lt;Card&gt; pile(String name) {
+    return piles.get(name);
+}</code></pre>
+<pre><code class="language-java">private Card top(String name) {
+    List&lt;Card&gt; p = pile(name);
+    return p.isEmpty() ? null : p.get(p.size() - 1);
+}</code></pre>
+  <p>Every pile has a name: "stock" (face down), "waste" (turned over from it), "f0" to "f3" (the foundations) and "t0" to "t6" (the columns). The piles are a map from name to a list of cards, with the top card last. A name's first letter says what kind of pile it is: <code>name.charAt(0) == 'f'</code>.</p>
+<pre><code class="language-java">private void newGame() {
+    finishing = false;
+    if (finisher != null) finisher.stop();
+    List&lt;Card&gt; deck = new ArrayList&lt;&gt;();
+    for (PlayingCard c : Cards.deck()) deck.add(new Card(c, false));
+    piles = new HashMap&lt;&gt;();
+    for (String n : names) piles.put(n, new ArrayList&lt;&gt;());
+    for (int i = 0; i &lt; 7; i++) {
+        List&lt;Card&gt; col = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt;= i; k++) col.add(deck.remove(0));
+        col.get(col.size() - 1).up = true;
+        piles.put("t" + i, col);
+    }
+    piles.put("stock", deck);  // the 24 cards that are left
+    moves = 0;
+    seconds = 0;
+    started = false;
+    won = false;
+    history.clear();
+    status = "Drag the cards, or click a card to move it.";
+    save();
+}</code></pre>
+
+  <h2>Step 3: The rules</h2>
+<pre><code class="language-java">private boolean canPlace(List&lt;Card&gt; cards, String name) {
+    Card first = cards.get(0);
+    Card t = top(name);
+    if (name.charAt(0) == 'f') {
+        if (cards.size() != 1) return false;
+        if (t == null) return first.rank() == 1;
+        return first.suit().equals(t.suit()) &amp;&amp; first.rank() == t.rank() + 1;
+    }
+    if (name.charAt(0) == 't') {
+        if (t == null) return first.rank() == 13;
+        return t.up &amp;&amp; t.red() != first.red() &amp;&amp; t.rank() == first.rank() + 1;
+    }
+    return false;  // nothing can be put on the stock or the waste
+}</code></pre>
+  <p>On a foundation: an ace on an empty one, then the next card of the same suit. On a column: a king on an empty one, then a card one lower of the other color.</p>
+<pre><code class="language-java">private boolean canPickUp(String name, int index) {
+    List&lt;Card&gt; p = pile(name);
+    if (index &lt; 0 || index &gt;= p.size() || !p.get(index).up) return false;
+    if (name.equals("waste") || name.charAt(0) == 'f') return index == p.size() - 1;
+    return name.charAt(0) == 't';
+}</code></pre>
+<pre><code class="language-java">private void moveCards(String from, int index, String to) {
+    remember();
+    List&lt;Card&gt; source = pile(from);
+    List&lt;Card&gt; moving = new ArrayList&lt;&gt;(source.subList(index, source.size()));
+    source.subList(index, source.size()).clear();
+    pile(to).addAll(moving);
+    if (from.charAt(0) == 't' &amp;&amp; top(from) != null) top(from).up = true;
+    afterMove();
+}</code></pre>
+  <p>Moving a run of cards from a column is a <code>subList</code>: a view into part of a list. Copying it into a new list, then clearing the view, cuts the run out of the column.</p>
+<pre><code class="language-java">private void dealFromStock() {
+    if (pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty()) return;
+    remember();
+    if (pile("stock").isEmpty()) {
+        // Turn the waste over to make a new stock.
+        List&lt;Card&gt; stock = new ArrayList&lt;&gt;(pile("waste"));
+        java.util.Collections.reverse(stock);
+        for (Card c : stock) c.up = false;
+        piles.put("stock", stock);
+        piles.put("waste", new ArrayList&lt;&gt;());
+    } else {
+        for (int i = 0; i &lt; draw &amp;&amp; !pile("stock").isEmpty(); i++) {
+            Card c = pile("stock").remove(pile("stock").size() - 1);
+            c.up = true;
+            pile("waste").add(c);
+        }
+    }
+    afterMove();
+}</code></pre>
+
+  <h2>Step 4: Undo</h2>
+<pre><code class="language-java">private void remember() {
+    history.add(Json.write(stateJson()));
+    if (history.size() &gt; MAX_UNDO) history.remove(0);
+}</code></pre>
+<pre><code class="language-java">private void undo() {
+    if (history.isEmpty() || won) return;
+    finishing = false;
+    if (finisher != null) finisher.stop();
+    readState(Json.object(history.remove(history.size() - 1)));
+    save();
+    render();
+}</code></pre>
+  <p>Before every move, the whole game is written as JSON and kept in a list, up to 200 of them. Undoing reads the last one back. The same JSON is what is saved in <code>Preferences</code>, so one way of writing the game does both jobs.</p>
+
+  <h2>Step 5: A click: the smart move</h2>
+<pre><code class="language-java">// Where a clicked card goes: home first, then a column with cards, then an empty one.
+private boolean smartMove(String from, int index) {
+    List&lt;Card&gt; moving = new ArrayList&lt;&gt;(pile(from).subList(index, pile(from).size()));
+    List&lt;String&gt; targets = new ArrayList&lt;&gt;();
+    if (moving.size() == 1 &amp;&amp; from.charAt(0) != 'f') targets.addAll(foundations);
+    List&lt;String&gt; others = columns.stream().filter(c -&gt; !c.equals(from)).toList();
+    for (String o : others) if (!pile(o).isEmpty()) targets.add(o);
+    // A king that is already at the bottom of a column stays there.
+    if (!(from.charAt(0) == 't' &amp;&amp; index == 0)) for (String o : others) if (pile(o).isEmpty()) targets.add(o);
+    for (String to : targets) {
+        if (canPlace(moving, to)) {
+            moveCards(from, index, to);
+            return true;
+        }
+    }
+    return false;
+}</code></pre>
+  <p>A click sends a card home to a foundation if it can, otherwise onto a column with cards, then an empty one. If nothing fits, the card shakes.</p>
+
+  <h2>Step 6: Dragging</h2>
+<pre><code class="language-java">private void press(double x, double y) {
+    if (won || finishing) return;
+    Hit at = hit(x, y);
+    if (at == null) return;
+    if (at.pile().equals("stock")) {
+        dealFromStock();
+        return;
+    }
+    if (!canPickUp(at.pile(), at.index())) return;
+    pressFrom = at.pile();
+    pressIndex = at.index();
+    pressX = x;
+    pressY = y;
+    grabDx = x - at.rect().getX();
+    grabDy = y - at.rect().getY();
+    dragging = false;
+}</code></pre>
+<pre><code class="language-java">private void drag(double x, double y) {
+    if (pressFrom == null) return;
+    if (!dragging &amp;&amp; Math.hypot(x - pressX, y - pressY) &lt; DRAG_START) return;
+    dragging = true;
+    dragX = x;
+    dragY = y;
+    repaint();
+}</code></pre>
+<pre><code class="language-java">private void release(double x, double y) {
+    String from = pressFrom;
+    if (from == null) return;
+    pressFrom = null;
+    if (!dragging) {
+        if (!smartMove(from, pressIndex)) shake();
+        return;
+    }
+    dragging = false;
+    String to = dropTarget(from, x - grabDx, y - grabDy);
+    if (to != null) moveCards(from, pressIndex, to);
+    else repaint();
+}</code></pre>
+  <p>A press only remembers where it was. If the mouse moves more than a few pixels, it becomes a drag, and the cards follow the mouse, held at the same spot as you grabbed them. If not, it was a click.</p>
+<pre><code class="language-java">// The pile the dragged card overlaps most, among those it may go on.
+private String dropTarget(String from, double left, double top) {
+    double em = em();
+    Rectangle2D held = new Rectangle2D.Double(left, top, 4.6 * em, 6.6 * em);
+    List&lt;Card&gt; moving = new ArrayList&lt;&gt;(pile(from).subList(pressIndex, pile(from).size()));
+    String best = null;
+    double bestArea = 0;
+    for (String name : names) {
+        if (name.equals(from) || !canPlace(moving, name)) continue;
+        Rectangle2D last = pileRect(name);
+        for (Hit h : cardRects) if (h.pile().equals(name)) last = h.rect();
+        Rectangle2D overlap = held.createIntersection(last);
+        double area = overlap.getWidth() &gt; 0 &amp;&amp; overlap.getHeight() &gt; 0 ? overlap.getWidth() * overlap.getHeight() : 0;
+        if (area &gt; bestArea) {
+            best = name;
+            bestArea = area;
+        }
+    }
+    return best;
+}</code></pre>
+  <p>Where do the cards go when let go? The pile they overlap the most, of those they may go on: <code>createIntersection</code> gives the rectangle where two rectangles overlap, and its area says how much.</p>
+
+  <h2>Step 7: Finishing</h2>
+<pre><code class="language-java">private void finishStep() {
+    if (!finishing) {
+        finisher.stop();
+        return;
+    }
+    // Send home the lowest card that can go.
+    String best = null;
+    for (String c : columns) {
+        Card card = top(c);
+        if (card == null) continue;
+        boolean fits = foundations.stream().anyMatch(f -&gt; canPlace(List.of(card), f));
+        if ((best == null || card.rank() &lt; top(best).rank()) &amp;&amp; fits) best = c;
+    }
+    if (best == null) {
+        finishing = false;
+        finisher.stop();
+        return;
+    }
+    smartMove(best, pile(best).size() - 1);
+}</code></pre>
+  <p>When every card is face up and the stock is empty, the game is as good as won, and Finish sends the cards home one by one, lowest first, with a timer.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Drag a card onto a column where it fits: it stays. Where it doesn't: it goes back.</li>
+    <li>Click an ace: it flies home.</li>
+    <li>Undo ten times, and redo the moves differently.</li>
+    <li>Close the app in the middle, and Continue: the same game.</li>
+    <li>Pick Draw 3 in the menu.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Klondike.java</strong></p>
+<pre><code class="language-java">// Klondike solitaire.
+//
+// The piles have names: "stock" (face down, top left), "waste" (the cards
+// turned over from it), "f0"-"f3" (the four foundations, ace to king by
+// suit) and "t0"-"t6" (the seven columns). Each pile is a list of cards,
+// with the top card last.
+//
+// A click sends a card to where it fits best: home to a foundation if it
+// can, otherwise onto another column. A drag puts it where it is dropped.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.swing.*;
+
+public class Klondike extends Game {
+    static final double DOWN_GAP = 0.6;   // em between face-down cards in a column
+    static final double UP_GAP = 2.2;     // em between face-up cards: enough to see the corner
+    static final double WASTE_GAP = 1.4;  // em between the fanned cards on the waste (draw 3)
+    static final int DRAG_START = 6;      // pixels the mouse must move before a click becomes a drag
+    static final int MAX_UNDO = 200;
+    static final int PAD = 8;
+
+    private static final class Card {
+        final PlayingCard card;
+        boolean up;
+
+        Card(PlayingCard card, boolean up) {
+            this.card = card;
+            this.up = up;
+        }
+
+        int rank() { return card.rank(); }
+
+        String suit() { return card.suit(); }
+
+        boolean red() { return card.red(); }
+    }
+
+    private final List&lt;String&gt; names = List.of("stock", "waste", "f0", "f1", "f2", "f3", "t0", "t1", "t2", "t3", "t4", "t5", "t6");
+    private final List&lt;String&gt; columns = List.of("t0", "t1", "t2", "t3", "t4", "t5", "t6");
+    private final List&lt;String&gt; foundations = List.of("f0", "f1", "f2", "f3");
+
+    private Map&lt;String, List&lt;Card&gt;&gt; piles = new HashMap&lt;&gt;();
+    private int draw = 1, moves = 0, seconds = 0;
+    private boolean started = false, won = false, finishing = false;
+    private final List&lt;String&gt; history = new ArrayList&lt;&gt;();  // the game before each move, for Undo
+    private String status = "Drag the cards, or click a card to move it.";
+    private Timer clock, finisher;
+
+    private BoardView board;
+    private JLabel countsText;
+    private Ui.Text statusText;
+    private Ui.Button undoButton, finishButton;
+
+    public Klondike() {
+        super("Klondike");
+    }
+
+    @Override protected boolean canContinue() { return load(true); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        draw = prefs.getInt("draw", 1);
+        menu.add(choice("Draw", List.of("1 card", "3 cards"), draw == 3 ? 1 : 0, i -&gt; {
+            draw = i == 1 ? 3 : 1;
+            prefs.putInt("draw", draw);
+        }));
+    }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() {
+        if (clock != null) clock.stop();
+        if (finisher != null) finisher.stop();
+        finishing = false;
+        save();
+    }
+
+    @Override protected JComponent buildGame() {
+        if (piles.isEmpty() &amp;&amp; !load(false)) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Klondike"));
+        countsText = Ui.label("", 18, Ui.TEXT, false);
+        undoButton = Ui.button("Undo", Ui.Style.BLACK, 15, this::undo).compact();
+        Ui.Button restart = Ui.button("New game", Ui.Style.BLACK, 15, () -&gt; {
+            newGame();
+            render();
+        }).compact();
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setOpaque(false);
+        bar.add(countsText, BorderLayout.WEST);
+        bar.add(Ui.inline(6, undoButton, restart), BorderLayout.EAST);
+        bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
+        card.add(bar);
+        card.add(Ui.gap(10));
+        board = new BoardView();
+        card.add(board);
+        statusText = Ui.text(status, 16, Ui.TEXT);
+        card.add(Ui.gap(10));
+        card.add(statusText);
+        finishButton = Ui.mainButton("Finish: send all cards home", this::finishGame);
+        card.add(Ui.gap(8));
+        card.add(finishButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Move all 52 cards to the four piles at the top right, one pile for each suit, from the ace up to the king.",
+            "In the seven columns, put a card on one that is one higher and the other color: a red 9 on a black 10. You can move a whole run of cards at once.",
+            "Only a king, or a run that starts with a king, can go in an empty column.",
+            "When a column's face-up cards are moved away, the card under them turns over.",
+            "Click the pile at the top left to turn over 1 or 3 new cards. When it is empty, click it again to start it over.",
+            "Click a card to send it where it fits best: home to its pile if it can, otherwise to a column. Or drag it where you want it.",
+            "Your game is saved, so you can come back to it later.")));
+        render();
+        // The clock starts with the first move.
+        clock = Ui.every(1000, () -&gt; {
+            if (started &amp;&amp; !won) {
+                seconds++;
+                countsText.setText("Moves " + moves + " · " + timeString(seconds));
+                if (seconds % 10 == 0) save();
+            }
+        });
+        return page.root();
+    }
+
+    // --- The game ----------------------------------------------------------------------
+
+    private List&lt;Card&gt; pile(String name) {
+        return piles.get(name);
+    }
+
+    private Card top(String name) {
+        List&lt;Card&gt; p = pile(name);
+        return p.isEmpty() ? null : p.get(p.size() - 1);
+    }
+
+    private void newGame() {
+        finishing = false;
+        if (finisher != null) finisher.stop();
+        List&lt;Card&gt; deck = new ArrayList&lt;&gt;();
+        for (PlayingCard c : Cards.deck()) deck.add(new Card(c, false));
+        piles = new HashMap&lt;&gt;();
+        for (String n : names) piles.put(n, new ArrayList&lt;&gt;());
+        for (int i = 0; i &lt; 7; i++) {
+            List&lt;Card&gt; col = new ArrayList&lt;&gt;();
+            for (int k = 0; k &lt;= i; k++) col.add(deck.remove(0));
+            col.get(col.size() - 1).up = true;
+            piles.put("t" + i, col);
+        }
+        piles.put("stock", deck);  // the 24 cards that are left
+        moves = 0;
+        seconds = 0;
+        started = false;
+        won = false;
+        history.clear();
+        status = "Drag the cards, or click a card to move it.";
+        save();
+    }
+
+    private boolean canPlace(List&lt;Card&gt; cards, String name) {
+        Card first = cards.get(0);
+        Card t = top(name);
+        if (name.charAt(0) == 'f') {
+            if (cards.size() != 1) return false;
+            if (t == null) return first.rank() == 1;
+            return first.suit().equals(t.suit()) &amp;&amp; first.rank() == t.rank() + 1;
+        }
+        if (name.charAt(0) == 't') {
+            if (t == null) return first.rank() == 13;
+            return t.up &amp;&amp; t.red() != first.red() &amp;&amp; t.rank() == first.rank() + 1;
+        }
+        return false;  // nothing can be put on the stock or the waste
+    }
+
+    private boolean canPickUp(String name, int index) {
+        List&lt;Card&gt; p = pile(name);
+        if (index &lt; 0 || index &gt;= p.size() || !p.get(index).up) return false;
+        if (name.equals("waste") || name.charAt(0) == 'f') return index == p.size() - 1;
+        return name.charAt(0) == 't';
+    }
+
+    private void remember() {
+        history.add(Json.write(stateJson()));
+        if (history.size() &gt; MAX_UNDO) history.remove(0);
+    }
+
+    private void moveCards(String from, int index, String to) {
+        remember();
+        List&lt;Card&gt; source = pile(from);
+        List&lt;Card&gt; moving = new ArrayList&lt;&gt;(source.subList(index, source.size()));
+        source.subList(index, source.size()).clear();
+        pile(to).addAll(moving);
+        if (from.charAt(0) == 't' &amp;&amp; top(from) != null) top(from).up = true;
+        afterMove();
+    }
+
+    private void dealFromStock() {
+        if (pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty()) return;
+        remember();
+        if (pile("stock").isEmpty()) {
+            // Turn the waste over to make a new stock.
+            List&lt;Card&gt; stock = new ArrayList&lt;&gt;(pile("waste"));
+            java.util.Collections.reverse(stock);
+            for (Card c : stock) c.up = false;
+            piles.put("stock", stock);
+            piles.put("waste", new ArrayList&lt;&gt;());
+        } else {
+            for (int i = 0; i &lt; draw &amp;&amp; !pile("stock").isEmpty(); i++) {
+                Card c = pile("stock").remove(pile("stock").size() - 1);
+                c.up = true;
+                pile("waste").add(c);
+            }
+        }
+        afterMove();
+    }
+
+    private void afterMove() {
+        moves++;
+        started = true;
+        if (foundations.stream().allMatch(f -&gt; pile(f).size() == 13)) {
+            won = true;
+            finishing = false;
+            status = "You won in " + moves + " moves and " + timeString(seconds) + "! Press New game to play again.";
+            prefs.putInt("wins", prefs.getInt("wins", 0) + 1);
+        }
+        save();
+        render();
+    }
+
+    private void undo() {
+        if (history.isEmpty() || won) return;
+        finishing = false;
+        if (finisher != null) finisher.stop();
+        readState(Json.object(history.remove(history.size() - 1)));
+        save();
+        render();
+    }
+
+    // Where a clicked card goes: home first, then a column with cards, then an empty one.
+    private boolean smartMove(String from, int index) {
+        List&lt;Card&gt; moving = new ArrayList&lt;&gt;(pile(from).subList(index, pile(from).size()));
+        List&lt;String&gt; targets = new ArrayList&lt;&gt;();
+        if (moving.size() == 1 &amp;&amp; from.charAt(0) != 'f') targets.addAll(foundations);
+        List&lt;String&gt; others = columns.stream().filter(c -&gt; !c.equals(from)).toList();
+        for (String o : others) if (!pile(o).isEmpty()) targets.add(o);
+        // A king that is already at the bottom of a column stays there.
+        if (!(from.charAt(0) == 't' &amp;&amp; index == 0)) for (String o : others) if (pile(o).isEmpty()) targets.add(o);
+        for (String to : targets) {
+            if (canPlace(moving, to)) {
+                moveCards(from, index, to);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Finish is offered when every card is face up and the stock is empty.
+    private boolean canFinish() {
+        return !won &amp;&amp; pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty()
+            &amp;&amp; columns.stream().allMatch(c -&gt; pile(c).stream().allMatch(x -&gt; x.up));
+    }
+
+    private void finishStep() {
+        if (!finishing) {
+            finisher.stop();
+            return;
+        }
+        // Send home the lowest card that can go.
+        String best = null;
+        for (String c : columns) {
+            Card card = top(c);
+            if (card == null) continue;
+            boolean fits = foundations.stream().anyMatch(f -&gt; canPlace(List.of(card), f));
+            if ((best == null || card.rank() &lt; top(best).rank()) &amp;&amp; fits) best = c;
+        }
+        if (best == null) {
+            finishing = false;
+            finisher.stop();
+            return;
+        }
+        smartMove(best, pile(best).size() - 1);
+    }
+
+    private void finishGame() {
+        if (finishing) return;
+        finishing = true;
+        finisher = Ui.every(90, this::finishStep);
+    }
+
+    private static String timeString(int s) {
+        return String.format("%d:%02d", s / 60, s % 60);
+    }
+
+    private void render() {
+        if (board == null) return;
+        countsText.setText("Moves " + moves + " · " + timeString(seconds));
+        statusText.setText(status);
+        Ui.enabled(undoButton, !history.isEmpty() &amp;&amp; !won);
+        finishButton.setVisible(canFinish());
+        board.revalidate();
+        board.repaint();
+    }
+
+    // --- Saving --------------------------------------------------------------------------
+
+    private Map&lt;String, Object&gt; stateJson() {
+        Map&lt;String, Object&gt; p = new LinkedHashMap&lt;&gt;();
+        for (Map.Entry&lt;String, List&lt;Card&gt;&gt; e : piles.entrySet()) {
+            List&lt;Object&gt; cards = new ArrayList&lt;&gt;();
+            for (Card c : e.getValue()) {
+                Map&lt;String, Object&gt; m = new LinkedHashMap&lt;&gt;();
+                m.put("r", c.rank());
+                m.put("s", c.suit());
+                m.put("u", c.up);
+                cards.add(m);
+            }
+            p.put(e.getKey(), cards);
+        }
+        Map&lt;String, Object&gt; o = new LinkedHashMap&lt;&gt;();
+        o.put("piles", p);
+        o.put("moves", moves);
+        return o;
+    }
+
+    private void readState(Map&lt;String, Object&gt; o) {
+        Map&lt;String, Object&gt; p = Json.map(o.get("piles"));
+        Map&lt;String, List&lt;Card&gt;&gt; read = new HashMap&lt;&gt;();
+        for (String name : names) {
+            List&lt;Card&gt; cards = new ArrayList&lt;&gt;();
+            for (Object x : Json.list(p.get(name))) {
+                Map&lt;String, Object&gt; c = Json.map(x);
+                cards.add(new Card(new PlayingCard(Json.i(c.get("r")), Json.s(c.get("s"))), (Boolean) c.get("u")));
+            }
+            read.put(name, cards);
+        }
+        piles = read;
+        moves = Json.i(o.get("moves"));
+    }
+
+    private void save() {
+        if (piles.isEmpty()) return;
+        Map&lt;String, Object&gt; o = stateJson();
+        o.put("draw", draw);
+        o.put("seconds", seconds);
+        o.put("won", won);
+        prefs.put("game", Json.write(o));
+    }
+
+    private boolean load(boolean peek) {
+        try {
+            Map&lt;String, Object&gt; o = Json.object(prefs.get("game", ""));
+            if (Json.b(o, "won", true)) return false;
+            if (!peek) {
+                readState(o);
+                draw = Json.i(o, "draw", 1);
+                seconds = Json.i(o, "seconds", 0);
+                started = moves &gt; 0;
+                won = false;
+                history.clear();
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // --- The table -------------------------------------------------------------------------
+
+    private record Hit(String pile, int index, Rectangle2D rect) {}
+
+    /** The table: the stock, waste and foundations in a row, and the seven columns under them. */
+    final class BoardView extends JComponent {
+        private final List&lt;Hit&gt; cardRects = new ArrayList&lt;&gt;();  // every card drawn, for clicks
+
+        // A press, and the cards being dragged.
+        private String pressFrom = null;
+        private int pressIndex = 0;
+        private double pressX, pressY, dragX, dragY, grabDx, grabDy;
+        private boolean dragging = false;
+        private int laidOutWidth = -1;
+        private double shakeX = 0;
+
+        BoardView() {
+            setAlignmentX(CENTER_ALIGNMENT);
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { press(e.getX(), e.getY()); }
+
+                @Override public void mouseDragged(MouseEvent e) { drag(e.getX(), e.getY()); }
+
+                @Override public void mouseReleased(MouseEvent e) { release(e.getX(), e.getY()); }
+            };
+            addMouseListener(mouse);
+            addMouseMotionListener(mouse);
+        }
+
+        private static double emFor(double width) {
+            return (width - 2 * PAD) / (7 * 4.6 + 6 * 0.6 + 1.6);
+        }
+
+        private double em() {
+            return emFor(getWidth());
+        }
+
+        @Override public Dimension getPreferredSize() {
+            int w = getParent() != null &amp;&amp; getParent().getWidth() &gt; 0
+                ? getParent().getWidth() - getParent().getInsets().left - getParent().getInsets().right : 400;
+            double em = emFor(w);
+            // As tall as the longest column needs, and at least room for a 13-card run.
+            double longest = 6.6 + 12 * UP_GAP;
+            if (!piles.isEmpty()) {
+                for (String c : columns) {
+                    double h = 6.6;
+                    List&lt;Card&gt; p = pile(c);
+                    for (int i = 0; i &lt; p.size() - 1; i++) h += p.get(i).up ? UP_GAP : DOWN_GAP;
+                    longest = Math.max(longest, h);
+                }
+            }
+            return new Dimension(w, (int) ((0.8 * 2 + 6.6 + 1 + longest) * em + 2 * PAD));
+        }
+
+        @Override public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+
+        @Override public void setBounds(int x, int y, int w, int h) {
+            super.setBounds(x, y, w, h);
+            if (w != laidOutWidth) {
+                laidOutWidth = w;
+                SwingUtilities.invokeLater(this::revalidate);
+            }
+        }
+
+        private Rectangle2D pileRect(String name) {
+            double em = em();
+            double x0 = PAD + 0.8 * em, y0 = PAD + 0.8 * em;
+            int col = name.equals("stock") ? 0 : name.equals("waste") ? 1 : name.charAt(0) == 'f' ? 3 + (name.charAt(1) - '0') : name.charAt(1) - '0';
+            double y = name.charAt(0) == 't' ? y0 + 7.6 * em : y0;
+            return new Rectangle2D.Double(x0 + col * 5.2 * em, y, 4.6 * em, 6.6 * em);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.translate(shakeX, 0);
+            double em = em();
+            int w = getWidth(), h = getHeight();
+            g.setColor(new Color(0x6b4423));
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 48, 48));
+            g.setPaint(new RadialGradientPaint(new Point.Double(w / 2.0, h * 0.4), (float) (Math.max(w, h) * 0.7),
+                new float[]{0, 1}, new Color[]{new Color(0x2f8a5b), new Color(0x1b5a3a)}));
+            g.fill(new RoundRectangle2D.Double(PAD, PAD, w - 2 * PAD, h - 2 * PAD, 32, 32));
+            if (piles.isEmpty()) return;
+            cardRects.clear();
+            for (String name : names) {
+                Rectangle2D r = pileRect(name);
+                List&lt;Card&gt; p = pile(name);
+                if (p.isEmpty()) {
+                    // An empty pile: a dashed outline, ↻ on the stock and A on the foundations.
+                    g.setColor(new Color(255, 255, 255, 0x59));
+                    g.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{6, 4}, 0));
+                    g.draw(new RoundRectangle2D.Double(r.getX(), r.getY(), r.getWidth(), r.getHeight(), 12, 12));
+                    if (name.equals("stock")) {
+                        g.setColor(new Color(255, 255, 255, 0x80));
+                        g.setFont(Ui.font((float) (2.4 * em)));
+                        Ui.centerText(g, "↻", r.getCenterX(), r.getCenterY());
+                        cardRects.add(new Hit(name, -1, r));
+                    } else if (name.charAt(0) == 'f') {
+                        g.setFont(new Font(Font.SERIF, Font.PLAIN, (int) (1.8 * em)));
+                        Ui.centerText(g, "A", r.getCenterX(), r.getCenterY());
+                    }
+                    continue;
+                }
+                List&lt;Integer&gt; shown = new ArrayList&lt;&gt;();
+                if (name.equals("stock") || name.charAt(0) == 'f') shown.add(p.size() - 1);
+                else if (name.equals("waste")) for (int i = Math.max(0, p.size() - Math.min(draw, 3)); i &lt; p.size(); i++) shown.add(i);
+                else for (int i = 0; i &lt; p.size(); i++) shown.add(i);
+                double offset = 0;
+                for (int n = 0; n &lt; shown.size(); n++) {
+                    int i = shown.get(n);
+                    Card c = p.get(i);
+                    Rectangle2D cr = name.equals("waste")
+                        ? new Rectangle2D.Double(r.getX() + n * WASTE_GAP * em, r.getY(), r.getWidth(), r.getHeight())
+                        : new Rectangle2D.Double(r.getX(), r.getY() + offset * em, r.getWidth(), r.getHeight());
+                    if (name.charAt(0) == 't') offset += c.up ? UP_GAP : DOWN_GAP;
+                    cardRects.add(new Hit(name, i, cr));
+                    // Cards being dragged are drawn later, under the mouse.
+                    if (dragging &amp;&amp; name.equals(pressFrom) &amp;&amp; i &gt;= pressIndex) continue;
+                    Cards.draw(g, cr, c.card, c.up);
+                }
+            }
+            // The dragged cards, under the mouse.
+            if (dragging &amp;&amp; pressFrom != null) {
+                List&lt;Card&gt; p = pile(pressFrom);
+                for (int i = pressIndex; i &lt; p.size(); i++) {
+                    double y = dragY - grabDy + (i - pressIndex) * UP_GAP * em, x = dragX - grabDx;
+                    Cards.draw(g, new Rectangle2D.Double(x, y, 4.6 * em, 6.6 * em), p.get(i).card, true);
+                }
+            }
+            g.dispose();
+        }
+
+        // The top-most card under a point.
+        private Hit hit(double x, double y) {
+            for (int i = cardRects.size() - 1; i &gt;= 0; i--) if (cardRects.get(i).rect().contains(x, y)) return cardRects.get(i);
+            return null;
+        }
+
+        private void press(double x, double y) {
+            if (won || finishing) return;
+            Hit at = hit(x, y);
+            if (at == null) return;
+            if (at.pile().equals("stock")) {
+                dealFromStock();
+                return;
+            }
+            if (!canPickUp(at.pile(), at.index())) return;
+            pressFrom = at.pile();
+            pressIndex = at.index();
+            pressX = x;
+            pressY = y;
+            grabDx = x - at.rect().getX();
+            grabDy = y - at.rect().getY();
+            dragging = false;
+        }
+
+        private void drag(double x, double y) {
+            if (pressFrom == null) return;
+            if (!dragging &amp;&amp; Math.hypot(x - pressX, y - pressY) &lt; DRAG_START) return;
+            dragging = true;
+            dragX = x;
+            dragY = y;
+            repaint();
+        }
+
+        private void release(double x, double y) {
+            String from = pressFrom;
+            if (from == null) return;
+            pressFrom = null;
+            if (!dragging) {
+                if (!smartMove(from, pressIndex)) shake();
+                return;
+            }
+            dragging = false;
+            String to = dropTarget(from, x - grabDx, y - grabDy);
+            if (to != null) moveCards(from, pressIndex, to);
+            else repaint();
+        }
+
+        // The pile the dragged card overlaps most, among those it may go on.
+        private String dropTarget(String from, double left, double top) {
+            double em = em();
+            Rectangle2D held = new Rectangle2D.Double(left, top, 4.6 * em, 6.6 * em);
+            List&lt;Card&gt; moving = new ArrayList&lt;&gt;(pile(from).subList(pressIndex, pile(from).size()));
+            String best = null;
+            double bestArea = 0;
+            for (String name : names) {
+                if (name.equals(from) || !canPlace(moving, name)) continue;
+                Rectangle2D last = pileRect(name);
+                for (Hit h : cardRects) if (h.pile().equals(name)) last = h.rect();
+                Rectangle2D overlap = held.createIntersection(last);
+                double area = overlap.getWidth() &gt; 0 &amp;&amp; overlap.getHeight() &gt; 0 ? overlap.getWidth() * overlap.getHeight() : 0;
+                if (area &gt; bestArea) {
+                    best = name;
+                    bestArea = area;
+                }
+            }
+            return best;
+        }
+
+        private void shake() {
+            Ui.animate(180, t -&gt; {
+                shakeX = Math.sin(t * Math.PI * 3) * 4;
+                repaint();
+            }, () -&gt; {
+                shakeX = 0;
+                repaint();
+            });
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Klondike().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a hint: find any move that turns a face-down card over.</li>
+    <li>Animate the cards flying to where they go, instead of jumping.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/klondike/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/klondike/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

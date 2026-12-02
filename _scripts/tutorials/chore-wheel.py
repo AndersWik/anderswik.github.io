@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "chore-wheel", "number": "06", "title": "Chore wheel",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "game", "canvas", "wheel", "css transition", "rotate", "angles", "textContent", "form"],
     "keep_finished": True,
     "intro": [

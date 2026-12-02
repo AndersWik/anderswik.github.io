@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "wordsmith", "number": "06", "title": "Wordsmith",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "word game", "dictionary", "fetch", "Set", "prefixes", "search",
                  "recursion", "move generation", "scoring", "computer player", "grid", "CSS grid"],
     "intro": [

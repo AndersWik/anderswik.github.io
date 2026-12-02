@@ -1,0 +1,642 @@
+---
+layout: default
+title: "Eliza"
+permalink: /tutorials/java/eliza/
+chapter: "13"
+chapter_title: "Novelty games"
+keywords: ["java", "swing", "ELIZA", "chatbot", "Weizenbaum", "pattern matching", "recursion", "S-expressions", "parser", "tokenizer", "nested class", "records", "ArrayDeque", "keystack", "rotation", "memory", "regex", "JTextField", "chat"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Eliza</h1>
+<p>ELIZA, Joseph Weizenbaum's program from MIT in 1966, running its famous DOCTOR script: the first chatbot. You type, and ELIZA answers like a psychotherapist, turning what you said back into a question. It knows nothing: it finds keywords, matches patterns, and reassembles your words. This version follows Weizenbaum's own description of the algorithm, and reads the original script.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/eliza/menu.webp" alt="The menu of Eliza" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/eliza/game.webp" alt="Eliza running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>eliza</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Eliza.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>doctor.txt</code> from <code>res/</code>, a folder next to <code>src</code> that is on the class path when the app runs.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Eliza</code></pre>
+
+  <h2>Step 2: The script</h2>
+  <p>The DOCTOR script is in <code>res/doctor.txt</code>, in its original form: lists in brackets, like <code>(MY = YOUR 2 ((0 YOUR 0 (/FAMILY) 0) ...))</code>, the way programs were written in Lisp and Weizenbaum's MAD-SLIP. The engine is a nested class, <code>Script</code>, that knows nothing about therapy.</p>
+<pre><code class="language-java">private List&lt;Object&gt; readLists(String text) {
+    List&lt;String&gt; tokens = new ArrayList&lt;&gt;();
+    for (String t : text.replace("(", " ( ").replace(")", " ) ").split("\\s+")) if (!t.isEmpty()) tokens.add(t);
+    int[] pos = {0};
+    List&lt;Object&gt; items = new ArrayList&lt;&gt;();
+    while (pos[0] &lt; tokens.size()) items.add(read(tokens, pos));
+    return items;
+}</code></pre>
+<pre><code class="language-java">private Object read(List&lt;String&gt; tokens, int[] pos) {
+    String token = tokens.get(pos[0]++);
+    if (token.equals(")")) throw new IllegalArgumentException("ELIZA script: unexpected \")\"");
+    if (!token.equals("(")) return token;
+    List&lt;Object&gt; list = new ArrayList&lt;&gt;();
+    while (!tokens.get(pos[0]).equals(")")) list.add(read(tokens, pos));
+    pos[0]++;
+    return list;
+}</code></pre>
+  <p>Reading brackets is a small recursive parser. First the text is cut into tokens, with spaces put round every bracket. Then <code>read</code> takes one token: a word is itself, and a <code>(</code> starts a list, which goes on reading items, each with <code>read</code> itself, until the <code>)</code>. Lists in lists come out as Java lists in lists. The place in the token list is an <code>int[]</code> of one, so every call moves the same counter.</p>
+
+  <h2>Step 3: Matching a pattern</h2>
+<pre><code class="language-java">// One list of words per pattern element, or null if no match.
+private List&lt;List&lt;String&gt;&gt; match(List&lt;Element&gt; pattern, List&lt;String&gt; words) {
+    List&lt;List&lt;String&gt;&gt; parts = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; pattern.size(); i++) parts.add(List.of());
+    return step(pattern, words, parts, 0, 0) ? parts : null;
+}</code></pre>
+<pre><code class="language-java">private boolean step(List&lt;Element&gt; pattern, List&lt;String&gt; words, List&lt;List&lt;String&gt;&gt; parts, int p, int w) {
+    if (p == pattern.size()) return w == words.size();
+    Element el = pattern.get(p);
+    if (el.any()) {
+        for (int n = 0; n &lt;= words.size() - w; n++) {
+            parts.set(p, words.subList(w, w + n));
+            if (step(pattern, words, parts, p + 1, w + n)) return true;
+        }
+        return false;
+    }
+    if (el.count() &gt; 0) {
+        if (w + el.count() &gt; words.size()) return false;
+        parts.set(p, words.subList(w, w + el.count()));
+        return step(pattern, words, parts, p + 1, w + el.count());
+    }
+    if (w &gt;= words.size()) return false;
+    String word = words.get(w);
+    boolean ok;
+    if (el.word() != null) ok = word.equals(el.word());
+    else if (el.alternatives() != null) ok = el.alternatives().contains(word);
+    else ok = el.tags().stream().anyMatch(t -&gt; tagsOf(word).contains(t));
+    if (!ok) return false;
+    parts.set(p, List.of(word));
+    return step(pattern, words, parts, p + 1, w + 1);
+}</code></pre>
+  <p>A decomposition pattern like <code>(0 YOUR 0 (/FAMILY) 0)</code> matches words: 0 is any number of words, a number is exactly that many, a word is that word, and <code>(/FAMILY)</code> is any word tagged as family, like MOTHER. Matching "any number" is done by trying every number, from none up, and matching the rest of the pattern after it, recursively; if the rest fails, try one more. Each part's words are kept, so the reply can use them: <code>(WHO ELSE IN YOUR FAMILY 5)</code> puts back what the fifth part matched.</p>
+
+  <h2>Step 4: Responding</h2>
+<pre><code class="language-java">String respond(String input) {
+    limit = limit % 4 + 1;
+    String cleaned = input.toUpperCase()
+        .replaceAll("[‘’]", "'")
+        .replace(",", " , ")
+        .replaceAll("[.?!;:]", " . ")
+        .replaceAll("[^A-Z0-9',. ]", " ");
+    // Scan for keywords and make substitutions.
+    Deque&lt;Entry&gt; keystack = new ArrayDeque&lt;&gt;();
+    List&lt;String&gt; words = new ArrayList&lt;&gt;();
+    for (String token : cleaned.split("\\s+")) {
+        if (token.isEmpty()) continue;
+        if (token.equals(",") || token.equals(".") || token.equals("BUT")) {
+            if (!keystack.isEmpty()) break;
+            words = new ArrayList&lt;&gt;();
+            continue;
+        }
+        Entry entry = entries.get(token);
+        if (entry != null &amp;&amp; !entry.rules.isEmpty()) {
+            if (keystack.isEmpty() || entry.rank &gt; keystack.peekFirst().rank) keystack.addFirst(entry);
+            else keystack.addLast(entry);
+        }
+        words.add(entry != null &amp;&amp; entry.substitute != null ? entry.substitute : token);
+    }
+    if (!keystack.isEmpty() &amp;&amp; memoryRules != null &amp;&amp; keystack.peekFirst().word.equals(memoryRules.keyword())) remember(words);
+    List&lt;String&gt; current = words;
+    Entry entry = keystack.pollFirst();
+    for (int guard = 0; entry != null &amp;&amp; guard &lt; 100; guard++) {
+        Result result = transform(entry, current);
+        if (result.reply() != null) return result.reply();
+        if (result.pre() != null) current = result.pre();
+        entry = result.link() != null ? entries.get(result.link()) : keystack.pollFirst();
+    }
+    return noKeyword(current);
+}</code></pre>
+  <p>The input is made upper case and cut into words. Each word with an entry in the script may be swapped (I becomes YOU, MY becomes YOUR), and if it is a keyword, it goes on the <em>keystack</em>, the highest rank first: a <code>Deque</code> where <code>addFirst</code> and <code>addLast</code> put it at either end. A comma or period ends the sentence once a keyword is found; before that, the text before it is thrown away. Then the top keyword's rules are tried.</p>
+<pre><code class="language-java">// Apply one keyword's rules.
+private Result transform(Entry entry, List&lt;String&gt; words) {
+    for (Rule rule : entry.rules) {
+        List&lt;List&lt;String&gt;&gt; parts = match(rule.pattern, words);
+        if (parts == null) continue;
+        List&lt;?&gt; template = (List&lt;?&gt;) rule.reassembly.get(rule.next);
+        rule.next = (rule.next + 1) % rule.reassembly.size();
+        String link = linkTarget(template);
+        if (link != null) return new Result(null, link, null);
+        if (template.size() == 1 &amp;&amp; "NEWKEY".equals(template.get(0))) return new Result(null, null, null);
+        if ("PRE".equals(template.get(0))) {
+            return new Result(null, linkTarget(template.get(2)), reassemble((List&lt;?&gt;) template.get(1), parts));
+        }
+        return new Result(format(reassemble(template, parts)), null, null);
+    }
+    return new Result(null, null, null);
+}</code></pre>
+  <p>The rules of a keyword are tried in order, and the first that matches gives a reply. Each rule has several replies, used in turn, so ELIZA doesn't repeat itself at once. A reply can also send it on to another keyword's rules.</p>
+<pre><code class="language-java">private void remember(List&lt;String&gt; words) {
+    List&lt;MemoryRule&gt; rules = memoryRules.rules();
+    MemoryRule rule = rules.get((int) (hash(words.isEmpty() ? "" : words.get(words.size() - 1)) % rules.size()));
+    List&lt;List&lt;String&gt;&gt; parts = match(rule.pattern(), words);
+    if (parts == null) return;
+    memory.add(format(reassemble(rule.reassembly(), parts)));
+}</code></pre>
+<pre><code class="language-java">private String noKeyword(List&lt;String&gt; words) {
+    if (limit == 4 &amp;&amp; !memory.isEmpty()) return memory.remove(0);
+    String reply = transform(entries.get("NONE"), words).reply();
+    return reply != null ? reply : "PLEASE GO ON";
+}</code></pre>
+  <p>When you say something with MY in it, a changed copy is kept. Later, when nothing you say has a keyword, ELIZA may bring it back: "EARLIER YOU SAID YOUR MOTHER IS ANGRY".</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>"I am sad": a question back about being sad.</li>
+    <li>"My mother is angry with me": a question about your family.</li>
+    <li>Say the same thing twice: a different reply.</li>
+    <li>Say something with no keyword, like "Well": "PLEASE GO ON", or a memory.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Eliza.java</strong></p>
+<pre><code class="language-java">// ELIZA: Joseph Weizenbaum's program (MIT, 1964-1966), running the DOCTOR
+// script. It follows the algorithm in his 1966 CACM paper:
+//
+//  1. The input is scanned left to right. Each word that has an entry in the
+//     script may be replaced by its substitute (I -&gt; YOU, MY -&gt; YOUR, ...),
+//     and if the entry has rules it goes on the "keystack", highest rank first.
+//  2. A comma, period or BUT ends the sentence if a keyword has been found;
+//     otherwise the text before it is thrown away and scanning continues.
+//  3. The top keyword's decomposition rules are tried in order. The first one
+//     that matches selects a reassembly rule; reassembly rules are used in
+//     rotation, so ELIZA does not repeat itself immediately.
+//  4. If the keyword is the MEMORY keyword (MY), a transformed copy of the
+//     input is also saved. When later input contains no keyword, ELIZA may
+//     bring it back ("EARLIER YOU SAID YOUR ...").
+//  5. With no keyword at all, the NONE rules are used.
+//
+// The engine knows nothing about psychotherapy: all of that is in the script,
+// res/doctor.txt, in its original S-expression form. The engine is the class
+// Script at the bottom of this file.
+
+import java.awt.*;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Eliza extends Game {
+    static final Color SCREEN = new Color(0x0a0d0a), TEXT = new Color(0x9fef9f), DIM = new Color(0x5f9f5f),
+        USER = new Color(0xe8e8c8), BORDER = new Color(0x2a3a2a);
+
+    private final Script eliza = new Script(readScript());
+    private final List&lt;String[]&gt; lines = new ArrayList&lt;&gt;();  // the conversation: text, and "you" if you said it
+
+    private JPanel log;
+    private JScrollPane scroll;
+    private JTextField input;
+
+    public Eliza() {
+        super("Eliza");
+    }
+
+    private static String readScript() {
+        try (InputStream in = Eliza.class.getResourceAsStream("/doctor.txt")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not read doctor.txt", e);
+        }
+    }
+
+    @Override protected String subtitle() { return "Joseph Weizenbaum, MIT, 1966"; }
+
+    @Override protected String playLabel() { return "Talk to Eliza"; }
+
+    @Override protected boolean canContinue() { return lines.size() &gt; 1; }
+
+    @Override protected void onNewGame() {
+        lines.clear();
+        eliza.reset();
+        lines.add(new String[]{eliza.greeting(), ""});
+    }
+
+    @Override protected JComponent buildGame() {
+        if (lines.isEmpty()) onNewGame();
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(SCREEN);
+        root.setBorder(new EmptyBorder(16, 14, 12, 14));
+        JPanel head = Ui.column();
+        JLabel name = Ui.label("Eliza", 26, TEXT, true);
+        name.setAlignmentX(Component.CENTER_ALIGNMENT);
+        head.add(name);
+        JLabel byline = Ui.label("Joseph Weizenbaum, MIT, 1966 — running the DOCTOR script", 13, DIM, false);
+        byline.setAlignmentX(Component.CENTER_ALIGNMENT);
+        head.add(byline);
+        root.add(head, BorderLayout.NORTH);
+
+        log = new JPanel() {
+            @Override public Dimension getPreferredSize() {
+                // As wide as the window, so long lines wrap.
+                Dimension d = super.getPreferredSize();
+                return new Dimension(scroll.getViewport().getWidth(), d.height);
+            }
+        };
+        log.setLayout(new BoxLayout(log, BoxLayout.Y_AXIS));
+        log.setBackground(SCREEN);
+        log.setBorder(new EmptyBorder(14, 14, 14, 14));
+        scroll = new JScrollPane(log, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(BorderFactory.createLineBorder(BORDER));
+        scroll.getViewport().setBackground(SCREEN);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        root.add(scroll, BorderLayout.CENTER);
+
+        input = new JTextField();
+        input.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 16));
+        input.setBackground(SCREEN);
+        input.setForeground(USER);
+        input.setCaretColor(USER);
+        input.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER), new EmptyBorder(10, 12, 10, 12)));
+        input.setToolTipText("Type here and press Enter");
+        input.addActionListener(e -&gt; send());
+        JButton sendButton = new JButton("Send");
+        sendButton.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 16));
+        sendButton.setForeground(TEXT);
+        sendButton.setBackground(SCREEN);
+        sendButton.setFocusPainted(false);
+        sendButton.setContentAreaFilled(false);
+        sendButton.setOpaque(true);
+        sendButton.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(TEXT), new EmptyBorder(10, 16, 10, 16)));
+        sendButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        sendButton.addActionListener(e -&gt; send());
+        JPanel form = new JPanel(new BorderLayout(8, 0));
+        form.setOpaque(false);
+        form.add(input, BorderLayout.CENTER);
+        form.add(sendButton, BorderLayout.EAST);
+        root.add(form, BorderLayout.SOUTH);
+        for (String[] l : lines) addLine(l[0], !l[1].isEmpty());
+        SwingUtilities.invokeLater(input::requestFocusInWindow);
+        return root;
+    }
+
+    private void addLine(String text, boolean you) {
+        JTextArea line = new JTextArea(you ? "&gt; " + text : text) {
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+        };
+        line.setLineWrap(true);
+        line.setWrapStyleWord(true);
+        line.setEditable(false);
+        line.setFocusable(false);
+        line.setOpaque(false);
+        line.setForeground(you ? USER : TEXT);
+        line.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 15));
+        line.setBorder(new EmptyBorder(0, 0, 10, 0));
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        log.add(line);
+        log.revalidate();
+        SwingUtilities.invokeLater(() -&gt; {
+            JScrollBar bar = scroll.getVerticalScrollBar();
+            bar.setValue(bar.getMaximum());
+        });
+    }
+
+    private void send() {
+        String text = input.getText().trim();
+        if (text.isEmpty()) return;
+        input.setText("");
+        String upper = text.toUpperCase();
+        lines.add(new String[]{upper, "you"});
+        addLine(upper, true);
+        Ui.later(300, () -&gt; {
+            String reply = eliza.respond(text);
+            lines.add(new String[]{reply, ""});
+            if (inGame()) addLine(reply, false);
+        });
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Eliza().showMenu());
+    }
+
+    // ---- The ELIZA program ----------------------------------------------------------------
+
+    static final class Script {
+        // A pattern element: any number of words (0), a count of words, a word,
+        // one of some words (* A B), or a word with a tag (/TAG).
+        private record Element(boolean any, int count, String word, List&lt;String&gt; alternatives, List&lt;String&gt; tags) {}
+
+        private static final class Rule {
+            final List&lt;Element&gt; pattern;
+            final List&lt;Object&gt; reassembly;
+            int next = 0;
+
+            Rule(List&lt;Element&gt; pattern, List&lt;Object&gt; reassembly) {
+                this.pattern = pattern;
+                this.reassembly = reassembly;
+            }
+        }
+
+        private static final class Entry {
+            final String word;
+            String substitute = null;
+            int rank = 0;
+            List&lt;String&gt; tags = List.of();
+            final List&lt;Rule&gt; rules = new ArrayList&lt;&gt;();
+
+            Entry(String word) { this.word = word; }
+        }
+
+        private record MemoryRule(List&lt;Element&gt; pattern, List&lt;Object&gt; reassembly) {}
+
+        private record Memory(String keyword, List&lt;MemoryRule&gt; rules) {}
+
+        private record Result(String reply, String link, List&lt;String&gt; pre) {}
+
+        private final String text;
+        private String greeting = "";
+        private Map&lt;String, Entry&gt; entries = new HashMap&lt;&gt;();
+        private Memory memoryRules = null;
+        private final List&lt;String&gt; memory = new ArrayList&lt;&gt;();
+        private int limit = 1;
+
+        Script(String scriptText) {
+            text = scriptText;
+            reset();
+        }
+
+        // Start again: the rotation of the replies and the memory are part of the conversation.
+        void reset() {
+            parseScript(text);
+            memory.clear();
+            limit = 1;
+        }
+
+        String greeting() { return greeting; }
+
+        // ---- Script parser ----
+
+        private List&lt;Object&gt; readLists(String text) {
+            List&lt;String&gt; tokens = new ArrayList&lt;&gt;();
+            for (String t : text.replace("(", " ( ").replace(")", " ) ").split("\\s+")) if (!t.isEmpty()) tokens.add(t);
+            int[] pos = {0};
+            List&lt;Object&gt; items = new ArrayList&lt;&gt;();
+            while (pos[0] &lt; tokens.size()) items.add(read(tokens, pos));
+            return items;
+        }
+
+        private Object read(List&lt;String&gt; tokens, int[] pos) {
+            String token = tokens.get(pos[0]++);
+            if (token.equals(")")) throw new IllegalArgumentException("ELIZA script: unexpected \")\"");
+            if (!token.equals("(")) return token;
+            List&lt;Object&gt; list = new ArrayList&lt;&gt;();
+            while (!tokens.get(pos[0]).equals(")")) list.add(read(tokens, pos));
+            pos[0]++;
+            return list;
+        }
+
+        private static boolean digits(String s) {
+            return !s.isEmpty() &amp;&amp; s.chars().allMatch(Character::isDigit);
+        }
+
+        // (=KEY) or (= KEY) -&gt; "KEY"
+        private static String linkTarget(Object list) {
+            if (!(list instanceof List&lt;?&gt; l) || l.isEmpty() || !(l.get(0) instanceof String first)) return null;
+            if (!first.startsWith("=")) return null;
+            return first.equals("=") ? (String) l.get(1) : first.substring(1);
+        }
+
+        private static String join(List&lt;?&gt; list) {
+            StringBuilder b = new StringBuilder();
+            for (Object o : list) {
+                if (b.length() &gt; 0) b.append(' ');
+                b.append(o instanceof List&lt;?&gt; inner ? "(" + join(inner) + ")" : o);
+            }
+            return b.toString();
+        }
+
+        private static List&lt;String&gt; wordsOf(String s) {
+            List&lt;String&gt; list = new ArrayList&lt;&gt;();
+            for (String w : s.split(" ")) if (!w.isEmpty()) list.add(w);
+            return list;
+        }
+
+        private List&lt;Element&gt; parsePattern(List&lt;?&gt; list) {
+            List&lt;Element&gt; pattern = new ArrayList&lt;&gt;();
+            for (Object el : list) {
+                if (el instanceof List&lt;?&gt; l) {
+                    String words = join(l);
+                    if (words.startsWith("*")) pattern.add(new Element(false, 0, null, wordsOf(words.substring(1)), null));
+                    else if (words.startsWith("/")) pattern.add(new Element(false, 0, null, null, wordsOf(words.substring(1))));
+                    else throw new IllegalArgumentException("ELIZA script: bad pattern element (" + words + ")");
+                } else {
+                    String s = (String) el;
+                    if (s.equals("0")) pattern.add(new Element(true, 0, null, null, null));
+                    else if (digits(s)) pattern.add(new Element(false, Integer.parseInt(s), null, null, null));
+                    else pattern.add(new Element(false, 0, s, null, null));
+                }
+            }
+            return pattern;
+        }
+
+        private Entry parseEntry(List&lt;?&gt; e) {
+            Entry entry = new Entry((String) e.get(0));
+            int i = 1;
+            if (i &lt; e.size() &amp;&amp; "=".equals(e.get(i))) {
+                entry.substitute = (String) e.get(i + 1);
+                i += 2;
+            }
+            if (i &lt; e.size() &amp;&amp; e.get(i) instanceof String s &amp;&amp; digits(s)) {
+                entry.rank = Integer.parseInt(s);
+                i++;
+            }
+            if (i &lt; e.size() &amp;&amp; "DLIST".equals(e.get(i))) {
+                entry.tags = wordsOf(join((List&lt;?&gt;) e.get(i + 1)).replace("/", " "));
+                i += 2;
+            }
+            for (; i &lt; e.size(); i++) {
+                List&lt;?&gt; rule = (List&lt;?&gt;) e.get(i);
+                // A bare (=KEY) at rule level means "for anything else, use KEY's rules".
+                String link = linkTarget(rule);
+                List&lt;?&gt; decomposition = link != null ? List.of("0") : (List&lt;?&gt;) rule.get(0);
+                List&lt;Object&gt; reassembly = new ArrayList&lt;&gt;();
+                if (link != null) reassembly.add(rule);
+                else reassembly.addAll(rule.subList(1, rule.size()));
+                entry.rules.add(new Rule(parsePattern(decomposition), reassembly));
+            }
+            return entry;
+        }
+
+        // (MEMORY MY (0 YOUR 0 = LETS DISCUSS FURTHER WHY YOUR 3) ...)
+        private Memory parseMemory(List&lt;?&gt; e) {
+            List&lt;MemoryRule&gt; rules = new ArrayList&lt;&gt;();
+            for (Object r : e.subList(2, e.size())) {
+                List&lt;?&gt; rule = (List&lt;?&gt;) r;
+                int eq = rule.indexOf("=");
+                rules.add(new MemoryRule(parsePattern(rule.subList(0, eq)), new ArrayList&lt;&gt;(rule.subList(eq + 1, rule.size()))));
+            }
+            return new Memory((String) e.get(1), rules);
+        }
+
+        private void parseScript(String text) {
+            List&lt;Object&gt; items = readLists(text.toUpperCase());
+            greeting = join((List&lt;?&gt;) items.get(0));
+            entries = new HashMap&lt;&gt;();
+            for (int i = 1; i &lt; items.size(); i++) {
+                if (!(items.get(i) instanceof List&lt;?&gt; e) || e.isEmpty()) continue;  // START, or the closing ()
+                if ("MEMORY".equals(e.get(0))) {
+                    memoryRules = parseMemory(e);
+                } else {
+                    Entry entry = parseEntry(e);
+                    entries.put(entry.word, entry);
+                }
+            }
+            if (!entries.containsKey("NONE")) throw new IllegalArgumentException("ELIZA script: no NONE entry");
+        }
+
+        // ---- Pattern matching ----
+
+        // One list of words per pattern element, or null if no match.
+        private List&lt;List&lt;String&gt;&gt; match(List&lt;Element&gt; pattern, List&lt;String&gt; words) {
+            List&lt;List&lt;String&gt;&gt; parts = new ArrayList&lt;&gt;();
+            for (int i = 0; i &lt; pattern.size(); i++) parts.add(List.of());
+            return step(pattern, words, parts, 0, 0) ? parts : null;
+        }
+
+        private boolean step(List&lt;Element&gt; pattern, List&lt;String&gt; words, List&lt;List&lt;String&gt;&gt; parts, int p, int w) {
+            if (p == pattern.size()) return w == words.size();
+            Element el = pattern.get(p);
+            if (el.any()) {
+                for (int n = 0; n &lt;= words.size() - w; n++) {
+                    parts.set(p, words.subList(w, w + n));
+                    if (step(pattern, words, parts, p + 1, w + n)) return true;
+                }
+                return false;
+            }
+            if (el.count() &gt; 0) {
+                if (w + el.count() &gt; words.size()) return false;
+                parts.set(p, words.subList(w, w + el.count()));
+                return step(pattern, words, parts, p + 1, w + el.count());
+            }
+            if (w &gt;= words.size()) return false;
+            String word = words.get(w);
+            boolean ok;
+            if (el.word() != null) ok = word.equals(el.word());
+            else if (el.alternatives() != null) ok = el.alternatives().contains(word);
+            else ok = el.tags().stream().anyMatch(t -&gt; tagsOf(word).contains(t));
+            if (!ok) return false;
+            parts.set(p, List.of(word));
+            return step(pattern, words, parts, p + 1, w + 1);
+        }
+
+        private static List&lt;String&gt; reassemble(List&lt;?&gt; template, List&lt;List&lt;String&gt;&gt; parts) {
+            List&lt;String&gt; out = new ArrayList&lt;&gt;();
+            for (Object atom : template) {
+                String s = (String) atom;
+                if (digits(s)) {
+                    int n = Integer.parseInt(s) - 1;
+                    if (n &gt;= 0 &amp;&amp; n &lt; parts.size()) out.addAll(parts.get(n));
+                } else {
+                    out.add(s);
+                }
+            }
+            return out;
+        }
+
+        private static long hash(String word) {
+            long h = 0;
+            for (char c : word.toCharArray()) h = (h * 31 + c) &amp; 0xffffffffL;
+            return h;
+        }
+
+        private List&lt;String&gt; tagsOf(String word) {
+            Entry e = entries.get(word);
+            return e != null ? e.tags : List.of();
+        }
+
+        // ---- The program ----
+
+        String respond(String input) {
+            limit = limit % 4 + 1;
+            String cleaned = input.toUpperCase()
+                .replaceAll("[‘’]", "'")
+                .replace(",", " , ")
+                .replaceAll("[.?!;:]", " . ")
+                .replaceAll("[^A-Z0-9',. ]", " ");
+            // Scan for keywords and make substitutions.
+            Deque&lt;Entry&gt; keystack = new ArrayDeque&lt;&gt;();
+            List&lt;String&gt; words = new ArrayList&lt;&gt;();
+            for (String token : cleaned.split("\\s+")) {
+                if (token.isEmpty()) continue;
+                if (token.equals(",") || token.equals(".") || token.equals("BUT")) {
+                    if (!keystack.isEmpty()) break;
+                    words = new ArrayList&lt;&gt;();
+                    continue;
+                }
+                Entry entry = entries.get(token);
+                if (entry != null &amp;&amp; !entry.rules.isEmpty()) {
+                    if (keystack.isEmpty() || entry.rank &gt; keystack.peekFirst().rank) keystack.addFirst(entry);
+                    else keystack.addLast(entry);
+                }
+                words.add(entry != null &amp;&amp; entry.substitute != null ? entry.substitute : token);
+            }
+            if (!keystack.isEmpty() &amp;&amp; memoryRules != null &amp;&amp; keystack.peekFirst().word.equals(memoryRules.keyword())) remember(words);
+            List&lt;String&gt; current = words;
+            Entry entry = keystack.pollFirst();
+            for (int guard = 0; entry != null &amp;&amp; guard &lt; 100; guard++) {
+                Result result = transform(entry, current);
+                if (result.reply() != null) return result.reply();
+                if (result.pre() != null) current = result.pre();
+                entry = result.link() != null ? entries.get(result.link()) : keystack.pollFirst();
+            }
+            return noKeyword(current);
+        }
+
+        // Apply one keyword's rules.
+        private Result transform(Entry entry, List&lt;String&gt; words) {
+            for (Rule rule : entry.rules) {
+                List&lt;List&lt;String&gt;&gt; parts = match(rule.pattern, words);
+                if (parts == null) continue;
+                List&lt;?&gt; template = (List&lt;?&gt;) rule.reassembly.get(rule.next);
+                rule.next = (rule.next + 1) % rule.reassembly.size();
+                String link = linkTarget(template);
+                if (link != null) return new Result(null, link, null);
+                if (template.size() == 1 &amp;&amp; "NEWKEY".equals(template.get(0))) return new Result(null, null, null);
+                if ("PRE".equals(template.get(0))) {
+                    return new Result(null, linkTarget(template.get(2)), reassemble((List&lt;?&gt;) template.get(1), parts));
+                }
+                return new Result(format(reassemble(template, parts)), null, null);
+            }
+            return new Result(null, null, null);
+        }
+
+        private void remember(List&lt;String&gt; words) {
+            List&lt;MemoryRule&gt; rules = memoryRules.rules();
+            MemoryRule rule = rules.get((int) (hash(words.isEmpty() ? "" : words.get(words.size() - 1)) % rules.size()));
+            List&lt;List&lt;String&gt;&gt; parts = match(rule.pattern(), words);
+            if (parts == null) return;
+            memory.add(format(reassemble(rule.reassembly(), parts)));
+        }
+
+        private String noKeyword(List&lt;String&gt; words) {
+            if (limit == 4 &amp;&amp; !memory.isEmpty()) return memory.remove(0);
+            String reply = transform(entries.get("NONE"), words).reply();
+            return reply != null ? reply : "PLEASE GO ON";
+        }
+
+        private static String format(List&lt;String&gt; words) {
+            return String.join(" ", words).replace(" ,", ",").replace(" .", ".");
+        }
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Write your own script: a cook instead of a doctor.</li>
+    <li>Read Weizenbaum's 1966 paper, "ELIZA: a computer program for the study of natural language communication between man and machine", and compare it with the code.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/eliza/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/eliza/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

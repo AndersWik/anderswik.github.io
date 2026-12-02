@@ -1,0 +1,854 @@
+---
+layout: default
+title: "Puffin"
+permalink: /tutorials/java/puffin/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "flappy", "gravity", "velocity", "fixed time step", "collision", "circle and rectangle", "random level", "parallax", "particles", "CanvasView", "Ctx", "gradients", "Preferences"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Puffin</h1>
+<p>Click (or press the space bar) to flap, and fly the puffin between the rock stacks over the sea. Catch fish for extra points. The gaps get narrower and the stacks come faster. Gravity, a flap, and a circle that must not touch the rocks: that is the whole game, and the rest is the drawing of the sky, the sea and the puffin.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/puffin/menu.webp" alt="The menu of Puffin" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/puffin/game.webp" alt="Puffin running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>puffin</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Puffin.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Puffin</code></pre>
+
+  <h2>Step 2: Flying</h2>
+<pre><code class="language-java">static final double GRAVITY = 1500;       // pixels a second, every second
+static final double FLAP = -430;          // a flap sets the speed to this: up</code></pre>
+<pre><code class="language-java">private void flap() {
+    if (paused) {
+        paused = false;
+        return;
+    }
+    if (screen.equals("over")) {
+        if (steps - overStep &gt; 40) newGame();
+        return;
+    }
+    if (screen.equals("ready")) screen = "playing";
+    puffinVy = FLAP;
+    flapStep = steps;
+    Sound.play(Sound.Tone.of(1400, 90, Sound.Wave.NOISE, 0.12));
+}</code></pre>
+  <p>Gravity adds to the speed downwards every second, and a flap sets the speed to a fixed amount upwards, whatever it was. Speeds are in pixels a second, so each step multiplies them by the step's time.</p>
+
+  <h2>Step 3: The rock stacks</h2>
+<pre><code class="language-java">private static final class Stack {
+    double x;
+    final double middle, gap;
+    final double[] jags;
+    final Fish fish;
+    boolean passed = false;
+
+    Stack(double x, double middle, double gap, double[] jags, Fish fish) {
+        this.x = x;
+        this.middle = middle;
+        this.gap = gap;
+        this.jags = jags;
+        this.fish = fish;
+    }
+}</code></pre>
+<pre><code class="language-java">private void addStack() {
+    double gap = Math.max(MIN_GAP, START_GAP - score * 2);
+    double last = stacks.isEmpty() ? SEA / 2 : stacks.get(stacks.size() - 1).middle;
+    double lowest = Math.max(110, last - MAX_STEP), highest = Math.min(SEA - 110, last + MAX_STEP);
+    double middle = lowest + random.nextDouble() * (highest - lowest);
+    double[] jags = new double[10];
+    for (int i = 0; i &lt; jags.length; i++) jags[i] = random.nextDouble();
+    Fish fish = random.nextDouble() &lt; FISH_CHANCE ? new Fish(middle + (random.nextDouble() - 0.5) * gap * 0.4) : null;
+    stacks.add(new Stack(SKY_W + 10, middle, gap, jags, fish));
+}</code></pre>
+  <p>Each new stack's gap is a random height, but not more than 150 pixels from the last one, so the game is always possible. The gap gets 2 pixels narrower with each point, down to 125. Each stack has some random numbers for the shape of its rocks, kept so it looks the same every frame, and maybe a fish.</p>
+
+  <h2>Step 4: A step</h2>
+<pre><code class="language-java">private void step() {
+    double seconds = STEP;
+    steps++;
+    distance += (screen.equals("over") ? 0 : speed) * seconds;
+    if (flash &gt; 0) flash -= seconds * 3;
+    floaters.removeIf(f -&gt; steps - f.step() &gt;= 50);
+    for (Drop d : drops) {
+        d.vy += GRAVITY * 0.5 * seconds;
+        d.x += d.vx * seconds;
+        d.y += d.vy * seconds;
+    }
+    drops.removeIf(d -&gt; d.y &gt;= SKY_H + 10);
+    if (screen.equals("ready")) {
+        puffinY = 280 + Math.sin(steps / 12.0) * 8;  // bob up and down while waiting
+        return;
+    }
+    if (screen.equals("over")) {
+        // Fall into the sea.
+        if (puffinY &lt; SEA + 10) {
+            puffinVy += GRAVITY * seconds;
+            puffinY = Math.min(SEA + 10, puffinY + puffinVy * seconds);
+            if (puffinY &gt;= SEA + 10) splash();
+        }
+        return;
+    }
+    puffinVy += GRAVITY * seconds;
+    puffinY += puffinVy * seconds;
+    if (puffinY &lt; RADIUS) {
+        puffinY = RADIUS;
+        puffinVy = 0;
+    }
+    for (Stack stack : stacks) stack.x -= speed * seconds;
+    stacks.removeIf(s -&gt; s.x &lt;= -STACK_WIDTH - 10);
+    if (stacks.isEmpty() || stacks.get(stacks.size() - 1).x &lt; SKY_W - SPACING) addStack();
+    for (Stack stack : stacks) {
+        if (!stack.passed &amp;&amp; stack.x + STACK_WIDTH &lt; PUFFIN_X - RADIUS) {
+            stack.passed = true;
+            score++;
+            speed = Math.min(MAX_SPEED, START_SPEED + score * 2);
+            floaters.add(new Floater(PUFFIN_X, puffinY - 30, "+1", steps));
+            Sound.play(Sound.Tone.of(880, 80, Sound.Wave.SINE, 0.12));
+        }
+        Fish fish = stack.fish;
+        if (fish != null &amp;&amp; !fish.caught &amp;&amp; Math.hypot(stack.x + STACK_WIDTH / 2 - PUFFIN_X, fish.y - puffinY) &lt; RADIUS + 12) {
+            fish.caught = true;
+            score += 2;
+            floaters.add(new Floater(PUFFIN_X, puffinY - 30, "+2 fish", steps));
+            Sound.play(Sound.Tone.of(500, 150, Sound.Wave.SINE, 0.15).to(1200));
+        }
+        if (hitsStack(stack)) {
+            crash();
+            return;
+        }
+    }
+    if (puffinY + RADIUS &gt; SEA) crash();
+}</code></pre>
+  <p>Every step: move the puffin, move the stacks left, add a new stack when the last one has come far enough, and remove those that are gone. A stack the puffin has passed scores a point, and speeds the world up.</p>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    if (paused) return;
+    leftover += Math.min(dt, 0.25);
+    while (leftover &gt;= STEP) {
+        step();
+        leftover -= STEP;
+    }
+}</code></pre>
+  <p>The game steps in fixed steps of 1/60 second, as in <a href="/tutorials/java/plinko/">Plinko</a>, so it plays the same on a slow or fast computer.</p>
+
+  <h2>Step 5: Hitting the rocks</h2>
+{% raw %}<pre><code class="language-java">// Does the puffin, as a circle, touch the rock above or below the gap?
+private boolean hitsStack(Stack stack) {
+    double r = RADIUS * 0.85;
+    double top = stack.middle - stack.gap / 2, bottom = stack.middle + stack.gap / 2;
+    for (double[] rock : new double[][]{{0, top}, {bottom, SEA}}) {
+        double nearX = Math.max(stack.x, Math.min(PUFFIN_X, stack.x + STACK_WIDTH));
+        double nearY = Math.max(rock[0], Math.min(puffinY, rock[1]));
+        if (Math.hypot(PUFFIN_X - nearX, puffinY - nearY) &lt; r) return true;
+    }
+    return false;
+}</code></pre>{% endraw %}
+  <p>The puffin is a circle, and each rock a rectangle. The closest point of a rectangle to a circle's middle is the middle clamped into the rectangle: <code>Math.max(left, Math.min(x, right))</code>, and the same for y. If that point is closer than the radius, they touch. A slightly smaller circle makes near misses feel fair.</p>
+<pre><code class="language-java">private void crash() {
+    screen = "over";
+    overStep = steps;
+    flash = 1;
+    puffinVy = Math.min(puffinVy, 0);
+    Sound.play(Sound.Tone.of(180, 300, Sound.Wave.SINE, 0.3).to(50));
+    if (score &gt; best()) {
+        prefs.putInt("best", score);
+        newBest = true;
+    }
+}</code></pre>
+<pre><code class="language-java">private void splash() {
+    for (int i = 0; i &lt; 14; i++) {
+        drops.add(new Drop(PUFFIN_X + (random.nextDouble() - 0.5) * 20, SEA, (random.nextDouble() - 0.5) * 160, -150 - random.nextDouble() * 200));
+    }
+    Sound.play(Sound.Tone.of(800, 400, Sound.Wave.NOISE, 0.25));
+}</code></pre>
+  <p>The splash is a handful of drops, little particles, each with a speed, falling with gravity until they leave the screen.</p>
+
+  <h2>Step 6: Drawing</h2>
+{% raw %}<pre><code class="language-java">private void drawPuffin(Ctx ctx) {
+    ctx.save();
+    ctx.translate(PUFFIN_X, puffinY);
+    double tilt = screen.equals("ready") ? 0 : Math.max(-0.5, Math.min(1.2, puffinVy / 600));
+    ctx.rotate(tilt);
+    ctx.lineWidth(2);
+    ctx.strokeStyle("#111118");
+    ctx.fillStyle("#ff8a1c");  // a foot
+    ctx.beginPath();
+    ctx.ellipse(-6, 13, 6, 3, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    Ctx.Gradient body = ctx.createRadialGradient(-4, -6, 2, 0, 0, 20);
+    body.addColorStop(0, "#4a4a58");
+    body.addColorStop(1, "#16161d");
+    ctx.fillStyle(body);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 18, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle("#ffffff");  // the white belly and face
+    ctx.beginPath();
+    ctx.ellipse(3, 6, 12, 7, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(8, -4, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle("#111118");
+    ctx.beginPath();
+    ctx.arc(9, -5, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle("#ffffff");
+    ctx.beginPath();
+    ctx.arc(9.6, -5.6, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle("#8a8a96");
+    ctx.lineWidth(1.5);
+    ctx.beginPath();
+    ctx.moveTo(7, -5);
+    ctx.lineTo(3, -6);
+    ctx.stroke();
+    // The striped beak.
+    Object[][] stripes = {{"#8a8a96", 13.0, 15.0}, {"#ffd23f", 15.0, 18.0}, {"#ff5a1f", 18.0, 25.0}};
+    for (Object[] s : stripes) {
+        double from = (double) s[1], to = (double) s[2];
+        double top = -6 + (from - 13) * 0.45, bottom = 5 - (from - 13) * 0.35;
+        double top2 = -6 + (to - 13) * 0.45, bottom2 = 5 - (to - 13) * 0.35;
+        ctx.fillStyle(s[0]);
+        ctx.beginPath();
+        ctx.moveTo(from, top);
+        ctx.lineTo(to, Math.min(top2, -0.5));
+        ctx.lineTo(to, Math.max(bottom2, 0.5));
+        ctx.lineTo(from, bottom);
+        ctx.closePath();
+        ctx.fill();
+    }
+    ctx.strokeStyle("#111118");
+    ctx.lineWidth(1.5);
+    ctx.beginPath();
+    ctx.moveTo(13, -6);
+    ctx.lineTo(25, -0.5);
+    ctx.lineTo(13, 5);
+    ctx.stroke();
+    // The wing beats hard just after a flap.
+    int since = steps - flapStep;
+    double beat = since &lt; 14 ? Math.sin(since / 14.0 * Math.PI * 2) * 0.9 : Math.sin(steps / 8.0) * 0.15;
+    ctx.save();
+    ctx.translate(-3, -2);
+    ctx.rotate(-0.3 + beat);
+    ctx.fillStyle("#26262f");
+    ctx.strokeStyle("#111118");
+    ctx.lineWidth(2);
+    ctx.beginPath();
+    ctx.ellipse(-6, 0, 11, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+}</code></pre>{% endraw %}
+  <p>The puffin is drawn with paths and ellipses: a black back, a white face, the orange beak and feet, and a wing that flaps for a few frames after each flap. It tilts with its speed: nose up going up, nose down falling.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Click: the puffin jumps up and falls again.</li>
+    <li>Fly through a gap: +1. Catch a fish: +2.</li>
+    <li>Hit a rock: it falls into the sea with a splash.</li>
+    <li>Go to the menu and back: it is paused until you click.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Puffin.java</strong></p>
+{% raw %}<pre><code class="language-java">// Puffin: click (or press the space bar) to flap, and fly between the rock
+// stacks over the sea.
+//
+// The game runs in fixed steps of 1/60 second, whatever the frame rate,
+// so it plays the same on every computer. It is drawn on a canvas of
+// 400 x 600, the same as the web version.
+
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+
+public class Puffin extends Game {
+    static final double STEP = 1.0 / 60;      // one update, in seconds
+    static final double GRAVITY = 1500;       // pixels a second, every second
+    static final double FLAP = -430;          // a flap sets the speed to this: up
+    static final double START_SPEED = 150;    // how fast the world moves, in pixels a second
+    static final double MAX_SPEED = 230;
+    static final double START_GAP = 175;      // the gap between two stacks, at the start...
+    static final double MIN_GAP = 125;        // ...getting narrower down to this
+    static final double SPACING = 220;        // pixels from one stack to the next
+    static final double STACK_WIDTH = 70;
+    static final double PUFFIN_X = 110;       // the puffin stays here, across
+    static final double RADIUS = 14;          // the puffin, as a circle, for hitting things
+    static final double FISH_CHANCE = 0.35;
+    static final double MAX_STEP = 150;       // the most one gap can be higher or lower than the last
+    static final double SKY_W = 400, SKY_H = 600;
+    static final double SEA = SKY_H - 44;     // where the sea starts
+
+    private static final class Fish {
+        final double y;
+        boolean caught = false;
+
+        Fish(double y) { this.y = y; }
+    }
+
+    private static final class Stack {
+        double x;
+        final double middle, gap;
+        final double[] jags;
+        final Fish fish;
+        boolean passed = false;
+
+        Stack(double x, double middle, double gap, double[] jags, Fish fish) {
+            this.x = x;
+            this.middle = middle;
+            this.gap = gap;
+            this.jags = jags;
+            this.fish = fish;
+        }
+    }
+
+    private record Floater(double x, double y, String text, int step) {}
+
+    private static final class Drop {
+        double x, y, vx, vy;
+
+        Drop(double x, double y, double vx, double vy) {
+            this.x = x;
+            this.y = y;
+            this.vx = vx;
+            this.vy = vy;
+        }
+    }
+
+    private record Cloud(double x, double y, double size) {}
+
+    private final Random random = new Random();
+    private String screen = "ready";  // "ready", "playing", "over"
+    private double puffinY = 280, puffinVy = 0;
+    private final List&lt;Stack&gt; stacks = new ArrayList&lt;&gt;();
+    private int score = 0;
+    private boolean newBest = false, paused = false, started = false;
+    private double speed = START_SPEED;
+    private double distance = 0;  // how far the world has moved, for the background
+    private int steps = 0;
+    private int flapStep = -100;  // when the puffin last flapped, for its wings
+    private int overStep = 0;
+    private final List&lt;Floater&gt; floaters = new ArrayList&lt;&gt;();
+    private final List&lt;Drop&gt; drops = new ArrayList&lt;&gt;();
+    private double flash = 0;
+    private final List&lt;Cloud&gt; clouds = new ArrayList&lt;&gt;();
+    {
+        for (int i = 0; i &lt; 5; i++) clouds.add(new Cloud(i * 110 + random.nextDouble() * 60, 40 + random.nextDouble() * 180, 0.6 + random.nextDouble() * 0.6));
+    }
+
+    private SkyView sky;
+
+    public Puffin() {
+        super("Puffin");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; screen.equals("playing"); }
+
+    @Override protected void onNewGame() {
+        newGame();
+        started = true;
+    }
+
+    @Override protected void onLeaveGame() { paused = true; }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Puffin"));
+        sky = new SkyView();
+        card.add(sky);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Every click (or press of the space bar or the up arrow) makes the puffin flap its wings and fly up a little. In between, it falls.",
+            "Fly through the gaps between the rock stacks. Every stack you pass is a point.",
+            "Catch the fish in the gaps for 2 more points.",
+            "Touch a rock or the sea, and the game is over. The gaps slowly get narrower, and the stacks come faster.",
+            "Press P to pause the game.")));
+        InputMap keys = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "flap");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "flap");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_W, 0), "flap");
+        card.getActionMap().put("flap", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { flap(); }
+        });
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_P, 0), "pause");
+        card.getActionMap().put("pause", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (screen.equals("playing")) paused = !paused;
+            }
+        });
+        sky.startLoop();
+        return page.root();
+    }
+
+    private int best() {
+        return prefs.getInt("best", 0);
+    }
+
+    private void newGame() {
+        screen = "ready";
+        puffinY = 280;
+        puffinVy = 0;
+        stacks.clear();
+        score = 0;
+        speed = START_SPEED;
+        floaters.clear();
+        drops.clear();
+        newBest = false;
+        paused = false;
+    }
+
+    private void flap() {
+        if (paused) {
+            paused = false;
+            return;
+        }
+        if (screen.equals("over")) {
+            if (steps - overStep &gt; 40) newGame();
+            return;
+        }
+        if (screen.equals("ready")) screen = "playing";
+        puffinVy = FLAP;
+        flapStep = steps;
+        Sound.play(Sound.Tone.of(1400, 90, Sound.Wave.NOISE, 0.12));
+    }
+
+    private void addStack() {
+        double gap = Math.max(MIN_GAP, START_GAP - score * 2);
+        double last = stacks.isEmpty() ? SEA / 2 : stacks.get(stacks.size() - 1).middle;
+        double lowest = Math.max(110, last - MAX_STEP), highest = Math.min(SEA - 110, last + MAX_STEP);
+        double middle = lowest + random.nextDouble() * (highest - lowest);
+        double[] jags = new double[10];
+        for (int i = 0; i &lt; jags.length; i++) jags[i] = random.nextDouble();
+        Fish fish = random.nextDouble() &lt; FISH_CHANCE ? new Fish(middle + (random.nextDouble() - 0.5) * gap * 0.4) : null;
+        stacks.add(new Stack(SKY_W + 10, middle, gap, jags, fish));
+    }
+
+    private void step() {
+        double seconds = STEP;
+        steps++;
+        distance += (screen.equals("over") ? 0 : speed) * seconds;
+        if (flash &gt; 0) flash -= seconds * 3;
+        floaters.removeIf(f -&gt; steps - f.step() &gt;= 50);
+        for (Drop d : drops) {
+            d.vy += GRAVITY * 0.5 * seconds;
+            d.x += d.vx * seconds;
+            d.y += d.vy * seconds;
+        }
+        drops.removeIf(d -&gt; d.y &gt;= SKY_H + 10);
+        if (screen.equals("ready")) {
+            puffinY = 280 + Math.sin(steps / 12.0) * 8;  // bob up and down while waiting
+            return;
+        }
+        if (screen.equals("over")) {
+            // Fall into the sea.
+            if (puffinY &lt; SEA + 10) {
+                puffinVy += GRAVITY * seconds;
+                puffinY = Math.min(SEA + 10, puffinY + puffinVy * seconds);
+                if (puffinY &gt;= SEA + 10) splash();
+            }
+            return;
+        }
+        puffinVy += GRAVITY * seconds;
+        puffinY += puffinVy * seconds;
+        if (puffinY &lt; RADIUS) {
+            puffinY = RADIUS;
+            puffinVy = 0;
+        }
+        for (Stack stack : stacks) stack.x -= speed * seconds;
+        stacks.removeIf(s -&gt; s.x &lt;= -STACK_WIDTH - 10);
+        if (stacks.isEmpty() || stacks.get(stacks.size() - 1).x &lt; SKY_W - SPACING) addStack();
+        for (Stack stack : stacks) {
+            if (!stack.passed &amp;&amp; stack.x + STACK_WIDTH &lt; PUFFIN_X - RADIUS) {
+                stack.passed = true;
+                score++;
+                speed = Math.min(MAX_SPEED, START_SPEED + score * 2);
+                floaters.add(new Floater(PUFFIN_X, puffinY - 30, "+1", steps));
+                Sound.play(Sound.Tone.of(880, 80, Sound.Wave.SINE, 0.12));
+            }
+            Fish fish = stack.fish;
+            if (fish != null &amp;&amp; !fish.caught &amp;&amp; Math.hypot(stack.x + STACK_WIDTH / 2 - PUFFIN_X, fish.y - puffinY) &lt; RADIUS + 12) {
+                fish.caught = true;
+                score += 2;
+                floaters.add(new Floater(PUFFIN_X, puffinY - 30, "+2 fish", steps));
+                Sound.play(Sound.Tone.of(500, 150, Sound.Wave.SINE, 0.15).to(1200));
+            }
+            if (hitsStack(stack)) {
+                crash();
+                return;
+            }
+        }
+        if (puffinY + RADIUS &gt; SEA) crash();
+    }
+
+    // Does the puffin, as a circle, touch the rock above or below the gap?
+    private boolean hitsStack(Stack stack) {
+        double r = RADIUS * 0.85;
+        double top = stack.middle - stack.gap / 2, bottom = stack.middle + stack.gap / 2;
+        for (double[] rock : new double[][]{{0, top}, {bottom, SEA}}) {
+            double nearX = Math.max(stack.x, Math.min(PUFFIN_X, stack.x + STACK_WIDTH));
+            double nearY = Math.max(rock[0], Math.min(puffinY, rock[1]));
+            if (Math.hypot(PUFFIN_X - nearX, puffinY - nearY) &lt; r) return true;
+        }
+        return false;
+    }
+
+    private void crash() {
+        screen = "over";
+        overStep = steps;
+        flash = 1;
+        puffinVy = Math.min(puffinVy, 0);
+        Sound.play(Sound.Tone.of(180, 300, Sound.Wave.SINE, 0.3).to(50));
+        if (score &gt; best()) {
+            prefs.putInt("best", score);
+            newBest = true;
+        }
+    }
+
+    private void splash() {
+        for (int i = 0; i &lt; 14; i++) {
+            drops.add(new Drop(PUFFIN_X + (random.nextDouble() - 0.5) * 20, SEA, (random.nextDouble() - 0.5) * 160, -150 - random.nextDouble() * 200));
+        }
+        Sound.play(Sound.Tone.of(800, 400, Sound.Wave.NOISE, 0.25));
+    }
+
+    final class SkyView extends CanvasView {
+        private double leftover = 0;
+
+        SkyView() {
+            super(SKY_W, SKY_H);
+        }
+
+        @Override protected void update(double dt) {
+            if (paused) return;
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                step();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == DOWN) flap();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawSky(ctx);
+            drawClouds(ctx);
+            drawCliffs(ctx);
+            for (Stack stack : stacks) {
+                drawRock(ctx, stack, 0, stack.middle - stack.gap / 2, false);
+                drawRock(ctx, stack, stack.middle + stack.gap / 2, SEA, true);
+                drawFish(ctx, stack);
+            }
+            drawSea(ctx);
+            drawPuffin(ctx);
+            drawText(ctx);
+            if (flash &gt; 0) {
+                ctx.fillStyle("rgba(255, 255, 255, " + flash * 0.7 + ")");
+                ctx.fillRect(0, 0, SKY_W, SKY_H);
+            }
+        }
+
+        private void drawSky(Ctx ctx) {
+            Ctx.Gradient skyColor = ctx.createLinearGradient(0, 0, 0, SEA);
+            skyColor.addColorStop(0, "#7ec8f5");
+            skyColor.addColorStop(1, "#e6f6ff");
+            ctx.fillStyle(skyColor);
+            ctx.fillRect(0, 0, SKY_W, SEA);
+            Ctx.Gradient glow = ctx.createRadialGradient(320, 90, 10, 320, 90, 90);
+            glow.addColorStop(0, "rgba(255, 245, 200, 0.9)");
+            glow.addColorStop(1, "rgba(255, 245, 200, 0)");
+            ctx.fillStyle(glow);
+            ctx.fillRect(220, 0, 200, 200);
+            ctx.fillStyle("#fff6c8");
+            ctx.beginPath();
+            ctx.arc(320, 90, 26, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        private void drawClouds(Ctx ctx) {
+            ctx.fillStyle("rgba(255, 255, 255, 0.9)");
+            int[][] puffs = {{0, 0, 20}, {22, -8, 26}, {46, 0, 18}, {22, 6, 20}};
+            for (Cloud cloud : clouds) {
+                double span = SKY_W + 160;
+                double x = ((cloud.x() - distance * 0.2) % span + span) % span - 80;
+                for (int[] p : puffs) {
+                    ctx.beginPath();
+                    ctx.arc(x + p[0] * cloud.size(), cloud.y() + p[1] * cloud.size(), p[2] * cloud.size(), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        private void drawCliffs(Ctx ctx) {
+            ctx.fillStyle("#a7c3d6");
+            ctx.beginPath();
+            ctx.moveTo(0, SEA);
+            for (double x = 0; x &lt;= SKY_W; x += 8) {
+                double w = x + distance * 0.3;
+                ctx.lineTo(x, SEA - 90 - Math.sin(w / 90) * 30 - Math.sin(w / 37) * 12 - Math.sin(w / 160) * 25);
+            }
+            ctx.lineTo(SKY_W, SEA);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        private void drawSea(Ctx ctx) {
+            Ctx.Gradient sea = ctx.createLinearGradient(0, SEA, 0, SKY_H);
+            sea.addColorStop(0, "#3a90d0");
+            sea.addColorStop(1, "#1a5a92");
+            ctx.fillStyle(sea);
+            ctx.fillRect(0, SEA, SKY_W, SKY_H - SEA);
+            ctx.strokeStyle("rgba(255, 255, 255, 0.7)");
+            ctx.lineWidth(2);
+            double roll = distance % 40;
+            for (double x = -40 - roll; x &lt; SKY_W + 40; x += 40) {
+                ctx.beginPath();
+                ctx.arc(x, SEA + 6, 10, Math.PI * 1.15, Math.PI * 1.85);
+                ctx.stroke();
+            }
+            ctx.fillStyle("rgba(255, 255, 255, 0.8)");
+            for (Drop d : drops) {
+                ctx.beginPath();
+                ctx.arc(d.x, d.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        private void drawRock(Ctx ctx, Stack stack, double y1, double y2, boolean grassTop) {
+            double x = stack.x, w = STACK_WIDTH;
+            ctx.beginPath();
+            int parts = stack.jags.length;
+            for (int i = 0; i &lt;= parts; i++) ctx.lineTo(x + stack.jags[i % parts] * 5, y1 + (y2 - y1) * i / parts);
+            for (int i = parts; i &gt;= 0; i--) ctx.lineTo(x + w - stack.jags[(i + 3) % parts] * 5, y1 + (y2 - y1) * i / parts);
+            ctx.closePath();
+            Ctx.Gradient rock = ctx.createLinearGradient(x, 0, x + w, 0);
+            rock.addColorStop(0, "#a59a8c");
+            rock.addColorStop(0.5, "#7d7266");
+            rock.addColorStop(1, "#554c43");
+            ctx.fillStyle(rock);
+            ctx.fill();
+            ctx.save();
+            ctx.clip();
+            ctx.strokeStyle("rgba(255, 255, 255, 0.12)");  // layers in the rock
+            ctx.lineWidth(3);
+            for (double y = y1 + 14; y &lt; y2; y += 26) {
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.quadraticCurveTo(x + w / 2, y + 6, x + w, y);
+                ctx.stroke();
+            }
+            ctx.restore();
+            // The outline: drawn again, as the save and restore kept the path.
+            ctx.beginPath();
+            for (int i = 0; i &lt;= parts; i++) ctx.lineTo(x + stack.jags[i % parts] * 5, y1 + (y2 - y1) * i / parts);
+            for (int i = parts; i &gt;= 0; i--) ctx.lineTo(x + w - stack.jags[(i + 3) % parts] * 5, y1 + (y2 - y1) * i / parts);
+            ctx.closePath();
+            ctx.strokeStyle("#3a332c");
+            ctx.lineWidth(2);
+            ctx.stroke();
+            if (grassTop) {
+                ctx.fillStyle("#5fb34a");
+                ctx.beginPath();
+                ctx.roundRect(x - 4, y1 - 4, w + 8, 12, 6);
+                ctx.fill();
+                ctx.strokeStyle("#3c8a2e");
+                ctx.lineWidth(2);
+                ctx.stroke();
+                ctx.beginPath();
+                for (double bx = x + 4; bx &lt; x + w; bx += 9) {
+                    ctx.moveTo(bx, y1 - 2);
+                    ctx.lineTo(bx + 3, y1 - 9);
+                }
+                ctx.stroke();
+            } else {
+                ctx.fillStyle("#4e8f3f");  // moss hanging under the top stack
+                ctx.beginPath();
+                ctx.roundRect(x - 3, y2 - 8, w + 6, 10, 5);
+                ctx.fill();
+                for (double bx = x + 8; bx &lt; x + w; bx += 16) {
+                    ctx.beginPath();
+                    ctx.ellipse(bx, y2 + 3, 3, 5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        private void drawFish(Ctx ctx, Stack stack) {
+            Fish fish = stack.fish;
+            if (fish == null || fish.caught) return;
+            double x = stack.x + STACK_WIDTH / 2, y = fish.y + Math.sin(steps / 10.0 + stack.x / 30) * 3;
+            ctx.fillStyle("#c9d6e3");
+            ctx.strokeStyle("#5a6b7d");
+            ctx.lineWidth(1.5);
+            ctx.beginPath();
+            ctx.ellipse(x, y, 11, 5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x + 9, y);
+            ctx.lineTo(x + 17, y - 6);
+            ctx.lineTo(x + 17, y + 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle("#1d1d26");
+            ctx.beginPath();
+            ctx.arc(x - 6, y - 1, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        private void drawPuffin(Ctx ctx) {
+            ctx.save();
+            ctx.translate(PUFFIN_X, puffinY);
+            double tilt = screen.equals("ready") ? 0 : Math.max(-0.5, Math.min(1.2, puffinVy / 600));
+            ctx.rotate(tilt);
+            ctx.lineWidth(2);
+            ctx.strokeStyle("#111118");
+            ctx.fillStyle("#ff8a1c");  // a foot
+            ctx.beginPath();
+            ctx.ellipse(-6, 13, 6, 3, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            Ctx.Gradient body = ctx.createRadialGradient(-4, -6, 2, 0, 0, 20);
+            body.addColorStop(0, "#4a4a58");
+            body.addColorStop(1, "#16161d");
+            ctx.fillStyle(body);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 18, 14, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle("#ffffff");  // the white belly and face
+            ctx.beginPath();
+            ctx.ellipse(3, 6, 12, 7, -0.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(8, -4, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle("#111118");
+            ctx.beginPath();
+            ctx.arc(9, -5, 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle("#ffffff");
+            ctx.beginPath();
+            ctx.arc(9.6, -5.6, 0.7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle("#8a8a96");
+            ctx.lineWidth(1.5);
+            ctx.beginPath();
+            ctx.moveTo(7, -5);
+            ctx.lineTo(3, -6);
+            ctx.stroke();
+            // The striped beak.
+            Object[][] stripes = {{"#8a8a96", 13.0, 15.0}, {"#ffd23f", 15.0, 18.0}, {"#ff5a1f", 18.0, 25.0}};
+            for (Object[] s : stripes) {
+                double from = (double) s[1], to = (double) s[2];
+                double top = -6 + (from - 13) * 0.45, bottom = 5 - (from - 13) * 0.35;
+                double top2 = -6 + (to - 13) * 0.45, bottom2 = 5 - (to - 13) * 0.35;
+                ctx.fillStyle(s[0]);
+                ctx.beginPath();
+                ctx.moveTo(from, top);
+                ctx.lineTo(to, Math.min(top2, -0.5));
+                ctx.lineTo(to, Math.max(bottom2, 0.5));
+                ctx.lineTo(from, bottom);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.strokeStyle("#111118");
+            ctx.lineWidth(1.5);
+            ctx.beginPath();
+            ctx.moveTo(13, -6);
+            ctx.lineTo(25, -0.5);
+            ctx.lineTo(13, 5);
+            ctx.stroke();
+            // The wing beats hard just after a flap.
+            int since = steps - flapStep;
+            double beat = since &lt; 14 ? Math.sin(since / 14.0 * Math.PI * 2) * 0.9 : Math.sin(steps / 8.0) * 0.15;
+            ctx.save();
+            ctx.translate(-3, -2);
+            ctx.rotate(-0.3 + beat);
+            ctx.fillStyle("#26262f");
+            ctx.strokeStyle("#111118");
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.ellipse(-6, 0, 11, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            ctx.restore();
+        }
+
+        private void bigText(Ctx ctx, String text, double x, double y, int size) {
+            ctx.font("bold " + size + "px Arial");
+            ctx.textAlign("center");
+            ctx.lineJoin("round");
+            ctx.lineWidth(size / 6.0);
+            ctx.strokeStyle("#1d3b5c");
+            ctx.strokeText(text, x, y);
+            ctx.fillStyle("#ffffff");
+            ctx.fillText(text, x, y);
+        }
+
+        private void drawText(Ctx ctx) {
+            for (Floater f : floaters) {
+                int age = steps - f.step();
+                ctx.globalAlpha(Math.max(0, 1 - age / 50.0));
+                bigText(ctx, f.text(), f.x(), f.y() - age, 20);
+            }
+            ctx.globalAlpha(1);
+            if (screen.equals("ready")) {
+                bigText(ctx, "Puffin", SKY_W / 2, 170, 56);
+                bigText(ctx, "Click or press space", SKY_W / 2, 380, 26);
+                if (best() &gt; 0) bigText(ctx, "Best: " + best(), SKY_W / 2, 420, 20);
+                return;
+            }
+            bigText(ctx, String.valueOf(score), SKY_W / 2, 80, 52);
+            if (paused &amp;&amp; screen.equals("playing")) bigText(ctx, "Click to go on", SKY_W / 2, 380, 26);
+            if (screen.equals("over")) {
+                ctx.fillStyle("rgba(255, 255, 255, 0.92)");
+                ctx.beginPath();
+                ctx.roundRect(70, 180, SKY_W - 140, 200, 18);
+                ctx.fill();
+                ctx.strokeStyle("#1d3b5c");
+                ctx.lineWidth(3);
+                ctx.stroke();
+                ctx.fillStyle("#1d3b5c");
+                ctx.textAlign("center");
+                ctx.font("bold 30px Arial");
+                ctx.fillText("Game over", SKY_W / 2, 228);
+                ctx.font("20px Arial");
+                ctx.fillText("Score: " + score, SKY_W / 2, 270);
+                ctx.fillText(newBest ? "A new best!" : "Best: " + best(), SKY_W / 2, 302);
+                if (steps - overStep &gt; 40) {
+                    ctx.font("bold 18px Arial");
+                    ctx.fillText("Click to play again", SKY_W / 2, 350);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Puffin().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a slow wind that pushes the puffin up or down.</li>
+    <li>Add seagulls that fly across between the stacks.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/puffin/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/puffin/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

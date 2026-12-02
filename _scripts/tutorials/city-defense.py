@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "city-defense", "number": "03", "title": "City Defense",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "game loop", "mouse", "click", "straight line", "direction", "distance", "explosions", "filter", "levels", "shadowBlur", "vector graphics", "particles", "Web Audio", "noise", "cursor"],
     "intro": [
         "Enemy missiles fall from the sky towards your six cities. Click anywhere to fire a rocket from the launcher in the middle. It flies to where you clicked and explodes there, and every enemy missile that flies into the explosion is destroyed. Each level has more and faster missiles. Lose all your cities and the game is over.",

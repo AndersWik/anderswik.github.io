@@ -1,0 +1,439 @@
+---
+layout: default
+title: "Minesweeper"
+permalink: /tutorials/android/minesweeper/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, minesweeper, flood fill, ArrayDeque, neighbors, GestureDetector, long press, onSingleTapUp, chording, flags, timer, custom view]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Minesweeper</h1>
+<p>Minesweeper: find the mines in the field without digging one up. Every square you dig shows how many of its eight neighbors hold a mine. Tap to dig, hold to plant a flag, or switch the tool to Flag. Tap a number when its mines are flagged, to dig all its other neighbors at once.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/minesweeper/menu.webp" alt="The menu of Minesweeper" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/minesweeper/game.webp" alt="Minesweeper running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.minesweeper</code> and the app name <strong>Minesweeper</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.minesweeper</code>.</p>
+
+  <h2>Step 2: The field</h2>
+<pre><code class="language-kotlin">private class Square(var mine: Boolean = false, var open: Boolean = false, var flag: Boolean = false, var count: Int = 0,
+                     var shown: Boolean = false, var boom: Boolean = false)</code></pre>
+<pre><code class="language-kotlin">private val levels = mapOf("easy" to Triple(9, 9, 10), "medium" to Triple(12, 12, 25), "hard" to Triple(16, 16, 40))</code></pre>
+<pre><code class="language-kotlin">private fun neighbors(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val list = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for (r in row - 1..row + 1) for (c in col - 1..col + 1) {
+        if ((r != row || c != col) &amp;&amp; r in 0 until rows &amp;&amp; c in 0 until cols) list += r to c
+    }
+    return list
+}</code></pre>
+
+  <h2>Step 3: A safe first dig</h2>
+<pre><code class="language-kotlin">private fun placeMines(safeRow: Int, safeCol: Int) {
+    val safe = neighbors(safeRow, safeCol) + (safeRow to safeCol)
+    val places = (0 until rows).flatMap { r -&gt; (0 until cols).map { c -&gt; r to c } }.filter { it !in safe }.shuffled()
+    places.take(mines).forEach { (r, c) -&gt; grid[r][c].mine = true }
+    for (r in 0 until rows) for (c in 0 until cols) grid[r][c].count = neighbors(r, c).count { (nr, nc) -&gt; grid[nr][nc].mine }
+    minesPlaced = true
+}</code></pre>
+  <p>The mines are placed after the first dig, never on or next to the square you dug. So the first dig is always safe, and it is a 0, which opens up a piece of the field to start from. Then every square counts the mines among its neighbors once, and keeps the count.</p>
+
+  <h2>Step 4: Digging</h2>
+<pre><code class="language-kotlin">private fun dig(row: Int, col: Int) {
+    val s = grid[row][col]
+    if (s.flag || s.open) return
+    if (!minesPlaced) {
+        placeMines(row, col)
+        status = ""
+    }
+    if (s.mine) { lose(s); return }
+    openFrom(row, col)
+    Sound.play(Tone(300.0, 50, Wave.NOISE, 0.08, attackMs = 1))
+    if (opened == rows * cols - mines) win()
+}</code></pre>
+<pre><code class="language-kotlin">private fun openFrom(row: Int, col: Int) {
+    val todo = ArrayDeque&lt;Pair&lt;Int, Int&gt;&gt;()
+    todo.add(row to col)
+    while (todo.isNotEmpty()) {
+        val (r, c) = todo.removeLast()
+        val s = grid[r][c]
+        if (s.open || s.flag) continue
+        s.open = true
+        opened++
+        if (s.count == 0) neighbors(r, c).forEach { (nr, nc) -&gt; if (!grid[nr][nc].open) todo.add(nr to nc) }
+    }
+}</code></pre>
+  <p>Digging a 0 opens all its neighbors, and any 0 among them opens its neighbors, and so on: a <strong>flood fill</strong>. It could be written with recursion, but a big empty field could then go thousands of calls deep. Here a list of squares still to open, an <code>ArrayDeque</code>, does the same work in a loop.</p>
+<pre><code class="language-kotlin">private fun openAround(row: Int, col: Int) {
+    val s = grid[row][col]
+    val flagged = neighbors(row, col).count { (r, c) -&gt; grid[r][c].flag }
+    if (s.count == 0 || flagged != s.count) return
+    neighbors(row, col).forEach { (r, c) -&gt; if (!over) dig(r, c) }
+}</code></pre>
+  <p>Tapping an open number whose mines are all flagged digs the rest of its neighbors. If a flag is wrong, that dig finds a mine.</p>
+
+  <h2>Step 5: Tap and hold</h2>
+<pre><code class="language-kotlin">private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+    override fun onDown(e: MotionEvent) = true
+    override fun onSingleTapUp(e: MotionEvent): Boolean {
+        at(e)?.let { (r, c) -&gt; clickSquare(r, c) }
+        return true
+    }
+    override fun onLongPress(e: MotionEvent) {
+        at(e)?.let { (r, c) -&gt; toggleFlag(r, c) }
+    }
+})</code></pre>
+  <p>A <code>GestureDetector</code> tells taps from long presses, so we don't have to time the finger ourselves. <code>onDown</code> must return true, or it ignores the rest of the gesture. The view hands it every touch:</p>
+<pre><code class="language-kotlin">override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)</code></pre>
+<pre><code class="language-kotlin">private fun toggleFlag(row: Int, col: Int) {
+    val s = grid[row][col]
+    if (over || s.open) return
+    s.flag = !s.flag
+    flags += if (s.flag) 1 else -1
+    Sound.play(Tone(if (s.flag) 880.0 else 660.0, 50, Wave.TRIANGLE, 0.1, attackMs = 1))
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickSquare(row: Int, col: Int) {
+    if (over) return
+    val s = grid[row][col]
+    when {
+        s.open -&gt; openAround(row, col)
+        flagTool -&gt; toggleFlag(row, col)
+        else -&gt; dig(row, col)
+    }
+    show()
+}</code></pre>
+
+  <h2>Step 6: Winning and losing</h2>
+<pre><code class="language-kotlin">private fun win() {
+    over = true
+    won = true
+    grid.flatten().forEach { if (it.mine &amp;&amp; !it.flag) { it.flag = true; flags++ } }
+    status = "You cleared the field in $seconds seconds!"
+    Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+}</code></pre>
+<pre><code class="language-kotlin">private fun lose(hit: Square) {
+    over = true
+    hit.boom = true
+    grid.flatten().forEach { if (it.mine || it.flag) it.shown = true }
+    status = "Boom! You dug up a mine."
+    Sound.play(Tone(120.0, 500, Wave.NOISE, 0.3, attackMs = 2), Tone(90.0, 400, Wave.SQUARE, 0.1, toFreq = 40.0))
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Dig anywhere first: it is never a mine, and opens an area.</li>
+    <li>Hold a square: a flag. Hold again: it goes.</li>
+    <li>Flag the mines round a number, then tap the number: its other neighbors open.</li>
+    <li>Dig a mine: all the mines are shown, and the one you hit is red.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/minesweeper/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.minesweeper
+
+// Minesweeper.
+//
+// The mines are placed after the first dig, never on or next to it, so the
+// first dig is always safe and opens up a bit of the field. Every square
+// knows how many mines its eight neighbors hold. Digging a square with 0
+// digs its neighbors too, and so on, which opens up whole empty areas.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private class Square(var mine: Boolean = false, var open: Boolean = false, var flag: Boolean = false, var count: Int = 0,
+                         var shown: Boolean = false, var boom: Boolean = false)
+
+    private val levels = mapOf("easy" to Triple(9, 9, 10), "medium" to Triple(12, 12, 25), "hard" to Triple(16, 16, 40))
+    private val levelNames = listOf("easy", "medium", "hard")
+    private val numberColors = listOf(0, 0xff2f6fd6, 0xff2e8b3e, 0xffd93a3a, 0xff6a3fa0, 0xffa0522d, 0xff138f8f, 0xff222222, 0xff777777).map { it.toInt() }
+
+    private var levelName = "easy"
+    private var rows = 9
+    private var cols = 9
+    private var mines = 10
+    private var grid = listOf&lt;List&lt;Square&gt;&gt;()
+    private var minesPlaced = false
+    private var over = false
+    private var won = false
+    private var flags = 0
+    private var opened = 0
+    private var flagTool = false
+    private var seconds = 0
+    private var status = "Dig anywhere to start."
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var field: FieldView
+    private lateinit var minesText: TextView
+    private lateinit var timeText: TextView
+    private lateinit var toolButton: Button
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = minesPlaced &amp;&amp; !over
+
+    override fun menuOptions(menu: LinearLayout) {
+        levelName = prefs.getString("level", "easy")!!
+        menu.addView(choice("Size", listOf("9 × 9", "12 × 12", "16 × 16"), levelNames.indexOf(levelName).coerceAtLeast(0)) {
+            levelName = levelNames[it]; prefs.edit().putString("level", levelName).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        val (r, c, m) = levels.getValue(levelName)
+        rows = r; cols = c; mines = m
+        grid = List(rows) { List(cols) { Square() } }
+        minesPlaced = false; over = false; won = false; flags = 0; opened = 0; seconds = 0
+        status = "Dig anywhere to start."
+    }
+
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    private val clock = object : Runnable {
+        override fun run() {
+            if (minesPlaced &amp;&amp; !over) { seconds++; showCounters() }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Minesweeper"))
+        val bar = row(Gravity.CENTER_VERTICAL)
+        minesText = text("", 16f, C.TEXT, gravity = Gravity.START)
+        bar.addView(minesText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        toolButton = button("Dig", Style.BLACK, 15f) { setTool(!flagTool) }
+        bar.addView(toolButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        timeText = text("", 16f, C.TEXT, gravity = Gravity.END)
+        bar.addView(timeText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(bar, lp().apply { bottomMargin = dp(10) })
+        field = FieldView(this)
+        card.addView(field, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text(status, 17f, C.TEXT).margins(0, 14, 0, 10)
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Some squares hide a mine. Dig up all the other squares to win.",
+            "A number tells how many mines there are in the 8 squares around it.",
+            "Your first dig is always safe, and opens up a bit of the field.",
+            "Flag a square where you think there is a mine: press and hold it, or switch the button above the field from Dig to Flag. A flagged square can't be dug by mistake.",
+            "Tap a number that has as many flags around it as its number, and all the other squares around it are dug at once.",
+            "Dig up a mine, and the game is over.",
+        )))
+        setTool(flagTool)
+        show()
+        handler.post(clock)
+        return page
+    }
+
+    private fun neighbors(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val list = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (r in row - 1..row + 1) for (c in col - 1..col + 1) {
+            if ((r != row || c != col) &amp;&amp; r in 0 until rows &amp;&amp; c in 0 until cols) list += r to c
+        }
+        return list
+    }
+
+    private fun placeMines(safeRow: Int, safeCol: Int) {
+        val safe = neighbors(safeRow, safeCol) + (safeRow to safeCol)
+        val places = (0 until rows).flatMap { r -&gt; (0 until cols).map { c -&gt; r to c } }.filter { it !in safe }.shuffled()
+        places.take(mines).forEach { (r, c) -&gt; grid[r][c].mine = true }
+        for (r in 0 until rows) for (c in 0 until cols) grid[r][c].count = neighbors(r, c).count { (nr, nc) -&gt; grid[nr][nc].mine }
+        minesPlaced = true
+    }
+
+    private fun clickSquare(row: Int, col: Int) {
+        if (over) return
+        val s = grid[row][col]
+        when {
+            s.open -&gt; openAround(row, col)
+            flagTool -&gt; toggleFlag(row, col)
+            else -&gt; dig(row, col)
+        }
+        show()
+    }
+
+    private fun dig(row: Int, col: Int) {
+        val s = grid[row][col]
+        if (s.flag || s.open) return
+        if (!minesPlaced) {
+            placeMines(row, col)
+            status = ""
+        }
+        if (s.mine) { lose(s); return }
+        openFrom(row, col)
+        Sound.play(Tone(300.0, 50, Wave.NOISE, 0.08, attackMs = 1))
+        if (opened == rows * cols - mines) win()
+    }
+
+    private fun openFrom(row: Int, col: Int) {
+        val todo = ArrayDeque&lt;Pair&lt;Int, Int&gt;&gt;()
+        todo.add(row to col)
+        while (todo.isNotEmpty()) {
+            val (r, c) = todo.removeLast()
+            val s = grid[r][c]
+            if (s.open || s.flag) continue
+            s.open = true
+            opened++
+            if (s.count == 0) neighbors(r, c).forEach { (nr, nc) -&gt; if (!grid[nr][nc].open) todo.add(nr to nc) }
+        }
+    }
+
+    private fun openAround(row: Int, col: Int) {
+        val s = grid[row][col]
+        val flagged = neighbors(row, col).count { (r, c) -&gt; grid[r][c].flag }
+        if (s.count == 0 || flagged != s.count) return
+        neighbors(row, col).forEach { (r, c) -&gt; if (!over) dig(r, c) }
+    }
+
+    private fun toggleFlag(row: Int, col: Int) {
+        val s = grid[row][col]
+        if (over || s.open) return
+        s.flag = !s.flag
+        flags += if (s.flag) 1 else -1
+        Sound.play(Tone(if (s.flag) 880.0 else 660.0, 50, Wave.TRIANGLE, 0.1, attackMs = 1))
+        show()
+    }
+
+    private fun setTool(flag: Boolean) {
+        flagTool = flag
+        toolButton.text = if (flag) "Flag" else "Dig"
+        toolButton.background = rounded(if (flag) 0xffd93a3a.toInt() else android.graphics.Color.BLACK, dpf(5), dp(5), if (flag) 0xffa82424.toInt() else 0xff3d3b3b.toInt())
+    }
+
+    private fun win() {
+        over = true
+        won = true
+        grid.flatten().forEach { if (it.mine &amp;&amp; !it.flag) { it.flag = true; flags++ } }
+        status = "You cleared the field in $seconds seconds!"
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    }
+
+    private fun lose(hit: Square) {
+        over = true
+        hit.boom = true
+        grid.flatten().forEach { if (it.mine || it.flag) it.shown = true }
+        status = "Boom! You dug up a mine."
+        Sound.play(Tone(120.0, 500, Wave.NOISE, 0.3, attackMs = 2), Tone(90.0, 400, Wave.SQUARE, 0.1, toFreq = 40.0))
+    }
+
+    private fun showCounters() {
+        if (!::minesText.isInitialized) return
+        minesText.text = "Mines left: ${mines - flags}"
+        timeText.text = "Time: $seconds"
+    }
+
+    private fun show() {
+        if (!::field.isInitialized) return
+        showCounters()
+        statusText.text = status
+        field.requestLayout()
+        field.invalidate()
+    }
+
+    /** The field of squares. A tap digs (or flags); a long press always flags. */
+    inner class FieldView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                at(e)?.let { (r, c) -&gt; clickSquare(r, c) }
+                return true
+            }
+            override fun onLongPress(e: MotionEvent) {
+                at(e)?.let { (r, c) -&gt; toggleFlag(r, c) }
+            }
+        })
+
+        init { contentDescription = "The mine field" }
+
+        private fun pad() = 4 * resources.displayMetrics.density
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val cell = (w - 2 * pad()) / cols
+            setMeasuredDimension(w, (cell * rows + 2 * pad()).toInt())
+        }
+
+        private fun at(e: MotionEvent): Pair&lt;Int, Int&gt;? {
+            val cell = (width - 2 * pad()) / cols
+            val c = ((e.x - pad()) / cell).toInt()
+            val r = ((e.y - pad()) / cell).toInt()
+            return if (r in 0 until rows &amp;&amp; c in 0 until cols) r to c else null
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val cell = (width - 2 * pad()) / cols
+            paint.color = 0xff4f7a3a.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 8 * d, 8 * d, paint)
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val s = grid[r][c]
+                val x = pad() + c * cell
+                val y = pad() + r * cell
+                val light = (r + c) % 2 == 0
+                paint.color = when {
+                    s.boom -&gt; 0xffd93a3a.toInt()
+                    s.open -&gt; if (light) 0xfff2e6c9.toInt() else 0xffeadbb8.toInt()
+                    else -&gt; if (light) 0xff9ad97d.toInt() else 0xff8ccf6f.toInt()
+                }
+                canvas.drawRect(x, y, x + cell, y + cell, paint)
+                val cx = x + cell / 2
+                val cy = y + cell / 2
+                if (s.open &amp;&amp; s.count &gt; 0) {
+                    paint.color = numberColors[s.count]
+                    paint.typeface = Fonts.bold
+                    paint.textSize = cell * 0.6f
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(s.count.toString(), cx, cy + cell * 0.21f, paint)
+                } else if (s.shown &amp;&amp; s.mine &amp;&amp; !s.flag) {
+                    paint.shader = RadialGradient(cx - cell * 0.08f, cy - cell * 0.08f, cell * 0.35f, 0xff888888.toInt(), 0xff111111.toInt(), Shader.TileMode.CLAMP)
+                    canvas.drawCircle(cx, cy, cell * 0.26f, paint)
+                    paint.shader = null
+                } else if (s.flag) {
+                    // A flag: a pole and a red triangle. Crossed out if it was wrong.
+                    paint.color = 0xff3b2a1a.toInt()
+                    canvas.drawRect(x + cell * 0.36f, y + cell * 0.18f, x + cell * 0.43f, y + cell * 0.82f, paint)
+                    paint.color = 0xffd93a3a.toInt()
+                    canvas.drawPath(Path().apply {
+                        moveTo(x + cell * 0.43f, y + cell * 0.18f); lineTo(x + cell * 0.75f, y + cell * 0.34f); lineTo(x + cell * 0.43f, y + cell * 0.5f); close()
+                    }, paint)
+                    if (s.shown &amp;&amp; !s.mine) {
+                        paint.strokeWidth = 2 * d
+                        paint.color = 0xff222222.toInt()
+                        canvas.drawLine(x + cell * 0.2f, y + cell * 0.2f, x + cell * 0.8f, y + cell * 0.8f, paint)
+                    }
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Keep the best time for each level.</li>
+    <li>Add question marks: a third state for a square you're not sure about.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/minesweeper/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

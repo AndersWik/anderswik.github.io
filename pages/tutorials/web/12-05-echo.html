@@ -1,0 +1,800 @@
+---
+layout: default
+title: Echo
+permalink: /tutorials/web/echo/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [javascript, game, memory, sequence, timers, setTimeout, requestAnimationFrame, web audio, pentatonic scale, keyboard, pointer events, CSS custom properties, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Echo</h1>
+  <p>Echo is a memory game: the bells play a short tune, and you play it back. Every round the tune gets one note longer, and a little faster, until you miss a note. How long a tune can you remember?</p>
+  <p>The game is mostly about time: playing the notes one after another with <code>setTimeout</code>, giving you a few seconds for each note, and making sure old timers can't fire after a game is over. And it's about sound: real-sounding bells from Web Audio, tuned so that any tune sounds good.</p>
+  <p><a href="/assets/tutorials/echo.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>echo.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The bells are made by the JavaScript, in the <code>pads</code> box. Under them is a bar for the time left:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Echo&lt;/h1&gt;
+  &lt;p class="scoreline"&gt;&lt;span&gt;Round &lt;strong id="round"&gt;0&lt;/strong&gt;&lt;/span&gt; &lt;span&gt;Best &lt;strong id="best"&gt;0&lt;/strong&gt;&lt;/span&gt;&lt;/p&gt;
+  &lt;div id="pads" class="pads" aria-label="The bells"&gt;&lt;/div&gt;
+  &lt;div class="timer" aria-hidden="true"&gt;&lt;div id="timer-bar"&gt;&lt;/div&gt;&lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;Press Start, listen, and play the tune back.&lt;/p&gt;
+  &lt;button type="button" id="start"&gt;Start&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="mode"&gt;Play:&lt;/label&gt;
+    &lt;select id="mode"&gt;
+      &lt;option value="4" selected&gt;Four bells&lt;/option&gt;
+      &lt;option value="6"&gt;Six bells&lt;/option&gt;
+      &lt;option value="back"&gt;Four bells, backwards&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;The bells play a tune. Play it back, in the same order, by clicking or tapping them, or with the number keys.&lt;/li&gt;
+      &lt;li&gt;Every round the tune gets one note longer, and a little faster.&lt;/li&gt;
+      &lt;li&gt;You have a few seconds for each note: the bar under the bells shows how long is left.&lt;/li&gt;
+      &lt;li&gt;One wrong note, or too slow, and the game is over. Your score is the longest tune you played back.&lt;/li&gt;
+      &lt;li&gt;In the backwards game, play the tune from its last note to its first.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+
+  <h2>Step 2: Glass bells</h2>
+  <p>Each bell is a button with the same CSS, and its own color in a custom property, <code>--bell</code>, set by the JavaScript. <code>color-mix</code> makes a darker shade of it for the bottom of the dome:</p>
+  <pre><code class="language-css">.pad {
+    position: relative;
+    aspect-ratio: 1;
+    padding: 0;
+    border: none;
+    border-radius: 50% 50% 18% 18%;
+    /* A plain color first, for browsers without color-mix(). */
+    background:
+        radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.6), transparent 18%),
+        var(--bell);
+    background:
+        radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.6), transparent 18%),
+        radial-gradient(circle at 50% 60%, var(--bell), color-mix(in srgb, var(--bell), #000000 55%));
+    opacity: 0.55;
+    box-shadow: inset 0 -8px 16px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    transition: opacity 0.12s, transform 0.12s, box-shadow 0.12s;
+}
+
+.pad.lit {
+    opacity: 1;
+    transform: scale(1.05);
+    box-shadow: 0 0 28px 6px var(--bell), inset 0 -8px 16px rgba(0, 0, 0, 0.2);
+}</code></pre>
+  <pre><code class="language-javascript">function makePads() {
+    padsBox.innerHTML = "";
+    padsBox.classList.toggle("six", bellCount() === 6);
+    for (let k = 0; k &lt; bellCount(); k++) {
+        const pad = document.createElement("button");
+        pad.type = "button";
+        pad.className = "pad";
+        pad.style.setProperty("--bell", BELLS[k].color);
+        pad.setAttribute("aria-label", "Bell " + (k + 1));
+        pad.innerHTML = "&lt;span&gt;" + (k + 1) + "&lt;/span&gt;";
+        pad.addEventListener("pointerdown", function (event) {
+            event.preventDefault();
+            press(k);
+        });
+        padsBox.appendChild(pad);
+    }
+    enablePads(false);
+}</code></pre>
+  <p>The bells react to <code>pointerdown</code>, not <code>click</code>: a click only comes when the finger is lifted, and in a fast tune that feels late.</p>
+
+  <h2>Step 3: Bells that sound good</h2>
+  <p>The six bells play C, D, E, G, A and the next C: a pentatonic scale, the notes of the black keys on a piano. It has no notes next to each other that clash, so any order of them sounds like a tune. A bell is a tone that starts at once and rings out slowly, with a quieter tone three times as high, like a real bell:</p>
+  <pre><code class="language-javascript">function bell(frequency, seconds) {
+    if (!audio) {
+        return;
+    }
+    const now = audio.currentTime;
+    [[frequency, 0.3], [frequency * 3, 0.06]].forEach(function ([f, loudness]) {
+        const osc = audio.createOscillator();
+        const volume = audio.createGain();
+        osc.type = "sine";
+        osc.frequency.value = f;
+        volume.gain.setValueAtTime(0.0001, now);
+        volume.gain.exponentialRampToValueAtTime(loudness, now + 0.01);
+        volume.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+        osc.connect(volume).connect(audio.destination);
+        osc.start(now);
+        osc.stop(now + seconds);
+    });
+}</code></pre>
+
+  <h2>Step 4: Playing the tune</h2>
+  <p>Every round adds one random bell to the tune, and plays it: each note gets its own <code>setTimeout</code>, one note's length after the other. The notes get shorter as the tune grows:</p>
+  <pre><code class="language-javascript">function noteTime() {
+    return Math.max(220, 520 - tune.length * 18);
+}
+
+function nextRound() {
+    tune.push(Math.floor(Math.random() * bellCount()));
+    answer = backwards() ? tune.slice().reverse() : tune.slice();
+    step = 0;
+    phase = "listen";
+    enablePads(false);
+    startButton.disabled = true;
+    roundText.textContent = tune.length;
+    statusText.textContent = "Listen…";
+    stopTimer();
+    const thisGame = game;
+    const ms = noteTime();
+    tune.forEach(function (k, n) {
+        setTimeout(function () {
+            if (thisGame === game) {
+                ring(k, ms);
+            }
+        }, 600 + n * (ms + GAP));
+    });
+    setTimeout(function () {
+        if (thisGame === game) {
+            phase = "play";
+            enablePads(true);
+            statusText.textContent = backwards() ? "Your turn: play it backwards." : "Your turn: play it back.";
+            startTimer();
+        }
+    }, 600 + tune.length * (ms + GAP));
+}</code></pre>
+  <p>Every timer first checks <code>thisGame === game</code>. <code>game</code> goes up when a game ends or a new one starts, so a note still waiting from an old game does nothing. Without it, pressing Start twice quickly would play two tunes over each other.</p>
+
+  <h2>Step 5: Playing it back</h2>
+  <p>Each press is checked against the next note of the answer, which is the tune, or the tune backwards in the backwards game:</p>
+  <pre><code class="language-javascript">function press(k) {
+    if (phase !== "play") {
+        return;
+    }
+    if (k !== answer[step]) {
+        ring(k, 250);
+        lose("Wrong bell!", k);
+        return;
+    }
+    ring(k, 250);
+    step++;
+    if (step === answer.length) {
+        phase = "listen";
+        enablePads(false);
+        stopTimer();
+        statusText.textContent = "Yes! " + (tune.length === 1 ? "1 note." : tune.length + " notes.");
+        const thisGame = game;
+        setTimeout(function () {
+            if (thisGame === game) {
+                nextRound();
+            }
+        }, 900);
+        return;
+    }
+    startTimer();
+}</code></pre>
+  <p>You get a few seconds for each note. A <code>setTimeout</code> ends the game when the time is up, and a loop with <code>requestAnimationFrame</code> shrinks the bar, which turns red near the end:</p>
+  <pre><code class="language-javascript">function startTimer() {
+    stopTimer();
+    deadline = performance.now() + ANSWER_TIME;
+    timer = setTimeout(function () {
+        lose("Too slow!");
+    }, ANSWER_TIME);
+    requestAnimationFrame(drawTimer);
+}
+
+function drawTimer() {
+    if (!timer) {
+        return;
+    }
+    const left = Math.max(0, deadline - performance.now()) / ANSWER_TIME;
+    timerBar.style.width = (left * 100) + "%";
+    timerBar.style.backgroundColor = left &lt; 0.3 ? "#e74c3c" : "#e8b455";
+    requestAnimationFrame(drawTimer);
+}</code></pre>
+
+  <h2>Step 6: Game over</h2>
+  <p>A wrong bell shakes, and the right one rings, so you see what you missed. The best score is saved in <code>localStorage</code>, one for each kind of game:</p>
+  <pre><code class="language-javascript">function lose(why, wrongBell) {
+    phase = "over";
+    stopTimer();
+    enablePads(false);
+    game++;
+    const score = tune.length - 1;   // the last tune you played back in full
+    const best = bestScore();
+    if (score &gt; best) {
+        saveBest(score);
+    }
+    showBest();
+    buzz();
+    if (wrongBell !== undefined) {
+        padsBox.children[wrongBell].classList.add("wrong");
+    }
+    // Show the bell that was right.
+    const right = answer[step];
+    setTimeout(function () {
+        ring(right, 600);
+    }, 500);
+    statusText.textContent = why + " You played back " + score + (score === 1 ? " note." : " notes.") +
+        (score &gt; best &amp;&amp; score &gt; 0 ? " A new best! 🎉" : "");
+    startButton.disabled = false;
+    startButton.textContent = "Play again";
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Play a few rounds: the tune should get one note longer each time, and a little faster.</li>
+    <li>Press a wrong bell: it should shake, and the right one ring.</li>
+    <li>Wait without playing: after a few seconds, the bar runs out and the game is over.</li>
+    <li>Press Start, then quickly change the game in the menu: no notes should be played from the old game.</li>
+    <li>Play with the number keys 1 to 4, then try six bells and the backwards game.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>echo.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Echo&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 440px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    .scoreline {
+        display: flex;
+        justify-content: center;
+        gap: 28px;
+        margin: 12px 0 16px;
+        font-size: 17px;
+    }
+
+    /* --- The bells -------------------------------------------------------------- */
+
+    /* A dark night-blue stand, with the bells in a grid: 2 by 2, or 3 by 2. */
+    .pads {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 16px;
+        padding: 20px;
+        border-radius: 20px;
+        background: radial-gradient(circle at 50% 20%, #2b3566, #141a33);
+        box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .pads.six {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    /* A bell: a dome of colored glass. Dim until it rings. Its color comes from
+       --bell, set for each bell in the JavaScript. */
+    .pad {
+        position: relative;
+        aspect-ratio: 1;
+        padding: 0;
+        border: none;
+        border-radius: 50% 50% 18% 18%;
+        /* A plain color first, for browsers without color-mix(). */
+        background:
+            radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.6), transparent 18%),
+            var(--bell);
+        background:
+            radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.6), transparent 18%),
+            radial-gradient(circle at 50% 60%, var(--bell), color-mix(in srgb, var(--bell), #000000 55%));
+        opacity: 0.55;
+        box-shadow: inset 0 -8px 16px rgba(0, 0, 0, 0.35);
+        cursor: pointer;
+        transition: opacity 0.12s, transform 0.12s, box-shadow 0.12s;
+    }
+
+    /* The bell's number, for the keyboard. */
+    .pad span {
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        color: rgba(255, 255, 255, 0.7);
+        font-size: 14px;
+        font-weight: bold;
+    }
+
+    /* Ringing: bright, a little bigger, and glowing in its own color. */
+    .pad.lit {
+        opacity: 1;
+        transform: scale(1.05);
+        box-shadow: 0 0 28px 6px var(--bell), inset 0 -8px 16px rgba(0, 0, 0, 0.2);
+    }
+
+    /* The wrong bell, when the game is over. */
+    .pad.wrong {
+        animation: shake 0.4s;
+    }
+
+    @keyframes shake {
+        25% {
+            transform: translateX(-6px);
+        }
+        75% {
+            transform: translateX(6px);
+        }
+    }
+
+    .pad:disabled {
+        cursor: default;
+    }
+
+    /* The time left to play the next note. */
+    .timer {
+        height: 6px;
+        margin-top: 12px;
+        border-radius: 3px;
+        background-color: #e5e7eb;
+        overflow: hidden;
+    }
+
+    #timer-bar {
+        width: 0;
+        height: 100%;
+        background-color: #e8b455;
+    }
+
+    #status {
+        min-height: 3em;
+        margin: 12px 0 8px;
+        font-size: 17px;
+    }
+
+    button#start {
+        padding: 10px 28px;
+        border: none;
+        border-radius: 6px;
+        background-color: #e8b455;
+        color: #222222;
+        font-size: 17px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    button#start:disabled {
+        opacity: 0.35;
+        cursor: default;
+    }
+
+    select {
+        margin-top: 14px;
+        padding: 6px;
+        font-size: 15px;
+    }
+
+    .rules {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        text-align: center;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    .rules ul {
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin: 8px 0;
+        line-height: 1.45;
+    }
+
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            padding: 12px;
+            margin: 8px;
+        }
+
+        .pads {
+            gap: 10px;
+            padding: 14px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Echo&lt;/h1&gt;
+    &lt;p class="scoreline"&gt;&lt;span&gt;Round &lt;strong id="round"&gt;0&lt;/strong&gt;&lt;/span&gt; &lt;span&gt;Best &lt;strong id="best"&gt;0&lt;/strong&gt;&lt;/span&gt;&lt;/p&gt;
+    &lt;div id="pads" class="pads" aria-label="The bells"&gt;&lt;/div&gt;
+    &lt;div class="timer" aria-hidden="true"&gt;&lt;div id="timer-bar"&gt;&lt;/div&gt;&lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;Press Start, listen, and play the tune back.&lt;/p&gt;
+    &lt;button type="button" id="start"&gt;Start&lt;/button&gt;
+    &lt;p&gt;
+      &lt;label for="mode"&gt;Play:&lt;/label&gt;
+      &lt;select id="mode"&gt;
+        &lt;option value="4" selected&gt;Four bells&lt;/option&gt;
+        &lt;option value="6"&gt;Six bells&lt;/option&gt;
+        &lt;option value="back"&gt;Four bells, backwards&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;The bells play a tune. Play it back, in the same order, by clicking or tapping them, or with the number keys.&lt;/li&gt;
+        &lt;li&gt;Every round the tune gets one note longer, and a little faster.&lt;/li&gt;
+        &lt;li&gt;You have a few seconds for each note: the bar under the bells shows how long is left.&lt;/li&gt;
+        &lt;li&gt;One wrong note, or too slow, and the game is over. Your score is the longest tune you played back.&lt;/li&gt;
+        &lt;li&gt;In the backwards game, play the tune from its last note to its first.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Echo: the bells play a tune, and you play it back. Every round the tune
+     * gets one note longer and a little faster. One wrong note, or too slow,
+     * and the game is over.
+     *
+     * The bells play the notes of a pentatonic scale, the five notes of the
+     * black keys on a piano, so any tune they make sounds good.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const BELLS = [
+        { color: "#14b8a6", note: 523.25 },   // C
+        { color: "#fb7185", note: 587.33 },   // D
+        { color: "#a78bfa", note: 659.25 },   // E
+        { color: "#fbbf24", note: 783.99 },   // G
+        { color: "#a3e635", note: 880.00 },   // A
+        { color: "#38bdf8", note: 1046.50 }   // C, an octave up
+    ];
+    const ANSWER_TIME = 4000;    // ms to play each note back
+    const GAP = 140;             // ms of silence between the notes of the tune
+
+    const padsBox = document.getElementById("pads");
+    const roundText = document.getElementById("round");
+    const bestText = document.getElementById("best");
+    const timerBar = document.getElementById("timer-bar");
+    const statusText = document.getElementById("status");
+    const startButton = document.getElementById("start");
+    const modeSelect = document.getElementById("mode");
+
+    // --- State ---------------------------------------------------------------
+
+    let tune = [];           // the bells of the tune, in order
+    let answer = [];         // the bells to play back: the tune, or backwards
+    let step = 0;            // how many notes you have played back this round
+    let phase = "idle";      // "idle", "listen", "play", "over"
+    let timer = null;        // the timeout for the next note
+    let deadline = 0;        // when the time for the next note runs out
+    let game = 0;            // goes up with every new game, to stop old timers
+    let audio = null;
+
+    function bellCount() {
+        return modeSelect.value === "6" ? 6 : 4;
+    }
+
+    function backwards() {
+        return modeSelect.value === "back";
+    }
+
+    // How long a note sounds: shorter as the tune grows, never shorter than 220 ms.
+    function noteTime() {
+        return Math.max(220, 520 - tune.length * 18);
+    }
+
+    // --- The bells -------------------------------------------------------------
+
+    function makePads() {
+        padsBox.innerHTML = "";
+        padsBox.classList.toggle("six", bellCount() === 6);
+        for (let k = 0; k &lt; bellCount(); k++) {
+            const pad = document.createElement("button");
+            pad.type = "button";
+            pad.className = "pad";
+            pad.style.setProperty("--bell", BELLS[k].color);
+            pad.setAttribute("aria-label", "Bell " + (k + 1));
+            pad.innerHTML = "&lt;span&gt;" + (k + 1) + "&lt;/span&gt;";
+            pad.addEventListener("pointerdown", function (event) {
+                event.preventDefault();
+                press(k);
+            });
+            padsBox.appendChild(pad);
+        }
+        enablePads(false);
+    }
+
+    function enablePads(on) {
+        Array.from(padsBox.children).forEach(function (pad) {
+            pad.disabled = !on;
+        });
+    }
+
+    // Light a bell and play its note.
+    function ring(k, ms) {
+        const pad = padsBox.children[k];
+        pad.classList.add("lit");
+        bell(BELLS[k].note, ms / 1000 + 0.3);
+        setTimeout(function () {
+            pad.classList.remove("lit");
+        }, ms);
+    }
+
+    // --- The game ------------------------------------------------------------
+
+    function start() {
+        startAudio();
+        game++;
+        tune = [];
+        makePads();
+        nextRound();
+    }
+
+    // The tune gets one note longer, and the bells play it.
+    function nextRound() {
+        tune.push(Math.floor(Math.random() * bellCount()));
+        answer = backwards() ? tune.slice().reverse() : tune.slice();
+        step = 0;
+        phase = "listen";
+        enablePads(false);
+        startButton.disabled = true;
+        roundText.textContent = tune.length;
+        statusText.textContent = "Listen…";
+        stopTimer();
+        const thisGame = game;
+        const ms = noteTime();
+        tune.forEach(function (k, n) {
+            setTimeout(function () {
+                if (thisGame === game) {
+                    ring(k, ms);
+                }
+            }, 600 + n * (ms + GAP));
+        });
+        setTimeout(function () {
+            if (thisGame === game) {
+                phase = "play";
+                enablePads(true);
+                statusText.textContent = backwards() ? "Your turn: play it backwards." : "Your turn: play it back.";
+                startTimer();
+            }
+        }, 600 + tune.length * (ms + GAP));
+    }
+
+    // You press a bell: right, and the tune goes on, or the round is done.
+    // Wrong, and the game is over.
+    function press(k) {
+        if (phase !== "play") {
+            return;
+        }
+        if (k !== answer[step]) {
+            ring(k, 250);
+            lose("Wrong bell!", k);
+            return;
+        }
+        ring(k, 250);
+        step++;
+        if (step === answer.length) {
+            phase = "listen";
+            enablePads(false);
+            stopTimer();
+            statusText.textContent = "Yes! " + (tune.length === 1 ? "1 note." : tune.length + " notes.");
+            const thisGame = game;
+            setTimeout(function () {
+                if (thisGame === game) {
+                    nextRound();
+                }
+            }, 900);
+            return;
+        }
+        startTimer();
+    }
+
+    function lose(why, wrongBell) {
+        phase = "over";
+        stopTimer();
+        enablePads(false);
+        game++;
+        const score = tune.length - 1;   // the last tune you played back in full
+        const best = bestScore();
+        if (score &gt; best) {
+            saveBest(score);
+        }
+        showBest();
+        buzz();
+        if (wrongBell !== undefined) {
+            padsBox.children[wrongBell].classList.add("wrong");
+        }
+        // Show the bell that was right.
+        const right = answer[step];
+        setTimeout(function () {
+            ring(right, 600);
+        }, 500);
+        statusText.textContent = why + " You played back " + score + (score === 1 ? " note." : " notes.") +
+            (score &gt; best &amp;&amp; score &gt; 0 ? " A new best! 🎉" : "");
+        startButton.disabled = false;
+        startButton.textContent = "Play again";
+    }
+
+    // --- The timer ---------------------------------------------------------------
+
+    // Every note must come within ANSWER_TIME: the bar shrinks as time runs out.
+    function startTimer() {
+        stopTimer();
+        deadline = performance.now() + ANSWER_TIME;
+        timer = setTimeout(function () {
+            lose("Too slow!");
+        }, ANSWER_TIME);
+        requestAnimationFrame(drawTimer);
+    }
+
+    function stopTimer() {
+        clearTimeout(timer);
+        timer = null;
+        timerBar.style.width = "0";
+    }
+
+    function drawTimer() {
+        if (!timer) {
+            return;
+        }
+        const left = Math.max(0, deadline - performance.now()) / ANSWER_TIME;
+        timerBar.style.width = (left * 100) + "%";
+        timerBar.style.backgroundColor = left &lt; 0.3 ? "#e74c3c" : "#e8b455";
+        requestAnimationFrame(drawTimer);
+    }
+
+    // --- The best score, for each kind of game -------------------------------------
+
+    function bestKey() {
+        return "echo-best-" + modeSelect.value;
+    }
+
+    function bestScore() {
+        try {
+            return Number(localStorage.getItem(bestKey())) || 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    function saveBest(score) {
+        try {
+            localStorage.setItem(bestKey(), String(score));
+        } catch (e) {
+            // No saving in this browser: the game works without it.
+        }
+    }
+
+    function showBest() {
+        bestText.textContent = bestScore();
+    }
+
+    // --- Sound -----------------------------------------------------------------------
+
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    // A bell: a pure tone with a quieter one an octave and a fifth up, that
+    // rings out slowly.
+    function bell(frequency, seconds) {
+        if (!audio) {
+            return;
+        }
+        const now = audio.currentTime;
+        [[frequency, 0.3], [frequency * 3, 0.06]].forEach(function ([f, loudness]) {
+            const osc = audio.createOscillator();
+            const volume = audio.createGain();
+            osc.type = "sine";
+            osc.frequency.value = f;
+            volume.gain.setValueAtTime(0.0001, now);
+            volume.gain.exponentialRampToValueAtTime(loudness, now + 0.01);
+            volume.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+            osc.connect(volume).connect(audio.destination);
+            osc.start(now);
+            osc.stop(now + seconds);
+        });
+    }
+
+    function buzz() {
+        if (!audio) {
+            return;
+        }
+        const now = audio.currentTime;
+        const osc = audio.createOscillator();
+        const volume = audio.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(90, now + 0.5);
+        volume.gain.setValueAtTime(0.15, now);
+        volume.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.connect(volume).connect(audio.destination);
+        osc.start(now);
+        osc.stop(now + 0.5);
+    }
+
+    // --- The keyboard ------------------------------------------------------------------
+
+    // The number keys ring the bells: 1 is the first.
+    document.addEventListener("keydown", function (event) {
+        const k = Number(event.key) - 1;
+        if (k &gt;= 0 &amp;&amp; k &lt; bellCount() &amp;&amp; !event.repeat) {
+            press(k);
+        }
+    });
+
+    startButton.addEventListener("click", start);
+    modeSelect.addEventListener("change", function () {
+        game++;
+        phase = "idle";
+        stopTimer();
+        tune = [];
+        roundText.textContent = 0;
+        startButton.disabled = false;
+        startButton.textContent = "Start";
+        statusText.textContent = "Press Start, listen, and play the tune back.";
+        makePads();
+        showBest();
+    });
+
+    // --- Start -------------------------------------------------------------------------
+
+    makePads();
+    showBest();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a practice mode, where a wrong note plays the tune again instead of ending the game.</li>
+    <li>Let two players take turns, each adding a note to the same tune.</li>
+    <li>Use real recorded sounds, with <code>new Audio("bell.mp3")</code>, instead of Web Audio.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Echo is played by tapping the bells, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

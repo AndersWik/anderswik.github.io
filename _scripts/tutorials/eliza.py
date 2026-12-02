@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "eliza", "number": "01", "title": "Eliza",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "eliza", "chatbot", "weizenbaum", "parser", "recursion", "pattern matching", "backtracking", "class", "history"],
     "open": "<a href=\"/assets/tutorials/eliza.html\">Open the finished page</a>",
     "keep_finished": True,

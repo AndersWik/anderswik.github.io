@@ -1,0 +1,1298 @@
+---
+layout: default
+title: Cave Flyer
+permalink: /tutorials/web/cave-flyer/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [javascript, game, canvas, side scroller, scrolling, random walk, terrain, interpolation, collision, levels, keyboard, shoot, localStorage, parallax, particles, shadowBlur, Web Audio, noise]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Cave Flyer</h1>
+  <p>A side-scrolling space game. Your ship flies through a cave that scrolls past from right to left. The roof and the floor are mountains drawn with a single white line, and touching it ends the game. From level 2, rocks fly at you: shoot them, or fly round them. Every level is faster, with more rocks, and a narrower cave. It looks and sounds like an old arcade game: glowing lines, stars drifting past far away, and a ship that breaks into pieces when it crashes.</p>
+  <p>It uses the game loop, screens and keyboard from <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>, and the same ship. The new ideas are a world that scrolls, mountains made at random as you fly, and finding where a line is between its points.</p>
+  <p><a href="/assets/tutorials/cave-flyer.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>cave-flyer.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Everything happens on a black canvas, in the same TV frame as <a href="/tutorials/web/paddle/">Paddle</a> and Rock Blaster:</p>
+  <pre><code class="language-html">&lt;div class="screen"&gt;
+  &lt;canvas id="gameCanvas" width="800" height="500"&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+&lt;p class="keys"&gt;Arrow keys fly &amp;nbsp;·&amp;nbsp; Space shoot &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;</code></pre>
+  <pre><code class="language-css">body {
+    background: #111111;
+    color: #999999;
+    text-align: center;
+    font-family: "Courier New", monospace;
+    padding-block: 8px 16px;
+}
+
+/* The screen: a dark, rounded frame round the canvas, like an old TV. */
+.screen {
+    position: relative;
+    width: 800px;
+    max-width: calc(100% - 32px);
+    margin: 20px auto 0;
+    padding: 14px;
+    box-sizing: content-box;
+    background: #1c1c1c;
+    border-radius: 18px;
+    box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #000000;
+    border-radius: 6px;
+}
+
+/* Faint lines across the screen, and darker corners, laid over the canvas.
+   pointer-events: none lets clicks through to the canvas. */
+.screen::after {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border-radius: 6px;
+    pointer-events: none;
+    background:
+        repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+        radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+.keys {
+    margin: 14px 0 0;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}</code></pre>
+
+  <h2>Step 2: One place for the difficulty</h2>
+  <p>Everything that changes from level to level is worked out in one function. To make the game easier or harder, this is the only place to change:</p>
+  <pre><code class="language-javascript">function levelSettings(n) {
+    return {
+        speed: 2 + (n - 1) * 0.6,                  // pixels the cave moves each step
+        rocks: n === 1 ? 0 : 4 + (n - 2) * 3,      // no rocks on level 1
+        rockSpeed: 1.5 + n * 0.3,                  // on top of the cave's speed
+        minGap: Math.max(120, 200 - n * 8),        // the narrowest the cave gets
+        maxGap: Math.max(190, 320 - n * 10),       // and the widest
+        roughness: 18 + n * 3                      // how much the mountains go up and down
+    };
+}</code></pre>
+  <p><code>Math.max(120, 200 - n * 8)</code> makes the cave narrower every level, but never narrower than 120 pixels.</p>
+
+  <h2>Step 3: The cave is a list of points</h2>
+  <p>A mountain line is a list of points, one every 20 pixels, and each point has the height of the roof and of the floor there. To scroll, we don't move the ship forward: we move every point to the left. Points that leave at the left are thrown away, and new ones are made at the right:</p>
+  <pre><code class="language-javascript">function moveCave(speed) {
+    cave.forEach(function (point) {
+        point.x -= speed;
+    });
+    // Points that have left at the left are thrown away...
+    while (cave.length &gt; 2 &amp;&amp; cave[1].x &lt; 0) {
+        cave.shift();
+    }
+    // ...and new ones are made at the right.
+    while (cave[cave.length - 1].x &lt; WIDTH + SEGMENT) {
+        cave.push(newCavePoint(cave[cave.length - 1].x + SEGMENT));
+    }
+}</code></pre>
+  <p>So the list is always just a little longer than the screen, however long you fly. This is how most side-scrolling games work: the world comes to you.</p>
+
+  <h2>Step 4: Mountains at random</h2>
+  <p>Each new point is the last one, moved a little at random. That is called a <strong>random walk</strong>: it wanders, but never jumps. We walk two things: the middle of the cave, which makes it wind up and down, and its height, which makes it wider and narrower:</p>
+  <pre><code class="language-javascript">function newCavePoint(x) {
+    const settings = levelSettings(level);
+    const made = steps * settings.speed / SEGMENT;   // about how many points this level has made
+    if (made &gt; SAFE_START) {
+        // The cave may never climb or fall faster than the ship can follow.
+        // While the cave moves one SEGMENT, the ship can move SHIP_SPEED
+        // pixels up or down every step; 0.6 leaves some room to spare.
+        const maxStep = SHIP_SPEED * (SEGMENT / settings.speed) * 0.6;
+        center += Math.max(-maxStep, Math.min(maxStep, random(-1, 1) * settings.roughness));
+        gap += random(-1, 1) * 12;
+    }
+    gap = Math.min(settings.maxGap, Math.max(settings.minGap, gap));
+    center = Math.min(HEIGHT - MARGIN - gap / 2, Math.max(TOP + gap / 2, center));
+    // A small spike on each line makes them look more like mountains.
+    return {
+        x: x,
+        top: center - gap / 2 + random(-6, 6),
+        bottom: center + gap / 2 + random(-6, 6)
+    };
+}</code></pre>
+  <ul>
+    <li>The height stays between the level's <code>minGap</code> and <code>maxGap</code>, and the middle stays so that the whole cave is on the screen.</li>
+    <li>The first few points are straight, so a level never starts in a tight corner.</li>
+    <li>A small extra spike on each line makes it look like mountains, not like a smooth tube.</li>
+    <li><strong>Fair, at every speed.</strong> At level 10 the cave moves 7.4 pixels a step, but the ship only 4 pixels up or down. If the cave climbed faster than the ship can follow, the level couldn't be played. While the cave moves one point (20 pixels), the ship has <code>20 / speed</code> steps, so it can climb <code>4 * 20 / speed</code> pixels. The middle of the cave is never allowed to move more than 60% of that between two points.</li>
+  </ul>
+  <p>How do we know it is fair? A test flew every level from 1 to 12 with a simple autopilot, which steers towards the middle of the cave a little ahead, and it got through them all.</p>
+
+  <h2>Step 5: Where is the line between two points?</h2>
+  <p>To know if the ship touches the roof, we need the height of the line at the ship, which is usually between two points. On a straight line from one point to the next, a place 30% of the way along has a height 30% of the way from the first height to the second. That is called <strong>linear interpolation</strong>:</p>
+  <pre><code class="language-javascript">function caveAt(x) {
+    for (let i = 0; i &lt; cave.length - 1; i++) {
+        const a = cave[i];
+        const b = cave[i + 1];
+        if (x &gt;= a.x &amp;&amp; x &lt;= b.x) {
+            const t = (x - a.x) / (b.x - a.x);
+            return { top: a.top + (b.top - a.top) * t, bottom: a.bottom + (b.bottom - a.bottom) * t };
+        }
+    }
+    return { top: 0, bottom: HEIGHT };
+}</code></pre>
+
+  <h2>Step 6: Did the ship touch?</h2>
+  <p>The ship is the triangle from Rock Blaster, pointing right. Testing only its three corners isn't enough: a sharp mountain top could poke in between two corners. So we test points all round its edge, 8 along each side:</p>
+  <pre><code class="language-javascript">function shipPoints() {
+    const points = [];
+    for (let i = 0; i &lt; SHIP_SHAPE.length; i++) {
+        const [ax, ay] = SHIP_SHAPE[i];
+        const [bx, by] = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+        for (let t = 0; t &lt; 1; t += 0.125) {
+            points.push({ x: ship.x + ax + (bx - ax) * t, y: ship.y + ay + (by - ay) * t });
+        }
+    }
+    return points;
+}</code></pre>
+  <p>A point touches the cave if it is above the roof or below the floor there. It touches a rock if it is closer to the rock's middle than the rock's radius. The rocks are drawn with bumpy edges, so we use 85% of the radius, or you would hit a rock you can see is not touching you.</p>
+
+  <h2>Step 7: Flying</h2>
+  <pre><code class="language-javascript">function moveShip() {
+    if (keys.ArrowUp) {
+        ship.y -= SHIP_SPEED;
+    }
+    if (keys.ArrowDown) {
+        ship.y += SHIP_SPEED;
+    }
+    if (keys.ArrowLeft) {
+        ship.x -= SHIP_SPEED;
+    }
+    if (keys.ArrowRight) {
+        ship.x += SHIP_SPEED;
+    }
+    // Not out of the back or the front of the screen. Up and down there is
+    // no need: the mountains are in the way.
+    ship.x = Math.max(14, Math.min(WIDTH - 18, ship.x));
+}</code></pre>
+  <p>The ship moves the same in every direction, whatever the level's speed. It may fly back and forward on the screen, but not out of it. Up and down there is nothing to stop: the mountains are in the way, and touching them ends the game.</p>
+
+  <h2>Step 8: Rocks</h2>
+  <pre><code class="language-javascript">function spawnRock() {
+    const settings = levelSettings(level);
+    const radius = random(12, 26);
+    const at = caveAt(WIDTH - SEGMENT);
+    const corners = [];
+    for (let i = 0; i &lt; 10; i++) {
+        corners.push(radius * random(0.7, 1.1));
+    }
+    rocks.push({
+        x: WIDTH + radius,
+        y: random(at.top + radius + 10, at.bottom - radius - 10),
+        vx: -(settings.speed + settings.rockSpeed * random(0.8, 1.3)),
+        vy: random(-0.5, 0.5),
+        radius: radius,
+        corners: corners,
+        turn: random(0, Math.PI * 2)
+    });
+}
+
+function rockDue() {
+    const settings = levelSettings(level);
+    if (rocksLeft === 0) {
+        return false;
+    }
+    const start = 180;
+    const end = LEVEL_STEPS - 180;
+    const sent = settings.rocks - rocksLeft;
+    return steps &gt;= start + sent * (end - start) / settings.rocks;
+}</code></pre>
+  <ul>
+    <li>Each rock gets ten corners at random distances from its middle, so every rock has its own shape. It turns slowly as it flies.</li>
+    <li>A rock comes in where the cave is at the right edge, so it is never inside a mountain.</li>
+    <li><code>rockDue</code> spreads the level's rocks evenly over the level, but not in the first and last three seconds.</li>
+  </ul>
+
+  <h2>Step 9: The update</h2>
+  <p>Everything comes together once every 1/60 second:</p>
+  <pre><code class="language-javascript">function update() {
+    const settings = levelSettings(level);
+    steps++;
+    score += settings.speed / 10;   // points for distance flown
+    reload = Math.max(0, reload - 1);
+
+    moveCave(settings.speed);
+    stars.forEach(function (star) {
+        star.x -= settings.speed * STAR_SPEED;
+        if (star.x &lt; 0) {
+            star.x += WIDTH;
+        }
+    });
+    moveShip();
+    if (keys[" "]) {
+        shoot();
+    }
+
+    if (rockDue()) {
+        spawnRock();
+        rocksLeft--;
+    }
+    rocks.forEach(function (rock) {
+        rock.x += rock.vx;
+        rock.y += rock.vy;
+        rock.turn += 0.02;
+    });
+    rocks = rocks.filter(function (rock) { return rock.x &gt; -rock.radius; });
+
+    // Bullets fly right, and stop at the mountains or a rock.
+    bullets.forEach(function (bullet) {
+        bullet.x += BULLET_SPEED;
+    });
+    bullets = bullets.filter(function (bullet) {
+        const at = caveAt(bullet.x);
+        if (bullet.x &gt; WIDTH || bullet.y &lt;= at.top || bullet.y &gt;= at.bottom) {
+            return false;
+        }
+        const hit = rocks.find(function (rock) {
+            return Math.hypot(rock.x - bullet.x, rock.y - bullet.y) &lt; rock.radius;
+        });
+        if (hit) {
+            rocks = rocks.filter(function (rock) { return rock !== hit; });
+            score += 50;
+            burst(hit.x, hit.y, Math.round(hit.radius / 2), 2.5);
+            bang(1200, 0.3);
+            return false;
+        }
+        return true;
+    });
+
+    // Did the ship touch a mountain or a rock?
+    const touched = shipPoints().some(function (p) {
+        const at = caveAt(p.x);
+        if (p.y &lt;= at.top || p.y &gt;= at.bottom) {
+            return true;
+        }
+        return rocks.some(function (rock) {
+            return Math.hypot(rock.x - p.x, rock.y - p.y) &lt; rock.radius * 0.85;
+        });
+    });
+    if (touched) {
+        crash();
+        return;
+    }
+
+    if (steps &gt;= LEVEL_STEPS) {
+        score += level * 100;
+        level++;
+        screen = "levelDone";
+        // Three notes going up: well done!
+        [523, 659, 784].forEach(function (note, i) {
+            tone(note, note, 0.15, "square", 0.05, i * 0.12);
+        });
+    }
+}</code></pre>
+  <p>The score grows with the distance flown, every rock shot gives 50, and every level done gives 100 times the level. The best score is saved with <code>localStorage</code>. The stars, the sparks and the sounds in <code>update</code> come in the next steps.</p>
+
+  <h2>Step 10: Stars far away</h2>
+  <p>Look out of a train window: the trees by the track rush past, but the hills far away hardly move. That is called <strong>parallax</strong>, and it is an easy way to make a flat game look deep. The stars are far behind the cave, so they move only a quarter as fast as the walls:</p>
+  <pre><code class="language-javascript">// Stars far away, behind the cave. They drift left slowly, and come back
+// at the right.
+const stars = [];
+for (let i = 0; i &lt; 70; i++) {
+    stars.push({ x: Math.random() * WIDTH, y: Math.random() * HEIGHT, size: Math.random() &lt; 0.2 ? 2 : 1 });
+}</code></pre>
+  <pre><code class="language-javascript">stars.forEach(function (star) {
+    star.x -= settings.speed * STAR_SPEED;
+    if (star.x &lt; 0) {
+        star.x += WIDTH;
+    }
+});</code></pre>
+  <p>A star that leaves at the left comes back at the right, so 70 stars are enough for ever. They are drawn first, so the cave is drawn over them:</p>
+  <pre><code class="language-javascript">function drawStars() {
+    stars.forEach(function (star) {
+        ctx.fillStyle = star.size === 2 ? "rgba(255, 255, 255, 0.6)" : "rgba(255, 255, 255, 0.35)";
+        ctx.fillRect(star.x, star.y, star.size, star.size);
+    });
+}</code></pre>
+  <p>The rock beyond the white lines is filled with a very dark grey, so the cave looks like a tunnel with stars in its opening. The shape goes along the line, then straight to the edge of the screen and back:</p>
+  <pre><code class="language-javascript">function fillRock(side, edge) {
+    ctx.beginPath();
+    ctx.moveTo(cave[0].x, edge);
+    cave.forEach(function (point) {
+        ctx.lineTo(point.x, point[side]);
+    });
+    ctx.lineTo(cave[cave.length - 1].x, edge);
+    ctx.closePath();
+    ctx.fillStyle = "#15151c";
+    ctx.fill();
+}</code></pre>
+  <p>The lines glow, with the same <code>glow</code> as in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>: a shadow with only blur. The text is in capitals in the typewriter font from Paddle, and "Press Enter to start" blinks: it is only drawn when <code>Math.floor(performance.now() / 500)</code> is even, half a second on and half a second off.</p>
+
+  <h2>Step 11: Crashing in pieces</h2>
+  <p>In old vector games, a ship that crashes doesn't just stop: it falls apart into its lines. Our ship is three lines, so it breaks into three. Each piece starts in the middle of its side, flies away from the middle of the ship, and turns:</p>
+  <pre><code class="language-javascript">function breakShip() {
+    for (let i = 0; i &lt; SHIP_SHAPE.length; i++) {
+        const [ax, ay] = SHIP_SHAPE[i];
+        const [bx, by] = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+        const mx = (ax + bx) / 2;
+        const my = (ay + by) / 2;
+        debris.push({
+            x: ship.x + mx, y: ship.y + my,
+            dx: mx * 0.08 + random(-0.5, 0.5), dy: my * 0.08 + random(-0.5, 0.5),
+            angle: Math.atan2(by - ay, bx - ax), spin: random(-0.15, 0.15),
+            length: Math.hypot(bx - ax, by - ay)
+        });
+    }
+    burst(ship.x, ship.y, 24, 3);
+}</code></pre>
+  <p>Sparks fly out too, from a shot rock and from the crash, in random directions, fading as they go, like the sparks in Rock Blaster:</p>
+  <pre><code class="language-javascript">function burst(x, y, count, speed) {
+    for (let i = 0; i &lt; count; i++) {
+        const angle = random(0, Math.PI * 2);
+        const v = random(0.5, 1) * speed;
+        sparks.push({ x: x, y: y, dx: Math.cos(angle) * v, dy: Math.sin(angle) * v, life: 1 });
+    }
+}</code></pre>
+  <p>After a crash the game is over, and <code>update</code> doesn't run any more. But the pieces should keep flying. So they have their own function, which the game loop calls on every screen except the pause:</p>
+  <pre><code class="language-javascript">function moveSparks() {
+    sparks.forEach(function (spark) {
+        spark.x += spark.dx;
+        spark.y += spark.dy;
+        spark.life -= 0.025;
+    });
+    sparks = sparks.filter(function (spark) { return spark.life &gt; 0; });
+    debris.forEach(function (piece) {
+        piece.x += piece.dx;
+        piece.y += piece.dy;
+        piece.angle += piece.spin;
+        piece.dx *= 0.98;
+        piece.dy *= 0.98;
+    });
+}</code></pre>
+  <pre><code class="language-javascript">if (screen !== "paused") {
+    moveSparks();
+}</code></pre>
+  <p>Each piece is drawn as a line through its middle, at its angle, half its length each way:</p>
+  <pre><code class="language-javascript">function drawDebris() {
+    glow("rgba(255, 120, 100, 0.9)");
+    ctx.strokeStyle = "#ff8a75";
+    ctx.lineWidth = 2;
+    debris.forEach(function (piece) {
+        const dx = Math.cos(piece.angle) * piece.length / 2;
+        const dy = Math.sin(piece.angle) * piece.length / 2;
+        ctx.beginPath();
+        ctx.moveTo(piece.x - dx, piece.y - dy);
+        ctx.lineTo(piece.x + dx, piece.y + dy);
+        ctx.stroke();
+    });
+    ctx.shadowBlur = 0;
+}</code></pre>
+  <p>"Game over" waits a second after the crash, so you can see the ship fall apart first. <code>crash()</code> notes the time in <code>crashTime</code>, and the message is only drawn a second later.</p>
+
+  <h2>Step 12: Sounds</h2>
+  <p>The sounds work as in Rock Blaster: <code>tone</code> slides from one pitch to another for the shots, and <code>bang</code> plays noise through a filter for the explosions. Two small additions. <code>tone</code> can start a little later, with <code>delay</code>, so three tones can play one after the other: a short tune when a level is done:</p>
+  <pre><code class="language-javascript">function tone(from, to, seconds, type, loudness, delay) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const start = audio.currentTime + (delay || 0);
+    const oscillator = audio.createOscillator();
+    const volume = audio.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(from, start);
+    oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+    volume.gain.setValueAtTime(loudness, start);
+    volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    oscillator.connect(volume).connect(audio.destination);
+    oscillator.start(start);
+    oscillator.stop(start + seconds);
+}</code></pre>
+  <pre><code class="language-javascript">// Three notes going up: well done!
+[523, 659, 784].forEach(function (note, i) {
+    tone(note, note, 0.15, "square", 0.05, i * 0.12);
+});</code></pre>
+  <p>523, 659 and 784 hertz are the notes C, E and G: a major chord, played one note at a time, which sounds happy. And the crash is a long, deep boom of 1.2 seconds, longer than the half second of noise we made. <code>source.loop = true</code> plays the noise again from the start, so it lasts as long as we want:</p>
+  <pre><code class="language-javascript">function bang(pitch, seconds) {
+    if (!sound || audio === null) {
+        return;
+    }
+    if (noise === null) {
+        noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i = 0; i &lt; samples.length; i++) {
+            samples[i] = Math.random() * 2 - 1;
+        }
+    }
+    const source = audio.createBufferSource();
+    const filter = audio.createBiquadFilter();
+    const volume = audio.createGain();
+    source.buffer = noise;
+    source.loop = true;   // a long boom can be longer than the noise
+    filter.type = "lowpass";
+    filter.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.4, audio.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+    source.connect(filter).connect(volume).connect(audio.destination);
+    source.start();
+    source.stop(audio.currentTime + seconds);
+}</code></pre>
+  <p>As in Paddle and Rock Blaster, the <code>AudioContext</code> is made at the first key press, and <strong>M</strong> turns the sound off and on.</p>
+
+  <h2>Step 13: Test it</h2>
+  <ul>
+    <li>Fly into the roof, and into the floor. Both should end the game, with the ship falling apart before "Game over".</li>
+    <li>Hold the left and the right arrow. The ship should stop at the edges of the screen.</li>
+    <li>On level 2, shoot a rock, and fly into one.</li>
+    <li>Get through a few levels. Each should be faster, with more rocks, and a narrower cave, and end with a short tune.</li>
+    <li>Watch the stars: they should drift past much slower than the cave.</li>
+  </ul>
+  <p>A test with an autopilot, which kept to the middle of the cave and kept shooting, got through six levels, shot 29 rocks with one explosion each, and crashed on level 7: one big boom, and the ship in three pieces.</p>
+
+  <h2>The complete page</h2>
+  <p><strong>cave-flyer.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Cave Flyer&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
+    }
+
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #000000;
+        border-radius: 6px;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="screen"&gt;
+    &lt;canvas id="gameCanvas" width="800" height="500"&gt;&lt;/canvas&gt;
+  &lt;/div&gt;
+  &lt;p class="keys"&gt;Arrow keys fly &amp;nbsp;·&amp;nbsp; Space shoot &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;
+
+  &lt;script&gt;
+    /*
+     * Cave Flyer: fly a ship through a cave that scrolls past from right to
+     * left. The roof and the floor are mountains drawn with one white line:
+     * touch the line and the game is over. From level 2, rocks fly at you.
+     * Shoot them, or fly round them. Every level is faster, with more rocks.
+     *
+     *   arrow keys   fly up, down, back and forward
+     *   space        shoot
+     *   P            pause
+     *   Esc          menu
+     *   M            sound on / off
+     *
+     * It looks like an old arcade game: thin glowing lines on black, with
+     * stars far away that drift slowly past through the cave.
+     *
+     * The cave is a list of points, one every SEGMENT pixels, each with the
+     * height of the roof and the floor there. Every step all the points move
+     * left; new ones are made at the right as the old ones leave at the left.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;          // one update step, in milliseconds
+    const SEGMENT = 20;              // pixels between two points of the cave
+    const LEVEL_STEPS = 60 * 30;     // a level lasts 30 seconds
+    const SHIP_SPEED = 4;            // pixels a step, in every direction
+    const BULLET_SPEED = 10;
+    const FIRE_DELAY = 12;           // steps between two shots
+    const SAFE_START = 8;            // the first new cave points are straight and wide too
+    const TOP = 44;                  // the mountains stay below the score at the top...
+    const MARGIN = 12;               // ...and above the bottom of the screen
+    const BEST_KEY = "cave-flyer-best";
+    const GLOW = 8;                  // how far the light spreads round the lines
+    const STAR_SPEED = 0.25;         // the stars move this part of the cave's speed: far away
+
+    // The ship is a triangle that points right, as in Rock Blaster: its corners,
+    // seen from the middle of the ship.
+    const SHIP_SHAPE = [[18, 0], [-14, -10], [-14, 10]];
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // --- State ---------------------------------------------------------------
+
+    let screen = "menu";   // menu, playing, paused, levelDone, gameOver
+    let gameStarted = false;
+    let keys = {};
+
+    let level = 1;
+    let score = 0;
+    let best = loadBest();
+    let steps = 0;         // steps into this level
+    let ship = null;
+    let cave = [];         // { x, top, bottom }
+    let center = 0;        // the middle of the cave, as it winds
+    let gap = 0;           // the height of the cave
+    let rocks = [];        // { x, y, vx, vy, radius, corners }
+    let rocksLeft = 0;     // rocks still to come this level
+    let bullets = [];      // { x, y }
+    let reload = 0;        // steps until the next shot
+    let sparks = [];       // bits flying out of a broken rock: { x, y, dx, dy, life }
+    let debris = [];       // the three sides of a crashed ship: { x, y, dx, dy, angle, spin, length }
+    let crashTime = 0;     // when the ship crashed, to show the crash before "Game over"
+    let sound = true;      // M turns the sound off and on
+    let audio = null;      // the AudioContext, made at the first key press
+    let noise = null;      // half a second of noise, for the explosions
+
+    // Stars far away, behind the cave. They drift left slowly, and come back
+    // at the right.
+    const stars = [];
+    for (let i = 0; i &lt; 70; i++) {
+        stars.push({ x: Math.random() * WIDTH, y: Math.random() * HEIGHT, size: Math.random() &lt; 0.2 ? 2 : 1 });
+    }
+
+    // --- How hard is a level? ------------------------------------------------
+
+    // Everything that changes from level to level, in one place.
+    function levelSettings(n) {
+        return {
+            speed: 2 + (n - 1) * 0.6,                  // pixels the cave moves each step
+            rocks: n === 1 ? 0 : 4 + (n - 2) * 3,      // no rocks on level 1
+            rockSpeed: 1.5 + n * 0.3,                  // on top of the cave's speed
+            minGap: Math.max(120, 200 - n * 8),        // the narrowest the cave gets
+            maxGap: Math.max(190, 320 - n * 10),       // and the widest
+            roughness: 18 + n * 3                      // how much the mountains go up and down
+        };
+    }
+
+    // --- Starting --------------------------------------------------------------
+
+    function newGame() {
+        level = 1;
+        score = 0;
+        gameStarted = true;
+        startLevel();
+    }
+
+    function startLevel() {
+        const settings = levelSettings(level);
+        steps = 0;
+        ship = { x: 120, y: HEIGHT / 2 };
+        rocks = [];
+        bullets = [];
+        sparks = [];
+        debris = [];
+        reload = 0;
+        rocksLeft = settings.rocks;
+
+        // A new cave, starting straight and wide so you get a calm start.
+        center = (TOP + HEIGHT - MARGIN) / 2;
+        gap = settings.maxGap;
+        cave = [];
+        for (let x = 0; x &lt;= WIDTH + SEGMENT; x += SEGMENT) {
+            cave.push({ x: x, top: center - gap / 2, bottom: center + gap / 2 });
+        }
+        screen = "playing";
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out.
+    function tone(from, to, seconds, type, loudness, delay) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const start = audio.currentTime + (delay || 0);
+        const oscillator = audio.createOscillator();
+        const volume = audio.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(from, start);
+        oscillator.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        oscillator.connect(volume).connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + seconds);
+    }
+
+    // An explosion: noise that fades out. "pitch" is how much of the high
+    // sound is let through: low for a deep boom.
+    function bang(pitch, seconds) {
+        if (!sound || audio === null) {
+            return;
+        }
+        if (noise === null) {
+            noise = audio.createBuffer(1, audio.sampleRate / 2, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            for (let i = 0; i &lt; samples.length; i++) {
+                samples[i] = Math.random() * 2 - 1;
+            }
+        }
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const volume = audio.createGain();
+        source.buffer = noise;
+        source.loop = true;   // a long boom can be longer than the noise
+        filter.type = "lowpass";
+        filter.frequency.value = pitch;
+        volume.gain.setValueAtTime(0.4, audio.currentTime);
+        volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        source.stop(audio.currentTime + seconds);
+    }
+
+    // --- Sparks and debris -----------------------------------------------------
+
+    function burst(x, y, count, speed) {
+        for (let i = 0; i &lt; count; i++) {
+            const angle = random(0, Math.PI * 2);
+            const v = random(0.5, 1) * speed;
+            sparks.push({ x: x, y: y, dx: Math.cos(angle) * v, dy: Math.sin(angle) * v, life: 1 });
+        }
+    }
+
+    // The ship breaks into its three sides, which tumble away from the middle.
+    function breakShip() {
+        for (let i = 0; i &lt; SHIP_SHAPE.length; i++) {
+            const [ax, ay] = SHIP_SHAPE[i];
+            const [bx, by] = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+            const mx = (ax + bx) / 2;
+            const my = (ay + by) / 2;
+            debris.push({
+                x: ship.x + mx, y: ship.y + my,
+                dx: mx * 0.08 + random(-0.5, 0.5), dy: my * 0.08 + random(-0.5, 0.5),
+                angle: Math.atan2(by - ay, bx - ax), spin: random(-0.15, 0.15),
+                length: Math.hypot(bx - ax, by - ay)
+            });
+        }
+        burst(ship.x, ship.y, 24, 3);
+    }
+
+    // Sparks and debris keep moving after a crash, so this runs on every
+    // screen but the pause.
+    function moveSparks() {
+        sparks.forEach(function (spark) {
+            spark.x += spark.dx;
+            spark.y += spark.dy;
+            spark.life -= 0.025;
+        });
+        sparks = sparks.filter(function (spark) { return spark.life &gt; 0; });
+        debris.forEach(function (piece) {
+            piece.x += piece.dx;
+            piece.y += piece.dy;
+            piece.angle += piece.spin;
+            piece.dx *= 0.98;
+            piece.dy *= 0.98;
+        });
+    }
+
+    // --- The cave ------------------------------------------------------------
+
+    function random(min, max) {
+        return min + Math.random() * (max - min);
+    }
+
+    // The next point of the cave, a little to the right of the last one. The
+    // middle and the height of the cave both wander a little, at random, but
+    // stay inside the screen.
+    function newCavePoint(x) {
+        const settings = levelSettings(level);
+        const made = steps * settings.speed / SEGMENT;   // about how many points this level has made
+        if (made &gt; SAFE_START) {
+            // The cave may never climb or fall faster than the ship can follow.
+            // While the cave moves one SEGMENT, the ship can move SHIP_SPEED
+            // pixels up or down every step; 0.6 leaves some room to spare.
+            const maxStep = SHIP_SPEED * (SEGMENT / settings.speed) * 0.6;
+            center += Math.max(-maxStep, Math.min(maxStep, random(-1, 1) * settings.roughness));
+            gap += random(-1, 1) * 12;
+        }
+        gap = Math.min(settings.maxGap, Math.max(settings.minGap, gap));
+        center = Math.min(HEIGHT - MARGIN - gap / 2, Math.max(TOP + gap / 2, center));
+        // A small spike on each line makes them look more like mountains.
+        return {
+            x: x,
+            top: center - gap / 2 + random(-6, 6),
+            bottom: center + gap / 2 + random(-6, 6)
+        };
+    }
+
+    // The height of the roof and the floor at any x, between two points:
+    // a straight line from one point to the next (linear interpolation).
+    function caveAt(x) {
+        for (let i = 0; i &lt; cave.length - 1; i++) {
+            const a = cave[i];
+            const b = cave[i + 1];
+            if (x &gt;= a.x &amp;&amp; x &lt;= b.x) {
+                const t = (x - a.x) / (b.x - a.x);
+                return { top: a.top + (b.top - a.top) * t, bottom: a.bottom + (b.bottom - a.bottom) * t };
+            }
+        }
+        return { top: 0, bottom: HEIGHT };
+    }
+
+    function moveCave(speed) {
+        cave.forEach(function (point) {
+            point.x -= speed;
+        });
+        // Points that have left at the left are thrown away...
+        while (cave.length &gt; 2 &amp;&amp; cave[1].x &lt; 0) {
+            cave.shift();
+        }
+        // ...and new ones are made at the right.
+        while (cave[cave.length - 1].x &lt; WIDTH + SEGMENT) {
+            cave.push(newCavePoint(cave[cave.length - 1].x + SEGMENT));
+        }
+    }
+
+    // --- The ship ------------------------------------------------------------
+
+    // Points round the edge of the ship, to test for hits: the three corners
+    // and some points along each side, so a sharp mountain top can't slip in
+    // between two corners.
+    function shipPoints() {
+        const points = [];
+        for (let i = 0; i &lt; SHIP_SHAPE.length; i++) {
+            const [ax, ay] = SHIP_SHAPE[i];
+            const [bx, by] = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+            for (let t = 0; t &lt; 1; t += 0.125) {
+                points.push({ x: ship.x + ax + (bx - ax) * t, y: ship.y + ay + (by - ay) * t });
+            }
+        }
+        return points;
+    }
+
+    function moveShip() {
+        if (keys.ArrowUp) {
+            ship.y -= SHIP_SPEED;
+        }
+        if (keys.ArrowDown) {
+            ship.y += SHIP_SPEED;
+        }
+        if (keys.ArrowLeft) {
+            ship.x -= SHIP_SPEED;
+        }
+        if (keys.ArrowRight) {
+            ship.x += SHIP_SPEED;
+        }
+        // Not out of the back or the front of the screen. Up and down there is
+        // no need: the mountains are in the way.
+        ship.x = Math.max(14, Math.min(WIDTH - 18, ship.x));
+    }
+
+    function shoot() {
+        if (reload &gt; 0) {
+            return;
+        }
+        bullets.push({ x: ship.x + 18, y: ship.y });
+        reload = FIRE_DELAY;
+        tone(1200, 300, 0.1, "square", 0.04);
+    }
+
+    // --- Rocks ---------------------------------------------------------------
+
+    // A rock comes in from the right, somewhere in the cave. Its corners are
+    // at random distances from its middle, so every rock has its own shape.
+    function spawnRock() {
+        const settings = levelSettings(level);
+        const radius = random(12, 26);
+        const at = caveAt(WIDTH - SEGMENT);
+        const corners = [];
+        for (let i = 0; i &lt; 10; i++) {
+            corners.push(radius * random(0.7, 1.1));
+        }
+        rocks.push({
+            x: WIDTH + radius,
+            y: random(at.top + radius + 10, at.bottom - radius - 10),
+            vx: -(settings.speed + settings.rockSpeed * random(0.8, 1.3)),
+            vy: random(-0.5, 0.5),
+            radius: radius,
+            corners: corners,
+            turn: random(0, Math.PI * 2)
+        });
+    }
+
+    // When should the next rock come? Spread them over the level, but not
+    // in the first and last three seconds.
+    function rockDue() {
+        const settings = levelSettings(level);
+        if (rocksLeft === 0) {
+            return false;
+        }
+        const start = 180;
+        const end = LEVEL_STEPS - 180;
+        const sent = settings.rocks - rocksLeft;
+        return steps &gt;= start + sent * (end - start) / settings.rocks;
+    }
+
+    // --- Update ----------------------------------------------------------------
+
+    function crash() {
+        crashTime = performance.now();
+        breakShip();
+        bang(500, 1.2);
+        score = Math.floor(score);
+        if (score &gt; (best || 0)) {
+            best = score;
+            try {
+                localStorage.setItem(BEST_KEY, String(best));
+            } catch (error) {
+                // Not saved, but the game still works.
+            }
+        }
+        screen = "gameOver";
+    }
+
+    function update() {
+        const settings = levelSettings(level);
+        steps++;
+        score += settings.speed / 10;   // points for distance flown
+        reload = Math.max(0, reload - 1);
+
+        moveCave(settings.speed);
+        stars.forEach(function (star) {
+            star.x -= settings.speed * STAR_SPEED;
+            if (star.x &lt; 0) {
+                star.x += WIDTH;
+            }
+        });
+        moveShip();
+        if (keys[" "]) {
+            shoot();
+        }
+
+        if (rockDue()) {
+            spawnRock();
+            rocksLeft--;
+        }
+        rocks.forEach(function (rock) {
+            rock.x += rock.vx;
+            rock.y += rock.vy;
+            rock.turn += 0.02;
+        });
+        rocks = rocks.filter(function (rock) { return rock.x &gt; -rock.radius; });
+
+        // Bullets fly right, and stop at the mountains or a rock.
+        bullets.forEach(function (bullet) {
+            bullet.x += BULLET_SPEED;
+        });
+        bullets = bullets.filter(function (bullet) {
+            const at = caveAt(bullet.x);
+            if (bullet.x &gt; WIDTH || bullet.y &lt;= at.top || bullet.y &gt;= at.bottom) {
+                return false;
+            }
+            const hit = rocks.find(function (rock) {
+                return Math.hypot(rock.x - bullet.x, rock.y - bullet.y) &lt; rock.radius;
+            });
+            if (hit) {
+                rocks = rocks.filter(function (rock) { return rock !== hit; });
+                score += 50;
+                burst(hit.x, hit.y, Math.round(hit.radius / 2), 2.5);
+                bang(1200, 0.3);
+                return false;
+            }
+            return true;
+        });
+
+        // Did the ship touch a mountain or a rock?
+        const touched = shipPoints().some(function (p) {
+            const at = caveAt(p.x);
+            if (p.y &lt;= at.top || p.y &gt;= at.bottom) {
+                return true;
+            }
+            return rocks.some(function (rock) {
+                return Math.hypot(rock.x - p.x, rock.y - p.y) &lt; rock.radius * 0.85;
+            });
+        });
+        if (touched) {
+            crash();
+            return;
+        }
+
+        if (steps &gt;= LEVEL_STEPS) {
+            score += level * 100;
+            level++;
+            screen = "levelDone";
+            // Three notes going up: well done!
+            [523, 659, 784].forEach(function (note, i) {
+                tone(note, note, 0.15, "square", 0.05, i * 0.12);
+            });
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on colored or grey text the glow looks blurry.
+    function drawText(text, x, y, size, color, align) {
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = color ? 0 : GLOW;
+        ctx.fillStyle = color || "white";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
+        ctx.textAlign = align || "center";
+        ctx.fillText(String(text).toUpperCase(), x, y);
+        ctx.shadowBlur = 0;
+    }
+
+    // Thin lines that glow, like on an old vector screen: a shadow with no
+    // offset, only blur, in the same color.
+    function glow(color) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = GLOW;
+    }
+
+    function drawStars() {
+        stars.forEach(function (star) {
+            ctx.fillStyle = star.size === 2 ? "rgba(255, 255, 255, 0.6)" : "rgba(255, 255, 255, 0.35)";
+            ctx.fillRect(star.x, star.y, star.size, star.size);
+        });
+    }
+
+    // The rock above the roof or below the floor: from the line out to the
+    // edge of the screen, filled with a dark grey, so the cave looks solid.
+    function fillRock(side, edge) {
+        ctx.beginPath();
+        ctx.moveTo(cave[0].x, edge);
+        cave.forEach(function (point) {
+            ctx.lineTo(point.x, point[side]);
+        });
+        ctx.lineTo(cave[cave.length - 1].x, edge);
+        ctx.closePath();
+        ctx.fillStyle = "#15151c";
+        ctx.fill();
+    }
+
+    // One white line through the points: the roof or the floor.
+    function drawLine(side) {
+        ctx.beginPath();
+        cave.forEach(function (point, i) {
+            if (i === 0) {
+                ctx.moveTo(point.x, point[side]);
+            } else {
+                ctx.lineTo(point.x, point[side]);
+            }
+        });
+        glow("rgba(255, 255, 255, 0.8)");
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawShip() {
+        ctx.beginPath();
+        SHIP_SHAPE.forEach(function (corner, i) {
+            if (i === 0) {
+                ctx.moveTo(ship.x + corner[0], ship.y + corner[1]);
+            } else {
+                ctx.lineTo(ship.x + corner[0], ship.y + corner[1]);
+            }
+        });
+        ctx.closePath();
+        glow("rgba(255, 255, 255, 0.9)");
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (screen === "playing") {
+            // A flickering flame behind the ship.
+            const flame = random(8, 14);
+            glow("orange");
+            ctx.beginPath();
+            ctx.moveTo(ship.x - 14, ship.y - 5);
+            ctx.lineTo(ship.x - 14 - flame, ship.y);
+            ctx.lineTo(ship.x - 14, ship.y + 5);
+            ctx.strokeStyle = "orange";
+            ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+    }
+
+    // The three sides of a crashed ship, each a line turning round its middle.
+    function drawDebris() {
+        glow("rgba(255, 120, 100, 0.9)");
+        ctx.strokeStyle = "#ff8a75";
+        ctx.lineWidth = 2;
+        debris.forEach(function (piece) {
+            const dx = Math.cos(piece.angle) * piece.length / 2;
+            const dy = Math.sin(piece.angle) * piece.length / 2;
+            ctx.beginPath();
+            ctx.moveTo(piece.x - dx, piece.y - dy);
+            ctx.lineTo(piece.x + dx, piece.y + dy);
+            ctx.stroke();
+        });
+        ctx.shadowBlur = 0;
+    }
+
+    function drawSparks() {
+        sparks.forEach(function (spark) {
+            ctx.fillStyle = "rgba(255, 220, 160, " + spark.life + ")";
+            ctx.fillRect(spark.x - 1.5, spark.y - 1.5, 3, 3);
+        });
+    }
+
+    function drawRock(rock) {
+        ctx.beginPath();
+        rock.corners.forEach(function (distance, i) {
+            const angle = rock.turn + i / rock.corners.length * Math.PI * 2;
+            const x = rock.x + Math.cos(angle) * distance;
+            const y = rock.y + Math.sin(angle) * distance;
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        });
+        ctx.closePath();
+        ctx.fillStyle = "#15151c";
+        ctx.fill();
+        glow("rgba(200, 200, 200, 0.8)");
+        ctx.strokeStyle = "#c8c8c8";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawHud() {
+        drawText("Score " + Math.floor(score), 20, 28, 18, null, "left");
+        drawText("Level " + level, 220, 28, 18, "#999999", "left");
+        // How far through the level: a thin frame that fills up.
+        ctx.fillStyle = "white";
+        ctx.fillRect(WIDTH - 168, 18, 146 * Math.min(1, steps / LEVEL_STEPS), 8);
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(WIDTH - 170.5, 15.5, 151, 13);
+    }
+
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 40);
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
+        });
+    }
+
+    // The menu: a still cave behind the text, like a title screen.
+    function drawMenu() {
+        drawText("Cave Flyer", WIDTH / 2, HEIGHT / 2 - 80, 56);
+        const lines = [
+            "Fly through the cave. Don't touch the walls.",
+            "From level 2, rocks fly at you: shoot them or fly round them."
+        ];
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 - 20 + index * 28, 16, "#bbbbbb");
+        });
+        // "Press Enter" blinks, once a second.
+        if (Math.floor(performance.now() / 500) % 2 === 0) {
+            drawText("&gt; Press Enter to start", WIDTH / 2, HEIGHT / 2 + 70, 22);
+        }
+        const bottom = [];
+        if (best !== null) {
+            bottom.push("Best " + best);
+        }
+        bottom.push("M: sound " + (sound ? "on" : "off"));
+        if (gameStarted) {
+            bottom.push("Esc: back to the game");
+        }
+        drawText(bottom.join("    "), WIDTH / 2, HEIGHT - 30, 16, "#999999");
+    }
+
+    function draw() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        drawStars();
+
+        if (screen === "menu") {
+            drawMenu();
+            return;
+        }
+
+        fillRock("top", 0);
+        fillRock("bottom", HEIGHT);
+        drawLine("top");
+        drawLine("bottom");
+        rocks.forEach(drawRock);
+        drawSparks();
+        glow("white");
+        ctx.fillStyle = "white";
+        bullets.forEach(function (bullet) {
+            ctx.fillRect(bullet.x - 4, bullet.y - 1, 8, 2);
+        });
+        ctx.shadowBlur = 0;
+        if (screen === "gameOver") {
+            drawDebris();
+        } else {
+            drawShip();
+        }
+        drawHud();
+
+        if (screen === "paused") {
+            drawMessage("Pause", ["Press P to go on"]);
+        } else if (screen === "levelDone") {
+            const next = levelSettings(level);
+            drawMessage("Level " + (level - 1) + " done!", [
+                "Next: faster, with " + next.rocks + " rocks",
+                "Press Enter for level " + level
+            ]);
+        } else if (screen === "gameOver" &amp;&amp; performance.now() - crashTime &gt; 1000) {
+            // First a second to see the ship break up, then the message.
+            drawMessage("Game over", [
+                "Score " + Math.floor(score) + "   Level " + level,
+                "Best " + best,
+                "Enter: play again   Esc: menu"
+            ]);
+        }
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    // Run one update per 1/60 second, so the game has the same speed on
+    // every screen, then draw.
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+
+        while (leftover &gt;= STEP) {
+            if (screen === "playing") {
+                update();
+            }
+            if (screen !== "paused") {
+                moveSparks();
+            }
+            leftover -= STEP;
+        }
+
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Keyboard ------------------------------------------------------------
+
+    function loadBest() {
+        try {
+            const saved = Number(localStorage.getItem(BEST_KEY));
+            return saved &gt; 0 ? saved : null;
+        } catch (error) {
+            return null;
+        }
+    }
+
+    document.addEventListener("keydown", function (event) {
+        const key = event.key;
+        keys[key] = true;
+
+        // Browsers only allow sound after the player has pressed something.
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
+
+        if (screen === "menu") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape" &amp;&amp; gameStarted) {
+                screen = "paused";
+            }
+        } else if (screen === "playing") {
+            if (key === "p" || key === "P") {
+                screen = "paused";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "paused") {
+            if (key === "p" || key === "P") {
+                screen = "playing";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "levelDone") {
+            if (key === "Enter") {
+                startLevel();
+            }
+        } else if (screen === "gameOver") {
+            if (key === "Enter") {
+                newGame();
+            } else if (key === "Escape") {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+    });
+
+    document.addEventListener("keyup", function (event) {
+        keys[event.key] = false;
+    });
+
+    // If the window loses focus while a key is held, we never get its keyup.
+    window.addEventListener("blur", function () {
+        for (const key in keys) {
+            keys[key] = false;
+        }
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add fuel: it runs out as you fly, and a fuel can floats in the cave now and then.</li>
+    <li>Let some rocks break in two when they are shot, like in Rock Blaster.</li>
+    <li>Make the ship explode in a few lines that fly apart, when the game is over.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

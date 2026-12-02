@@ -1,0 +1,494 @@
+---
+layout: default
+title: "Reversi"
+permalink: /tutorials/android/reversi/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, reversi, othello, minimax, game tree, Array, IntArray, directions, undo, custom view, onTouchEvent, animation, postInvalidateOnAnimation]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Reversi</h1>
+<p>Reversi, also called Othello: put a disc so it closes in a line of the other color, and that line flips to yours. The player with the most discs when the board is full wins. The hard computer looks four moves ahead with <strong>minimax</strong>.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/reversi/menu.webp" alt="The menu of Reversi" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/reversi/game.webp" alt="Reversi running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.reversi</code> and the app name <strong>Reversi</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.reversi</code>.</p>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-kotlin">private var board = Array(SIZE) { IntArray(SIZE) } // 0 empty, 1 black, 2 white
+private var player = BLACK</code></pre>
+  <p>The board is an <code>Array</code> of eight <code>IntArray</code>s: 0 is empty, 1 black and 2 white. <code>board[r][c]</code> is the square at row r, column c.</p>
+
+  <h2>Step 3: Which discs flip</h2>
+<pre><code class="language-kotlin">private val directions = listOf(-1 to -1, -1 to 0, -1 to 1, 0 to -1, 0 to 1, 1 to -1, 1 to 0, 1 to 1)</code></pre>
+<pre><code class="language-kotlin">private fun flipsFor(row: Int, col: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    if (board[row][col] != 0) return emptyList()
+    val flips = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for ((dr, dc) in directions) {
+        val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        var r = row + dr
+        var c = col + dc
+        while (isInside(r, c) &amp;&amp; board[r][c] == other(who)) { line += r to c; r += dr; c += dc }
+        if (line.isNotEmpty() &amp;&amp; isInside(r, c) &amp;&amp; board[r][c] == who) flips += line
+    }
+    return flips
+}</code></pre>
+  <p>From the new disc, walk in each of the eight directions while there are discs of the other color. If the walk ends on one of your own, the discs on the way flip. A move is legal if it flips anything.</p>
+<pre><code class="language-kotlin">private class Move(val row: Int, val col: Int, val flips: List&lt;Pair&lt;Int, Int&gt;&gt;)</code></pre>
+<pre><code class="language-kotlin">private fun validMoves(who: Int): List&lt;Move&gt; {
+    val moves = mutableListOf&lt;Move&gt;()
+    for (r in 0 until SIZE) for (c in 0 until SIZE) {
+        val f = flipsFor(r, c, who)
+        if (f.isNotEmpty()) moves += Move(r, c, f)
+    }
+    return moves
+}</code></pre>
+<pre><code class="language-kotlin">private fun doMove(m: Move, who: Int) {
+    board[m.row][m.col] = who
+    m.flips.forEach { (r, c) -&gt; board[r][c] = who }
+}</code></pre>
+<pre><code class="language-kotlin">private fun undoMove(m: Move, who: Int) {
+    board[m.row][m.col] = 0
+    m.flips.forEach { (r, c) -&gt; board[r][c] = other(who) }
+}</code></pre>
+  <p>A move knows which discs it flips, so it can be undone exactly: the new disc goes, and the flipped ones turn back.</p>
+
+  <h2>Step 4: Turns and passing</h2>
+<pre><code class="language-kotlin">private fun play(row: Int, col: Int) {
+    if (over) return
+    val flips = flipsFor(row, col, player)
+    if (flips.isEmpty()) return // not a valid move
+    doMove(Move(row, col, flips), player)
+    lastFlips = flips.toSet()
+    lastTime = SystemClock.uptimeMillis()
+    Sound.play(*flips.indices.take(8).map { Tone(700.0 + it * 60, 40, Wave.TRIANGLE, 0.1, delayMs = it * 40, attackMs = 1) }.toTypedArray())
+    nextTurn()
+}</code></pre>
+<pre><code class="language-kotlin">private fun nextTurn() {
+    val next = other(player)
+    message = ""
+    when {
+        validMoves(next).isNotEmpty() -&gt; player = next
+        validMoves(player).isNotEmpty() -&gt; message = "${names[next]} can't move and has to pass."
+        else -&gt; over = true
+    }
+    show()
+    if (!over &amp;&amp; isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+}</code></pre>
+  <p>If the next player has no legal move, they pass, and the same player goes again. If neither can move, the game is over.</p>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-kotlin">private fun computerMove() {
+    if (over || !isComputersTurn()) return
+    val moves = validMoves(WHITE)
+    var best = moves[0]
+    var bestScore = Int.MIN_VALUE
+    moves.forEach { m -&gt;
+        val score = if (mode == "easy") m.flips.size else {
+            doMove(m, WHITE)
+            val s = minimax(BLACK, DEPTH - 1)
+            undoMove(m, WHITE)
+            s
+        }
+        if (score &gt; bestScore) { bestScore = score; best = m }
+    }
+    play(best.row, best.col)
+}</code></pre>
+  <p>The easy computer takes the move that flips the most. The hard one tries every move, and for each asks <code>minimax</code> how good the position is after it.</p>
+<pre><code class="language-kotlin">private fun minimax(who: Int, depth: Int): Int {
+    val moves = validMoves(who)
+    if (moves.isEmpty()) {
+        if (validMoves(other(who)).isEmpty()) return (count(WHITE) - count(BLACK)) * 1000
+        return minimax(other(who), depth - 1) // "who" has to pass
+    }
+    if (depth &lt;= 0) return scoreBoard()
+    var best = if (who == WHITE) Int.MIN_VALUE else Int.MAX_VALUE
+    moves.forEach { m -&gt;
+        doMove(m, who)
+        val score = minimax(other(who), depth - 1)
+        undoMove(m, who)
+        best = if (who == WHITE) maxOf(best, score) else minOf(best, score)
+    }
+    return best
+}</code></pre>
+  <p><strong>Minimax</strong> looks at every move, then every answer to it, and so on, <code>DEPTH</code> moves deep. White picks the move that gives the highest score, and expects Black to pick the lowest. Each move is played with <code>doMove</code>, looked at, and taken back with <code>undoMove</code>, so the one board is enough for the whole search.</p>
+<pre><code class="language-kotlin">private val weights = arrayOf(
+    intArrayOf(100, -20, 10, 5, 5, 10, -20, 100), intArrayOf(-20, -50, -2, -2, -2, -2, -50, -20),
+    intArrayOf(10, -2, 1, 1, 1, 1, -2, 10), intArrayOf(5, -2, 1, 0, 0, 1, -2, 5),
+    intArrayOf(5, -2, 1, 0, 0, 1, -2, 5), intArrayOf(10, -2, 1, 1, 1, 1, -2, 10),
+    intArrayOf(-20, -50, -2, -2, -2, -2, -50, -20), intArrayOf(100, -20, 10, 5, 5, 10, -20, 100),
+)</code></pre>
+<pre><code class="language-kotlin">private fun scoreBoard(): Int {
+    var score = 0
+    for (r in 0 until SIZE) for (c in 0 until SIZE) {
+        if (board[r][c] == WHITE) score += weights[r][c] else if (board[r][c] == BLACK) score -= weights[r][c]
+    }
+    return score
+}</code></pre>
+  <p>At the bottom of the search, a position is scored with a table of what each square is worth. Corners can never be flipped back, so they are worth 100. The squares next to them give the corner away, so they are worth less than nothing.</p>
+
+  <h2>Step 6: The board on the screen</h2>
+<pre><code class="language-kotlin">/** The green board, with the discs and dots where you may play. */
+inner class BoardView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init { contentDescription = "The board" }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        setMeasuredDimension(w, w)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val d = resources.displayMetrics.density
+        val gap = 2 * d
+        val cell = (width - gap) / SIZE
+        paint.color = 0xff1b4d1b.toInt()
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        val hints = if (over || isComputersTurn()) emptyList() else validMoves(player)
+        val now = SystemClock.uptimeMillis()
+        var animating = false
+        for (r in 0 until SIZE) for (c in 0 until SIZE) {
+            val x = gap + c * cell
+            val y = gap + r * cell
+            paint.color = 0xff2e8b57.toInt()
+            canvas.drawRect(x, y, x + cell - gap, y + cell - gap, paint)
+            val cx = x + (cell - gap) / 2
+            val cy = y + (cell - gap) / 2
+            val who = board[r][c]
+            if (who != 0) {
+                // A flipped disc turns over: it gets thin, and comes back in its new color.
+                var squeeze = 1f
+                var shown = who
+                if ((r to c) in lastFlips &amp;&amp; now - lastTime &lt; 300) {
+                    val p = (now - lastTime) / 300f
+                    squeeze = kotlin.math.abs(1 - 2 * p)
+                    if (p &lt; 0.5f) shown = other(who)
+                    animating = true
+                }
+                paint.color = if (shown == BLACK) Color.BLACK else Color.WHITE
+                val rad = (cell - gap) * 0.4f
+                canvas.drawOval(cx - rad * squeeze, cy - rad, cx + rad * squeeze, cy + rad, paint)
+            } else if (hints.any { it.row == r &amp;&amp; it.col == c }) {
+                paint.color = 0x4d000000
+                canvas.drawCircle(cx, cy, (cell - gap) * 0.1f, paint)
+            }
+        }
+        if (animating) postInvalidateOnAnimation()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP) {
+            performClick()
+            val cell = width.toFloat() / SIZE
+            val r = (event.y / cell).toInt()
+            val c = (event.x / cell).toInt()
+            if (isInside(r, c) &amp;&amp; !isComputersTurn()) play(r, c)
+        }
+        return true
+    }
+
+    override fun performClick() = super.performClick()
+}</code></pre>
+  <p>Light dots show where you can play. A flipped disc turns over: for 300 milliseconds it gets thinner, changes color in the middle, and gets wide again. <code>postInvalidateOnAnimation</code> asks for the next frame while that is going on.</p>
+  <p>A tap is turned into a row and a column by dividing by the size of a square.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>The dots show only legal moves, and a tap anywhere else does nothing.</li>
+    <li>Flip a long line: the discs turn, with a run of clicks.</li>
+    <li>Against the hard computer, give it a corner: it takes it.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/reversi/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.reversi
+
+// Reversi: close in the other color's discs, and they flip to yours.
+//
+// A move is legal if, in at least one of the eight directions, it is next
+// to a line of the other color that ends with one of your own discs.
+//
+// The easy computer flips as many as it can. The hard computer uses
+// minimax four moves deep, and scores positions with a table of how much
+// each square is worth: corners can never be flipped back, so they are
+// worth the most, and the squares next to them the least.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : GameActivity() {
+
+    private class Move(val row: Int, val col: Int, val flips: List&lt;Pair&lt;Int, Int&gt;&gt;)
+
+    private val weights = arrayOf(
+        intArrayOf(100, -20, 10, 5, 5, 10, -20, 100), intArrayOf(-20, -50, -2, -2, -2, -2, -50, -20),
+        intArrayOf(10, -2, 1, 1, 1, 1, -2, 10), intArrayOf(5, -2, 1, 0, 0, 1, -2, 5),
+        intArrayOf(5, -2, 1, 0, 0, 1, -2, 5), intArrayOf(10, -2, 1, 1, 1, 1, -2, 10),
+        intArrayOf(-20, -50, -2, -2, -2, -2, -50, -20), intArrayOf(100, -20, 10, 5, 5, 10, -20, 100),
+    )
+    private val directions = listOf(-1 to -1, -1 to 0, -1 to 1, 0 to -1, 0 to 1, 1 to -1, 1 to 0, 1 to 1)
+    private val names = mapOf(BLACK to "Black", WHITE to "White")
+    private val modes = listOf("pvp", "easy", "hard")
+
+    private var mode = "easy"
+    private var board = Array(SIZE) { IntArray(SIZE) } // 0 empty, 1 black, 2 white
+    private var player = BLACK
+    private var over = false
+    private var message = ""
+    private var lastFlips = setOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    private var lastTime = 0L
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+    private lateinit var messageText: TextView
+
+    override val canContinue get() = !over &amp;&amp; count(BLACK) + count(WHITE) &gt; 4
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        menu.addView(choice("Play against", listOf("A friend", "Computer (easy)", "Computer (hard)"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        board = Array(SIZE) { IntArray(SIZE) }
+        board[3][3] = WHITE; board[3][4] = BLACK; board[4][3] = BLACK; board[4][4] = WHITE
+        player = BLACK
+        over = false
+        message = ""
+        lastFlips = emptySet()
+    }
+
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Reversi"))
+        boardView = BoardView(this)
+        card.addView(boardView, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text("", 18f, C.TEXT).margins(0, 16, 0, 4)
+        card.addView(statusText)
+        messageText = text("", 15f, C.MUTED).margins(0, 0, 0, 10)
+        card.addView(messageText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(text("Playing against " + mapOf("pvp" to "a friend", "easy" to "the computer (easy)", "hard" to "the computer (hard)")[mode],
+            14f, C.MUTED).margins(0, 14, 0, 0))
+        show()
+        if (!over &amp;&amp; isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+        return page
+    }
+
+    private fun other(who: Int) = if (who == BLACK) WHITE else BLACK
+    private fun isInside(r: Int, c: Int) = r in 0 until SIZE &amp;&amp; c in 0 until SIZE
+    private fun count(who: Int) = board.sumOf { row -&gt; row.count { it == who } }
+    private fun isComputersTurn() = mode != "pvp" &amp;&amp; player == WHITE
+
+    private fun flipsFor(row: Int, col: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        if (board[row][col] != 0) return emptyList()
+        val flips = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for ((dr, dc) in directions) {
+            val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+            var r = row + dr
+            var c = col + dc
+            while (isInside(r, c) &amp;&amp; board[r][c] == other(who)) { line += r to c; r += dr; c += dc }
+            if (line.isNotEmpty() &amp;&amp; isInside(r, c) &amp;&amp; board[r][c] == who) flips += line
+        }
+        return flips
+    }
+
+    private fun validMoves(who: Int): List&lt;Move&gt; {
+        val moves = mutableListOf&lt;Move&gt;()
+        for (r in 0 until SIZE) for (c in 0 until SIZE) {
+            val f = flipsFor(r, c, who)
+            if (f.isNotEmpty()) moves += Move(r, c, f)
+        }
+        return moves
+    }
+
+    private fun doMove(m: Move, who: Int) {
+        board[m.row][m.col] = who
+        m.flips.forEach { (r, c) -&gt; board[r][c] = who }
+    }
+
+    private fun undoMove(m: Move, who: Int) {
+        board[m.row][m.col] = 0
+        m.flips.forEach { (r, c) -&gt; board[r][c] = other(who) }
+    }
+
+    private fun play(row: Int, col: Int) {
+        if (over) return
+        val flips = flipsFor(row, col, player)
+        if (flips.isEmpty()) return // not a valid move
+        doMove(Move(row, col, flips), player)
+        lastFlips = flips.toSet()
+        lastTime = SystemClock.uptimeMillis()
+        Sound.play(*flips.indices.take(8).map { Tone(700.0 + it * 60, 40, Wave.TRIANGLE, 0.1, delayMs = it * 40, attackMs = 1) }.toTypedArray())
+        nextTurn()
+    }
+
+    private fun nextTurn() {
+        val next = other(player)
+        message = ""
+        when {
+            validMoves(next).isNotEmpty() -&gt; player = next
+            validMoves(player).isNotEmpty() -&gt; message = "${names[next]} can't move and has to pass."
+            else -&gt; over = true
+        }
+        show()
+        if (!over &amp;&amp; isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+    }
+
+    private fun computerMove() {
+        if (over || !isComputersTurn()) return
+        val moves = validMoves(WHITE)
+        var best = moves[0]
+        var bestScore = Int.MIN_VALUE
+        moves.forEach { m -&gt;
+            val score = if (mode == "easy") m.flips.size else {
+                doMove(m, WHITE)
+                val s = minimax(BLACK, DEPTH - 1)
+                undoMove(m, WHITE)
+                s
+            }
+            if (score &gt; bestScore) { bestScore = score; best = m }
+        }
+        play(best.row, best.col)
+    }
+
+    private fun minimax(who: Int, depth: Int): Int {
+        val moves = validMoves(who)
+        if (moves.isEmpty()) {
+            if (validMoves(other(who)).isEmpty()) return (count(WHITE) - count(BLACK)) * 1000
+            return minimax(other(who), depth - 1) // "who" has to pass
+        }
+        if (depth &lt;= 0) return scoreBoard()
+        var best = if (who == WHITE) Int.MIN_VALUE else Int.MAX_VALUE
+        moves.forEach { m -&gt;
+            doMove(m, who)
+            val score = minimax(other(who), depth - 1)
+            undoMove(m, who)
+            best = if (who == WHITE) maxOf(best, score) else minOf(best, score)
+        }
+        return best
+    }
+
+    private fun scoreBoard(): Int {
+        var score = 0
+        for (r in 0 until SIZE) for (c in 0 until SIZE) {
+            if (board[r][c] == WHITE) score += weights[r][c] else if (board[r][c] == BLACK) score -= weights[r][c]
+        }
+        return score
+    }
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        boardView.invalidate()
+        val black = count(BLACK)
+        val white = count(WHITE)
+        statusText.text = "Black $black - White $white. " + when {
+            !over &amp;&amp; isComputersTurn() -&gt; "${names[player]} is thinking..."
+            !over -&gt; "${names[player]}'s turn."
+            black &gt; white -&gt; "Black wins!"
+            white &gt; black -&gt; "White wins!"
+            else -&gt; "It's a draw!"
+        }
+        messageText.text = message
+    }
+
+    /** The green board, with the discs and dots where you may play. */
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(w, w)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val gap = 2 * d
+            val cell = (width - gap) / SIZE
+            paint.color = 0xff1b4d1b.toInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            val hints = if (over || isComputersTurn()) emptyList() else validMoves(player)
+            val now = SystemClock.uptimeMillis()
+            var animating = false
+            for (r in 0 until SIZE) for (c in 0 until SIZE) {
+                val x = gap + c * cell
+                val y = gap + r * cell
+                paint.color = 0xff2e8b57.toInt()
+                canvas.drawRect(x, y, x + cell - gap, y + cell - gap, paint)
+                val cx = x + (cell - gap) / 2
+                val cy = y + (cell - gap) / 2
+                val who = board[r][c]
+                if (who != 0) {
+                    // A flipped disc turns over: it gets thin, and comes back in its new color.
+                    var squeeze = 1f
+                    var shown = who
+                    if ((r to c) in lastFlips &amp;&amp; now - lastTime &lt; 300) {
+                        val p = (now - lastTime) / 300f
+                        squeeze = kotlin.math.abs(1 - 2 * p)
+                        if (p &lt; 0.5f) shown = other(who)
+                        animating = true
+                    }
+                    paint.color = if (shown == BLACK) Color.BLACK else Color.WHITE
+                    val rad = (cell - gap) * 0.4f
+                    canvas.drawOval(cx - rad * squeeze, cy - rad, cx + rad * squeeze, cy + rad, paint)
+                } else if (hints.any { it.row == r &amp;&amp; it.col == c }) {
+                    paint.color = 0x4d000000
+                    canvas.drawCircle(cx, cy, (cell - gap) * 0.1f, paint)
+                }
+            }
+            if (animating) postInvalidateOnAnimation()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                performClick()
+                val cell = width.toFloat() / SIZE
+                val r = (event.y / cell).toInt()
+                val c = (event.x / cell).toInt()
+                if (isInside(r, c) &amp;&amp; !isComputersTurn()) play(r, c)
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 8
+        const val BLACK = 1
+        const val WHITE = 2
+        const val DEPTH = 4             // moves the hard computer looks ahead
+        const val COMPUTER_DELAY = 500L // ms before the computer moves
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add alpha-beta pruning to <code>minimax</code>, so it can look six moves deep in the same time.</li>
+    <li>Show how many discs a move would flip when you hold a finger on a dot.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/reversi/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

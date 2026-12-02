@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "yatzy", "number": "16", "title": "Yatzy",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "dice", "yatzy", "score sheet", "functions in objects", "counting", "reduce", "find", "every", "tables", "computer player", "setTimeout", "localStorage"],
     "intro": [
         "Yatzy is the Scandinavian dice game. On your turn you roll five dice up to three times, keeping the ones you like between rolls. Then you put the dice in one of the 15 boxes on the score sheet, and every box can only be used once. After 15 rounds, the highest total wins.",

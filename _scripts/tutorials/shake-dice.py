@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "shake-dice", "number": "04", "title": "Shake Dice",
-    "chapter": "13", "chapter_title": "Mobile games",
+    "chapter": "14", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "canvas", "devicemotion", "accelerometer", "accelerationIncludingGravity", "gravity", "shake detection", "crypto.getRandomValues", "fair random numbers", "modulo bias", "friction", "collision", "polygon", "roundRect", "vibrate", "localStorage"],
     "open": "<a href=\"/assets/tutorials/shake-dice.html\">Open the finished game</a> (on a phone, to shake it)",
     "intro": [

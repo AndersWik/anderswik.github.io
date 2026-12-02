@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "fia", "number": "11", "title": "Fia",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "fia", "dice", "computer player", "ai", "css grid", "empty grid cells", "rotation", "querySelectorAll"],
     "keep_finished": True,
     "intro": [

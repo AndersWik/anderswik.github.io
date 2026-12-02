@@ -1,0 +1,1082 @@
+---
+layout: default
+title: "Backgammon"
+permalink: /tutorials/java/backgammon/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "backgammon", "record", "arrays", "clone", "rules", "recursion", "memoization", "HashMap", "search", "evaluation", "pip count", "stream", "max", "Comparator", "undo", "CanvasView", "Ctx"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Backgammon</h1>
+<p>The old race game of two dice and fifteen checkers each, against the computer (easy, medium or hard) or a friend. Hitting, the bar, bearing off, doubles that play four times, and the strict rule that you must use as many dice as you can. The computer tries every whole turn its dice allow, and picks the one that leaves the best position.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/backgammon/menu.webp" alt="The menu of Backgammon" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/backgammon/game.webp" alt="Backgammon running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>backgammon</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Backgammon.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Backgammon</code></pre>
+
+  <h2>Step 2: A position</h2>
+<pre><code class="language-java">private record Pos(int[] board, int[] bar, int[] off) {
+    Pos copy() { return new Pos(board.clone(), bar.clone(), off.clone()); }
+
+    String key() { return Arrays.toString(board) + "|" + Arrays.toString(bar) + "|" + Arrays.toString(off); }
+}</code></pre>
+  <p>A position is three arrays: the 24 points, with a number above 0 for white checkers and below 0 for black, how many of each side are on the bar, and how many are off. A record of arrays can't stop the arrays being changed, so <code>copy</code> clones them before a move is tried. <code>key</code> writes the position as text, to use in a map.</p>
+<pre><code class="language-java">private static int index(int side, int pip) { return side == WHITE ? pip - 1 : 24 - pip; }</code></pre>
+<pre><code class="language-java">private static int own(Pos p, int side, int pip) { return p.board()[index(side, pip)] * side; }</code></pre>
+<pre><code class="language-java">private static boolean open(Pos p, int side, int pip) { return own(p, side, pip) &gt;= -1; }  // at most one of theirs</code></pre>
+  <p>Each side counts its own <em>pips</em>, from 24 (furthest away) to 1, with 25 for the bar and 0 for off. These small methods turn a side's pip into a place in the array, so the rules can be written once for both sides: <code>own</code> is how many of a side's checkers are on a pip, negative for the other side's, and a pip is open with at most one of theirs.</p>
+
+  <h2>Step 3: Moving a checker</h2>
+<pre><code class="language-java">private static List&lt;Move&gt; singleMoves(Pos p, int side, int die) {
+    List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+    if (p.bar()[si(side)] &gt; 0) {
+        if (open(p, side, 25 - die)) moves.add(new Move(25, 25 - die, die));
+        return moves;
+    }
+    boolean home = allHome(p, side);
+    for (int pip = 24; pip &gt;= 1; pip--) {
+        if (own(p, side, pip) &lt;= 0) continue;
+        int to = pip - die;
+        if (to &gt;= 1) {
+            if (open(p, side, to)) moves.add(new Move(pip, to, die));
+        } else if (home &amp;&amp; (to == 0 || !furtherBack(p, side, pip))) {
+            moves.add(new Move(pip, 0, die));
+        }
+    }
+    return moves;
+}</code></pre>
+<pre><code class="language-java">private static Pos apply(Pos p, int side, Move move) {
+    Pos next = p.copy();
+    if (move.from() == 25) next.bar()[si(side)]--;
+    else next.board()[index(side, move.from())] -= side;
+    if (move.to() == 0) {
+        next.off()[si(side)]++;
+    } else {
+        int i = index(side, move.to());
+        if (next.board()[i] == -side) {  // a hit
+            next.board()[i] = 0;
+            next.bar()[si(-side)]++;
+        }
+        next.board()[i] += side;
+    }
+    return next;
+}</code></pre>
+  <p>A checker on the bar must come in first. Once all are home, checkers can bear off: with the exact number, or a bigger one if no checker is further back. Landing on a single checker of the other side hits it to the bar.</p>
+
+  <h2>Step 4: Use as many dice as you can</h2>
+<pre><code class="language-java">// The most dice that can be used from here.
+private static int maxUse(Pos p, int side, List&lt;Integer&gt; dice, Map&lt;String, Integer&gt; memo) {
+    if (dice.isEmpty()) return 0;
+    String k = p.key() + "|" + dice;
+    Integer known = memo.get(k);
+    if (known != null) return known;
+    int best = 0;
+    Set&lt;Integer&gt; tried = new HashSet&lt;&gt;();
+    for (int d = 0; d &lt; dice.size(); d++) {
+        if (best &gt;= dice.size()) break;
+        if (!tried.add(dice.get(d))) continue;
+        for (Move move : singleMoves(p, side, dice.get(d))) {
+            Pos next = apply(p, side, move);
+            int used = next.off()[si(side)] == CHECKERS ? dice.size() : 1 + maxUse(next, side, without(dice, d), memo);
+            best = Math.max(best, used);
+            if (best == dice.size()) break;
+        }
+    }
+    memo.put(k, best);
+    return best;
+}</code></pre>
+  <p>The rule that makes backgammon hard to code: you must use both dice if you can, and if only one, the bigger. To know which moves are allowed, we must know how many dice can be used at all, which means trying every way to play them. <code>maxUse</code> tries them recursively, and remembers the answer for each position and dice left in a map, so the same position is never worked out twice.</p>
+<pre><code class="language-java">private static List&lt;Move&gt; legalMoves(Pos p, int side, List&lt;Integer&gt; dice) {
+    Map&lt;String, Integer&gt; memo = new HashMap&lt;&gt;();
+    int most = maxUse(p, side, dice, memo);
+    if (most == 0) return List.of();
+    List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+    Set&lt;Integer&gt; tried = new HashSet&lt;&gt;();
+    for (int d = 0; d &lt; dice.size(); d++) {
+        if (!tried.add(dice.get(d))) continue;
+        for (Move move : singleMoves(p, side, dice.get(d))) {
+            Pos next = apply(p, side, move);
+            int used = next.off()[si(side)] == CHECKERS ? dice.size() : 1 + maxUse(next, side, without(dice, d), memo);
+            if (used == most) moves.add(move);
+        }
+    }
+    // Only one die can be used: it must be the bigger one, if that is possible.
+    if (most == 1 &amp;&amp; dice.size() == 2 &amp;&amp; !dice.get(0).equals(dice.get(1))) {
+        int big = Math.max(dice.get(0), dice.get(1));
+        if (moves.stream().anyMatch(m -&gt; m.die() == big)) moves = moves.stream().filter(m -&gt; m.die() == big).toList();
+    }
+    return moves;
+}</code></pre>
+
+  <h2>Step 5: Every whole turn</h2>
+<pre><code class="language-java">// Every different position a whole turn can end in, and the moves there.
+private static List&lt;Turn&gt; turns(Pos p, int side, List&lt;Integer&gt; dice) {
+    Map&lt;String, Turn&gt; found = new LinkedHashMap&lt;&gt;();
+    walk(p, side, dice, new ArrayList&lt;&gt;(), found);
+    return new ArrayList&lt;&gt;(found.values());
+}</code></pre>
+<pre><code class="language-java">private static void walk(Pos q, int side, List&lt;Integer&gt; rest, List&lt;Move&gt; done, Map&lt;String, Turn&gt; found) {
+    List&lt;Move&gt; moves = legalMoves(q, side, rest);
+    if (moves.isEmpty()) {
+        found.putIfAbsent(q.key(), new Turn(done, q));
+        return;
+    }
+    for (Move move : moves) {
+        List&lt;Move&gt; more = new ArrayList&lt;&gt;(done);
+        more.add(move);
+        walk(apply(q, side, move), side, without(rest, rest.indexOf(move.die())), more, found);
+    }
+}</code></pre>
+  <p>The computer needs every position a whole turn can end in. <code>walk</code> plays every legal move, and walks on from there with the dice left, until there are no moves. Different orders that end in the same position are kept once, by key.</p>
+
+  <h2>Step 6: Judging a position</h2>
+<pre><code class="language-java">private static double evaluate(Pos p, int side, Level level) {
+    if (p.off()[si(side)] == CHECKERS) return 100000;
+    int them = -side;
+    double value = pipCount(p, them) - pipCount(p, side);
+    if (!contact(p, side)) return value + p.off()[si(side)];  // a race: just run
+    int run = 0, longest = 0;
+    for (int pip = 1; pip &lt;= 24; pip++) {
+        int n = own(p, side, pip);
+        if (n &gt;= 2) {
+            value += pip &lt;= 3 ? 3 : pip &lt;= 6 ? 4 : pip == 7 ? 3 : pip &gt;= 19 ? 2 : 1;
+            run++;
+            longest = Math.max(longest, run);
+        } else {
+            run = 0;
+            if (n == 1) {
+                if (level.shots()) value -= shots(p, side, pip) / 36.0 * (25 - pip + 8);
+                else if (hitDistances(p, side, pip).stream().anyMatch(d -&gt; d &lt;= 12)) value -= 4;
+            }
+        }
+    }
+    value += longest * longest * 0.8;  // walls are hard to get past
+    if (p.bar()[si(them)] &gt; 0) {
+        int closed = 0;
+        for (int pip = 1; pip &lt;= 6; pip++) if (own(p, side, pip) &gt;= 2) closed++;
+        value += p.bar()[si(them)] * (3 + (level.shots() ? closed * 1.5 : 0));
+    }
+    return value;
+}</code></pre>
+  <p>The pip count says who is ahead in the race. Then points made count, most in the home board, walls of points in a row count a lot (squared), and lone checkers, <em>blots</em>, that the other side can hit count against. The hard level counts exactly how many of the 36 rolls hit each blot. When the sides have passed each other, it is just a race.</p>
+<pre><code class="language-java">private List&lt;Move&gt; chooseTurn(Pos p, int side, List&lt;Integer&gt; dice, String levelName) {
+    Level level = LEVELS.get(levelName);
+    Random r = new Random();
+    return turns(p, side, dice).stream()
+        .max(Comparator.comparingDouble(t -&gt; evaluate(t.pos(), side, level) + (r.nextDouble() * 2 - 1) * level.noise()))
+        .map(Turn::moves).orElse(List.of());
+}</code></pre>
+  <p><code>stream().max(Comparator.comparingDouble(...))</code> picks the turn with the best score. The easy levels add random noise to each score, so they sometimes pick a worse turn.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Roll 6 and 5 at the start: the classic play runs a back checker 11 pips.</li>
+    <li>Get hit: your checker goes to the bar, and must come in before anything else.</li>
+    <li>Try a move that would leave a die unused when both could be used: not offered.</li>
+    <li>Undo your moves before the turn ends.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Backgammon.java</strong></p>
+{% raw %}<pre><code class="language-java">// Backgammon against the computer, or a friend on the same computer.
+//
+// The board is 24 points, counted from white's side: board[0] is white's
+// 1 point. A number above 0 is that many white checkers, below 0 black
+// ones. Each side counts its own "pips" from 24 (furthest away) to 1, with
+// 25 for the bar and 0 for off the board.
+//
+// The rules for which moves are allowed: you must use as many dice as you
+// can, and if only one, the bigger one. maxUse() finds how many dice can
+// be used, by trying every way, and remembers positions it has seen.
+//
+// The computer tries every whole turn and picks the one whose position
+// scores best: fewer pips to go than the other side, points made (most in
+// its home), long walls, and few blots the other side can hit.
+//
+// The board is drawn on a canvas of 660 x 520, the same as the web version.
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import javax.swing.*;
+
+public class Backgammon extends Game {
+    static final int WHITE = 1, BLACK = -1;
+    static final int CHECKERS = 15;
+    static final int MOVE_PAUSE = 550;   // ms between the computer's moves
+    static final int END_PAUSE = 700;    // ms before the turn passes, after your last move
+    static final double BOARD_W = 660, BOARD_H = 520;
+    static final double FRAME = 16;            // the wooden frame
+    static final double PW = 44;               // the width of a point
+    static final double LEFT = FRAME;          // the left half of the board
+    static final double BAR_X = LEFT + 6 * PW; // the bar in the middle
+    static final double BAR_W = 44;
+    static final double RIGHT = BAR_X + BAR_W; // the right half
+    static final double TRAY_X = RIGHT + 6 * PW + 8;
+    static final double TRAY_W = BOARD_W - FRAME - TRAY_X;
+    static final double PH = 205;              // the height of a point
+    static final double R = 20;                // the radius of a checker
+    static final int[][][] DOTS = {{}, {{0, 0}}, {{-1, -1}, {1, 1}}, {{-1, -1}, {0, 0}, {1, 1}}, {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}},
+        {{-1, -1}, {1, -1}, {0, 0}, {-1, 1}, {1, 1}}, {{-1, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {1, 1}}};
+
+    private record Pos(int[] board, int[] bar, int[] off) {
+        Pos copy() { return new Pos(board.clone(), bar.clone(), off.clone()); }
+
+        String key() { return Arrays.toString(board) + "|" + Arrays.toString(bar) + "|" + Arrays.toString(off); }
+    }
+
+    private record Move(int from, int to, int die) {}
+
+    private record Turn(List&lt;Move&gt; moves, Pos pos) {}
+
+    private record Arrow(int side, int from, int to) {}
+
+    private record Level(double noise, boolean shots) {}
+
+    private static final Map&lt;String, Level&gt; LEVELS = Map.of("easy", new Level(25, false), "medium", new Level(3, false), "hard", new Level(0, true));
+
+    private final List&lt;String&gt; modeKeys = List.of("easy", "medium", "hard", "pvp");
+    private final Random random = new Random();
+    private String mode = "hard";
+
+    private Pos pos = startPosition();
+    private int turn = WHITE;
+    private List&lt;Integer&gt; dice = List.of();  // the two dice rolled
+    private List&lt;Integer&gt; left = List.of();  // the dice still to play: four of them for a double
+    private String phase = "roll";           // "roll", "moving", "computer", "over" (and "starting", "computer-again")
+    private int selected = -1;               // the pip of the checker you have picked, or -1
+    private List&lt;Move&gt; legal = List.of();    // the moves you may make now
+    private final List&lt;Object[]&gt; history = new ArrayList&lt;&gt;();  // positions (and dice left) before each of your moves, for Undo
+    private final List&lt;Arrow&gt; arrows = new ArrayList&lt;&gt;();
+    private String status = "";
+    private boolean started = false;
+    private int game = 0;
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private BoardView boardView;
+    private Ui.Text scoreText, statusText;
+    private Ui.Button rollButton, undoButton;
+
+    public Backgammon() {
+        super("Backgammon");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "hard");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play against", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("The computer (easy)", "The computer (medium)", "The computer (hard)", "A friend, on the same computer");
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(names.get(i), modeKeys.get(i).equals(mode) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.addActionListener(e -&gt; {
+                if (!mode.equals(modeKeys.get(index))) {
+                    prefs.putInt("score-white", 0);
+                    prefs.putInt("score-black", 0);
+                }
+                mode = modeKeys.get(index);
+                prefs.put("mode", mode);
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            buttons.add(b);
+            menu.add(b);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        pos = startPosition();
+        selected = -1;
+        history.clear();
+        arrows.clear();
+        legal = List.of();
+        started = true;
+        // Each side rolls one die; the higher one starts, with both dice.
+        int a = rollDie(), b = rollDie();
+        while (a == b) {
+            a = rollDie();
+            b = rollDie();
+        }
+        turn = a &gt; b ? WHITE : BLACK;
+        dice = List.of(a, b);
+        left = List.of(a, b);
+        Map&lt;Integer, String&gt; n = names();
+        status = (n.get(WHITE).equals("You") ? "You rolled " : "White rolled ") + a + ", " + n.get(BLACK).toLowerCase() + " " + b + ": "
+            + n.get(turn).toLowerCase() + " " + (n.get(turn).equals("You") ? "start." : "starts.");
+        phase = "starting";
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+        if (phase.equals("computer")) phase = "computer-again";
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Backgammon"));
+        scoreText = Ui.text("", 18, Ui.TEXT, true);
+        card.add(scoreText);
+        card.add(Ui.gap(10));
+        boardView = new BoardView();
+        card.add(boardView);
+        rollButton = Ui.button("Roll", Ui.Style.GOLD, 16, this::roll).compact();
+        rollButton.setFont(Ui.font(16, true));
+        undoButton = Ui.button("Undo", Ui.Style.BLACK, 16, this::undo).compact();
+        Ui.Button restart = Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            begin();
+        }).compact();
+        card.add(Ui.gap(12));
+        card.add(Ui.inline(8, rollButton, undoButton, restart));
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "You have the white checkers. Move them all round the board, from the top right to the top left, down, and along the bottom into your home: the six points at the bottom right. Then take them off the board. The first to take off all 15 wins.",
+            "Roll the two dice, and move one checker the number on each die, or one checker both. A double, like 4 and 4, is played four times.",
+            "You may not land on a point with two or more of the other player's checkers. Land on a single one, a blot, and it is hit: it goes to the bar in the middle, and must come back in from the start before its player can move anything else.",
+            "You must use both dice if you can. If you can only use one, it must be the bigger one, if that is possible.",
+            "Once all your checkers are home, you can take them off: a 3 takes off a checker on the 3 point. A bigger number than you need takes off your furthest checker, if there is none further back.",
+            "Click a checker, then click where it should go: the glowing points show where it can. To take a checker off, click the tray on the right. Undo takes back your moves, until the turn is over.",
+            "A win is 1 point. If the loser has taken no checkers off, it is a gammon, 2 points, and if they also still have a checker in the winner's home or on the bar, a backgammon, 3 points.")));
+        card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_SPACE, 0), "roll");
+        card.getActionMap().put("roll", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { roll(); }
+        });
+        begin();
+        return page.root();
+    }
+
+    // Start or carry on the game when the screen is shown.
+    private void begin() {
+        switch (phase) {
+            case "starting" -&gt; {
+                rattle();
+                startMoving();
+            }
+            case "computer-again" -&gt; {
+                if (left.isEmpty()) nextTurn();
+                else startMoving();
+            }
+            case "roll" -&gt; {
+                if (computerPlays(turn)) roll();
+                else show();
+            }
+            case "moving" -&gt; {
+                show();
+                if (legal.isEmpty()) endTurnSoon(END_PAUSE);
+            }
+            default -&gt; show();
+        }
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private static int si(int side) { return side == WHITE ? 0 : 1; }
+
+    private static int index(int side, int pip) { return side == WHITE ? pip - 1 : 24 - pip; }
+
+    private static int pipOf(int side, int i) { return side == WHITE ? i + 1 : 24 - i; }
+
+    private static int own(Pos p, int side, int pip) { return p.board()[index(side, pip)] * side; }
+
+    private static boolean open(Pos p, int side, int pip) { return own(p, side, pip) &gt;= -1; }  // at most one of theirs
+
+    private static Pos startPosition() {
+        int[] board = new int[24];
+        int[][] start = {{24, 2}, {13, 5}, {8, 3}, {6, 5}};
+        for (int[] s : start) {
+            board[s[0] - 1] = s[1];    // white
+            board[24 - s[0]] = -s[1];  // black
+        }
+        return new Pos(board, new int[2], new int[2]);
+    }
+
+    private static boolean allHome(Pos p, int side) {
+        if (p.bar()[si(side)] &gt; 0) return false;
+        for (int pip = 7; pip &lt;= 24; pip++) if (own(p, side, pip) &gt; 0) return false;
+        return true;
+    }
+
+    private static boolean furtherBack(Pos p, int side, int pip) {
+        for (int q = pip + 1; q &lt;= 24; q++) if (own(p, side, q) &gt; 0) return true;
+        return false;
+    }
+
+    private static List&lt;Move&gt; singleMoves(Pos p, int side, int die) {
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+        if (p.bar()[si(side)] &gt; 0) {
+            if (open(p, side, 25 - die)) moves.add(new Move(25, 25 - die, die));
+            return moves;
+        }
+        boolean home = allHome(p, side);
+        for (int pip = 24; pip &gt;= 1; pip--) {
+            if (own(p, side, pip) &lt;= 0) continue;
+            int to = pip - die;
+            if (to &gt;= 1) {
+                if (open(p, side, to)) moves.add(new Move(pip, to, die));
+            } else if (home &amp;&amp; (to == 0 || !furtherBack(p, side, pip))) {
+                moves.add(new Move(pip, 0, die));
+            }
+        }
+        return moves;
+    }
+
+    private static Pos apply(Pos p, int side, Move move) {
+        Pos next = p.copy();
+        if (move.from() == 25) next.bar()[si(side)]--;
+        else next.board()[index(side, move.from())] -= side;
+        if (move.to() == 0) {
+            next.off()[si(side)]++;
+        } else {
+            int i = index(side, move.to());
+            if (next.board()[i] == -side) {  // a hit
+                next.board()[i] = 0;
+                next.bar()[si(-side)]++;
+            }
+            next.board()[i] += side;
+        }
+        return next;
+    }
+
+    private static List&lt;Integer&gt; without(List&lt;Integer&gt; dice, int k) {
+        List&lt;Integer&gt; rest = new ArrayList&lt;&gt;(dice);
+        rest.remove(k);
+        return rest;
+    }
+
+    // The most dice that can be used from here.
+    private static int maxUse(Pos p, int side, List&lt;Integer&gt; dice, Map&lt;String, Integer&gt; memo) {
+        if (dice.isEmpty()) return 0;
+        String k = p.key() + "|" + dice;
+        Integer known = memo.get(k);
+        if (known != null) return known;
+        int best = 0;
+        Set&lt;Integer&gt; tried = new HashSet&lt;&gt;();
+        for (int d = 0; d &lt; dice.size(); d++) {
+            if (best &gt;= dice.size()) break;
+            if (!tried.add(dice.get(d))) continue;
+            for (Move move : singleMoves(p, side, dice.get(d))) {
+                Pos next = apply(p, side, move);
+                int used = next.off()[si(side)] == CHECKERS ? dice.size() : 1 + maxUse(next, side, without(dice, d), memo);
+                best = Math.max(best, used);
+                if (best == dice.size()) break;
+            }
+        }
+        memo.put(k, best);
+        return best;
+    }
+
+    private static List&lt;Move&gt; legalMoves(Pos p, int side, List&lt;Integer&gt; dice) {
+        Map&lt;String, Integer&gt; memo = new HashMap&lt;&gt;();
+        int most = maxUse(p, side, dice, memo);
+        if (most == 0) return List.of();
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+        Set&lt;Integer&gt; tried = new HashSet&lt;&gt;();
+        for (int d = 0; d &lt; dice.size(); d++) {
+            if (!tried.add(dice.get(d))) continue;
+            for (Move move : singleMoves(p, side, dice.get(d))) {
+                Pos next = apply(p, side, move);
+                int used = next.off()[si(side)] == CHECKERS ? dice.size() : 1 + maxUse(next, side, without(dice, d), memo);
+                if (used == most) moves.add(move);
+            }
+        }
+        // Only one die can be used: it must be the bigger one, if that is possible.
+        if (most == 1 &amp;&amp; dice.size() == 2 &amp;&amp; !dice.get(0).equals(dice.get(1))) {
+            int big = Math.max(dice.get(0), dice.get(1));
+            if (moves.stream().anyMatch(m -&gt; m.die() == big)) moves = moves.stream().filter(m -&gt; m.die() == big).toList();
+        }
+        return moves;
+    }
+
+    // Every different position a whole turn can end in, and the moves there.
+    private static List&lt;Turn&gt; turns(Pos p, int side, List&lt;Integer&gt; dice) {
+        Map&lt;String, Turn&gt; found = new LinkedHashMap&lt;&gt;();
+        walk(p, side, dice, new ArrayList&lt;&gt;(), found);
+        return new ArrayList&lt;&gt;(found.values());
+    }
+
+    private static void walk(Pos q, int side, List&lt;Integer&gt; rest, List&lt;Move&gt; done, Map&lt;String, Turn&gt; found) {
+        List&lt;Move&gt; moves = legalMoves(q, side, rest);
+        if (moves.isEmpty()) {
+            found.putIfAbsent(q.key(), new Turn(done, q));
+            return;
+        }
+        for (Move move : moves) {
+            List&lt;Move&gt; more = new ArrayList&lt;&gt;(done);
+            more.add(move);
+            walk(apply(q, side, move), side, without(rest, rest.indexOf(move.die())), more, found);
+        }
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private static int pipCount(Pos p, int side) {
+        int total = p.bar()[si(side)] * 25;
+        for (int pip = 1; pip &lt;= 24; pip++) total += Math.max(0, own(p, side, pip)) * pip;
+        return total;
+    }
+
+    private static int furthest(Pos p, int side) {
+        if (p.bar()[si(side)] &gt; 0) return 25;
+        for (int pip = 24; pip &gt;= 1; pip--) if (own(p, side, pip) &gt; 0) return pip;
+        return 0;
+    }
+
+    // Can the two sides still meet?
+    private static boolean contact(Pos p, int side) {
+        return furthest(p, side) + furthest(p, -side) &gt; 25;
+    }
+
+    // How far away the other side's checkers are from a blot on `pip`.
+    private static List&lt;Integer&gt; hitDistances(Pos p, int side, int pip) {
+        int them = -side, target = 25 - pip;
+        List&lt;Integer&gt; distances = new ArrayList&lt;&gt;();
+        if (p.bar()[si(them)] &gt; 0) distances.add(25 - target);
+        for (int q = target + 1; q &lt;= 24; q++) if (own(p, them, q) &gt; 0) distances.add(q - target);
+        return distances;
+    }
+
+    // Of the 36 rolls, how many can hit a blot on `pip`.
+    private static int shots(Pos p, int side, int pip) {
+        List&lt;Integer&gt; distances = hitDistances(p, side, pip);
+        int count = 0;
+        for (int a = 1; a &lt;= 6; a++) {
+            for (int b = 1; b &lt;= 6; b++) {
+                int[] reach = a == b ? new int[]{a, 2 * a, 3 * a, 4 * a} : new int[]{a, b, a + b};
+                for (int r : reach) {
+                    if (distances.contains(r)) {
+                        count++;
+                        break;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private static double evaluate(Pos p, int side, Level level) {
+        if (p.off()[si(side)] == CHECKERS) return 100000;
+        int them = -side;
+        double value = pipCount(p, them) - pipCount(p, side);
+        if (!contact(p, side)) return value + p.off()[si(side)];  // a race: just run
+        int run = 0, longest = 0;
+        for (int pip = 1; pip &lt;= 24; pip++) {
+            int n = own(p, side, pip);
+            if (n &gt;= 2) {
+                value += pip &lt;= 3 ? 3 : pip &lt;= 6 ? 4 : pip == 7 ? 3 : pip &gt;= 19 ? 2 : 1;
+                run++;
+                longest = Math.max(longest, run);
+            } else {
+                run = 0;
+                if (n == 1) {
+                    if (level.shots()) value -= shots(p, side, pip) / 36.0 * (25 - pip + 8);
+                    else if (hitDistances(p, side, pip).stream().anyMatch(d -&gt; d &lt;= 12)) value -= 4;
+                }
+            }
+        }
+        value += longest * longest * 0.8;  // walls are hard to get past
+        if (p.bar()[si(them)] &gt; 0) {
+            int closed = 0;
+            for (int pip = 1; pip &lt;= 6; pip++) if (own(p, side, pip) &gt;= 2) closed++;
+            value += p.bar()[si(them)] * (3 + (level.shots() ? closed * 1.5 : 0));
+        }
+        return value;
+    }
+
+    private List&lt;Move&gt; chooseTurn(Pos p, int side, List&lt;Integer&gt; dice, String levelName) {
+        Level level = LEVELS.get(levelName);
+        Random r = new Random();
+        return turns(p, side, dice).stream()
+            .max(Comparator.comparingDouble(t -&gt; evaluate(t.pos(), side, level) + (r.nextDouble() * 2 - 1) * level.noise()))
+            .map(Turn::moves).orElse(List.of());
+    }
+
+    private boolean computerPlays(int side) {
+        return side == BLACK &amp;&amp; !mode.equals("pvp");
+    }
+
+    private Map&lt;Integer, String&gt; names() {
+        return mode.equals("pvp") ? Map.of(WHITE, "White", BLACK, "Black") : Map.of(WHITE, "You", BLACK, "The computer");
+    }
+
+    private int rollDie() {
+        return 1 + random.nextInt(6);
+    }
+
+    private static String diceText(List&lt;Integer&gt; dice) {
+        return dice.get(0) + " and " + dice.get(1);
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private void startMoving() {
+        history.clear();
+        selected = -1;
+        if (computerPlays(turn)) {
+            phase = "computer";
+            show();
+            later(900, this::computerTurn);
+            return;
+        }
+        phase = "moving";
+        legal = legalMoves(pos, turn, left);
+        if (legal.isEmpty()) {
+            status = names().get(turn) + " can't move with " + diceText(dice) + ".";
+            endTurnSoon(1500);
+        } else if (pos.bar()[si(turn)] &gt; 0) {
+            selected = 25;  // a checker on the bar must come in first
+        }
+        show();
+    }
+
+    private void nextTurn() {
+        turn = -turn;
+        selected = -1;
+        legal = List.of();
+        if (computerPlays(turn)) {
+            roll();
+            return;
+        }
+        phase = "roll";
+        status = mode.equals("pvp") ? names().get(turn) + " to roll." : "Your turn: roll the dice.";
+        show();
+    }
+
+    private void roll() {
+        if (phase.equals("over")) return;
+        if (!computerPlays(turn) &amp;&amp; !phase.equals("roll")) return;
+        int a = rollDie(), b = rollDie();
+        dice = List.of(a, b);
+        left = a == b ? List.of(a, a, a, a) : List.of(a, b);
+        if (!computerPlays(turn)) {
+            arrows.clear();
+            status = names().get(turn) + " rolled " + a + " and " + b + (a == b ? ": a double, played four times." : ".");
+        } else {
+            status = names().get(turn) + " rolled " + a + " and " + b + ".";
+        }
+        rattle();
+        startMoving();
+    }
+
+    private void computerTurn() {
+        int thisGame = game;
+        Pos p = pos;
+        int side = turn;
+        List&lt;Integer&gt; rest = left;
+        String level = mode;
+        Ui.background(() -&gt; chooseTurn(p, side, rest, level), moves -&gt; {
+            if (thisGame != game) return;
+            if (moves.isEmpty()) {
+                status = "The computer can't move with " + diceText(dice) + ".";
+                show();
+                endTurnSoon(1200);
+                return;
+            }
+            arrows.clear();
+            computerStep(moves, 0);
+        }, e -&gt; {});
+    }
+
+    private void computerStep(List&lt;Move&gt; moves, int k) {
+        Move move = moves.get(k);
+        arrows.add(new Arrow(turn, move.from(), move.to()));
+        play(move);
+        if (phase.equals("over")) return;
+        if (k + 1 &lt; moves.size()) later(MOVE_PAUSE, () -&gt; computerStep(moves, k + 1));
+        else endTurnSoon(400);
+    }
+
+    private void play(Move move) {
+        pos = apply(pos, turn, move);
+        left = without(left, left.indexOf(move.die()));
+        clack();
+        if (pos.off()[si(turn)] == CHECKERS) {
+            win(turn);
+            return;
+        }
+        show();
+    }
+
+    private void endTurnSoon(int ms) {
+        later(ms, () -&gt; {
+            if (!phase.equals("over")) nextTurn();
+        });
+    }
+
+    // 1 for a win, 2 for a gammon, 3 for a backgammon.
+    private static int points(Pos p, int winner) {
+        int loser = -winner;
+        if (p.off()[si(loser)] &gt; 0) return 1;
+        boolean backgammon = p.bar()[si(loser)] &gt; 0;
+        for (int pip = 19; pip &lt;= 24; pip++) if (own(p, loser, pip) &gt; 0) backgammon = true;
+        return backgammon ? 3 : 2;
+    }
+
+    private void win(int side) {
+        phase = "over";
+        legal = List.of();
+        selected = -1;
+        int n = points(pos, side);
+        String key = side == WHITE ? "score-white" : "score-black";
+        prefs.putInt(key, prefs.getInt(key, 0) + n);
+        String kind = n == 3 ? " a backgammon" : n == 2 ? " a gammon" : "";
+        String who = names().get(side);
+        status = (who.equals("You") ? "You win" : who + " wins") + kind + ": " + n + (n == 1 ? " point." : " points.") + " Press New game to play again.";
+        if (who.equals("You") || mode.equals("pvp")) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        show();
+    }
+
+    private List&lt;Move&gt; movesFrom(int pip) {
+        return legal.stream().filter(m -&gt; m.from() == pip).toList();
+    }
+
+    private void clickAt(String spot) {
+        if (phase.equals("roll") &amp;&amp; !computerPlays(turn)) {
+            roll();
+            return;
+        }
+        if (!phase.equals("moving") || spot == null) return;
+        int pip = spot.equals("bar") ? 25 : spot.equals("off") ? 0 : pipOf(turn, Integer.parseInt(spot));
+        if (selected &gt;= 0) {
+            List&lt;Move&gt; moves = movesFrom(selected).stream().filter(m -&gt; m.to() == pip).sorted(Comparator.comparingInt(Move::die)).toList();
+            if (!moves.isEmpty()) {
+                makeMove(moves.get(0));
+                return;
+            }
+        }
+        selected = pip &gt; 0 &amp;&amp; !movesFrom(pip).isEmpty() ? pip : -1;
+        show();
+    }
+
+    private void makeMove(Move move) {
+        history.add(new Object[]{pos, left});
+        play(move);
+        if (phase.equals("over")) return;
+        legal = legalMoves(pos, turn, left);
+        selected = pos.bar()[si(turn)] &gt; 0 &amp;&amp; !legal.isEmpty() ? 25 : -1;
+        if (legal.isEmpty()) endTurnSoon(END_PAUSE);
+        show();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void undo() {
+        if (!phase.equals("moving") || history.isEmpty()) return;
+        stopTimers();
+        Object[] h = history.remove(history.size() - 1);
+        pos = (Pos) h[0];
+        left = (List&lt;Integer&gt;) h[1];
+        legal = legalMoves(pos, turn, left);
+        selected = pos.bar()[si(turn)] &gt; 0 ? 25 : -1;
+        show();
+    }
+
+    private void rattle() {
+        for (int k = 0; k &lt; 5; k++) Sound.play(Sound.Tone.of(700 + random.nextDouble() * 600, 30, Sound.Wave.SQUARE, 0.05).to(300).delay(k * 50));
+    }
+
+    private void clack() {
+        Sound.play(Sound.Tone.of(900, 60, Sound.Wave.TRIANGLE, 0.2).to(500).attack(1));
+    }
+
+    private void show() {
+        if (boardView == null) return;
+        Map&lt;Integer, String&gt; n = names();
+        scoreText.setText(n.get(WHITE) + "  " + prefs.getInt("score-white", 0) + " – " + prefs.getInt("score-black", 0) + "  "
+            + (mode.equals("pvp") ? "Black" : "Computer"));
+        statusText.setText(status);
+        Ui.enabled(rollButton, phase.equals("roll") &amp;&amp; !computerPlays(turn));
+        Ui.enabled(undoButton, phase.equals("moving") &amp;&amp; !history.isEmpty());
+        boardView.repaint();
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    // The x of a point, and whether it hangs from the top.
+    private static double pointX(int i) {
+        int pip = i + 1;  // white's pip
+        if (pip &lt;= 6) return RIGHT + (6 - pip) * PW + PW / 2;
+        if (pip &lt;= 12) return LEFT + (12 - pip) * PW + PW / 2;
+        if (pip &lt;= 18) return LEFT + (pip - 13) * PW + PW / 2;
+        return RIGHT + (pip - 19) * PW + PW / 2;
+    }
+
+    private static boolean pointTop(int i) {
+        return i + 1 &gt; 12;
+    }
+
+    // Where the k-th of n checkers on point i is drawn: closer together when there are many.
+    private static double[] checkerPlace(int i, int k, int n) {
+        double step = n &gt; 5 ? (PH - 2 * R) / (n - 1) : 2 * R;
+        return new double[]{pointX(i), pointTop(i) ? FRAME + R + k * step : BOARD_H - FRAME - R - k * step};
+    }
+
+    private static double[] barPlace(int side, int k) {
+        double x = BAR_X + BAR_W / 2;
+        return side == WHITE ? new double[]{x, BOARD_H / 2 - 40 - k * 2 * R} : new double[]{x, BOARD_H / 2 + 40 + k * 2 * R};
+    }
+
+    private double[] spotPlace(int side, int pip, boolean next) {
+        if (pip == 25) return barPlace(side, 0);
+        if (pip == 0) return new double[]{TRAY_X + TRAY_W / 2, side == WHITE ? BOARD_H - FRAME - 60 : FRAME + 60};
+        int i = index(side, pip);
+        int n = Math.abs(pos.board()[i]);
+        int k = next ? (pos.board()[i] * side &lt; 0 ? 0 : n) : Math.max(0, n - 1);
+        return checkerPlace(i, k, Math.max(n, k + 1));
+    }
+
+    private static String spotAt(double x, double y) {
+        if (x &gt;= TRAY_X &amp;&amp; x &lt;= TRAY_X + TRAY_W) return "off";
+        if (x &gt;= BAR_X &amp;&amp; x &lt; BAR_X + BAR_W) return "bar";
+        boolean top = y &lt; BOARD_H / 2;
+        int pip;
+        if (x &gt;= LEFT &amp;&amp; x &lt; LEFT + 6 * PW) {
+            int col = (int) ((x - LEFT) / PW);
+            pip = top ? 13 + col : 12 - col;
+        } else if (x &gt;= RIGHT &amp;&amp; x &lt; RIGHT + 6 * PW) {
+            int col = (int) ((x - RIGHT) / PW);
+            pip = top ? 19 + col : 6 - col;
+        } else {
+            return null;
+        }
+        return String.valueOf(pip - 1);
+    }
+
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(BOARD_W, BOARD_H);
+            setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == UP) clickAt(spotAt(x, y));
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawBoard(ctx);
+            drawTargets(ctx);
+            drawCheckers(ctx);
+            drawArrows(ctx);
+            drawDice(ctx);
+        }
+
+        private void triangle(Ctx ctx, double x, boolean top) {
+            double base = top ? FRAME : BOARD_H - FRAME, tip = top ? FRAME + PH : BOARD_H - FRAME - PH;
+            ctx.beginPath();
+            ctx.moveTo(x - PW / 2 + 1, base);
+            ctx.lineTo(x + PW / 2 - 1, base);
+            ctx.lineTo(x, tip);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        private void drawBoard(Ctx ctx) {
+            ctx.fillStyle("#5a3a1e");
+            ctx.beginPath();
+            ctx.roundRect(0, 0, BOARD_W, BOARD_H, 14);
+            ctx.fill();
+            ctx.fillStyle("#1f4d45");
+            ctx.fillRect(LEFT, FRAME, 6 * PW, BOARD_H - 2 * FRAME);
+            ctx.fillRect(RIGHT, FRAME, 6 * PW, BOARD_H - 2 * FRAME);
+            ctx.fillStyle("#4a2f17");
+            ctx.fillRect(BAR_X, FRAME, BAR_W, BOARD_H - 2 * FRAME);
+            ctx.fillStyle("#3b2512");
+            ctx.beginPath();
+            ctx.roundRect(TRAY_X, FRAME, TRAY_W, BOARD_H - 2 * FRAME, 6);
+            ctx.fill();
+            for (int i = 0; i &lt; 24; i++) {
+                double x = pointX(i);
+                boolean top = pointTop(i);
+                ctx.fillStyle(i % 2 == 0 ? "#c0503a" : "#e8d9b5");
+                triangle(ctx, x, top);
+                ctx.fillStyle("rgba(255, 240, 210, 0.7)");
+                ctx.font("10px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("alphabetic");
+                ctx.fillText(i + 1, x, top ? FRAME - 4 : BOARD_H - 4);
+            }
+        }
+
+        private void drawChecker(Ctx ctx, double x, double y, int side, String ring) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.3)");
+            ctx.beginPath();
+            ctx.arc(x + 2, y + 3, R, 0, Math.PI * 2);
+            ctx.fill();
+            Ctx.Gradient face = ctx.createRadialGradient(x - 6, y - 7, 3, x, y, R);
+            if (side == WHITE) {
+                face.addColorStop(0, "#fffaf0");
+                face.addColorStop(1, "#d3c19e");
+            } else {
+                face.addColorStop(0, "#5a5a63");
+                face.addColorStop(1, "#141418");
+            }
+            ctx.fillStyle(face);
+            ctx.beginPath();
+            ctx.arc(x, y, R, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle(side == WHITE ? "rgba(120, 90, 50, 0.5)" : "rgba(255, 255, 255, 0.18)");
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.arc(x, y, R - 6, 0, Math.PI * 2);
+            ctx.stroke();
+            if (ring != null) {
+                ctx.strokeStyle(ring);
+                ctx.lineWidth(3);
+                ctx.beginPath();
+                ctx.arc(x, y, R + 2, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+        }
+
+        private void drawCheckers(Ctx ctx) {
+            Set&lt;Integer&gt; sources = new HashSet&lt;&gt;();
+            for (Move m : legal) sources.add(m.from());
+            for (int i = 0; i &lt; 24; i++) {
+                int n = Math.abs(pos.board()[i]);
+                int side = Integer.signum(pos.board()[i]);
+                for (int k = 0; k &lt; n; k++) {
+                    double[] place = checkerPlace(i, k, n);
+                    String ring = null;
+                    if (k == n - 1 &amp;&amp; side == turn &amp;&amp; phase.equals("moving")) {
+                        int pip = pipOf(turn, i);
+                        ring = pip == selected ? "#ffd23f" : sources.contains(pip) &amp;&amp; selected &lt; 0 ? "rgba(255, 210, 63, 0.55)" : null;
+                    }
+                    drawChecker(ctx, place[0], place[1], side, ring);
+                }
+            }
+            for (int side : new int[]{WHITE, BLACK}) {
+                for (int k = 0; k &lt; pos.bar()[si(side)]; k++) {
+                    double[] place = barPlace(side, k);
+                    drawChecker(ctx, place[0], place[1], side, side == turn &amp;&amp; selected == 25 &amp;&amp; k == pos.bar()[si(side)] - 1 ? "#ffd23f" : null);
+                }
+                for (int k = 0; k &lt; pos.off()[si(side)]; k++) {
+                    double y = side == WHITE ? BOARD_H - FRAME - 8 - k * 12 : FRAME + 4 + k * 12;
+                    ctx.fillStyle(side == WHITE ? "#efe3c8" : "#26262b");
+                    ctx.fillRect(TRAY_X + 5, y, TRAY_W - 10, 9);
+                }
+            }
+        }
+
+        private void drawTargets(Ctx ctx) {
+            if (!phase.equals("moving") || selected &lt; 0) return;
+            for (Move m : movesFrom(selected)) {
+                ctx.fillStyle("rgba(255, 210, 63, 0.35)");
+                if (m.to() == 0) {
+                    double y = turn == WHITE ? BOARD_H / 2 : FRAME;
+                    ctx.fillRect(TRAY_X, y, TRAY_W, BOARD_H / 2 - FRAME);
+                    continue;
+                }
+                int i = index(turn, m.to());
+                triangle(ctx, pointX(i), pointTop(i));
+                double[] spot = spotPlace(turn, m.to(), true);
+                ctx.fillStyle("#ffd23f");
+                ctx.beginPath();
+                ctx.arc(spot[0], spot[1], 6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        private void drawArrows(Ctx ctx) {
+            ctx.strokeStyle("rgba(255, 210, 63, 0.8)");
+            ctx.fillStyle("rgba(255, 210, 63, 0.8)");
+            ctx.lineWidth(3);
+            for (Arrow a : arrows) {
+                double[] from = a.from() == 25 ? barPlace(a.side(), 0) : checkerPlace(index(a.side(), a.from()), 0, 1);
+                double[] to = spotPlace(a.side(), a.to(), false);
+                double angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+                ctx.beginPath();
+                ctx.moveTo(from[0], from[1]);
+                ctx.lineTo(to[0], to[1]);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(to[0], to[1]);
+                ctx.lineTo(to[0] - 12 * Math.cos(angle - 0.4), to[1] - 12 * Math.sin(angle - 0.4));
+                ctx.lineTo(to[0] - 12 * Math.cos(angle + 0.4), to[1] - 12 * Math.sin(angle + 0.4));
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        private void drawDie(Ctx ctx, double x, double y, double size, int value, boolean used) {
+            ctx.globalAlpha(used ? 0.3 : 1);
+            ctx.fillStyle(turn == WHITE ? "#fffaf0" : "#2b2b30");
+            ctx.strokeStyle("rgba(0, 0, 0, 0.4)");
+            ctx.lineWidth(1);
+            ctx.beginPath();
+            ctx.roundRect(x - size / 2, y - size / 2, size, size, size / 6);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle(turn == WHITE ? "#222222" : "#ffffff");
+            double d = size / 4;
+            for (int[] dot : DOTS[value]) {
+                ctx.beginPath();
+                ctx.arc(x + dot[0] * d, y + dot[1] * d, size / 11, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha(1);
+        }
+
+        private void drawDice(Ctx ctx) {
+            if (phase.equals("roll") || dice.isEmpty()) return;
+            boolean isDouble = dice.get(0).equals(dice.get(1));
+            List&lt;Integer&gt; all = isDouble ? List.of(dice.get(0), dice.get(0), dice.get(0), dice.get(0)) : dice;
+            double size = all.size() == 4 ? 34 : 40;
+            double cx = turn == WHITE ? RIGHT + 3 * PW : LEFT + 3 * PW;
+            int used = all.size() - left.size();
+            for (int k = 0; k &lt; all.size(); k++) {
+                double x = cx + (k - (all.size() - 1) / 2.0) * (size + 10);
+                int value = all.get(k);
+                drawDie(ctx, x, BOARD_H / 2, size, value, all.size() == 2 ? !left.contains(value) : k &lt; used);
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Backgammon().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the doubling cube.</li>
+    <li>Let the computer look at your answers too: for each of its turns, the average of your best reply over the 21 possible rolls.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/backgammon/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/backgammon/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

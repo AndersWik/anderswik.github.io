@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "puffin", "number": "14", "title": "Puffin",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "one button", "gravity", "game loop", "parallax",
                  "random levels", "circle and rectangle collision", "pointer events", "Web Audio", "localStorage"],
     "intro": [

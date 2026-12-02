@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "invasion", "number": "05", "title": "Invasion",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "formation", "rectangles", "collision", "shields", "power-ups", "shadowBlur", "sprites", "pixel art", "animation frames", "levels", "Web Audio"],
     "intro": [
         "A formation of 40 aliens moves from side to side, and one row down every time it reaches an edge. Shoot them all before they get down to you. They shoot back. Hide behind the four shields, which crumble bit by bit, and catch the power-ups that some aliens drop. Five levels, each one faster. It is inspired by the arcade games of the late 1970s: aliens in pixels that move their legs as they march, to a beat of four low notes.",

@@ -1,0 +1,607 @@
+---
+layout: default
+title: "Dominoes"
+permalink: /tutorials/android/dominoes/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, dominoes, block game, boneyard, layout, snake, CanvasView, Ctx, Triple, computer players, scoring]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Dominoes</h1>
+<p>Dominoes, the draw game: lay a domino that matches one end of the line on the table. If you can't, draw from the boneyard until you can. The first to play all their dominoes wins the round, and scores the dots left in the other hands. If nobody can play, the hand with the fewest dots wins. Play against one to three computers, to 100 points.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/dominoes/menu.webp" alt="The menu of Dominoes" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/dominoes/game.webp" alt="Dominoes running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.dominoes</code> and the app name <strong>Dominoes</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.dominoes</code>.</p>
+
+  <h2>Step 2: The dominoes</h2>
+<pre><code class="language-kotlin">private class Tile(val a: Int, val b: Int) {
+    val pips get() = a + b
+    val double get() = a == b
+}</code></pre>
+<pre><code class="language-kotlin">private fun newSet() = (0..6).flatMap { a -&gt; (a..6).map { b -&gt; Tile(a, b) } }.shuffled().toMutableList()</code></pre>
+  <p>A double-six set has every pair of numbers from 0 to 6 once: for each <code>a</code>, every <code>b</code> from <code>a</code> to 6, which is 28 dominoes.</p>
+
+  <h2>Step 3: The line</h2>
+<pre><code class="language-kotlin">private fun leftEnd() = line.first().a</code></pre>
+<pre><code class="language-kotlin">private fun rightEnd() = line.last().b</code></pre>
+<pre><code class="language-kotlin">private fun fitsAt(tile: Tile): List&lt;String&gt; {
+    val result = mutableListOf&lt;String&gt;()
+    if (tile.a == leftEnd() || tile.b == leftEnd()) result.add("left")
+    if (tile.a == rightEnd() || tile.b == rightEnd()) result.add("right")
+    return result
+}</code></pre>
+<pre><code class="language-kotlin">// Put a tile at one end, turned so its touching half matches.
+private fun place(tile: Tile, end: String) {
+    if (end == "left") {
+        line.add(0, if (tile.b == leftEnd()) Tile(tile.a, tile.b) else Tile(tile.b, tile.a))
+        first++
+    } else {
+        line.add(if (tile.a == rightEnd()) Tile(tile.a, tile.b) else Tile(tile.b, tile.a))
+    }
+}</code></pre>
+  <p>The line is a list of tiles, each turned so that its <code>a</code> side faces left and its <code>b</code> side right. Then the open ends are just the first tile's <code>a</code> and the last tile's <code>b</code>. A tile laid at the left is turned so its <code>b</code> matches; at the right so its <code>a</code> does. <code>first</code> remembers which tile was laid first, the middle of the table.</p>
+
+  <h2>Step 4: Turns</h2>
+<pre><code class="language-kotlin">private fun drawUntilPlayable(player: Int): Int {
+    var count = 0
+    while (!canPlay(hands[player]) &amp;&amp; boneyard.isNotEmpty()) { hands[player].add(boneyard.removeAt(boneyard.size - 1)); count++ }
+    return count
+}</code></pre>
+<pre><code class="language-kotlin">private fun play(player: Int, tile: Tile, end: String) {
+    hands[player].remove(tile)
+    place(tile, end)
+    passes = 0
+    clack()
+    status = (if (player == 0) "You play " else "${NAMES[player]} plays ") + "${tile.a}-${tile.b}."
+    if (hands[player].isEmpty()) { endRound(player, "plays the last domino"); return }
+    nextPlayer()
+}</code></pre>
+<pre><code class="language-kotlin">private fun passTurn() {
+    passes++
+    if (passes &gt;= hands.size) { blocked(); return }
+    nextPlayer()
+}</code></pre>
+<pre><code class="language-kotlin">private fun blocked() {
+    var winner = 0
+    hands.forEachIndexed { p, hand -&gt; if (handPips(hand) &lt; handPips(hands[winner])) winner = p }
+    endRound(winner, "has the fewest dots, as nobody can play")
+}</code></pre>
+<pre><code class="language-kotlin">private fun clickTile(tile: Tile) {
+    if (current != 0 || phase != "play") return
+    val where = fitsAt(tile)
+    if (where.isEmpty()) return
+    if (where.size == 2 &amp;&amp; leftEnd() != rightEnd()) {
+        picked = tile
+        status = "Tap the end where it should go."
+        show()
+        return
+    }
+    play(0, tile, where.last())
+}</code></pre>
+  <p>A tile that fits both ends, with two different numbers, asks you to tap the end where it should go.</p>
+
+  <h2>Step 5: The computer players</h2>
+<pre><code class="language-kotlin">private fun computerTurn() {
+    val player = current
+    val drawn = drawUntilPlayable(player)
+    val hand = hands[player]
+    var best: Triple&lt;Tile, String, Int&gt;? = null
+    for (tile in hand) for (end in fitsAt(tile)) {
+        val touching = if (end == "left") leftEnd() else rightEnd()
+        val open = if (tile.a == touching) tile.b else tile.a
+        val rest = hand.filter { it !== tile }
+        val value = tile.pips + (if (tile.double) 3 else 0) + rest.count { it.a == open || it.b == open } * 2
+        if (best == null || value &gt; best.third) best = Triple(tile, end, value)
+    }
+    val choice = best
+    if (choice == null) {
+        status = NAMES[player] + (if (drawn &gt; 0) " draws $drawn and" else "") + " can't play, and passes."
+        passTurn()
+        return
+    }
+    play(player, choice.first, choice.second)
+    if (drawn &gt; 0 &amp;&amp; phase == "play") { sayMore("(${NAMES[player]} drew $drawn first.)"); statusText.text = status }
+}</code></pre>
+  <p>Each tile and end it could play gets a value: its dots, since dots left in the hand count for the others; 3 more for a double, which is hard to get rid of; and 2 for each other tile in the hand that fits the new open end, so it can play next time too.</p>
+
+  <h2>Step 6: Laying out the line</h2>
+<pre><code class="language-kotlin">private fun layOut() {
+    places = arrayOfNulls(line.size)
+    val middle = line[first]
+    val mw = if (middle.double) SHORT else LONG
+    val mh = if (middle.double) LONG else SHORT
+    places[first] = Place(WIDTH / 2 - mw / 2, HEIGHT / 2 - mh / 2, mw, mh, false)
+    for (side in listOf(1, -1)) {
+        var row = 0
+        var east = side == 1
+        var cursor = if (side == 1) WIDTH / 2 + mw / 2 + GAP else WIDTH / 2 - mw / 2 - GAP
+        var i = first + side
+        while (i &gt;= 0 &amp;&amp; i &lt; line.size) {
+            val t = line[i]
+            val w = if (t.double) SHORT else LONG
+            val h = if (t.double) LONG else SHORT
+            if (if (east) cursor + w &gt; WIDTH - MARGIN else cursor - w &lt; MARGIN) {
+                row += side // turn at the edge, a row down (right side) or up (left side)
+                east = !east
+                cursor = if (east) MARGIN else WIDTH - MARGIN
+            }
+            val x = if (east) cursor else cursor - w
+            val y = HEIGHT / 2 + row * ROW - h / 2
+            places[i] = Place(x, y, w, h, if (side == 1) !east else east)
+            cursor = if (east) cursor + w + GAP else cursor - w - GAP
+            i += side
+        }
+    }
+}</code></pre>
+  <p>The line starts in the middle of the table and grows both ways. When it reaches the edge, it turns a row down on the right, or up on the left, and goes back the other way, like a snake. Doubles stand across the line. The table is a <code>CanvasView</code> of 400 by 420, like the web version on a phone.</p>
+  <p>The dominoes in your hand are small canvas views too:</p>
+<pre><code class="language-kotlin">private inner class HandTile(context: Context, private val tile: Tile) : CanvasView(context, 36f, 70f) {
+    init { contentDescription = "${tile.a} and ${tile.b}" }
+
+    // CanvasView calls performClick, and so the click listener, when the finger lifts.
+    override fun draw(ctx: Ctx) = drawDomino(ctx, 1f, 1f, 32f, 64f, tile.a, tile.b, null)
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>With no tile that fits, the game draws for you until one does.</li>
+    <li>Lay a tile that fits both ends: you are asked which end.</li>
+    <li>Play a long game: the line turns at the edges.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/dominoes/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.dominoes
+
+// Dominoes: the block game with drawing, against one to three computers.
+//
+// The line of dominoes on the table starts in the middle and grows to the
+// left and right, turning down or up a row at the edges like a snake. The
+// table is drawn on a canvas of 400 x 420, like the web version on a phone.
+//
+// The computers play the domino worth the most: its dots, 3 more for a
+// double, and 2 for each domino left in its hand that fits the new end.
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.hypot
+
+class MainActivity : GameActivity() {
+
+    private class Tile(val a: Int, val b: Int) {
+        val pips get() = a + b
+        val double get() = a == b
+    }
+    private class Place(val x: Float, val y: Float, val w: Float, val h: Float, val flip: Boolean)
+
+    private var opponents = 1
+
+    private var line = mutableListOf&lt;Tile&gt;()  // the dominoes on the table, from the left end to the right
+    private var first = 0                     // where the first domino is in the line
+    private var hands = mutableListOf&lt;MutableList&lt;Tile&gt;&gt;() // hands[0] is yours
+    private var boneyard = mutableListOf&lt;Tile&gt;()
+    private var scores = IntArray(2)
+    private var current = 0
+    private var passes = 0
+    private var picked: Tile? = null          // your domino that fits at both ends: waiting for you to choose one
+    private var phase = "play"                // "play", "between", "over"
+    private var places = arrayOfNulls&lt;Place&gt;(0)
+    private var status = ""
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var opponentsBox: FlowLayout
+    private lateinit var table: TableView
+    private lateinit var boneyardText: TextView
+    private lateinit var youText: TextView
+    private lateinit var handBox: FlowLayout
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = started &amp;&amp; phase != "over"
+
+    override fun menuOptions(menu: LinearLayout) {
+        opponents = prefs.getInt("opponents", 1)
+        menu.addView(choice("Play against", listOf("1 computer", "2 computers", "3 computers"), opponents - 1) {
+            opponents = it + 1; prefs.edit().putInt("opponents", opponents).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        scores = IntArray(opponents + 1)
+        started = true
+        newRound(false)
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Dominoes"))
+        opponentsBox = FlowLayout(this, dp(8), center = true)
+        card.addView(opponentsBox, lp().apply { bottomMargin = dp(10) })
+        table = TableView(this)
+        card.addView(table, lp())
+        val info = row(Gravity.CENTER_VERTICAL)
+        boneyardText = text("", 14f, 0xff555555.toInt(), gravity = Gravity.START)
+        youText = text("", 14f, 0xff555555.toInt(), gravity = Gravity.END)
+        info.addView(boneyardText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        info.addView(youText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(info, lp().apply { setMargins(dp(4), dp(8), dp(4), dp(8)) })
+        handBox = FlowLayout(this, dp(8), center = true)
+        handBox.minimumHeight = dp(80)
+        card.addView(handBox, lp())
+        statusText = text("", 16f, C.TEXT).margins(0, 10, 0, 10)
+        statusText.minLines = 2
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Take turns adding a domino to one end of the line. Its touching half must have the same number of dots as that end.",
+            "Tap a domino in your hand: the ones that fit are raised. If it fits at both ends, the ends light up: tap the one you want.",
+            "Can't play? You draw from the boneyard, the dominoes left over, until you can. When the boneyard is empty, you pass.",
+            "The player with the highest double starts. The first to play all their dominoes wins the round, and scores the dots left in the other hands. If nobody can play, the player with the fewest dots wins.",
+            "The first to 100 points wins the game.",
+        )))
+        show()
+        // Carry on where we left off.
+        if (phase == "play" &amp;&amp; current != 0) startTurn()
+        else if (phase == "between") { val thisGame = game; handler.postDelayed({ if (thisGame == game) newRound() }, 2000) }
+        return page
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private fun newSet() = (0..6).flatMap { a -&gt; (a..6).map { b -&gt; Tile(a, b) } }.shuffled().toMutableList()
+    private fun handPips(hand: List&lt;Tile&gt;) = hand.sumOf { it.pips }
+    private fun leftEnd() = line.first().a
+    private fun rightEnd() = line.last().b
+
+    private fun fitsAt(tile: Tile): List&lt;String&gt; {
+        val result = mutableListOf&lt;String&gt;()
+        if (tile.a == leftEnd() || tile.b == leftEnd()) result.add("left")
+        if (tile.a == rightEnd() || tile.b == rightEnd()) result.add("right")
+        return result
+    }
+
+    private fun canPlay(hand: List&lt;Tile&gt;) = hand.any { fitsAt(it).isNotEmpty() }
+
+    // Put a tile at one end, turned so its touching half matches.
+    private fun place(tile: Tile, end: String) {
+        if (end == "left") {
+            line.add(0, if (tile.b == leftEnd()) Tile(tile.a, tile.b) else Tile(tile.b, tile.a))
+            first++
+        } else {
+            line.add(if (tile.a == rightEnd()) Tile(tile.a, tile.b) else Tile(tile.b, tile.a))
+        }
+    }
+
+    private fun newRound(start: Boolean = true) {
+        val n = scores.size
+        boneyard = newSet()
+        hands = MutableList(n) { MutableList(if (n == 2) 7 else 5) { boneyard.removeAt(0) } }
+        // The highest double starts; any double beats any other domino.
+        var best: Pair&lt;Int, Tile&gt;? = null
+        var bestValue = -1
+        hands.forEachIndexed { p, hand -&gt;
+            for (t in hand) {
+                val value = (if (t.double) 100 else 0) + t.pips
+                if (value &gt; bestValue) { bestValue = value; best = p to t }
+            }
+        }
+        val (starter, opening) = best!!
+        hands[starter].remove(opening)
+        line = mutableListOf(opening)
+        first = 0
+        passes = 0
+        picked = null
+        phase = "play"
+        status = (if (starter == 0) "You start" else "${NAMES[starter]} starts") + " with ${opening.a}-${opening.b}."
+        current = (starter + 1) % n
+        clack()
+        if (start) startTurn()
+    }
+
+    private fun sayMore(text: String) { status += " $text" }
+
+    private fun startTurn() {
+        picked = null
+        show()
+        val thisGame = game
+        if (current != 0) {
+            handler.postDelayed({ if (thisGame == game) computerTurn() }, COMPUTER_PAUSE)
+            return
+        }
+        val drawn = drawUntilPlayable(0)
+        if (!canPlay(hands[0])) {
+            sayMore((if (drawn &gt; 0) "You drew $drawn and still" else "You") + " can't play: you pass.")
+            show()
+            handler.postDelayed({ if (thisGame == game) passTurn() }, 1400)
+            return
+        }
+        sayMore(if (drawn &gt; 0) "You drew $drawn " + (if (drawn == 1) "domino." else "dominoes.") + " Your turn." else "Your turn.")
+        show()
+    }
+
+    private fun drawUntilPlayable(player: Int): Int {
+        var count = 0
+        while (!canPlay(hands[player]) &amp;&amp; boneyard.isNotEmpty()) { hands[player].add(boneyard.removeAt(boneyard.size - 1)); count++ }
+        return count
+    }
+
+    private fun passTurn() {
+        passes++
+        if (passes &gt;= hands.size) { blocked(); return }
+        nextPlayer()
+    }
+
+    private fun nextPlayer() {
+        current = (current + 1) % hands.size
+        startTurn()
+    }
+
+    private fun play(player: Int, tile: Tile, end: String) {
+        hands[player].remove(tile)
+        place(tile, end)
+        passes = 0
+        clack()
+        status = (if (player == 0) "You play " else "${NAMES[player]} plays ") + "${tile.a}-${tile.b}."
+        if (hands[player].isEmpty()) { endRound(player, "plays the last domino"); return }
+        nextPlayer()
+    }
+
+    private fun blocked() {
+        var winner = 0
+        hands.forEachIndexed { p, hand -&gt; if (handPips(hand) &lt; handPips(hands[winner])) winner = p }
+        endRound(winner, "has the fewest dots, as nobody can play")
+    }
+
+    private fun endRound(winner: Int, why: String) {
+        val points = hands.indices.filter { it != winner }.sumOf { handPips(hands[it]) }
+        scores[winner] += points
+        val who = if (winner == 0) "You win the round: you " + why.replace("has", "have").replace("plays", "play")
+            else "${NAMES[winner]} wins the round: ${NAMES[winner]} $why"
+        if (scores[winner] &gt;= TARGET) {
+            phase = "over"
+            status = "$who. " + (if (winner == 0) "You win the game with " else "${NAMES[winner]} wins the game with ") +
+                "${scores[winner]} points!" + if (winner == 0) " 🎉" else ""
+            if (winner == 0) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            show()
+            return
+        }
+        phase = "between"
+        status = "$who, and scores $points. Next round soon…"
+        show()
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) newRound() }, 3500)
+    }
+
+    private fun clickTile(tile: Tile) {
+        if (current != 0 || phase != "play") return
+        val where = fitsAt(tile)
+        if (where.isEmpty()) return
+        if (where.size == 2 &amp;&amp; leftEnd() != rightEnd()) {
+            picked = tile
+            status = "Tap the end where it should go."
+            show()
+            return
+        }
+        play(0, tile, where.last())
+    }
+
+    private fun clickBoard(x: Float, y: Float) {
+        val tile = picked ?: return
+        var best: String? = null
+        var bestDistance = Float.MAX_VALUE
+        for ((end, p) in listOf("left" to places.first(), "right" to places.last())) {
+            if (p == null) continue
+            val d = hypot(x - (p.x + p.w / 2), y - (p.y + p.h / 2))
+            if (d &lt; bestDistance) { bestDistance = d; best = end }
+        }
+        if (bestDistance &lt; 70 &amp;&amp; best != null) play(0, tile, best)
+    }
+
+    private fun computerTurn() {
+        val player = current
+        val drawn = drawUntilPlayable(player)
+        val hand = hands[player]
+        var best: Triple&lt;Tile, String, Int&gt;? = null
+        for (tile in hand) for (end in fitsAt(tile)) {
+            val touching = if (end == "left") leftEnd() else rightEnd()
+            val open = if (tile.a == touching) tile.b else tile.a
+            val rest = hand.filter { it !== tile }
+            val value = tile.pips + (if (tile.double) 3 else 0) + rest.count { it.a == open || it.b == open } * 2
+            if (best == null || value &gt; best.third) best = Triple(tile, end, value)
+        }
+        val choice = best
+        if (choice == null) {
+            status = NAMES[player] + (if (drawn &gt; 0) " draws $drawn and" else "") + " can't play, and passes."
+            passTurn()
+            return
+        }
+        play(player, choice.first, choice.second)
+        if (drawn &gt; 0 &amp;&amp; phase == "play") { sayMore("(${NAMES[player]} drew $drawn first.)"); statusText.text = status }
+    }
+
+    private fun clack() = Sound.play(Tone(1300.0, 60, Wave.SQUARE, 0.12, toFreq = 500.0, attackMs = 1))
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    private fun drawDomino(g: Ctx, x: Float, y: Float, w: Float, h: Float, first: Int, second: Int, glow: String?) {
+        val across = w &gt; h
+        g.fillStyle = "rgba(0, 0, 0, 0.3)"
+        g.beginPath()
+        g.roundRect(x + 1.5f, y + 2.5f, w, h, 4)
+        g.fill()
+        val ivory = g.createLinearGradient(x, y, x + w, y + h)
+        ivory.addColorStop(0, "#fffdf5")
+        ivory.addColorStop(1, "#e9e1c8")
+        g.fillStyle = ivory
+        g.beginPath()
+        g.roundRect(x, y, w, h, 4)
+        g.fill()
+        g.strokeStyle = glow ?: "rgba(0, 0, 0, 0.25)"
+        g.lineWidth = if (glow != null) 3 else 1
+        g.stroke()
+        g.strokeStyle = "rgba(0, 0, 0, 0.35)" // the line across the middle
+        g.lineWidth = 1
+        g.beginPath()
+        if (across) { g.moveTo(x + w / 2, y + 3); g.lineTo(x + w / 2, y + h - 3) }
+        else { g.moveTo(x + 3, y + h / 2); g.lineTo(x + w - 3, y + h / 2) }
+        g.stroke()
+        val half = if (across) h else w
+        for ((n, k) in listOf(first to 0, second to 1)) {
+            val cx = if (across) x + half / 2 + k * half else x + w / 2
+            val cy = if (across) y + h / 2 else y + half / 2 + k * half
+            g.fillStyle = "#1c1c1c"
+            for ((px, py) in PIPS[n]) {
+                val dx = if (across) py else px
+                val dy = if (across) px else py
+                g.beginPath()
+                g.arc(cx + dx * half * 0.26f, cy + dy * half * 0.26f, half * 0.09f, 0, PI * 2)
+                g.fill()
+            }
+        }
+    }
+
+    private fun layOut() {
+        places = arrayOfNulls(line.size)
+        val middle = line[first]
+        val mw = if (middle.double) SHORT else LONG
+        val mh = if (middle.double) LONG else SHORT
+        places[first] = Place(WIDTH / 2 - mw / 2, HEIGHT / 2 - mh / 2, mw, mh, false)
+        for (side in listOf(1, -1)) {
+            var row = 0
+            var east = side == 1
+            var cursor = if (side == 1) WIDTH / 2 + mw / 2 + GAP else WIDTH / 2 - mw / 2 - GAP
+            var i = first + side
+            while (i &gt;= 0 &amp;&amp; i &lt; line.size) {
+                val t = line[i]
+                val w = if (t.double) SHORT else LONG
+                val h = if (t.double) LONG else SHORT
+                if (if (east) cursor + w &gt; WIDTH - MARGIN else cursor - w &lt; MARGIN) {
+                    row += side // turn at the edge, a row down (right side) or up (left side)
+                    east = !east
+                    cursor = if (east) MARGIN else WIDTH - MARGIN
+                }
+                val x = if (east) cursor else cursor - w
+                val y = HEIGHT / 2 + row * ROW - h / 2
+                places[i] = Place(x, y, w, h, if (side == 1) !east else east)
+                cursor = if (east) cursor + w + GAP else cursor - w - GAP
+                i += side
+            }
+        }
+    }
+
+    private fun show() {
+        if (!::table.isInitialized) return
+        table.invalidate()
+        // Your hand.
+        handBox.removeAllViews()
+        val yours = current == 0 &amp;&amp; phase == "play"
+        for (tile in hands[0]) {
+            val v = HandTile(this, tile)
+            val can = yours &amp;&amp; fitsAt(tile).isNotEmpty()
+            v.translationY = if (can) -dpf(6) else 0f
+            if (tile === picked) v.background = rounded(Color.TRANSPARENT, dpf(7), dp(3), 0xffffd23f.toInt())
+            v.setOnClickListener { clickTile(tile) }
+            handBox.addView(v, android.view.ViewGroup.LayoutParams(dp(36), dp(70)))
+        }
+        // The computers.
+        opponentsBox.removeAllViews()
+        for (p in 1 until hands.size) {
+            val now = p == current &amp;&amp; phase == "play"
+            val box = text("${NAMES[p]}: ${hands[p].size}" + (if (hands[p].size == 1) " domino" else " dominoes") + " · ${scores[p]} pts", 14f, C.TEXT, bold = true).apply {
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = if (now) rounded(0xfffff2c4.toInt(), dpf(8), dp(2), C.GOLD) else rounded(0xfff2f2f2.toInt(), dpf(8))
+            }
+            opponentsBox.addView(box)
+        }
+        boneyardText.text = "Boneyard: ${boneyard.size}"
+        youText.text = "You: ${scores[0]} pts"
+        val now = current == 0 &amp;&amp; phase == "play"
+        youText.setTextColor(if (now) 0xffa0741f.toInt() else 0xff555555.toInt())
+        youText.typeface = if (now) Fonts.bold else Fonts.regular
+        statusText.text = status
+    }
+
+    inner class TableView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        init { contentDescription = "The line of dominoes" }
+
+        override fun draw(ctx: Ctx) {
+            val felt = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, 40, WIDTH / 2, HEIGHT / 2, WIDTH / 1.4f)
+            felt.addColorStop(0, "#2f7a52")
+            felt.addColorStop(1, "#1b4c33")
+            ctx.fillStyle = felt
+            ctx.beginPath()
+            ctx.roundRect(0, 0, WIDTH, HEIGHT, 12)
+            ctx.fill()
+            if (line.isEmpty()) return
+            layOut()
+            line.forEachIndexed { i, t -&gt;
+                val p = places[i]!!
+                val isEnd = picked != null &amp;&amp; (i == 0 || i == line.size - 1)
+                drawDomino(ctx, p.x, p.y, p.w, p.h, if (p.flip) t.b else t.a, if (p.flip) t.a else t.b, if (isEnd) "#ffd23f" else null)
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            if (action == MotionEvent.ACTION_UP) clickBoard(x, y)
+        }
+    }
+
+    private inner class HandTile(context: Context, private val tile: Tile) : CanvasView(context, 36f, 70f) {
+        init { contentDescription = "${tile.a} and ${tile.b}" }
+
+        // CanvasView calls performClick, and so the click listener, when the finger lifts.
+        override fun draw(ctx: Ctx) = drawDomino(ctx, 1f, 1f, 32f, 64f, tile.a, tile.b, null)
+    }
+
+    companion object {
+        val NAMES = listOf("You", "Ada", "Bo", "Cleo")
+        const val TARGET = 100
+        const val COMPUTER_PAUSE = 900L
+        const val WIDTH = 400f
+        const val HEIGHT = 420f
+        const val LONG = 52f   // a domino on the table, lying along the line
+        const val SHORT = 26f
+        const val GAP = 3f
+        const val ROW = 62f    // from one row of the line to the next
+        const val MARGIN = 14f
+        val PIPS = listOf(
+            listOf(),
+            listOf(0 to 0),
+            listOf(-1 to -1, 1 to 1),
+            listOf(-1 to -1, 0 to 0, 1 to 1),
+            listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1),
+            listOf(-1 to -1, 1 to -1, 0 to 0, -1 to 1, 1 to 1),
+            listOf(-1 to -1, 1 to -1, -1 to 0, 1 to 0, -1 to 1, 1 to 1),
+        )
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Play the block game, without the boneyard.</li>
+    <li>Add a double-nine set for four players.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/dominoes/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

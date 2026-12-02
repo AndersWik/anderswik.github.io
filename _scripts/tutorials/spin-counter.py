@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "spin-counter", "number": "03", "title": "Spin Counter",
-    "chapter": "13", "chapter_title": "Mobile games",
+    "chapter": "14", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "canvas", "devicemotion", "rotationRate", "gyroscope", "accelerationIncludingGravity", "gravity", "dot product", "integration", "sensor", "requestPermission", "smoothing", "RPM", "vibrate", "pointer events", "atan2", "localStorage"],
     "open": "<a href=\"/assets/tutorials/spin-counter.html\">Open the finished game</a> (on a phone, to spin it)",
     "intro": [

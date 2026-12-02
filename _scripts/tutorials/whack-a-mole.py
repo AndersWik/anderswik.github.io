@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "whack-a-mole", "number": "09", "title": "Whack A Mole",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "drawing with code", "mouse", "mousedown", "difficulty", "timers in steps", "cursor", "clip", "animation", "bezierCurveTo", "strokeText", "Web Audio"],
     "open": "<a href=\"/assets/whack-a-mole/standalone.html\">Open the finished game</a>",
     "finished": "assets/whack-a-mole/standalone.html",

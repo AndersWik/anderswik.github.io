@@ -1,0 +1,584 @@
+---
+layout: default
+title: "Chinese Checkers"
+permalink: /tutorials/android/chinese-checkers/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, chinese checkers, hex grid, cube coordinates, data class, HashMap, breadth-first search, ArrayDeque, path, local function, computer player]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Chinese Checkers</h1>
+<p>Chinese Checkers: move all ten of your marbles across the star into the corner on the other side. A marble steps to a free hole next to it, or jumps over a marble next to it, and can go on jumping as far as it can. Play against one, two or five computer players.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/chinese-checkers/menu.webp" alt="The menu of Chinese Checkers" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/chinese-checkers/game.webp" alt="Chinese Checkers running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.chinesecheckers</code> and the app name <strong>Chinese Checkers</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.chinesecheckers</code>.</p>
+
+  <h2>Step 2: Hex coordinates</h2>
+<pre><code class="language-kotlin">data class Hex(val q: Int, val r: Int) {
+    val s get() = -q - r
+    fun add(d: IntArray, n: Int) = Hex(q + d[0] * n, r + d[1] * n)
+}</code></pre>
+  <p>The holes lie on a grid of hexagons, where every hole has six neighbors. The easy way to number them is <strong>cube coordinates</strong>: three numbers q, r and s that always add up to 0. A step in one of the six directions adds 1 to one of them and takes 1 from another. Only q and r are kept, since s follows from them.</p>
+<pre><code class="language-kotlin">val DIRECTIONS = listOf(intArrayOf(1, 0), intArrayOf(1, -1), intArrayOf(0, -1), intArrayOf(-1, 0), intArrayOf(-1, 1), intArrayOf(0, 1))</code></pre>
+<pre><code class="language-kotlin">fun distance(a: Hex, b: Hex) = (abs(a.q - b.q) + abs(a.r - b.r) + abs(a.s - b.s)) / 2</code></pre>
+<pre><code class="language-kotlin">fun pixel(h: Hex) = Pair(SQRT3 * (h.q + h.r / 2f), 1.5f * h.r)</code></pre>
+  <p>The distance between two holes is half the sum of the differences. <code>pixel</code> gives where a hole is drawn.</p>
+
+  <h2>Step 3: The star</h2>
+<pre><code class="language-kotlin">private fun inStar(h: Hex) = (h.q &gt;= -4 &amp;&amp; h.r &gt;= -4 &amp;&amp; h.s &gt;= -4) || (h.q &lt;= 4 &amp;&amp; h.r &lt;= 4 &amp;&amp; h.s &lt;= 4)</code></pre>
+<pre><code class="language-kotlin">val HOLES = (-8..8).flatMap { q -&gt; (-8..8).map { r -&gt; Hex(q, r) } }.filter { inStar(it) }</code></pre>
+<pre><code class="language-kotlin">fun cornerOf(h: Hex) = when {
+    h.r &gt; 4 -&gt; 0
+    h.q &lt; -4 -&gt; 1
+    h.s &gt; 4 -&gt; 2
+    h.r &lt; -4 -&gt; 3
+    h.q &gt; 4 -&gt; 4
+    h.s &lt; -4 -&gt; 5
+    else -&gt; -1
+}</code></pre>
+  <p>The star is two big triangles on top of each other, one pointing up and one down: a hole is in it if it is in either. The holes outside the middle hexagon are in one of the six corners.</p>
+<pre><code class="language-kotlin">override fun onNewGame() {
+    handler.removeCallbacksAndMessages(null)
+    game++
+    val seats = SEATS.getValue(if (choice == "friend") 2 else choice.toInt())
+    players = seats.mapIndexed { i, corner -&gt;
+        Player(corner, (corner + 3) % 6, COLORS[corner], NAMES[corner], i == 0 || choice == "friend")
+    }
+    board = HashMap()
+    for (h in HOLES) board[h] = players.indexOfFirst { it.corner == cornerOf(h) }
+    turn = 0
+    selected = null
+    targets = HashMap()
+    lastPath = null
+    busy = false
+    winner = null
+    started = true
+}</code></pre>
+  <p>The board is a <code>HashMap</code> from a hole to the number of the player whose marble is there, or −1. A <code>data class</code> can be a key in a map: two <code>Hex</code>es with the same numbers are equal.</p>
+
+  <h2>Step 4: Where a marble can go</h2>
+<pre><code class="language-kotlin">// Every hole the marble at `from` can reach, with the path there:
+// one step to a free hole next to it, or a chain of jumps.
+private fun reachable(from: Hex, squares: Map&lt;Hex, Int&gt;): Map&lt;Hex, List&lt;Hex&gt;&gt; {
+    val paths = LinkedHashMap&lt;Hex, List&lt;Hex&gt;&gt;()
+    fun isFree(h: Hex) = onBoard(h) &amp;&amp; (squares[h] == -1 || h == from)
+    for (d in DIRECTIONS) {
+        val next = from.add(d, 1)
+        if (onBoard(next) &amp;&amp; squares[next] == -1) paths[next] = listOf(from, next)
+    }
+    val seen = hashSetOf(from)
+    val queue = ArrayDeque&lt;List&lt;Hex&gt;&gt;()
+    queue.add(listOf(from))
+    while (queue.isNotEmpty()) {
+        val path = queue.removeFirst()
+        val at = path.last()
+        for (d in DIRECTIONS) {
+            val over = at.add(d, 1)
+            val land = at.add(d, 2)
+            val overPiece = onBoard(over) &amp;&amp; squares[over] != -1 &amp;&amp; over != from
+            if (overPiece &amp;&amp; isFree(land) &amp;&amp; land !in seen) {
+                seen.add(land)
+                val longer = path + land
+                if (land !in paths) paths[land] = longer
+                queue.add(longer)
+            }
+        }
+    }
+    return paths
+}</code></pre>
+  <p>The jumps are found with a <strong>breadth-first search</strong>. An <code>ArrayDeque</code> holds the paths still to look at, starting with the marble's own hole. Each path is taken from the front, and for each direction where it can jump, a longer path goes on the back. <code>seen</code> makes sure no hole is visited twice, so it can't jump round in circles. Every hole it reaches is a move, with the path there.</p>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-kotlin">private fun distanceLeft(player: Int, squares: Map&lt;Hex, Int&gt;): Int {
+    val tip = TIPS[players[player].goal]
+    return HOLES.sumOf { if (squares[it] == player) distance(it, tip) else 0 }
+}</code></pre>
+<pre><code class="language-kotlin">private fun bestMove(player: Int): Move {
+    val before = distanceLeft(player, board)
+    val goal = players[player].goal
+    val tip = TIPS[goal]
+    var best = mutableListOf&lt;Move&gt;()
+    var bestScore = Double.NEGATIVE_INFINITY
+    for (move in allMoves(player, board)) {
+        val after = moved(board, move)
+        val gain = before - distanceLeft(player, after)
+        var next = 0
+        for (m in allMoves(player, after)) next = maxOf(next, distance(m.from, tip) - distance(m.to, tip))
+        var score = gain + next * 0.5
+        score += distance(move.from, tip) * 0.05         // move the marbles left behind
+        if (cornerOf(move.from) == goal &amp;&amp; cornerOf(move.to) != goal) score -= 5 // don't leave the goal
+        if (score &gt; bestScore + 0.001) { bestScore = score; best = mutableListOf(move) }
+        else if (abs(score - bestScore) &lt;= 0.001) best.add(move)
+    }
+    return best.random()
+}</code></pre>
+  <p>The computer adds up how far all its marbles are from the tip of its goal corner. The best move is the one that takes the most off that, plus half of the best move it could make after it. Marbles left far behind get a little push, and marbles already in the goal shouldn't leave it.</p>
+
+  <h2>Step 6: Hopping</h2>
+<pre><code class="language-kotlin">// Move a marble hop by hop along its path.
+private fun play(move: Move) {
+    busy = true
+    selected = null
+    targets = HashMap()
+    val player = board.getValue(move.from)
+    val thisGame = game
+    var step = 0
+    fun hop() {
+        if (thisGame != game) return
+        board[move.path[step]] = -1
+        step++
+        board[move.path[step]] = player
+        lastPath = move.path.subList(0, step + 1)
+        Sound.play(Tone(700.0 + step * 60, 40, Wave.TRIANGLE, 0.12, attackMs = 1))
+        show()
+        if (step &lt; move.path.size - 1) handler.postDelayed({ hop() }, STEP_TIME)
+        else { busy = false; endTurn(player) }
+    }
+    hop()
+}</code></pre>
+  <p>A marble moves along its path hop by hop, with a higher tone for each. <code>hop</code> is a <strong>local function</strong>, written inside <code>play</code>: it can use <code>step</code> and <code>move</code>, and posts itself again until the path is done.</p>
+<pre><code class="language-kotlin">private fun clickHole(h: Hex) {
+    if (busy || winner != null || !players[turn].human) return
+    val path = targets[h]
+    when {
+        board[h] == turn -&gt; { selected = h; targets = HashMap(reachable(h, board)) }
+        path != null -&gt; { play(Move(selected!!, h, path)); return }
+        else -&gt; { selected = null; targets = HashMap() }
+    }
+    show()
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Tap one of your marbles: the holes it can reach light up.</li>
+    <li>Line up marbles with gaps between them: one marble can jump the whole row.</li>
+    <li>Choose six players: everybody plays at once, and the star gets crowded.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/chinesecheckers/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.chinesecheckers
+
+// Chinese Checkers: move all your marbles across the star.
+//
+// The holes use hex coordinates (q, r, s), where q + r + s = 0. The star
+// is two big triangles on top of each other: every hole in either one.
+// Each of the six corners is a point of the star where a player starts,
+// and the corner across from it is where they go.
+//
+// The computer picks the move that brings its marbles nearest to its goal,
+// plus half of the best next move it would have after it.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+class MainActivity : GameActivity() {
+
+    data class Hex(val q: Int, val r: Int) {
+        val s get() = -q - r
+        fun add(d: IntArray, n: Int) = Hex(q + d[0] * n, r + d[1] * n)
+    }
+
+    private class Player(val corner: Int, val goal: Int, val color: Int, val name: String, val human: Boolean)
+    private class Move(val from: Hex, val to: Hex, val path: List&lt;Hex&gt;)
+
+    private val choices = listOf("2", "3", "6", "friend")
+    private var choice = "2"
+
+    private var board = HashMap&lt;Hex, Int&gt;()  // the number of the player in each hole, or -1
+    private var players = listOf&lt;Player&gt;()
+    private var turn = 0
+    private var selected: Hex? = null
+    private var targets = HashMap&lt;Hex, List&lt;Hex&gt;&gt;() // where the picked marble may go, and the path there
+    private var lastPath: List&lt;Hex&gt;? = null
+    private var busy = false
+    private var winner: Int? = null
+    private var started = false
+    private var game = 0
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = started &amp;&amp; winner == null
+
+    override fun menuOptions(menu: LinearLayout) {
+        choice = prefs.getString("players", "2")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Players").margins(0, 12, 0, 4))
+        val names = listOf("You and 1 computer", "You and 2 computers", "You and 5 computers", "Two players")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (choices[i] == choice) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                choice = choices[i]; prefs.edit().putString("players", choice).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        val seats = SEATS.getValue(if (choice == "friend") 2 else choice.toInt())
+        players = seats.mapIndexed { i, corner -&gt;
+            Player(corner, (corner + 3) % 6, COLORS[corner], NAMES[corner], i == 0 || choice == "friend")
+        }
+        board = HashMap()
+        for (h in HOLES) board[h] = players.indexOfFirst { it.corner == cornerOf(h) }
+        turn = 0
+        selected = null
+        targets = HashMap()
+        lastPath = null
+        busy = false
+        winner = null
+        started = true
+    }
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        // A move that was under way is finished at once.
+        busy = false
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Chinese Checkers"))
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        statusText = text("", 18f, C.TEXT).margins(0, 14, 0, 10)
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "You are red, at the bottom. Move all ten of your marbles to the point of the star on the other side. The first player to get there wins.",
+            "Tap a marble, then one of the dots. A marble moves one step to an empty hole next to it, or jumps.",
+            "A jump goes over one marble next to it, yours or anyone's, to the empty hole right behind. After a jump you may jump again, as many times as you can, in any direction. Nothing is taken.",
+            "The dots show every hole the marble can reach, also at the end of a long chain of jumps.",
+            "Tip: build \"ladders\" of marbles with gaps between them, so one marble can jump far in one move.",
+            "Pick how many play in the menu.",
+        )))
+        show()
+        if (winner == null &amp;&amp; !players[turn].human) computerSoon()
+        return page
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private fun onBoard(h: Hex) = board.containsKey(h)
+
+    // Every hole the marble at `from` can reach, with the path there:
+    // one step to a free hole next to it, or a chain of jumps.
+    private fun reachable(from: Hex, squares: Map&lt;Hex, Int&gt;): Map&lt;Hex, List&lt;Hex&gt;&gt; {
+        val paths = LinkedHashMap&lt;Hex, List&lt;Hex&gt;&gt;()
+        fun isFree(h: Hex) = onBoard(h) &amp;&amp; (squares[h] == -1 || h == from)
+        for (d in DIRECTIONS) {
+            val next = from.add(d, 1)
+            if (onBoard(next) &amp;&amp; squares[next] == -1) paths[next] = listOf(from, next)
+        }
+        val seen = hashSetOf(from)
+        val queue = ArrayDeque&lt;List&lt;Hex&gt;&gt;()
+        queue.add(listOf(from))
+        while (queue.isNotEmpty()) {
+            val path = queue.removeFirst()
+            val at = path.last()
+            for (d in DIRECTIONS) {
+                val over = at.add(d, 1)
+                val land = at.add(d, 2)
+                val overPiece = onBoard(over) &amp;&amp; squares[over] != -1 &amp;&amp; over != from
+                if (overPiece &amp;&amp; isFree(land) &amp;&amp; land !in seen) {
+                    seen.add(land)
+                    val longer = path + land
+                    if (land !in paths) paths[land] = longer
+                    queue.add(longer)
+                }
+            }
+        }
+        return paths
+    }
+
+    private fun allMoves(player: Int, squares: Map&lt;Hex, Int&gt;): List&lt;Move&gt; {
+        val moves = mutableListOf&lt;Move&gt;()
+        for (h in HOLES) if (squares[h] == player) reachable(h, squares).forEach { (to, path) -&gt; moves.add(Move(h, to, path)) }
+        return moves
+    }
+
+    private fun hasWon(player: Int, squares: Map&lt;Hex, Int&gt;): Boolean {
+        val goal = players[player].goal
+        return HOLES.all { cornerOf(it) != goal || squares[it] == player }
+    }
+
+    private fun distanceLeft(player: Int, squares: Map&lt;Hex, Int&gt;): Int {
+        val tip = TIPS[players[player].goal]
+        return HOLES.sumOf { if (squares[it] == player) distance(it, tip) else 0 }
+    }
+
+    private fun moved(squares: Map&lt;Hex, Int&gt;, move: Move): Map&lt;Hex, Int&gt; {
+        val next = HashMap(squares)
+        next[move.to] = next.getValue(move.from)
+        next[move.from] = -1
+        return next
+    }
+
+    private fun bestMove(player: Int): Move {
+        val before = distanceLeft(player, board)
+        val goal = players[player].goal
+        val tip = TIPS[goal]
+        var best = mutableListOf&lt;Move&gt;()
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (move in allMoves(player, board)) {
+            val after = moved(board, move)
+            val gain = before - distanceLeft(player, after)
+            var next = 0
+            for (m in allMoves(player, after)) next = maxOf(next, distance(m.from, tip) - distance(m.to, tip))
+            var score = gain + next * 0.5
+            score += distance(move.from, tip) * 0.05         // move the marbles left behind
+            if (cornerOf(move.from) == goal &amp;&amp; cornerOf(move.to) != goal) score -= 5 // don't leave the goal
+            if (score &gt; bestScore + 0.001) { bestScore = score; best = mutableListOf(move) }
+            else if (abs(score - bestScore) &lt;= 0.001) best.add(move)
+        }
+        return best.random()
+    }
+
+    // Move a marble hop by hop along its path.
+    private fun play(move: Move) {
+        busy = true
+        selected = null
+        targets = HashMap()
+        val player = board.getValue(move.from)
+        val thisGame = game
+        var step = 0
+        fun hop() {
+            if (thisGame != game) return
+            board[move.path[step]] = -1
+            step++
+            board[move.path[step]] = player
+            lastPath = move.path.subList(0, step + 1)
+            Sound.play(Tone(700.0 + step * 60, 40, Wave.TRIANGLE, 0.12, attackMs = 1))
+            show()
+            if (step &lt; move.path.size - 1) handler.postDelayed({ hop() }, STEP_TIME)
+            else { busy = false; endTurn(player) }
+        }
+        hop()
+    }
+
+    private fun endTurn(player: Int) {
+        if (hasWon(player, board)) {
+            winner = player
+            if (players[player].human) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+            show()
+            return
+        }
+        turn = (turn + 1) % players.size
+        show()
+        if (!players[turn].human) computerSoon()
+    }
+
+    private fun computerSoon() {
+        busy = true
+        val thisGame = game
+        handler.postDelayed({
+            if (thisGame == game) { busy = false; play(bestMove(turn)) }
+        }, COMPUTER_DELAY)
+    }
+
+    private fun clickHole(h: Hex) {
+        if (busy || winner != null || !players[turn].human) return
+        val path = targets[h]
+        when {
+            board[h] == turn -&gt; { selected = h; targets = HashMap(reachable(h, board)) }
+            path != null -&gt; { play(Move(selected!!, h, path)); return }
+            else -&gt; { selected = null; targets = HashMap() }
+        }
+        show()
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        val player = players[turn]
+        val w = winner
+        statusText.text = when {
+            w != null -&gt; if (players[w].human &amp;&amp; choice != "friend") "You win! 🎉" else "${players[w].name} wins!"
+            player.human -&gt; if (choice == "friend") "${player.name}'s turn." else "Your turn: you are red."
+            else -&gt; "${player.name} is thinking..."
+        }
+        boardView.invalidate()
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        // The board is 26 units wide and 28 high, like the web version's viewBox.
+        override fun onMeasure(w: Int, h: Int) {
+            val width = MeasureSpec.getSize(w)
+            setMeasuredDimension(width, width * 28 / 26)
+        }
+
+        private fun unit() = width / 26f
+        private fun sx(x: Float) = (x + 13) * unit()
+        private fun sy(y: Float) = (y + 14) * unit()
+
+        override fun onDraw(canvas: Canvas) {
+            val u = unit()
+            // The two triangles of the star, in wood.
+            for (three in listOf(intArrayOf(2, 4, 0), intArrayOf(3, 1, 5))) {
+                val path = Path()
+                three.forEachIndexed { i, c -&gt;
+                    val (x, y) = pixel(TIPS[c])
+                    if (i == 0) path.moveTo(sx(x * 1.13f), sy(y * 1.13f)) else path.lineTo(sx(x * 1.13f), sy(y * 1.13f))
+                }
+                path.close()
+                paint.style = Paint.Style.FILL
+                paint.color = 0xffc8995e.toInt()
+                canvas.drawPath(path, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.25f * u
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = 0xff8b5a2b.toInt()
+                canvas.drawPath(path, paint)
+            }
+            paint.style = Paint.Style.FILL
+            // The holes, tinted in the corners of the players.
+            val tint = HashMap&lt;Int, Int&gt;()
+            players.forEach { tint[it.corner] = it.color; if (it.goal !in tint) tint[it.goal] = it.color }
+            for (h in HOLES) {
+                val (x, y) = pixel(h)
+                paint.color = 0xff6b4423.toInt()
+                canvas.drawCircle(sx(x), sy(y), 0.42f * u, paint)
+                val corner = cornerOf(h)
+                tint[corner]?.let {
+                    paint.color = (it and 0xffffff) or 0x55000000
+                    canvas.drawCircle(sx(x), sy(y), 0.42f * u, paint)
+                }
+            }
+            // The path of the last move.
+            lastPath?.takeIf { it.size &gt; 1 }?.let { hops -&gt;
+                val path = Path()
+                hops.forEachIndexed { i, h -&gt; val (x, y) = pixel(h); if (i == 0) path.moveTo(sx(x), sy(y)) else path.lineTo(sx(x), sy(y)) }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.16f * u
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.color = 0xbfffffff.toInt()
+                paint.pathEffect = DashPathEffect(floatArrayOf(0.4f * u, 0.3f * u), 0f)
+                canvas.drawPath(path, paint)
+                paint.pathEffect = null
+                paint.style = Paint.Style.FILL
+            }
+            // The marbles.
+            for (h in HOLES) {
+                val owner = board[h] ?: -1
+                if (owner &lt; 0) continue
+                val (x, y) = pixel(h)
+                val cx = sx(x)
+                val cy = sy(y)
+                val r = 0.68f * u
+                paint.setShadowLayer(0.12f * u, 0f, 0.08f * u, 0x80000000.toInt())
+                paint.color = players[owner].color
+                canvas.drawCircle(cx, cy, r, paint)
+                paint.clearShadowLayer()
+                paint.shader = RadialGradient(cx - r * 0.35f, cy - r * 0.4f, r * 0.9f, 0x99ffffff.toInt(), 0x00ffffff, Shader.TileMode.CLAMP)
+                canvas.drawCircle(cx, cy, r, paint)
+                paint.shader = null
+                paint.style = Paint.Style.STROKE
+                val picked = h == selected
+                paint.strokeWidth = (if (picked) 0.22f else 0.08f) * u
+                paint.color = if (picked) 0xfffff3b0.toInt() else 0x59000000
+                canvas.drawCircle(cx, cy, r, paint)
+                paint.style = Paint.Style.FILL
+            }
+            // Where the picked marble may go.
+            for (h in targets.keys) {
+                val (x, y) = pixel(h)
+                paint.color = 0xfffff3b0.toInt()
+                canvas.drawCircle(sx(x), sy(y), 0.3f * u, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.06f * u
+                paint.color = 0xff8b5a2b.toInt()
+                canvas.drawCircle(sx(x), sy(y), 0.3f * u, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val x = event.x / unit() - 13
+                val y = event.y / unit() - 14
+                val near = HOLES.minByOrNull { val (hx, hy) = pixel(it); hypot(hx - x, hy - y) }
+                if (near != null) {
+                    val (hx, hy) = pixel(near)
+                    if (hypot(hx - x, hy - y) &lt; 0.9f) clickHole(near)
+                }
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val STEP_TIME = 140L      // ms for each hop of a moving marble
+        const val COMPUTER_DELAY = 350L // ms before a computer moves
+        val SQRT3 = sqrt(3f)
+        val DIRECTIONS = listOf(intArrayOf(1, 0), intArrayOf(1, -1), intArrayOf(0, -1), intArrayOf(-1, 0), intArrayOf(-1, 1), intArrayOf(0, 1))
+
+        // The six corners: bottom, lower left, upper left, top, upper right, lower right.
+        val TIPS = listOf(Hex(-4, 8), Hex(-8, 4), Hex(-4, -4), Hex(4, -8), Hex(8, -4), Hex(4, 4))
+        fun cornerOf(h: Hex) = when {
+            h.r &gt; 4 -&gt; 0
+            h.q &lt; -4 -&gt; 1
+            h.s &gt; 4 -&gt; 2
+            h.r &lt; -4 -&gt; 3
+            h.q &gt; 4 -&gt; 4
+            h.s &lt; -4 -&gt; 5
+            else -&gt; -1
+        }
+
+        val NAMES = listOf("Red", "Purple", "Blue", "Green", "Yellow", "Orange")
+        val COLORS = intArrayOf(0xffd32f2f.toInt(), 0xff7b1fa2.toInt(), 0xff1565c0.toInt(), 0xff2e7d32.toInt(), 0xfff9a825.toInt(), 0xffef6c00.toInt())
+        val SEATS = mapOf(2 to listOf(0, 3), 3 to listOf(0, 2, 4), 6 to listOf(0, 1, 2, 3, 4, 5))
+
+        fun distance(a: Hex, b: Hex) = (abs(a.q - b.q) + abs(a.r - b.r) + abs(a.s - b.s)) / 2
+        fun pixel(h: Hex) = Pair(SQRT3 * (h.q + h.r / 2f), 1.5f * h.r)
+
+        private fun inStar(h: Hex) = (h.q &gt;= -4 &amp;&amp; h.r &gt;= -4 &amp;&amp; h.s &gt;= -4) || (h.q &lt;= 4 &amp;&amp; h.r &lt;= 4 &amp;&amp; h.s &lt;= 4)
+        val HOLES = (-8..8).flatMap { q -&gt; (-8..8).map { r -&gt; Hex(q, r) } }.filter { inStar(it) }
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the path a marble will take when you tap a hole, before it moves.</li>
+    <li>Make the computer look two of its own moves ahead.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/chinese-checkers/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

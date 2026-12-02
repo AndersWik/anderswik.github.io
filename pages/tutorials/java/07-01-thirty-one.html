@@ -1,0 +1,887 @@
+---
+layout: default
+title: "31 (Scat)"
+permalink: /tutorials/java/thirty-one/
+chapter: "07"
+chapter_title: "Card games"
+keywords: ["java", "swing", "card game", "31", "thirty-one", "Scat", "Blitz", "PlayingCard", "CardView", "record", "best suit", "computer player", "heuristic", "stream", "allMatch", "Timer", "BoxLayout", "getMaximumSize"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>31 (Scat)</h1>
+<p>The card game 31, also called Scat or Blitz, against the computer. Each player has three cards, and a hand is worth the points of its best suit: an ace 11, a picture card 10, and the rest their number. Three of a kind is 30½. On your turn you take a card from the deck or the pile and throw one, or you knock when you think you have the most. The other player gets one last turn, and the lower hand loses a life. Three lives each.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/thirty-one/menu.webp" alt="The menu of 31" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/thirty-one/game.webp" alt="31 running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>thirty-one</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ThirtyOne.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/blackjack/"><code>PlayingCard.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Cards.java</code></a>, <a href="/tutorials/java/blackjack/"><code>CardView.java</code></a>, <a href="/tutorials/java/blackjack/"><code>ChipView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ThirtyOne</code></pre>
+
+  <h2>Step 2: Counting a hand</h2>
+<pre><code class="language-java">// Ace 11, picture cards 10, the rest their number.
+static int cardPoints(PlayingCard c) {
+    if (c.rank() == 1) return 11;
+    return Math.min(c.rank(), 10);
+}</code></pre>
+  <p>An ace is 11, and every picture card is 10: <code>Math.min(rank, 10)</code> turns the jack (11), queen (12) and king (13) into 10.</p>
+<pre><code class="language-java">// The points of one suit in a hand.
+static int suitPoints(List&lt;PlayingCard&gt; hand, String suit) {
+    int sum = 0;
+    for (PlayingCard c : hand) if (c.suit().equals(suit)) sum += cardPoints(c);
+    return sum;
+}</code></pre>
+<pre><code class="language-java">// The points of a hand: the best suit, or 30½ for three of a kind.
+static double handValue(List&lt;PlayingCard&gt; hand) {
+    if (hand.size() == 3 &amp;&amp; hand.stream().allMatch(c -&gt; c.rank() == hand.get(0).rank())) return 30.5;
+    int best = 0;
+    for (String s : Cards.SUITS) best = Math.max(best, suitPoints(hand, s));
+    return best;
+}</code></pre>
+  <p>Only the best suit counts, so <code>handValue</code> tries all four suits and keeps the highest. Three cards of the same rank are a special hand, worth 30½, so the value is a <code>double</code>. <code>allMatch</code> is true when every card in the stream has the rank of the first one. A♥ K♥ 4♣ is 21 in hearts and 4 in clubs: the hand is worth 21.</p>
+<pre><code class="language-java">static String valueText(double value) {
+    return value == 30.5 ? "30½" : String.valueOf((int) value);
+}</code></pre>
+
+  <h2>Step 3: A round</h2>
+<pre><code class="language-java">private void newRound() {
+    deck = Cards.deck();
+    hands = new ArrayList&lt;&gt;();
+    for (int p = 0; p &lt; 2; p++) {
+        List&lt;PlayingCard&gt; h = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 3; i++) h.add(deck.remove(0));
+        hands.add(h);
+    }
+    pile = new ArrayList&lt;&gt;(List.of(deck.remove(deck.size() - 1)));
+    turns = new int[]{0, 0};
+    knocker = -1;
+    taken = null;
+    fresh = null;
+    dealer = 1 - dealer;
+    current = 1 - dealer;
+    // A hand of 31 from the deal wins straight away.
+    boolean you = handValue(hands.get(0)) == 31, ada = handValue(hands.get(1)) == 31;
+    if (you || ada) {
+        endRound(you &amp;&amp; ada ? -1 : you ? 0 : 1, true);
+        return;
+    }
+    say(current == 0 ? "New round. You start." : "New round. Ada starts.");
+    startTurn();
+}</code></pre>
+  <p>Three cards each, and one card turned up to start the pile. The deal goes to the other player every round, and the player after the dealer starts. Three cards that make 31 straight from the deal win at once.</p>
+<pre><code class="language-java">// Take the top card of the deck. When the deck is empty, the pile, all
+// but its top card, is shuffled into a new deck.
+private PlayingCard drawCard() {
+    if (deck.isEmpty()) {
+        PlayingCard top = pile.remove(pile.size() - 1);
+        deck = new ArrayList&lt;&gt;(pile);
+        Collections.shuffle(deck);
+        pile = new ArrayList&lt;&gt;(List.of(top));
+    }
+    return deck.remove(deck.size() - 1);
+}</code></pre>
+  <p>When the deck runs out, the pile, all but its top card, is shuffled into a new deck.</p>
+
+  <h2>Step 4: Your turn, in two halves</h2>
+  <p>A turn has two halves, kept in <code>phase</code>: first you take a card (<code>"take"</code>), then you throw one (<code>"throw"</code>). Taking the top of the pile remembers the card in <code>taken</code>, as it may not go straight back:</p>
+<pre><code class="language-java">private void takeFromPile() {
+    if (!yourTurn("take")) return;
+    PlayingCard c = pile.remove(pile.size() - 1);
+    hands.get(0).add(c);
+    taken = c;
+    fresh = c;
+    phase = "throw";
+    flick();
+    say("You take " + name(c) + ". Now throw another card on the pile.");
+    show();
+}</code></pre>
+<pre><code class="language-java">private void throwCard(PlayingCard c) {
+    if (!yourTurn("throw")) return;
+    if (c == taken) {
+        say("You can't throw back the card you took from the pile. Throw another one.");
+        return;
+    }
+    hands.get(0).remove(c);
+    pile.add(c);
+    fresh = null;
+    snap();
+    say("You throw " + name(c) + ".");
+    endTurn(0);
+}</code></pre>
+  <p><code>c == taken</code> compares the objects, not their rank and suit. Every card in the deck is a different object, so that is the card you took.</p>
+<pre><code class="language-java">// After a card is thrown: 31 wins at once, else it's the other player's turn.
+private void endTurn(int player) {
+    turns[player]++;
+    if (handValue(hands.get(player)) == 31) {
+        endRound(player, false);
+        return;
+    }
+    current = 1 - player;
+    startTurn();
+}</code></pre>
+
+  <h2>Step 5: Knocking</h2>
+<pre><code class="language-java">private boolean canKnock() {
+    return yourTurn("take") &amp;&amp; knocker == -1 &amp;&amp; turns[0] &gt; 0;
+}</code></pre>
+<pre><code class="language-java">private void knock(int player) {
+    knocker = player;
+    turns[player]++;
+    knockSound();
+    say(player == 0 ? "You knock!" : "Ada knocks!");
+    current = 1 - player;
+    startTurn();
+}</code></pre>
+  <p>The other player gets one last turn. That is easy to code: when the turn comes back to the player who knocked, the round is over, and the hands are shown.</p>
+<pre><code class="language-java">private void startTurn() {
+    taken = null;
+    // Back to the one who knocked: everyone has had their last turn.
+    if (knocker == current) {
+        showdown();
+        return;
+    }
+    phase = "take";
+    show();
+    if (current == 1) {
+        later(COMPUTER_PAUSE, this::computerTurn);
+        return;
+    }
+    if (knocker != -1) sayMore("Your last turn.");
+    else sayMore(turns[0] == 0 ? "Your turn: take a card from the deck or the pile." : "Your turn: take a card, or knock.");
+}</code></pre>
+<pre><code class="language-java">// Both hands are shown. The lower one loses a life, or two if it's the
+// knocker's. On a tie the knocker is safe.
+private void showdown() {
+    int k = knocker, o = 1 - k;
+    double kv = handValue(hands.get(k)), ov = handValue(hands.get(o));
+    int loser = kv &lt; ov ? k : o;
+    int lost = kv &lt; ov ? 2 : 1;
+    lives[loser] = Math.max(0, lives[loser] - lost);
+    String text = "You have " + valueText(handValue(hands.get(0))) + ", Ada has " + valueText(handValue(hands.get(1))) + ". "
+        + (kv == ov ? "A tie, and the knocker is safe. " : "")
+        + (loser == 0 ? "You lose " : "Ada loses ") + (lost == 2 ? "two lives for knocking with the lower hand." : "a life.");
+    finish(loser, text);
+}</code></pre>
+  <p>The lower hand loses a life. Knocking with the lower hand costs two, and on a tie the knocker is safe.</p>
+
+  <h2>Step 6: The computer player</h2>
+<pre><code class="language-java">/** The card to throw from four, and the points of the three left. */
+record Throw(PlayingCard card, double value) {}</code></pre>
+<pre><code class="language-java">// The best three of four cards. The points decide; on a tie it keeps more
+// cards of one suit, which can grow into a better hand, and throws the
+// cheaper card. keep is the card taken from the pile, which can't be thrown.
+static Throw bestThrow(List&lt;PlayingCard&gt; hand, PlayingCard keep) {
+    PlayingCard best = null;
+    double bestScore = Double.NEGATIVE_INFINITY;
+    for (PlayingCard c : hand) {
+        if (c == keep) continue;
+        List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(hand);
+        rest.remove(c);
+        long most = 0;
+        for (String s : Cards.SUITS) most = Math.max(most, rest.stream().filter(o -&gt; o.suit().equals(s)).count());
+        double score = handValue(rest) + most * 0.3 - cardPoints(c) * 0.01;
+        if (score &gt; bestScore) {
+            bestScore = score;
+            best = c;
+        }
+    }
+    List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(hand);
+    rest.remove(best);
+    return new Throw(best, handValue(rest));
+}</code></pre>
+  <p>With four cards, the computer tries throwing each one, and keeps the three worth the most. When two choices are worth the same, it keeps more cards of one suit, which can grow into a better hand, and throws the cheaper card. <code>keep</code> is the card taken from the pile, which may not be thrown. A record is a handy way to give back two values at once.</p>
+<pre><code class="language-java">// Knock when the hand is good enough. Early in a round that takes more
+// points than later, when the other hand has had time to grow.
+private boolean wantsToKnock(double value) {
+    if (knocker != -1 || turns[1] == 0) return false;
+    int need = Math.max(22, 28 - turns[1]) + (Math.random() &lt; 0.5 ? 0 : 1);
+    return value &gt;= need;
+}</code></pre>
+  <p>It knocks when its hand is good enough. Early in a round it waits for 27 or 28 points, and the longer the round goes on, the less it asks for, down to 22, as your hand has had time to grow too.</p>
+<pre><code class="language-java">private void computerTurn() {
+    if (current != 1 || !phase.equals("take")) return;
+    List&lt;PlayingCard&gt; hand = hands.get(1);
+    double value = handValue(hand);
+    if (wantsToKnock(value)) {
+        knock(1);
+        return;
+    }
+    // Take the top of the pile if it makes the hand better, else draw.
+    PlayingCard top = topCard();
+    List&lt;PlayingCard&gt; withTop = new ArrayList&lt;&gt;(hand);
+    withTop.add(top);
+    String text;
+    if (bestThrow(withTop, top).value() &gt; value) {
+        pile.remove(pile.size() - 1);
+        hand.add(top);
+        taken = top;
+        text = "Ada takes " + name(top) + " from the pile";
+    } else {
+        hand.add(drawCard());
+        taken = null;
+        text = "Ada draws from the deck";
+    }
+    flick();
+    PlayingCard thrown = bestThrow(hand, taken).card();
+    hand.remove(thrown);
+    pile.add(thrown);
+    later(150, this::snap);
+    say(text + " and throws " + name(thrown) + ".");
+    endTurn(1);
+}</code></pre>
+  <p>If it doesn't knock, it takes the top of the pile when that card makes its hand better, and otherwise draws from the deck. In 300 test games against a simple player, every game went to the end, every hand had three cards between turns, and the 52 cards were always all there.</p>
+
+  <h2>Step 7: The table</h2>
+<pre><code class="language-java">/** A centered row that is never taller than its content, so the felt doesn't stretch it. */
+private static JPanel line(int gap) {
+    JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, gap, 0)) {
+        @Override public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+    };
+    p.setOpaque(false);
+    p.setAlignmentX(Component.CENTER_ALIGNMENT);
+    return p;
+}</code></pre>
+  <p>The felt lays out its rows with a <code>BoxLayout</code>, which gives any extra height to the rows that can grow. A plain <code>FlowLayout</code> panel can grow without end, so the rows of cards would drift apart. <code>getMaximumSize</code> keeps each row as tall as its cards.</p>
+<pre><code class="language-java">/** A card, darker when it is not in the suit that counts. */
+private static CardView cardView(PlayingCard c, boolean faceUp, boolean dim, int w, int h) {
+    CardView v = new CardView(c, faceUp) {
+        @Override protected void paintComponent(Graphics g0) {
+            super.paintComponent(g0);
+            if (!dim) return;
+            Graphics2D g = Ui.smooth(g0.create());
+            g.setColor(new Color(0, 0, 0, 0x4c));
+            g.fill(new RoundRectangle2D.Double(2, 2, getWidth() - 4, getHeight() - 4, 10, 10));
+            g.dispose();
+        }
+    };
+    return v.size(w, h);
+}</code></pre>
+  <p>When the hands are shown, the cards outside the best suit get a dark film, so you can see how the points were counted.</p>
+<pre><code class="language-java">// The suit that counts in a hand, to show which cards make the points.
+static String bestSuit(List&lt;PlayingCard&gt; hand) {
+    String best = Cards.SUITS.get(0);
+    for (String s : Cards.SUITS) if (suitPoints(hand, s) &gt; suitPoints(hand, best)) best = s;
+    return best;
+}</code></pre>
+<pre><code class="language-java">/** Which cards of a hand to dim: the ones outside the best suit. */
+private static boolean counts(List&lt;PlayingCard&gt; hand, PlayingCard c) {
+    return handValue(hand) == 30.5 || c.suit().equals(bestSuit(hand));
+}</code></pre>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Take the top of the pile, and try to throw it straight back: it should say no.</li>
+    <li>Knock is grey on your first turn. Knock on your second, and check that the computer gets one more turn before the hands are shown.</li>
+    <li>Knock with a poor hand, and check that you lose two lives.</li>
+    <li>Collect three cards of one suit, and check the points after your name.</li>
+    <li>Play until someone is out of lives.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ThirtyOne.java</strong></p>
+<pre><code class="language-java">// 31, also called Scat or Blitz: three cards each, and a hand is worth the
+// points of its best suit, up to 31. An ace is 11, a picture card 10, and
+// the rest their number. Three of a kind is 30½.
+//
+// On your turn, take a card from the deck or the pile, and throw one. Or
+// knock, when you think you have the most: the other player gets one last
+// turn, and the lower hand loses a life (the knocker loses two). 31 wins at
+// once. Three lives each, against the computer.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class ThirtyOne extends Game {
+    static final int LIVES = 3;
+    static final int COMPUTER_PAUSE = 1000;  // ms before the computer plays
+    static final Color TURN = new Color(0xffd23f);
+    static final Color HEART = new Color(0xff8080);
+
+    private final List&lt;String&gt; names = List.of("You", "Ada");
+
+    private List&lt;PlayingCard&gt; deck = new ArrayList&lt;&gt;();
+    private List&lt;PlayingCard&gt; pile = new ArrayList&lt;&gt;();  // the last one is on top
+    private List&lt;List&lt;PlayingCard&gt;&gt; hands = new ArrayList&lt;&gt;();  // hands[0] is yours
+    private int[] lives = {LIVES, LIVES};
+    private int[] turns = {0, 0};      // turns played this round: you can't knock on your first
+    private int current = 0;           // whose turn it is
+    private int dealer = 0;            // the other player starts the round
+    private int knocker = -1;          // who knocked this round, or -1
+    private PlayingCard taken = null;  // the card taken from the pile this turn: it can't go back
+    private PlayingCard fresh = null;  // the card you just took, to show it
+    private String phase = "take";     // "take", "throw", "between", "over"
+    private int game = 0;              // goes up with every new game, to stop old timers
+    private String status = "";
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private JPanel opponentBox, opponentHand, handBox, youBox;
+    private CardView deckView, discardView;
+    private Ui.Text statusText;
+    private Ui.Button knockButton, nextButton, restartButton;
+
+    public ThirtyOne() {
+        super("31");
+    }
+
+    @Override protected String subtitle() { return "Also called Scat or Blitz"; }
+
+    @Override protected boolean canContinue() { return !hands.isEmpty() &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() { stopTimers(); }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("31"));
+        card.add(Ui.text("Also called Scat or Blitz", 14, Ui.MUTED));
+        card.add(Ui.gap(12));
+        Ui.Felt table = new Ui.Felt();
+        table.setBorder(new EmptyBorder(18, 16, 20, 16));
+
+        opponentBox = line(0);
+        table.add(opponentBox);
+        table.add(Ui.gap(8));
+        opponentHand = line(8);
+        table.add(opponentHand);
+        table.add(Ui.gap(18));
+
+        deckView = new CardView(null, false).size(70, 100);
+        deckView.setToolTipText("Draw a card from the deck");
+        deckView.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) { takeFromDeck(); }
+        });
+        discardView = new CardView(null, true).size(70, 100);
+        discardView.setToolTipText("Take the top card of the pile");
+        discardView.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) { takeFromPile(); }
+        });
+        JPanel piles = line(28);
+        piles.add(deckView);
+        // The pile is empty for a moment when its only card is taken: a
+        // holder of the card's size keeps the deck where it is.
+        JPanel pileSpot = new JPanel(new BorderLayout());
+        pileSpot.setOpaque(false);
+        pileSpot.setPreferredSize(discardView.getPreferredSize());
+        pileSpot.add(discardView);
+        piles.add(pileSpot);
+        table.add(piles);
+        table.add(Ui.gap(18));
+
+        handBox = line(8);
+        table.add(handBox);
+        table.add(Ui.gap(8));
+        youBox = line(0);
+        table.add(youBox);
+        card.add(table);
+
+        statusText = Ui.text(" ", 17, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        card.add(Ui.gap(8));
+        knockButton = Ui.button("Knock", Ui.Style.DARK, 16, () -&gt; {
+            if (canKnock()) knock(0);
+        }).compact();
+        knockButton.colors(Ui.GOLD, Ui.INK);
+        nextButton = Ui.button("Next round", Ui.Style.DARK, 16, () -&gt; {
+            if (phase.equals("between")) newRound();
+        }).compact();
+        nextButton.colors(Ui.GOLD, Ui.INK);
+        restartButton = Ui.button("New game", Ui.Style.DARK, 16, this::newGame).compact();
+        card.add(Ui.inline(10, knockButton, nextButton, restartButton));
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Get as close to 31 as you can, in cards of one suit. An ace counts 11, a king, queen and jack 10, and the rest their number. Only your best suit counts: A♥ K♥ 4♣ is 21.",
+            "Three cards of the same rank, like three 7s, are worth 30½.",
+            "Your turn: take a card from the deck or the top card of the pile, then throw one of your four cards on the pile. You can't throw back the card you just took from the pile.",
+            "Knock instead of taking a card when you think you have the most. The other player gets one last turn, then both hands are shown. You can't knock on your first turn of a round.",
+            "The lower hand loses a life. If the one who knocked has the lower hand, they lose two. On a tie the knocker is safe, and the other player loses a life.",
+            "31 (an ace and two tens of one suit) wins at once: the other player loses a life.",
+            "You each have three lives. Lose them all and you lose the game.")));
+        show();
+        // Pick up where the game was: the computer's turn.
+        stopTimers();
+        if (phase.equals("take") &amp;&amp; current == 1) later(COMPUTER_PAUSE, this::computerTurn);
+        return page.root();
+    }
+
+    // --- Counting a hand -------------------------------------------------------------
+
+    // Ace 11, picture cards 10, the rest their number.
+    static int cardPoints(PlayingCard c) {
+        if (c.rank() == 1) return 11;
+        return Math.min(c.rank(), 10);
+    }
+
+    // The points of one suit in a hand.
+    static int suitPoints(List&lt;PlayingCard&gt; hand, String suit) {
+        int sum = 0;
+        for (PlayingCard c : hand) if (c.suit().equals(suit)) sum += cardPoints(c);
+        return sum;
+    }
+
+    // The points of a hand: the best suit, or 30½ for three of a kind.
+    static double handValue(List&lt;PlayingCard&gt; hand) {
+        if (hand.size() == 3 &amp;&amp; hand.stream().allMatch(c -&gt; c.rank() == hand.get(0).rank())) return 30.5;
+        int best = 0;
+        for (String s : Cards.SUITS) best = Math.max(best, suitPoints(hand, s));
+        return best;
+    }
+
+    // The suit that counts in a hand, to show which cards make the points.
+    static String bestSuit(List&lt;PlayingCard&gt; hand) {
+        String best = Cards.SUITS.get(0);
+        for (String s : Cards.SUITS) if (suitPoints(hand, s) &gt; suitPoints(hand, best)) best = s;
+        return best;
+    }
+
+    static String valueText(double value) {
+        return value == 30.5 ? "30½" : String.valueOf((int) value);
+    }
+
+    private static String name(PlayingCard c) {
+        return c.label() + c.suit();
+    }
+
+    private PlayingCard topCard() {
+        return pile.get(pile.size() - 1);
+    }
+
+    // Take the top card of the deck. When the deck is empty, the pile, all
+    // but its top card, is shuffled into a new deck.
+    private PlayingCard drawCard() {
+        if (deck.isEmpty()) {
+            PlayingCard top = pile.remove(pile.size() - 1);
+            deck = new ArrayList&lt;&gt;(pile);
+            Collections.shuffle(deck);
+            pile = new ArrayList&lt;&gt;(List.of(top));
+        }
+        return deck.remove(deck.size() - 1);
+    }
+
+    // --- Rounds ----------------------------------------------------------------------
+
+    private void newGame() {
+        stopTimers();
+        game++;
+        lives = new int[]{LIVES, LIVES};
+        dealer = 0;  // newRound passes the deal on: Ada deals first, so you start
+        newRound();
+    }
+
+    private void newRound() {
+        deck = Cards.deck();
+        hands = new ArrayList&lt;&gt;();
+        for (int p = 0; p &lt; 2; p++) {
+            List&lt;PlayingCard&gt; h = new ArrayList&lt;&gt;();
+            for (int i = 0; i &lt; 3; i++) h.add(deck.remove(0));
+            hands.add(h);
+        }
+        pile = new ArrayList&lt;&gt;(List.of(deck.remove(deck.size() - 1)));
+        turns = new int[]{0, 0};
+        knocker = -1;
+        taken = null;
+        fresh = null;
+        dealer = 1 - dealer;
+        current = 1 - dealer;
+        // A hand of 31 from the deal wins straight away.
+        boolean you = handValue(hands.get(0)) == 31, ada = handValue(hands.get(1)) == 31;
+        if (you || ada) {
+            endRound(you &amp;&amp; ada ? -1 : you ? 0 : 1, true);
+            return;
+        }
+        say(current == 0 ? "New round. You start." : "New round. Ada starts.");
+        startTurn();
+    }
+
+    private void startTurn() {
+        taken = null;
+        // Back to the one who knocked: everyone has had their last turn.
+        if (knocker == current) {
+            showdown();
+            return;
+        }
+        phase = "take";
+        show();
+        if (current == 1) {
+            later(COMPUTER_PAUSE, this::computerTurn);
+            return;
+        }
+        if (knocker != -1) sayMore("Your last turn.");
+        else sayMore(turns[0] == 0 ? "Your turn: take a card from the deck or the pile." : "Your turn: take a card, or knock.");
+    }
+
+    // After a card is thrown: 31 wins at once, else it's the other player's turn.
+    private void endTurn(int player) {
+        turns[player]++;
+        if (handValue(hands.get(player)) == 31) {
+            endRound(player, false);
+            return;
+        }
+        current = 1 - player;
+        startTurn();
+    }
+
+    private void knock(int player) {
+        knocker = player;
+        turns[player]++;
+        knockSound();
+        say(player == 0 ? "You knock!" : "Ada knocks!");
+        current = 1 - player;
+        startTurn();
+    }
+
+    // Both hands are shown. The lower one loses a life, or two if it's the
+    // knocker's. On a tie the knocker is safe.
+    private void showdown() {
+        int k = knocker, o = 1 - k;
+        double kv = handValue(hands.get(k)), ov = handValue(hands.get(o));
+        int loser = kv &lt; ov ? k : o;
+        int lost = kv &lt; ov ? 2 : 1;
+        lives[loser] = Math.max(0, lives[loser] - lost);
+        String text = "You have " + valueText(handValue(hands.get(0))) + ", Ada has " + valueText(handValue(hands.get(1))) + ". "
+            + (kv == ov ? "A tie, and the knocker is safe. " : "")
+            + (loser == 0 ? "You lose " : "Ada loses ") + (lost == 2 ? "two lives for knocking with the lower hand." : "a life.");
+        finish(loser, text);
+    }
+
+    // A round won with 31, from the deal or after a turn. Winner -1 when
+    // both got 31 from the deal, and nobody loses.
+    private void endRound(int winner, boolean fromDeal) {
+        if (winner == -1) {
+            finish(-1, "You both got 31 from the deal! Nobody loses a life.");
+            return;
+        }
+        int loser = 1 - winner;
+        lives[loser] = Math.max(0, lives[loser] - 1);
+        finish(loser, (winner == 0 ? "31! You win the round" : "Ada has 31 and wins the round")
+            + (fromDeal ? " straight from the deal" : "") + ". "
+            + (loser == 0 ? "You lose a life." : "Ada loses a life."));
+    }
+
+    private void finish(int loser, String text) {
+        fresh = null;
+        if (lives[0] == 0 || lives[1] == 0) {
+            phase = "over";
+            if (lives[1] == 0) {
+                say(text + " Ada is out of lives: you win the game!");
+                cheer();
+            } else {
+                say(text + " You are out of lives: Ada wins the game.");
+                loseSound();
+            }
+        } else {
+            phase = "between";
+            say(text);
+            if (loser == 1) cheer();
+            else if (loser == 0) loseSound();
+        }
+        show();
+    }
+
+    private void say(String text) {
+        status = text;
+        if (statusText != null) statusText.setText(text);
+    }
+
+    private void sayMore(String text) {
+        say((status.isEmpty() ? "" : status + " ") + text);
+    }
+
+    // --- Your moves ------------------------------------------------------------------
+
+    private boolean yourTurn(String wanted) {
+        return current == 0 &amp;&amp; phase.equals(wanted);
+    }
+
+    private void takeFromDeck() {
+        if (!yourTurn("take")) return;
+        PlayingCard c = drawCard();
+        hands.get(0).add(c);
+        taken = null;
+        fresh = c;
+        phase = "throw";
+        flick();
+        say("You draw " + name(c) + ". Now throw a card on the pile.");
+        show();
+    }
+
+    private void takeFromPile() {
+        if (!yourTurn("take")) return;
+        PlayingCard c = pile.remove(pile.size() - 1);
+        hands.get(0).add(c);
+        taken = c;
+        fresh = c;
+        phase = "throw";
+        flick();
+        say("You take " + name(c) + ". Now throw another card on the pile.");
+        show();
+    }
+
+    private void throwCard(PlayingCard c) {
+        if (!yourTurn("throw")) return;
+        if (c == taken) {
+            say("You can't throw back the card you took from the pile. Throw another one.");
+            return;
+        }
+        hands.get(0).remove(c);
+        pile.add(c);
+        fresh = null;
+        snap();
+        say("You throw " + name(c) + ".");
+        endTurn(0);
+    }
+
+    private boolean canKnock() {
+        return yourTurn("take") &amp;&amp; knocker == -1 &amp;&amp; turns[0] &gt; 0;
+    }
+
+    // --- The computer ----------------------------------------------------------------
+
+    /** The card to throw from four, and the points of the three left. */
+    record Throw(PlayingCard card, double value) {}
+
+    // The best three of four cards. The points decide; on a tie it keeps more
+    // cards of one suit, which can grow into a better hand, and throws the
+    // cheaper card. keep is the card taken from the pile, which can't be thrown.
+    static Throw bestThrow(List&lt;PlayingCard&gt; hand, PlayingCard keep) {
+        PlayingCard best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (PlayingCard c : hand) {
+            if (c == keep) continue;
+            List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(hand);
+            rest.remove(c);
+            long most = 0;
+            for (String s : Cards.SUITS) most = Math.max(most, rest.stream().filter(o -&gt; o.suit().equals(s)).count());
+            double score = handValue(rest) + most * 0.3 - cardPoints(c) * 0.01;
+            if (score &gt; bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        List&lt;PlayingCard&gt; rest = new ArrayList&lt;&gt;(hand);
+        rest.remove(best);
+        return new Throw(best, handValue(rest));
+    }
+
+    // Knock when the hand is good enough. Early in a round that takes more
+    // points than later, when the other hand has had time to grow.
+    private boolean wantsToKnock(double value) {
+        if (knocker != -1 || turns[1] == 0) return false;
+        int need = Math.max(22, 28 - turns[1]) + (Math.random() &lt; 0.5 ? 0 : 1);
+        return value &gt;= need;
+    }
+
+    private void computerTurn() {
+        if (current != 1 || !phase.equals("take")) return;
+        List&lt;PlayingCard&gt; hand = hands.get(1);
+        double value = handValue(hand);
+        if (wantsToKnock(value)) {
+            knock(1);
+            return;
+        }
+        // Take the top of the pile if it makes the hand better, else draw.
+        PlayingCard top = topCard();
+        List&lt;PlayingCard&gt; withTop = new ArrayList&lt;&gt;(hand);
+        withTop.add(top);
+        String text;
+        if (bestThrow(withTop, top).value() &gt; value) {
+            pile.remove(pile.size() - 1);
+            hand.add(top);
+            taken = top;
+            text = "Ada takes " + name(top) + " from the pile";
+        } else {
+            hand.add(drawCard());
+            taken = null;
+            text = "Ada draws from the deck";
+        }
+        flick();
+        PlayingCard thrown = bestThrow(hand, taken).card();
+        hand.remove(thrown);
+        pile.add(thrown);
+        later(150, this::snap);
+        say(text + " and throws " + name(thrown) + ".");
+        endTurn(1);
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    /** A centered row that is never taller than its content, so the felt doesn't stretch it. */
+    private static JPanel line(int gap) {
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.CENTER, gap, 0)) {
+            @Override public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
+        p.setOpaque(false);
+        p.setAlignmentX(Component.CENTER_ALIGNMENT);
+        return p;
+    }
+
+    /** A card, darker when it is not in the suit that counts. */
+    private static CardView cardView(PlayingCard c, boolean faceUp, boolean dim, int w, int h) {
+        CardView v = new CardView(c, faceUp) {
+            @Override protected void paintComponent(Graphics g0) {
+                super.paintComponent(g0);
+                if (!dim) return;
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setColor(new Color(0, 0, 0, 0x4c));
+                g.fill(new RoundRectangle2D.Double(2, 2, getWidth() - 4, getHeight() - 4, 10, 10));
+                g.dispose();
+            }
+        };
+        return v.size(w, h);
+    }
+
+    /** Which cards of a hand to dim: the ones outside the best suit. */
+    private static boolean counts(List&lt;PlayingCard&gt; hand, PlayingCard c) {
+        return handValue(hand) == 30.5 || c.suit().equals(bestSuit(hand));
+    }
+
+    /** A name, the points when shown, and the lives as hearts, in a gold box on its turn. */
+    private JPanel nameLine(int player, boolean shown) {
+        boolean turn = current == player &amp;&amp; (phase.equals("take") || phase.equals("throw"));
+        JPanel box = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 2)) {
+            @Override protected void paintComponent(Graphics g0) {
+                if (!turn) return;
+                Graphics2D g = Ui.smooth(g0.create());
+                RoundRectangle2D r = new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, 20, 20);
+                g.setColor(new Color(255, 210, 63, 0x40));
+                g.fill(r);
+                g.setColor(TURN);
+                g.setStroke(new BasicStroke(2));
+                g.draw(r);
+                g.dispose();
+            }
+        };
+        box.setOpaque(false);
+        box.setBorder(new EmptyBorder(2, 8, 2, 8));
+        String text = names.get(player) + (shown ? " · " + valueText(handValue(hands.get(player))) : "")
+            + (knocker == player ? " · knocked" : "");
+        box.add(Ui.label(text, 14, Color.WHITE, true));
+        box.add(Ui.label("♥".repeat(lives[player]) + "♡".repeat(LIVES - lives[player]), 18, HEART, false));
+        return box;
+    }
+
+    private void show() {
+        if (opponentBox == null || hands.isEmpty()) return;
+        boolean reveal = phase.equals("between") || phase.equals("over");
+
+        // The computer's cards, face down until the round is over.
+        opponentBox.removeAll();
+        opponentBox.add(nameLine(1, reveal));
+        opponentHand.removeAll();
+        List&lt;PlayingCard&gt; theirs = hands.get(1);
+        for (PlayingCard c : theirs) opponentHand.add(cardView(c, reveal, reveal &amp;&amp; !counts(theirs, c), 70, 100));
+
+        // The deck and the pile, with a gold edge when you can take a card.
+        boolean taking = yourTurn("take");
+        deckView.highlight(taking ? TURN : null);
+        discardView.highlight(taking ? TURN : null);
+        deckView.setCursor(Cursor.getPredefinedCursor(taking ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        discardView.setCursor(Cursor.getPredefinedCursor(taking ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        discardView.setVisible(!pile.isEmpty());
+        if (!pile.isEmpty()) discardView.set(topCard(), true);
+
+        // Your hand, sorted by suit and rank. While throwing, every card you
+        // may throw stands up, with a gold edge.
+        handBox.removeAll();
+        boolean throwing = yourTurn("throw");
+        List&lt;PlayingCard&gt; mine = hands.get(0);
+        List&lt;PlayingCard&gt; sorted = new ArrayList&lt;&gt;(mine);
+        sorted.sort(Comparator.comparingInt((PlayingCard c) -&gt; Cards.SUITS.indexOf(c.suit())).thenComparingInt(PlayingCard::rank));
+        for (PlayingCard c : sorted) {
+            boolean can = throwing &amp;&amp; c != taken;
+            CardView v = cardView(c, true, !throwing &amp;&amp; !counts(mine, c), 70, 100);
+            if (can) {
+                v.highlight(TURN);
+                v.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            }
+            if (c == fresh) v.deal(0);
+            v.addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { throwCard(c); }
+            });
+            JPanel holder = new JPanel(new BorderLayout());
+            holder.setOpaque(false);
+            holder.setBorder(new EmptyBorder(can ? 0 : 8, 0, can ? 8 : 0, 0));
+            holder.add(v);
+            handBox.add(holder);
+        }
+        fresh = null;
+        youBox.removeAll();
+        youBox.add(nameLine(0, !throwing));
+        for (JPanel p : List.of(opponentBox, opponentHand, handBox, youBox)) {
+            p.revalidate();
+            p.repaint();
+        }
+
+        Ui.enabled(knockButton, canKnock());
+        nextButton.setVisible(phase.equals("between"));
+        restartButton.setText(phase.equals("over") ? "Play again" : "New game");
+        statusText.setText(status);
+    }
+
+    // --- Sounds ----------------------------------------------------------------------
+
+    private void snap() {
+        Sound.play(Sound.Tone.of(2500, 60, Sound.Wave.NOISE, 0.25).attack(1));
+    }
+
+    private void flick() {
+        Sound.play(Sound.Tone.of(4000, 120, Sound.Wave.NOISE, 0.12).attack(1));
+    }
+
+    // Two knocks on the table.
+    private void knockSound() {
+        Sound.play(Sound.Tone.of(180, 80, Sound.Wave.NOISE, 0.6).attack(1));
+        Ui.later(140, () -&gt; Sound.play(Sound.Tone.of(180, 80, Sound.Wave.NOISE, 0.6).attack(1)));
+    }
+
+    private void cheer() {
+        Sound.melody(new double[]{523, 659, 784}, 100, Sound.Wave.TRIANGLE, 0.12);
+    }
+
+    private void loseSound() {
+        Sound.melody(new double[]{392, 330, 262}, 140, Sound.Wave.TRIANGLE, 0.12);
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ThirtyOne().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make three aces worth 32, the best hand there is.</li>
+    <li>Add more computer players, each with three lives.</li>
+    <li>Make the computer remember the cards you take from the pile, and stop throwing you that suit.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/thirty-one/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/thirty-one/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

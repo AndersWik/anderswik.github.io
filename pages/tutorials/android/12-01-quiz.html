@@ -1,0 +1,359 @@
+---
+layout: default
+title: "Quiz"
+permalink: /tutorials/android/quiz/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, quiz, trivia, JSON, assets, lazy, shuffled, deck, GridLayout, tag, SpannableStringBuilder, RelativeSizeSpan, Handler]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Quiz</h1>
+<p>A quiz: five questions about a topic, four answers to each. Tap an answer: the right one turns green, a wrong one red, and the next question comes. The dots at the top show how you are doing. Each game picks a new topic.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/quiz/menu.webp" alt="The menu of Quiz" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/quiz/game.webp" alt="Quiz running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.quiz</code> and the app name <strong>Quiz</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.quiz</code>.</p>
+<p>Its data goes in <code>app/src/main/assets/</code>: <code>questions.json</code>, the same file as the web version uses. The app reads it with <code>assets.open(...)</code>.</p>
+
+  <h2>Step 2: The questions</h2>
+<pre><code class="language-kotlin">private class Question(val question: String, val answers: List&lt;String&gt;, val correct: Int)</code></pre>
+<pre><code class="language-kotlin">private class Topic(val name: String, val questions: List&lt;Question&gt;)</code></pre>
+<pre><code class="language-kotlin">private val topics: List&lt;Topic&gt; by lazy {
+    val data = JSONObject(assets.open("questions.json").bufferedReader().readText())
+    val list = data.getJSONArray("topics")
+    List(list.length()) { i -&gt;
+        val t = list.getJSONObject(i)
+        val qs = t.getJSONArray("questions")
+        Topic(t.getString("name"), List(qs.length()) { k -&gt;
+            val q = qs.getJSONObject(k)
+            val a = q.getJSONArray("answers")
+            Question(q.getString("question"), List(a.length()) { a.getString(it) }, q.getInt("correct"))
+        })
+    }
+}</code></pre>
+  <p>The questions are in <code>assets/questions.json</code>, the same file as the web version. <code>by lazy</code> reads it the first time it is needed. <code>correct</code> is the index of the right answer.</p>
+
+  <h2>Step 3: Dealing questions</h2>
+<pre><code class="language-kotlin">private val decks = HashMap&lt;String, MutableList&lt;Question&gt;&gt;()</code></pre>
+<pre><code class="language-kotlin">private fun newGame() {
+    handler.removeCallbacksAndMessages(null)
+    val others = topics.filter { it !== topic }
+    val t = (others.ifEmpty { topics }).random()
+    topic = t
+    // Deal from the topic's deck; a new shuffled deck when it runs low.
+    val deck = decks[t.name]
+    if (deck == null || deck.size &lt; PER_GAME) decks[t.name] = t.questions.shuffled().toMutableList()
+    questions = List(PER_GAME) { decks.getValue(t.name).removeAt(0) }
+    results.clear()
+    current = 0
+    score = 0
+    answered = false
+    order = listOf(0, 1, 2, 3).shuffled()
+}</code></pre>
+  <p>To not get the same question twice in a row of games, each topic has a <strong>deck</strong> of its questions, shuffled, and a game deals five from the top. Only when the deck runs low is it shuffled anew, so you see every question of a topic before you see one again.</p>
+  <p>The answers are shown in a shuffled <code>order</code>, so the right one isn't always in the same place.</p>
+
+  <h2>Step 4: Showing a question</h2>
+<pre><code class="language-kotlin">private fun show() {
+    val t = topic ?: return
+    topicText.text = t.name.uppercase()
+    scoreText.text = "Score: $score"
+    dots.removeAllViews()
+    questions.indices.forEach { i -&gt;
+        val dot = View(this).apply {
+            background = when {
+                i &lt; results.size &amp;&amp; results[i] -&gt; rounded(0xff2e9e4f.toInt(), dpf(6))
+                i &lt; results.size -&gt; rounded(0xffd93a3a.toInt(), dpf(6))
+                i == current -&gt; rounded(Color.WHITE, dpf(6), dp(2), 0xff222222.toInt())
+                else -&gt; rounded(0xffdddddd.toInt(), dpf(6))
+            }
+        }
+        dots.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)).apply { setMargins(dp(4), 0, dp(4), 0) })
+    }
+    answersBox.removeAllViews()
+    if (current &gt;= questions.size) {
+        statusRow.visibility = View.GONE
+        questionText.visibility = View.GONE
+        val words = when {
+            score == questions.size -&gt; "Amazing! All of them right!"
+            score &gt;= questions.size - 2 -&gt; "Well done!"
+            else -&gt; "Better luck with the next topic!"
+        }
+        resultText.text = android.text.SpannableStringBuilder().append("$score / ${questions.size}\n",
+            android.text.style.RelativeSizeSpan(2f), 0).append(words)
+        restartButton.visibility = View.VISIBLE
+        return
+    }
+    statusRow.visibility = View.VISIBLE
+    questionText.visibility = View.VISIBLE
+    resultText.text = ""
+    restartButton.visibility = View.GONE
+    val q = questions[current]
+    progressText.text = "Question ${current + 1} of ${questions.size}"
+    questionText.text = q.question
+    order.forEach { index -&gt;
+        val b = button(q.answers[index], Style.OUTLINE, 16f) { answer(index) }.apply {
+            background = rounded(Color.WHITE, dpf(8), dp(2), 0xffd6d6d6.toInt())
+            setTextColor(0xff222222.toInt())
+            typeface = Fonts.regular
+            minHeight = dp(64)
+            tag = index
+        }
+        answersBox.addView(b, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+            width = 0; setMargins(dp(5), dp(5), dp(5), dp(5))
+        })
+    }
+}</code></pre>
+  <p>The answers go in a <code>GridLayout</code> of two columns. Each button keeps the index of its answer in its <code>tag</code>, a place on every view for anything you like, so it can be found again when the answer is shown. The score at the end uses a <code>RelativeSizeSpan</code> to make the first line twice as big as the rest, in one text.</p>
+
+  <h2>Step 5: Answering</h2>
+<pre><code class="language-kotlin">private fun answer(index: Int) {
+    if (answered) return
+    answered = true
+    val q = questions[current]
+    val right = index == q.correct
+    results.add(right)
+    for (i in 0 until answersBox.childCount) {
+        val b = answersBox.getChildAt(i) as Button
+        b.isEnabled = false
+        if (b.tag == q.correct) { b.background = rounded(0xffd9f2df.toInt(), dpf(8), dp(2), 0xff2e9e4f.toInt()) }
+        else if (b.tag == index) { b.background = rounded(0xfffbdcdc.toInt(), dpf(8), dp(2), 0xffd93a3a.toInt()) }
+    }
+    if (right) {
+        score++
+        Sound.play(Tone(784.0, 120, Wave.TRIANGLE, 0.15), Tone(1046.0, 160, Wave.TRIANGLE, 0.15, delayMs = 110))
+    } else {
+        Sound.play(Tone(220.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 160.0))
+    }
+    scoreText.text = "Score: $score"
+    handler.postDelayed({
+        current++
+        answered = false
+        order = listOf(0, 1, 2, 3).shuffled()
+        show()
+    }, NEXT_TIME)
+}</code></pre>
+  <p><code>answered</code> keeps a second tap from counting while the result is shown.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Answer wrong: your answer turns red, and the right one green.</li>
+    <li>Tap two answers fast: only the first counts.</li>
+    <li>Play many games: questions don't come again until you have seen the whole topic.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/quiz/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.quiz
+
+// Quiz: five questions about a topic.
+//
+// The questions are in assets/questions.json, the same file as the web
+// version. Each topic has a "deck" of its questions in a random order,
+// and the questions are dealt from it, so you only get a question again
+// when you have seen all the others.
+
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : GameActivity() {
+
+    private class Question(val question: String, val answers: List&lt;String&gt;, val correct: Int)
+    private class Topic(val name: String, val questions: List&lt;Question&gt;)
+
+    private val topics: List&lt;Topic&gt; by lazy {
+        val data = JSONObject(assets.open("questions.json").bufferedReader().readText())
+        val list = data.getJSONArray("topics")
+        List(list.length()) { i -&gt;
+            val t = list.getJSONObject(i)
+            val qs = t.getJSONArray("questions")
+            Topic(t.getString("name"), List(qs.length()) { k -&gt;
+                val q = qs.getJSONObject(k)
+                val a = q.getJSONArray("answers")
+                Question(q.getString("question"), List(a.length()) { a.getString(it) }, q.getInt("correct"))
+            })
+        }
+    }
+    private val decks = HashMap&lt;String, MutableList&lt;Question&gt;&gt;()
+
+    private var topic: Topic? = null
+    private var questions = listOf&lt;Question&gt;()
+    private var results = mutableListOf&lt;Boolean&gt;()
+    private var current = 0
+    private var score = 0
+    private var answered = false
+    private var order = listOf(0, 1, 2, 3)
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var topicText: TextView
+    private lateinit var progressText: TextView
+    private lateinit var scoreText: TextView
+    private lateinit var statusRow: LinearLayout
+    private lateinit var dots: LinearLayout
+    private lateinit var questionText: TextView
+    private lateinit var answersBox: GridLayout
+    private lateinit var resultText: TextView
+    private lateinit var restartButton: Button
+
+    override val canContinue get() = topic != null &amp;&amp; current &lt; questions.size
+
+    override fun onNewGame() = newGame()
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    private fun newGame() {
+        handler.removeCallbacksAndMessages(null)
+        val others = topics.filter { it !== topic }
+        val t = (others.ifEmpty { topics }).random()
+        topic = t
+        // Deal from the topic's deck; a new shuffled deck when it runs low.
+        val deck = decks[t.name]
+        if (deck == null || deck.size &lt; PER_GAME) decks[t.name] = t.questions.shuffled().toMutableList()
+        questions = List(PER_GAME) { decks.getValue(t.name).removeAt(0) }
+        results.clear()
+        current = 0
+        score = 0
+        answered = false
+        order = listOf(0, 1, 2, 3).shuffled()
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Quiz"))
+        topicText = text("", 14f, 0xff6b4f12.toInt(), bold = true).apply {
+            letterSpacing = 0.08f
+            background = rounded(0xfff6e3a1.toInt(), dpf(999))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+        }
+        card.addView(topicText, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(0, dp(8), 0, dp(16)) })
+        statusRow = row(Gravity.CENTER_VERTICAL)
+        progressText = text("", 15f, 0xff666666.toInt(), gravity = Gravity.START)
+        scoreText = text("", 15f, 0xff666666.toInt(), gravity = Gravity.END)
+        statusRow.addView(progressText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        statusRow.addView(scoreText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(statusRow, lp())
+        dots = row(Gravity.CENTER)
+        card.addView(dots, lp().apply { setMargins(0, dp(12), 0, dp(4)) })
+        questionText = text("", 21f, C.INK).apply { typeface = Fonts.medium; minHeight = dp(80) }.margins(0, 16, 0, 16)
+        card.addView(questionText)
+        answersBox = GridLayout(this).apply { columnCount = 2 }
+        card.addView(answersBox, lp())
+        resultText = text("", 18f, C.TEXT).margins(0, 16, 0, 10)
+        card.addView(resultText)
+        restartButton = button("Play again", Style.BLACK, 16f) { newGame(); show() }
+        card.addView(restartButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Every game has a topic, picked at random: animals, space, the human body, food and drink, around the world, science and inventions, the ocean, or sports and games.",
+            "You get five questions about the topic. Tap the answer you think is right.",
+            "The right answer turns green. If you picked a wrong one, it turns red.",
+            "Each topic has 50 questions, and you won't get the same question again until you have seen them all.",
+        )))
+        show()
+        return page
+    }
+
+    private fun show() {
+        val t = topic ?: return
+        topicText.text = t.name.uppercase()
+        scoreText.text = "Score: $score"
+        dots.removeAllViews()
+        questions.indices.forEach { i -&gt;
+            val dot = View(this).apply {
+                background = when {
+                    i &lt; results.size &amp;&amp; results[i] -&gt; rounded(0xff2e9e4f.toInt(), dpf(6))
+                    i &lt; results.size -&gt; rounded(0xffd93a3a.toInt(), dpf(6))
+                    i == current -&gt; rounded(Color.WHITE, dpf(6), dp(2), 0xff222222.toInt())
+                    else -&gt; rounded(0xffdddddd.toInt(), dpf(6))
+                }
+            }
+            dots.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+        answersBox.removeAllViews()
+        if (current &gt;= questions.size) {
+            statusRow.visibility = View.GONE
+            questionText.visibility = View.GONE
+            val words = when {
+                score == questions.size -&gt; "Amazing! All of them right!"
+                score &gt;= questions.size - 2 -&gt; "Well done!"
+                else -&gt; "Better luck with the next topic!"
+            }
+            resultText.text = android.text.SpannableStringBuilder().append("$score / ${questions.size}\n",
+                android.text.style.RelativeSizeSpan(2f), 0).append(words)
+            restartButton.visibility = View.VISIBLE
+            return
+        }
+        statusRow.visibility = View.VISIBLE
+        questionText.visibility = View.VISIBLE
+        resultText.text = ""
+        restartButton.visibility = View.GONE
+        val q = questions[current]
+        progressText.text = "Question ${current + 1} of ${questions.size}"
+        questionText.text = q.question
+        order.forEach { index -&gt;
+            val b = button(q.answers[index], Style.OUTLINE, 16f) { answer(index) }.apply {
+                background = rounded(Color.WHITE, dpf(8), dp(2), 0xffd6d6d6.toInt())
+                setTextColor(0xff222222.toInt())
+                typeface = Fonts.regular
+                minHeight = dp(64)
+                tag = index
+            }
+            answersBox.addView(b, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                width = 0; setMargins(dp(5), dp(5), dp(5), dp(5))
+            })
+        }
+    }
+
+    private fun answer(index: Int) {
+        if (answered) return
+        answered = true
+        val q = questions[current]
+        val right = index == q.correct
+        results.add(right)
+        for (i in 0 until answersBox.childCount) {
+            val b = answersBox.getChildAt(i) as Button
+            b.isEnabled = false
+            if (b.tag == q.correct) { b.background = rounded(0xffd9f2df.toInt(), dpf(8), dp(2), 0xff2e9e4f.toInt()) }
+            else if (b.tag == index) { b.background = rounded(0xfffbdcdc.toInt(), dpf(8), dp(2), 0xffd93a3a.toInt()) }
+        }
+        if (right) {
+            score++
+            Sound.play(Tone(784.0, 120, Wave.TRIANGLE, 0.15), Tone(1046.0, 160, Wave.TRIANGLE, 0.15, delayMs = 110))
+        } else {
+            Sound.play(Tone(220.0, 250, Wave.SAWTOOTH, 0.1, toFreq = 160.0))
+        }
+        scoreText.text = "Score: $score"
+        handler.postDelayed({
+            current++
+            answered = false
+            order = listOf(0, 1, 2, 3).shuffled()
+            show()
+        }, NEXT_TIME)
+    }
+
+    companion object {
+        const val PER_GAME = 5
+        const val NEXT_TIME = 1200L // ms to show the right answer before going on
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a timer: ten seconds per question.</li>
+    <li>Let the player choose the topic on the menu.</li>
+    <li>Add a topic of your own to the JSON file.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/quiz/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

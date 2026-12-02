@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "coin-flip", "number": "04", "title": "Coin flip",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "game", "random", "svg", "setInterval", "setTimeout", "hidden", "disabled"],
     "keep_finished": True,
     "intro": [

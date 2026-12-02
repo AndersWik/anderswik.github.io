@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "brick-breaker", "number": "06", "title": "Brick Breaker",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "collision", "circle rectangle", "bounce", "paddle", "bricks", "levels", "power-ups", "shadowBlur", "particles", "trail", "Web Audio", "forEach arguments"],
     "intro": [
         "Bounce a ball with the paddle and break all the bricks. Some bricks drop a power-up that you catch with the paddle. There are five levels, with one more row of bricks on each.",

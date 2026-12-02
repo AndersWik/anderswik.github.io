@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "ludo", "number": "09", "title": "Ludo",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "ludo", "fia", "dice", "computer player", "ai", "random", "score", "rotation", "css grid", "setTimeout"],
     "keep_finished": True,
     "intro": [

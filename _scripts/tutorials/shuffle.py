@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "shuffle", "number": "06", "title": "Shuffle",
-    "chapter": "10", "chapter_title": "Table sport",
+    "chapter": "11", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "shuffleboard", "physics", "friction", "collisions",
                  "pointer events", "slingshot", "scoring", "computer player", "simulation"],
     "intro": [

@@ -1,0 +1,588 @@
+---
+layout: default
+title: "Hangman"
+permalink: /tutorials/java/hangman/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "hangman", "words", "topics", "LinkedHashMap", "characters", "char", "indexOf", "state", "Preferences", "statistics", "keyboard", "JButton", "CanvasView", "animation", "drawing lines"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Hangman</h1>
+<p>Guess the word one letter at a time before the man is hanged. Pick a topic in the menu, or any. The state is just the word and the letters guessed; everything on the screen, which letters show, how many guesses were wrong, how much of the man is drawn, is worked out from those two.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/hangman/menu.webp" alt="The menu of Hangman" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/hangman/game.webp" alt="Hangman running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>hangman</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Hangman.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Hangman</code></pre>
+
+  <h2>Step 2: A new word</h2>
+<pre><code class="language-java">private void newWord() {
+    played = prefs.getInt("played", 0);
+    won = prefs.getInt("won", 0);
+    streak = prefs.getInt("streak", 0);
+    List&lt;String&gt; keys = new ArrayList&lt;&gt;(topics.keySet());
+    topic = choice.equals("Any") || !topics.containsKey(choice) ? keys.get(random.nextInt(keys.size())) : choice;
+    List&lt;String&gt; list = topics.get(topic);
+    String next = word;
+    while (next.equals(word)) next = list.get(random.nextInt(list.size()));
+    word = next;
+    guessed.clear();
+    gameOver = false;
+    java.util.Arrays.fill(shownAt, 0);
+}</code></pre>
+  <p>A random word from the topic, but never the same word twice in a row.</p>
+
+  <h2>Step 3: Working things out</h2>
+<pre><code class="language-java">private int wrongCount() {
+    int n = 0;
+    for (char c : guessed) if (word.indexOf(c) &lt; 0) n++;
+    return n;
+}</code></pre>
+<pre><code class="language-java">private boolean isSolved() {
+    for (char c : word.toCharArray()) if (!guessed.contains(c)) return false;
+    return true;
+}</code></pre>
+  <p>Nothing is stored that can be worked out: the wrong guesses are the guessed letters not in the word, and the word is solved when every letter of it has been guessed. <code>indexOf</code> gives -1 for a letter that isn't in a string.</p>
+
+  <h2>Step 4: Guessing</h2>
+<pre><code class="language-java">private void guess(char letter) {
+    if (gameOver || guessed.contains(letter)) return;
+    guessed.add(letter);
+    boolean right = word.indexOf(letter) &gt;= 0;
+    if (!right) shownAt[wrongCount() - 1] = System.currentTimeMillis();
+    Sound.play(right ? Sound.Tone.of(880, 120, Sound.Wave.TRIANGLE, 0.12).to(1320)
+        : Sound.Tone.of(180, 120, Sound.Wave.TRIANGLE, 0.15).to(120));
+    if (isSolved()) endGame(true);
+    else if (wrongCount() &gt;= MAX_WRONG) endGame(false);
+    show(letter);
+    if (!right) scene.startLoop();
+}</code></pre>
+<pre><code class="language-java">private void endGame(boolean win) {
+    gameOver = true;
+    played++;
+    if (win) {
+        won++;
+        streak++;
+        Sound.melody(new double[]{523, 659, 784}, 110, Sound.Wave.TRIANGLE, 0.1);
+    } else {
+        streak = 0;
+    }
+    prefs.putInt("played", played);
+    prefs.putInt("won", won);
+    prefs.putInt("streak", streak);
+}</code></pre>
+  <p>Games played, won and the streak are saved in <code>Preferences</code>.</p>
+
+  <h2>Step 5: The man</h2>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    time += dt;
+    // Only keep drawing while a part is being drawn, or the man swings.
+    boolean drawing = false;
+    for (long t : shownAt) drawing |= t &gt; 0 &amp;&amp; System.currentTimeMillis() - t &lt; 600;
+    if (!drawing &amp;&amp; wrongCount() &lt; MAX_WRONG) stopLoop();
+}</code></pre>
+  <p>Each part of the man is drawn as a line that grows over 600 ms after the wrong guess that added it: <code>shownAt</code> remembers when. The loop only runs while a part is being drawn, or while the man swings at the end.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Guess a letter in the word: its tiles flip open.</li>
+    <li>Guess wrong six times: the man is drawn, and the word is shown.</li>
+    <li>Type letters on the keyboard: the same as clicking.</li>
+    <li>Win several in a row: the streak grows.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Hangman.java</strong></p>
+<pre><code class="language-java">// Hangman: guess the word one letter at a time.
+//
+// The state is the word and the letters guessed so far. Everything on the
+// screen is worked out from those two: which letters are open, how many
+// guesses were wrong, and so how much of the man is drawn.
+
+import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.font.TextAttribute;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Hangman extends Game {
+    static final int MAX_WRONG = 6;
+    static final Color INK = new Color(0x1f2a44);
+
+    private final Map&lt;String, List&lt;String&gt;&gt; topics = new LinkedHashMap&lt;&gt;();
+    {
+        topics.put("Fruit", List.of("APPLE", "BANANA", "CHERRY", "COCONUT", "GRAPES", "KIWI", "LEMON", "LIME", "MANGO", "MELON",
+            "ORANGE", "PEAR", "PINEAPPLE", "APRICOT", "BLUEBERRY", "PAPAYA", "PEACH", "PLUM", "RASPBERRY", "STRAWBERRY"));
+        topics.put("Animals", List.of("ELEPHANT", "GIRAFFE", "PENGUIN", "KANGAROO", "DOLPHIN", "OCTOPUS", "TIGER", "ZEBRA", "SQUIRREL",
+            "HEDGEHOG", "CROCODILE", "BUTTERFLY", "CHEETAH", "GORILLA", "FLAMINGO", "HAMSTER", "LOBSTER", "MOOSE", "OWL", "TURTLE"));
+        topics.put("Countries", List.of("SWEDEN", "NORWAY", "FINLAND", "DENMARK", "ICELAND", "GERMANY", "FRANCE", "SPAIN", "ITALY", "PORTUGAL",
+            "BRAZIL", "CANADA", "MEXICO", "JAPAN", "INDIA", "EGYPT", "KENYA", "AUSTRALIA", "ARGENTINA", "VIETNAM"));
+        topics.put("Sports", List.of("FOOTBALL", "TENNIS", "HOCKEY", "BASKETBALL", "VOLLEYBALL", "SWIMMING", "CYCLING", "BADMINTON", "GOLF",
+            "SKIING", "BOXING", "ROWING", "CURLING", "BOWLING", "SURFING", "HANDBALL", "BASEBALL", "CRICKET", "RUGBY", "KARATE"));
+        topics.put("Space", List.of("PLANET", "COMET", "GALAXY", "ASTEROID", "ROCKET", "SATELLITE", "JUPITER", "SATURN", "MARS", "NEPTUNE",
+            "ECLIPSE", "NEBULA", "ORBIT", "TELESCOPE", "ASTRONAUT", "METEOR", "MERCURY", "VENUS", "URANUS", "GRAVITY"));
+        topics.put("Food", List.of("PANCAKE", "SPAGHETTI", "PIZZA", "SANDWICH", "BURGER", "OMELETTE", "SOUP", "PRETZEL", "CROISSANT", "WAFFLE",
+            "MEATBALLS", "LASAGNA", "TACOS", "SUSHI", "NOODLES", "POPCORN", "CHOCOLATE", "COOKIE", "MUFFIN", "PORRIDGE"));
+    }
+    private final List&lt;String&gt; rows = List.of("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM");
+    private final Random random = new Random();
+
+    private String choice = "Any";
+    private String word = "", topic = "";
+    private final List&lt;Character&gt; guessed = new ArrayList&lt;&gt;();  // every letter guessed so far, right or wrong
+    private boolean gameOver = false;
+    private int played = 0, won = 0, streak = 0;
+    private final long[] shownAt = new long[MAX_WRONG];  // when each part of the man was drawn, for its animation
+
+    private SceneView scene;
+    private JPanel wordBox;
+    private Ui.Text messageText, statsText;
+    private JLabel categoryText, livesText;
+    private final Map&lt;Character, KeyButton&gt; buttons = new HashMap&lt;&gt;();
+
+    public Hangman() {
+        super("Hangman");
+    }
+
+    @Override protected boolean canContinue() { return !word.isEmpty() &amp;&amp; !gameOver; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        choice = prefs.get("topic", "Any");
+        List&lt;String&gt; names = new ArrayList&lt;&gt;(List.of("Any"));
+        names.addAll(topics.keySet());
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Words", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; shown = new ArrayList&lt;&gt;();
+        for (String n : names) shown.add(n.equals("Any") ? "Any topic" : n);
+        menu.add(Ui.select(shown, Math.max(0, names.indexOf(choice)), i -&gt; {
+            choice = names.get(i);
+            prefs.put("topic", choice);
+        }));
+    }
+
+    @Override protected void onNewGame() { newWord(); }
+
+    private void newWord() {
+        played = prefs.getInt("played", 0);
+        won = prefs.getInt("won", 0);
+        streak = prefs.getInt("streak", 0);
+        List&lt;String&gt; keys = new ArrayList&lt;&gt;(topics.keySet());
+        topic = choice.equals("Any") || !topics.containsKey(choice) ? keys.get(random.nextInt(keys.size())) : choice;
+        List&lt;String&gt; list = topics.get(topic);
+        String next = word;
+        while (next.equals(word)) next = list.get(random.nextInt(list.size()));
+        word = next;
+        guessed.clear();
+        gameOver = false;
+        java.util.Arrays.fill(shownAt, 0);
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Hangman"));
+        categoryText = new JLabel("", SwingConstants.CENTER) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setColor(new Color(0xfff2c4));
+                g.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 28, 28));
+                g.dispose();
+                super.paintComponent(g0);
+            }
+        };
+        categoryText.setFont(Ui.font(14, true));
+        categoryText.setForeground(new Color(0x7a5214));
+        categoryText.setBorder(new EmptyBorder(4, 12, 4, 12));
+        livesText = new JLabel();
+        livesText.setFont(Ui.font(20));
+        JPanel top = new JPanel(new BorderLayout());
+        top.setOpaque(false);
+        top.add(Ui.flow(0, false, categoryText), BorderLayout.WEST);
+        top.add(livesText, BorderLayout.EAST);
+        top.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        card.add(top);
+        card.add(Ui.gap(8));
+
+        scene = new SceneView();
+        card.add(scene);
+        wordBox = Ui.flow(6, true);
+        card.add(Ui.gap(18));
+        card.add(wordBox);
+        messageText = Ui.text(" ", 18, Ui.TEXT, true);
+        card.add(Ui.gap(8));
+        card.add(messageText);
+        card.add(Ui.gap(8));
+
+        // The keyboard on the screen. Shorter rows keep the same key size, centered.
+        buttons.clear();
+        for (String r : rows) {
+            Component[] keys = new Component[10];
+            double[] weights = new double[10];
+            int pad = (10 - r.length()) / 2;
+            List&lt;Component&gt; parts = new ArrayList&lt;&gt;();
+            List&lt;Double&gt; w = new ArrayList&lt;&gt;();
+            if (r.length() &lt; 10) { parts.add(Box.createHorizontalStrut(0)); w.add((10 - r.length()) / 2.0); }
+            for (char letter : r.toCharArray()) {
+                KeyButton b = new KeyButton(String.valueOf(letter), () -&gt; guess(letter));
+                buttons.put(letter, b);
+                parts.add(b);
+                w.add(1.0);
+            }
+            if (r.length() &lt; 10) { parts.add(Box.createHorizontalStrut(0)); w.add((10 - r.length()) / 2.0); }
+            keys = parts.toArray(new Component[0]);
+            weights = w.stream().mapToDouble(Double::doubleValue).toArray();
+            JPanel line = Ui.weighted(keys, weights, 4);
+            card.add(line);
+            card.add(Ui.gap(6));
+        }
+        // The computer's own keyboard works too.
+        InputMap keysIn = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        for (char c = 'A'; c &lt;= 'Z'; c++) {
+            char letter = c;
+            keysIn.put(KeyStroke.getKeyStroke(c, 0), "guess" + c);
+            card.getActionMap().put("guess" + c, new AbstractAction() {
+                @Override public void actionPerformed(ActionEvent e) { guess(letter); }
+            });
+        }
+        card.add(Ui.gap(6));
+        card.add(Ui.button("New word", Ui.Style.DARK, 15, () -&gt; {
+            newWord();
+            show(null);
+        }).compact());
+        statsText = Ui.text("", 14, new Color(0x666666));
+        card.add(Ui.gap(12));
+        card.add(statsText);
+        show(null);
+        scene.startLoop();
+        return page.root();
+    }
+
+    private int wrongCount() {
+        int n = 0;
+        for (char c : guessed) if (word.indexOf(c) &lt; 0) n++;
+        return n;
+    }
+
+    private boolean isSolved() {
+        for (char c : word.toCharArray()) if (!guessed.contains(c)) return false;
+        return true;
+    }
+
+    /** One letter of the word: a tile, open or not. It flips open when it is the letter just guessed. */
+    static final class Tile extends JComponent {
+        final String letter;
+        final boolean open, missed;
+        double flip = 1;  // 0: on its edge, 1: facing us
+
+        Tile(char letter, boolean open, boolean missed) {
+            this.letter = String.valueOf(letter);
+            this.open = open;
+            this.missed = missed;
+            setPreferredSize(new Dimension(30, 38));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.translate(15, 0);
+            g.scale(Math.max(0.02, flip), 1);
+            g.translate(-15, 0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(1, 1, 28, 36, 12, 12);
+            g.setColor(open ? Color.WHITE : new Color(0xeef1f6));
+            g.fill(r);
+            if (open || missed) {
+                g.setStroke(new BasicStroke(2));
+                g.setColor(open ? INK : new Color(0xe0484f));
+                g.draw(r);
+                g.setColor(open ? INK : new Color(0xc0392b));
+                g.setFont(Ui.font(22, true));
+                Ui.centerText(g, letter, 15, 19);
+            }
+            g.dispose();
+        }
+    }
+
+    /** A key of the keyboard, with a darker edge at the bottom. */
+    static final class KeyButton extends JButton {
+        Color face = new Color(0xe6e9ef), edge = new Color(0xc3c9d4), ink = INK;
+        boolean struck = false;
+
+        KeyButton(String label, Runnable onClick) {
+            super(label);
+            setFont(Ui.font(16, true));
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setFocusable(false);
+            setOpaque(false);
+            setPreferredSize(new Dimension(30, 44));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addActionListener(e -&gt; onClick.run());
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            if (edge != null) {
+                g.setColor(edge);
+                g.fill(new RoundRectangle2D.Double(0, 0, w, h, 14, 14));
+            }
+            g.setColor(face);
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h - (edge != null ? 3 : 0), 14, 14));
+            Font f = getFont();
+            if (struck) f = f.deriveFont(Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON));
+            g.setFont(f);
+            g.setColor(ink);
+            Ui.centerText(g, getText(), w / 2.0, (h - 3) / 2.0);
+            g.dispose();
+        }
+    }
+
+    private void show(Character justGuessed) {
+        wordBox.removeAll();
+        for (char letter : word.toCharArray()) {
+            boolean open = guessed.contains(letter);
+            Tile tile = new Tile(letter, open, gameOver &amp;&amp; !open);
+            wordBox.add(tile);
+            // Only the new letters flip open.
+            if (open &amp;&amp; justGuessed != null &amp;&amp; letter == justGuessed) {
+                tile.flip = 0;
+                Ui.animate(350, t -&gt; {
+                    tile.flip = t;
+                    tile.repaint();
+                }, null);
+            }
+        }
+        wordBox.revalidate();
+        wordBox.repaint();
+        int wrong = wrongCount();
+        messageText.setText(gameOver &amp;&amp; isSolved() ? "You got it!" : gameOver ? "Out of guesses. The word was " + word + "." : " ");
+        messageText.setForeground(isSolved() ? new Color(0x1f8a4c) : new Color(0xc0392b));
+        StringBuilder hearts = new StringBuilder("&lt;html&gt;");
+        for (int k = 0; k &lt; MAX_WRONG; k++) {
+            hearts.append("&lt;font color='").append(k &gt;= MAX_WRONG - wrong ? "#d6d6d6" : "#e0484f").append("'&gt;♥&lt;/font&gt; ");
+        }
+        livesText.setText(hearts + "&lt;/html&gt;");
+        livesText.setToolTipText((MAX_WRONG - wrong) + " lives left");
+        categoryText.setText(topic);
+        statsText.setText("Won " + won + " of " + played + (streak &gt; 1 ? " · " + streak + " in a row" : ""));
+        for (Map.Entry&lt;Character, KeyButton&gt; e : buttons.entrySet()) {
+            char letter = e.getKey();
+            KeyButton b = e.getValue();
+            boolean tried = guessed.contains(letter), right = word.indexOf(letter) &gt;= 0;
+            b.setEnabled(!tried &amp;&amp; !gameOver);
+            if (tried &amp;&amp; right) {
+                b.face = new Color(0x22a06b);
+                b.edge = new Color(0x157a50);
+                b.ink = Color.WHITE;
+                b.struck = false;
+            } else if (tried) {
+                b.face = new Color(0xf2f2f2);
+                b.edge = null;
+                b.ink = new Color(0xb8b8b8);
+                b.struck = true;
+            } else {
+                b.face = new Color(0xe6e9ef);
+                b.edge = new Color(0xc3c9d4);
+                b.ink = INK;
+                b.struck = false;
+            }
+            b.repaint();
+        }
+    }
+
+    private void guess(char letter) {
+        if (gameOver || guessed.contains(letter)) return;
+        guessed.add(letter);
+        boolean right = word.indexOf(letter) &gt;= 0;
+        if (!right) shownAt[wrongCount() - 1] = System.currentTimeMillis();
+        Sound.play(right ? Sound.Tone.of(880, 120, Sound.Wave.TRIANGLE, 0.12).to(1320)
+            : Sound.Tone.of(180, 120, Sound.Wave.TRIANGLE, 0.15).to(120));
+        if (isSolved()) endGame(true);
+        else if (wrongCount() &gt;= MAX_WRONG) endGame(false);
+        show(letter);
+        if (!right) scene.startLoop();
+    }
+
+    private void endGame(boolean win) {
+        gameOver = true;
+        played++;
+        if (win) {
+            won++;
+            streak++;
+            Sound.melody(new double[]{523, 659, 784}, 110, Sound.Wave.TRIANGLE, 0.1);
+        } else {
+            streak = 0;
+        }
+        prefs.putInt("played", played);
+        prefs.putInt("won", won);
+        prefs.putInt("streak", streak);
+    }
+
+    /** The gallows and the man, on the web version's 240 x 200 grid. */
+    final class SceneView extends CanvasView {
+        private double time = 0;
+
+        SceneView() {
+            super(240, 200);
+        }
+
+        @Override protected void update(double dt) {
+            time += dt;
+            // Only keep drawing while a part is being drawn, or the man swings.
+            boolean drawing = false;
+            for (long t : shownAt) drawing |= t &gt; 0 &amp;&amp; System.currentTimeMillis() - t &lt; 600;
+            if (!drawing &amp;&amp; wrongCount() &lt; MAX_WRONG) stopLoop();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            // Sky and grass.
+            Ctx.Gradient sky = ctx.createLinearGradient(0, 0, 0, 200);
+            sky.addColorStop(0, "#dbeafe");
+            sky.addColorStop(1, "#f8fafc");
+            ctx.fillStyle(sky);
+            ctx.beginPath();
+            ctx.roundRect(0, 0, 240, 200, 14);
+            ctx.fill();
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(0, 0, 240, 200, 14);
+            ctx.clip();
+            ctx.fillStyle("#86c27a");
+            ctx.beginPath();
+            ctx.moveTo(0, 178);
+            ctx.quadraticCurveTo(60, 160, 120, 172);
+            ctx.quadraticCurveTo(180, 184, 240, 168);
+            ctx.lineTo(240, 200);
+            ctx.lineTo(0, 200);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle("#6aad5e");
+            ctx.beginPath();
+            ctx.moveTo(0, 186);
+            ctx.quadraticCurveTo(70, 174, 140, 184);
+            ctx.quadraticCurveTo(210, 194, 240, 180);
+            ctx.lineTo(240, 200);
+            ctx.lineTo(0, 200);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            // The gallows.
+            Ctx.Gradient wood = ctx.createLinearGradient(0, 0, 240, 0);
+            wood.addColorStop(0, "#8a5a2b");
+            wood.addColorStop(0.5, "#b07a42");
+            wood.addColorStop(1, "#7a4d22");
+            ctx.fillStyle(wood);
+            ctx.beginPath();
+            ctx.roundRect(40, 170, 80, 10, 3);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(58, 24, 10, 150, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(58, 20, 96, 10, 2);
+            ctx.fill();
+            ctx.strokeStyle("#7a4d22");
+            ctx.lineWidth(7);
+            ctx.lineCap("round");
+            ctx.beginPath();
+            ctx.moveTo(68, 50);
+            ctx.lineTo(90, 30);
+            ctx.stroke();
+            ctx.strokeStyle("#c9a46a");
+            ctx.lineWidth(3);
+            ctx.lineCap("butt");
+            ctx.beginPath();
+            ctx.moveTo(148, 30);
+            ctx.lineTo(148, 48);
+            ctx.stroke();
+
+            // The man swings when lost.
+            int wrong = wrongCount();
+            boolean lost = wrong &gt;= MAX_WRONG;
+            ctx.save();
+            if (lost) {
+                ctx.translate(148, 30);
+                ctx.rotate(4 * Math.sin(time * 2 * Math.PI / 2.4) * Math.PI / 180);
+                ctx.translate(-148, -30);
+            }
+            ctx.strokeStyle("#1f2a44");
+            ctx.lineWidth(4);
+            ctx.lineCap("round");
+            long now = System.currentTimeMillis();
+            for (int k = 0; k &lt; Math.min(wrong, MAX_WRONG); k++) {
+                // Each part draws itself in half a second, as if drawn with a pen.
+                double p = shownAt[k] == 0 ? 1 : Math.min(1, (now - shownAt[k]) / 500.0);
+                double e = 1 - (1 - p) * (1 - p);
+                ctx.beginPath();
+                switch (k) {
+                    case 0 -&gt; ctx.arc(148, 64, 15, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * e);
+                    case 1 -&gt; { ctx.moveTo(148, 79); ctx.lineTo(148, 79 + 43 * e); }
+                    case 2 -&gt; { ctx.moveTo(148, 90); ctx.lineTo(148 - 20 * e, 90 + 20 * e); }
+                    case 3 -&gt; { ctx.moveTo(148, 90); ctx.lineTo(148 + 20 * e, 90 + 20 * e); }
+                    case 4 -&gt; { ctx.moveTo(148, 122); ctx.lineTo(148 - 16 * e, 122 + 30 * e); }
+                    default -&gt; { ctx.moveTo(148, 122); ctx.lineTo(148 + 16 * e, 122 + 30 * e); }
+                }
+                ctx.stroke();
+            }
+            // A face: smiling while alive, crosses for eyes when lost.
+            ctx.fillStyle("#1f2a44");
+            ctx.lineWidth(1.8);
+            if (wrong &gt; 0 &amp;&amp; !lost) {
+                ctx.beginPath();
+                ctx.arc(142, 61, 1.8, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(154, 61, 1.8, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(142, 70);
+                ctx.quadraticCurveTo(148, 73, 154, 70);
+                ctx.stroke();
+            } else if (lost) {
+                ctx.beginPath();
+                ctx.moveTo(139, 58);
+                ctx.lineTo(144, 63);
+                ctx.moveTo(144, 58);
+                ctx.lineTo(139, 63);
+                ctx.moveTo(151, 58);
+                ctx.lineTo(156, 63);
+                ctx.moveTo(156, 58);
+                ctx.lineTo(151, 63);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(142, 72);
+                ctx.quadraticCurveTo(148, 68, 154, 72);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Hangman().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Read the words from a file, so they can be changed without compiling.</li>
+    <li>Add a hint button that opens a letter, but costs a guess.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/hangman/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/hangman/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

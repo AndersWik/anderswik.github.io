@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "klondike", "number": "01", "title": "Klondike",
-    "chapter": "08", "chapter_title": "Solitaire",
+    "chapter": "09", "chapter_title": "Solitaire",
     "keywords": ["javascript", "game", "cards", "solitaire", "klondike", "patience", "drag and drop", "pointer events", "setPointerCapture", "getBoundingClientRect", "undo", "JSON", "localStorage", "em", "grid"],
     "intro": [
         "Klondike is the solitaire most people just call Solitaire. Move all 52 cards to the four foundations, one for each suit, from the ace up to the king. In the seven columns, cards go down in alternating colors: a red 9 on a black 10. Turn over cards from the stock, 1 or 3 at a time, to find the ones you need. In Sweden it is often called Harpan; real Harp is the same game with two decks.",

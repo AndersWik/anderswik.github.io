@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "snakes-and-ladders", "number": "15", "title": "Snakes and Ladders",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "canvas", "dice", "Bezier curve", "animation", "requestAnimationFrame", "setTimeout", "turns", "computer players", "data"],
     "intro": [
         "Snakes and Ladders is an old race game from India. Roll the die and move along the squares from 1 to 100. Stop at the bottom of a ladder, and you climb up it. Stop on the head of a snake, and you slide down to its tail. The first player on 100 wins, but you must land on it exactly.",

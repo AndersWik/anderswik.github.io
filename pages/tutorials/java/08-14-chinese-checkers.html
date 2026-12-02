@@ -1,0 +1,621 @@
+---
+layout: default
+title: "Chinese Checkers"
+permalink: /tutorials/java/chinese-checkers/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "chinese checkers", "hex grid", "cube coordinates", "record", "HashMap", "breadth-first search", "ArrayDeque", "queue", "path", "distance", "computer player", "star"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Chinese Checkers</h1>
+<p>Move all ten of your marbles across the star to the point on the other side, by steps and long chains of jumps, against one, two or five computer players, or a friend. The board is a grid of hexagons, and the long jumps are found with a breadth-first search.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/chinese-checkers/menu.webp" alt="The menu of Chinese Checkers" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/chinese-checkers/game.webp" alt="Chinese Checkers running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>chinese-checkers</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ChineseCheckers.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ChineseCheckers</code></pre>
+
+  <h2>Step 2: Hex coordinates</h2>
+<pre><code class="language-java">record Hex(int q, int r) {
+    int s() { return -q - r; }
+
+    Hex add(int[] d, int n) { return new Hex(q + d[0] * n, r + d[1] * n); }
+}</code></pre>
+  <p>On a hex grid every hole has six neighbors. The neatest way to number the holes is with three coordinates, q, r and s, that always add up to 0: a step to a neighbor adds 1 to one of them and takes 1 from another. Only two are stored, since s = -q - r. A record can be a key in a <code>HashMap</code>, because Java writes its <code>equals</code> and <code>hashCode</code>.</p>
+<pre><code class="language-java">static int distance(Hex a, Hex b) {
+    return (Math.abs(a.q() - b.q()) + Math.abs(a.r() - b.r()) + Math.abs(a.s() - b.s())) / 2;
+}</code></pre>
+<pre><code class="language-java">static double[] pixel(Hex h) {
+    return new double[]{SQRT3 * (h.q() + h.r() / 2.0), 1.5 * h.r()};
+}</code></pre>
+  <p>The distance between two holes is half the sum of the three differences. To draw a hole, its coordinates become x and y with a little trigonometry: rows are √3/2 apart.</p>
+<pre><code class="language-java">static final List&lt;Hex&gt; HOLES = new ArrayList&lt;&gt;();
+static {
+    for (int q = -8; q &lt;= 8; q++) {
+        for (int r = -8; r &lt;= 8; r++) {
+            Hex h = new Hex(q, r);
+            boolean inStar = (h.q() &gt;= -4 &amp;&amp; h.r() &gt;= -4 &amp;&amp; h.s() &gt;= -4) || (h.q() &lt;= 4 &amp;&amp; h.r() &lt;= 4 &amp;&amp; h.s() &lt;= 4);
+            if (inStar) HOLES.add(h);
+        }
+    }
+}</code></pre>
+  <p>The star is two big triangles on top of each other: every hole that is in either one.</p>
+
+  <h2>Step 3: Where can a marble go?</h2>
+<pre><code class="language-java">// Every hole the marble at `from` can reach, with the path there:
+// one step to a free hole next to it, or a chain of jumps.
+private Map&lt;Hex, List&lt;Hex&gt;&gt; reachable(Hex from, Map&lt;Hex, Integer&gt; squares) {
+    Map&lt;Hex, List&lt;Hex&gt;&gt; paths = new LinkedHashMap&lt;&gt;();
+    for (int[] d : DIRECTIONS) {
+        Hex next = from.add(d, 1);
+        if (onBoard(next) &amp;&amp; squares.get(next) == -1) paths.put(next, List.of(from, next));
+    }
+    Set&lt;Hex&gt; seen = new HashSet&lt;&gt;(Set.of(from));
+    ArrayDeque&lt;List&lt;Hex&gt;&gt; queue = new ArrayDeque&lt;&gt;();
+    queue.add(List.of(from));
+    while (!queue.isEmpty()) {
+        List&lt;Hex&gt; path = queue.removeFirst();
+        Hex at = path.get(path.size() - 1);
+        for (int[] d : DIRECTIONS) {
+            Hex over = at.add(d, 1), land = at.add(d, 2);
+            boolean overPiece = onBoard(over) &amp;&amp; squares.get(over) != -1 &amp;&amp; !over.equals(from);
+            boolean free = onBoard(land) &amp;&amp; (squares.get(land) == -1 || land.equals(from));
+            if (overPiece &amp;&amp; free &amp;&amp; !seen.contains(land)) {
+                seen.add(land);
+                List&lt;Hex&gt; longer = new ArrayList&lt;&gt;(path);
+                longer.add(land);
+                paths.putIfAbsent(land, longer);
+                queue.add(longer);
+            }
+        }
+    }
+    return paths;
+}</code></pre>
+  <p>A marble can step to a free neighbor, or jump over a marble to the free hole behind it, and jump again from there, as far as it likes. Finding every hole a chain of jumps can reach is a <strong>breadth-first search</strong>: a queue of paths, starting with the marble's own hole. Take a path from the front, try every jump from its end, and put each new path at the back. <code>seen</code> makes sure no hole is visited twice, so it stops. An <code>ArrayDeque</code> is a quick queue.</p>
+
+  <h2>Step 4: The computer</h2>
+<pre><code class="language-java">private int distanceLeft(int player, Map&lt;Hex, Integer&gt; squares) {
+    Hex tip = TIPS.get(players.get(player).goal());
+    int sum = 0;
+    for (Hex h : HOLES) if (squares.get(h) == player) sum += distance(h, tip);
+    return sum;
+}</code></pre>
+<pre><code class="language-java">private Move bestMove(int player) {
+    int before = distanceLeft(player, board);
+    int goal = players.get(player).goal();
+    Hex tip = TIPS.get(goal);
+    List&lt;Move&gt; best = new ArrayList&lt;&gt;();
+    double bestScore = Double.NEGATIVE_INFINITY;
+    for (Move move : allMoves(player, board)) {
+        Map&lt;Hex, Integer&gt; after = moved(board, move);
+        int gain = before - distanceLeft(player, after);
+        int next = 0;
+        for (Move m : allMoves(player, after)) next = Math.max(next, distance(m.from(), tip) - distance(m.to(), tip));
+        double score = gain + next * 0.5;
+        score += distance(move.from(), tip) * 0.05;  // move the marbles left behind
+        if (cornerOf(move.from()) == goal &amp;&amp; cornerOf(move.to()) != goal) score -= 5;  // don't leave the goal
+        if (score &gt; bestScore + 0.001) {
+            bestScore = score;
+            best = new ArrayList&lt;&gt;(List.of(move));
+        } else if (Math.abs(score - bestScore) &lt;= 0.001) {
+            best.add(move);
+        }
+    }
+    return best.get(random.nextInt(best.size()));
+}</code></pre>
+  <p>A player is closer to winning when the total distance of its marbles to the far tip is smaller. The computer tries every move and scores how much nearer it gets, plus half of the best move it would have after that, which teaches it to set up long jumps. A small bonus moves marbles left behind, and a penalty keeps marbles in the goal.</p>
+
+  <h2>Step 5: Hop by hop</h2>
+<pre><code class="language-java">private void hop(Move move, int player, int step) {
+    board.put(move.path().get(step), -1);
+    int next = step + 1;
+    board.put(move.path().get(next), player);
+    lastPath = move.path().subList(0, next + 1);
+    Sound.play(Sound.Tone.of(700 + next * 60, 40, Sound.Wave.TRIANGLE, 0.12).attack(1));
+    show();
+    if (next &lt; move.path().size() - 1) {
+        later(STEP_TIME, () -&gt; hop(move, player, next));
+    } else {
+        busy = false;
+        endTurn(player);
+    }
+}</code></pre>
+  <p>A marble moves along its path one hop at a time, with a timer between, so you can follow its jumps.</p>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Click a marble: the holes it can reach are marked, far jumps too.</li>
+    <li>Make a ladder of marbles and jump along it.</li>
+    <li>Play six players and watch the computers race.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ChineseCheckers.java</strong></p>
+{% raw %}<pre><code class="language-java">// Chinese Checkers: move all your marbles across the star.
+//
+// The holes use hex coordinates (q, r, s), where q + r + s = 0. The star
+// is two big triangles on top of each other: every hole in either one.
+// Each of the six corners is a point of the star where a player starts,
+// and the corner across from it is where they go.
+//
+// The computer picks the move that brings its marbles nearest to its goal,
+// plus half of the best next move it would have after it.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import javax.swing.*;
+
+public class ChineseCheckers extends Game {
+    static final int STEP_TIME = 140;       // ms for each hop of a moving marble
+    static final int COMPUTER_DELAY = 350;  // ms before a computer moves
+    static final double U = 16;             // pixels in one unit of the 26 x 28 board
+    static final double SQRT3 = Math.sqrt(3);
+    static final int[][] DIRECTIONS = {{1, 0}, {1, -1}, {0, -1}, {-1, 0}, {-1, 1}, {0, 1}};
+
+    record Hex(int q, int r) {
+        int s() { return -q - r; }
+
+        Hex add(int[] d, int n) { return new Hex(q + d[0] * n, r + d[1] * n); }
+    }
+
+    private record Player(int corner, int goal, Color color, String name, boolean human) {}
+
+    private record Move(Hex from, Hex to, List&lt;Hex&gt; path) {}
+
+    // The six corners: bottom, lower left, upper left, top, upper right, lower right.
+    static final List&lt;Hex&gt; TIPS = List.of(new Hex(-4, 8), new Hex(-8, 4), new Hex(-4, -4), new Hex(4, -8), new Hex(8, -4), new Hex(4, 4));
+
+    static int cornerOf(Hex h) {
+        if (h.r() &gt; 4) return 0;
+        if (h.q() &lt; -4) return 1;
+        if (h.s() &gt; 4) return 2;
+        if (h.r() &lt; -4) return 3;
+        if (h.q() &gt; 4) return 4;
+        if (h.s() &lt; -4) return 5;
+        return -1;
+    }
+
+    static final List&lt;String&gt; NAMES = List.of("Red", "Purple", "Blue", "Green", "Yellow", "Orange");
+    static final Color[] COLORS = {new Color(0xd32f2f), new Color(0x7b1fa2), new Color(0x1565c0), new Color(0x2e7d32),
+        new Color(0xf9a825), new Color(0xef6c00)};
+    static final Map&lt;Integer, int[]&gt; SEATS = Map.of(2, new int[]{0, 3}, 3, new int[]{0, 2, 4}, 6, new int[]{0, 1, 2, 3, 4, 5});
+
+    static int distance(Hex a, Hex b) {
+        return (Math.abs(a.q() - b.q()) + Math.abs(a.r() - b.r()) + Math.abs(a.s() - b.s())) / 2;
+    }
+
+    static double[] pixel(Hex h) {
+        return new double[]{SQRT3 * (h.q() + h.r() / 2.0), 1.5 * h.r()};
+    }
+
+    static final List&lt;Hex&gt; HOLES = new ArrayList&lt;&gt;();
+    static {
+        for (int q = -8; q &lt;= 8; q++) {
+            for (int r = -8; r &lt;= 8; r++) {
+                Hex h = new Hex(q, r);
+                boolean inStar = (h.q() &gt;= -4 &amp;&amp; h.r() &gt;= -4 &amp;&amp; h.s() &gt;= -4) || (h.q() &lt;= 4 &amp;&amp; h.r() &lt;= 4 &amp;&amp; h.s() &lt;= 4);
+                if (inStar) HOLES.add(h);
+            }
+        }
+    }
+
+    private final List&lt;String&gt; choices = List.of("2", "3", "6", "friend");
+    private final Random random = new Random();
+    private String choice = "2";
+
+    private Map&lt;Hex, Integer&gt; board = new HashMap&lt;&gt;();  // the number of the player in each hole, or -1
+    private List&lt;Player&gt; players = new ArrayList&lt;&gt;();
+    private int turn = 0, game = 0;
+    private Hex selected = null;
+    private Map&lt;Hex, List&lt;Hex&gt;&gt; targets = new HashMap&lt;&gt;();  // where the picked marble may go, and the path there
+    private List&lt;Hex&gt; lastPath = null;
+    private boolean busy = false, started = false;
+    private Integer winner = null;
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private BoardView boardView;
+    private Ui.Text statusText;
+
+    public ChineseCheckers() {
+        super("Chinese Checkers");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; winner == null; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        choice = prefs.get("players", "2");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Players", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("You and 1 computer", "You and 2 computers", "You and 5 computers", "Two players");
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(names.get(i), choices.get(i).equals(choice) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.addActionListener(e -&gt; {
+                choice = choices.get(index);
+                prefs.put("players", choice);
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            buttons.add(b);
+            menu.add(b);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        int[] seats = SEATS.get(choice.equals("friend") ? 2 : Integer.parseInt(choice));
+        players = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; seats.length; i++) {
+            int corner = seats[i];
+            players.add(new Player(corner, (corner + 3) % 6, COLORS[corner], NAMES.get(corner), i == 0 || choice.equals("friend")));
+        }
+        board = new HashMap&lt;&gt;();
+        for (Hex h : HOLES) {
+            int owner = -1;
+            for (int p = 0; p &lt; players.size(); p++) if (players.get(p).corner() == cornerOf(h)) owner = p;
+            board.put(h, owner);
+        }
+        turn = 0;
+        selected = null;
+        targets = new HashMap&lt;&gt;();
+        lastPath = null;
+        busy = false;
+        winner = null;
+        started = true;
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+        busy = false;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Chinese Checkers"));
+        boardView = new BoardView();
+        card.add(boardView);
+        statusText = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(14));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+            if (!players.get(turn).human()) computerSoon();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "You are red, at the bottom. Move all ten of your marbles to the point of the star on the other side. The first player to get there wins.",
+            "Click a marble, then one of the dots. A marble moves one step to an empty hole next to it, or jumps.",
+            "A jump goes over one marble next to it, yours or anyone's, to the empty hole right behind. After a jump you may jump again, as many times as you can, in any direction. Nothing is taken.",
+            "The dots show every hole the marble can reach, also at the end of a long chain of jumps.",
+            "Tip: build \"ladders\" of marbles with gaps between them, so one marble can jump far in one move.",
+            "Pick how many play in the menu.")));
+        show();
+        if (winner == null &amp;&amp; !players.get(turn).human()) computerSoon();
+        return page.root();
+    }
+
+    // --- The rules -------------------------------------------------------------------------
+
+    private boolean onBoard(Hex h) {
+        return board.containsKey(h);
+    }
+
+    // Every hole the marble at `from` can reach, with the path there:
+    // one step to a free hole next to it, or a chain of jumps.
+    private Map&lt;Hex, List&lt;Hex&gt;&gt; reachable(Hex from, Map&lt;Hex, Integer&gt; squares) {
+        Map&lt;Hex, List&lt;Hex&gt;&gt; paths = new LinkedHashMap&lt;&gt;();
+        for (int[] d : DIRECTIONS) {
+            Hex next = from.add(d, 1);
+            if (onBoard(next) &amp;&amp; squares.get(next) == -1) paths.put(next, List.of(from, next));
+        }
+        Set&lt;Hex&gt; seen = new HashSet&lt;&gt;(Set.of(from));
+        ArrayDeque&lt;List&lt;Hex&gt;&gt; queue = new ArrayDeque&lt;&gt;();
+        queue.add(List.of(from));
+        while (!queue.isEmpty()) {
+            List&lt;Hex&gt; path = queue.removeFirst();
+            Hex at = path.get(path.size() - 1);
+            for (int[] d : DIRECTIONS) {
+                Hex over = at.add(d, 1), land = at.add(d, 2);
+                boolean overPiece = onBoard(over) &amp;&amp; squares.get(over) != -1 &amp;&amp; !over.equals(from);
+                boolean free = onBoard(land) &amp;&amp; (squares.get(land) == -1 || land.equals(from));
+                if (overPiece &amp;&amp; free &amp;&amp; !seen.contains(land)) {
+                    seen.add(land);
+                    List&lt;Hex&gt; longer = new ArrayList&lt;&gt;(path);
+                    longer.add(land);
+                    paths.putIfAbsent(land, longer);
+                    queue.add(longer);
+                }
+            }
+        }
+        return paths;
+    }
+
+    private List&lt;Move&gt; allMoves(int player, Map&lt;Hex, Integer&gt; squares) {
+        List&lt;Move&gt; moves = new ArrayList&lt;&gt;();
+        for (Hex h : HOLES) {
+            if (squares.get(h) != player) continue;
+            for (Map.Entry&lt;Hex, List&lt;Hex&gt;&gt; e : reachable(h, squares).entrySet()) moves.add(new Move(h, e.getKey(), e.getValue()));
+        }
+        return moves;
+    }
+
+    private boolean hasWon(int player, Map&lt;Hex, Integer&gt; squares) {
+        int goal = players.get(player).goal();
+        for (Hex h : HOLES) if (cornerOf(h) == goal &amp;&amp; squares.get(h) != player) return false;
+        return true;
+    }
+
+    private int distanceLeft(int player, Map&lt;Hex, Integer&gt; squares) {
+        Hex tip = TIPS.get(players.get(player).goal());
+        int sum = 0;
+        for (Hex h : HOLES) if (squares.get(h) == player) sum += distance(h, tip);
+        return sum;
+    }
+
+    private static Map&lt;Hex, Integer&gt; moved(Map&lt;Hex, Integer&gt; squares, Move move) {
+        Map&lt;Hex, Integer&gt; next = new HashMap&lt;&gt;(squares);
+        next.put(move.to(), next.get(move.from()));
+        next.put(move.from(), -1);
+        return next;
+    }
+
+    private Move bestMove(int player) {
+        int before = distanceLeft(player, board);
+        int goal = players.get(player).goal();
+        Hex tip = TIPS.get(goal);
+        List&lt;Move&gt; best = new ArrayList&lt;&gt;();
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (Move move : allMoves(player, board)) {
+            Map&lt;Hex, Integer&gt; after = moved(board, move);
+            int gain = before - distanceLeft(player, after);
+            int next = 0;
+            for (Move m : allMoves(player, after)) next = Math.max(next, distance(m.from(), tip) - distance(m.to(), tip));
+            double score = gain + next * 0.5;
+            score += distance(move.from(), tip) * 0.05;  // move the marbles left behind
+            if (cornerOf(move.from()) == goal &amp;&amp; cornerOf(move.to()) != goal) score -= 5;  // don't leave the goal
+            if (score &gt; bestScore + 0.001) {
+                bestScore = score;
+                best = new ArrayList&lt;&gt;(List.of(move));
+            } else if (Math.abs(score - bestScore) &lt;= 0.001) {
+                best.add(move);
+            }
+        }
+        return best.get(random.nextInt(best.size()));
+    }
+
+    // Move a marble hop by hop along its path.
+    private void play(Move move) {
+        busy = true;
+        selected = null;
+        targets = new HashMap&lt;&gt;();
+        int player = board.get(move.from());
+        hop(move, player, 0);
+    }
+
+    private void hop(Move move, int player, int step) {
+        board.put(move.path().get(step), -1);
+        int next = step + 1;
+        board.put(move.path().get(next), player);
+        lastPath = move.path().subList(0, next + 1);
+        Sound.play(Sound.Tone.of(700 + next * 60, 40, Sound.Wave.TRIANGLE, 0.12).attack(1));
+        show();
+        if (next &lt; move.path().size() - 1) {
+            later(STEP_TIME, () -&gt; hop(move, player, next));
+        } else {
+            busy = false;
+            endTurn(player);
+        }
+    }
+
+    private void endTurn(int player) {
+        if (hasWon(player, board)) {
+            winner = player;
+            if (players.get(player).human()) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            show();
+            return;
+        }
+        turn = (turn + 1) % players.size();
+        show();
+        if (!players.get(turn).human()) computerSoon();
+    }
+
+    private void computerSoon() {
+        busy = true;
+        later(COMPUTER_DELAY, () -&gt; {
+            busy = false;
+            play(bestMove(turn));
+        });
+    }
+
+    private void clickHole(Hex h) {
+        if (busy || winner != null || !players.get(turn).human()) return;
+        List&lt;Hex&gt; path = targets.get(h);
+        if (board.get(h) == turn) {
+            selected = h;
+            targets = new HashMap&lt;&gt;(reachable(h, board));
+        } else if (path != null) {
+            play(new Move(selected, h, path));
+            return;
+        } else {
+            selected = null;
+            targets = new HashMap&lt;&gt;();
+        }
+        show();
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private void show() {
+        if (boardView == null) return;
+        Player player = players.get(turn);
+        if (winner != null) {
+            statusText.setText(players.get(winner).human() &amp;&amp; !choice.equals("friend") ? "You win!" : players.get(winner).name() + " wins!");
+        } else if (player.human()) {
+            statusText.setText(choice.equals("friend") ? player.name() + "'s turn." : "Your turn: you are red.");
+        } else {
+            statusText.setText(player.name() + " is thinking...");
+        }
+        boardView.repaint();
+    }
+
+    /** The board is 26 units wide and 28 high, like the web version's viewBox. */
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(26 * U, 28 * U);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        private double sx(double x) {
+            return (x + 13) * U;
+        }
+
+        private double sy(double y) {
+            return (y + 14) * U;
+        }
+
+        private void circle(Graphics2D g, double cx, double cy, double r) {
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+        }
+
+        @Override protected void onPointer(int action, double px, double py, int id) {
+            if (action != UP) return;
+            double x = px / U - 13, y = py / U - 14;
+            Hex near = null;
+            double best = Double.MAX_VALUE;
+            for (Hex h : HOLES) {
+                double[] p = pixel(h);
+                double d = Math.hypot(p[0] - x, p[1] - y);
+                if (d &lt; best) {
+                    best = d;
+                    near = h;
+                }
+            }
+            if (near != null &amp;&amp; best &lt; 0.9) clickHole(near);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            // The two triangles of the star, in wood.
+            for (int[] three : new int[][]{{2, 4, 0}, {3, 1, 5}}) {
+                Path2D path = new Path2D.Double();
+                for (int i = 0; i &lt; 3; i++) {
+                    double[] p = pixel(TIPS.get(three[i]));
+                    if (i == 0) path.moveTo(sx(p[0] * 1.13), sy(p[1] * 1.13));
+                    else path.lineTo(sx(p[0] * 1.13), sy(p[1] * 1.13));
+                }
+                path.closePath();
+                g.setColor(new Color(0xc8995e));
+                g.fill(path);
+                g.setStroke(new BasicStroke((float) (0.25 * U), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.setColor(new Color(0x8b5a2b));
+                g.draw(path);
+            }
+            // The holes, tinted in the corners of the players.
+            Map&lt;Integer, Color&gt; tint = new HashMap&lt;&gt;();
+            for (Player p : players) {
+                tint.put(p.corner(), p.color());
+                tint.putIfAbsent(p.goal(), p.color());
+            }
+            for (Hex h : HOLES) {
+                double[] p = pixel(h);
+                g.setColor(new Color(0x6b4423));
+                circle(g, sx(p[0]), sy(p[1]), 0.42 * U);
+                Color c = tint.get(cornerOf(h));
+                if (c != null) {
+                    g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 0x55));
+                    circle(g, sx(p[0]), sy(p[1]), 0.42 * U);
+                }
+            }
+            // The path of the last move.
+            if (lastPath != null &amp;&amp; lastPath.size() &gt; 1) {
+                Path2D path = new Path2D.Double();
+                for (int i = 0; i &lt; lastPath.size(); i++) {
+                    double[] p = pixel(lastPath.get(i));
+                    if (i == 0) path.moveTo(sx(p[0]), sy(p[1]));
+                    else path.lineTo(sx(p[0]), sy(p[1]));
+                }
+                g.setStroke(new BasicStroke((float) (0.16 * U), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10,
+                    new float[]{(float) (0.4 * U), (float) (0.3 * U)}, 0));
+                g.setColor(new Color(255, 255, 255, 0xbf));
+                g.draw(path);
+            }
+            // The marbles.
+            for (Hex h : HOLES) {
+                int owner = board.getOrDefault(h, -1);
+                if (owner &lt; 0) continue;
+                double[] p = pixel(h);
+                double cx = sx(p[0]), cy = sy(p[1]), r = 0.68 * U;
+                g.setColor(new Color(0, 0, 0, 0x60));
+                circle(g, cx, cy + 0.08 * U, r);
+                g.setColor(players.get(owner).color());
+                circle(g, cx, cy, r);
+                g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - r * 0.35, cy - r * 0.4), (float) (r * 0.9), new float[]{0, 1},
+                    new Color[]{new Color(255, 255, 255, 0x99), new Color(255, 255, 255, 0)}));
+                circle(g, cx, cy, r);
+                boolean picked = h.equals(selected);
+                g.setStroke(new BasicStroke((float) ((picked ? 0.22 : 0.08) * U)));
+                g.setColor(picked ? new Color(0xfff3b0) : new Color(0, 0, 0, 0x59));
+                g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            }
+            // Where the picked marble may go.
+            for (Hex h : targets.keySet()) {
+                double[] p = pixel(h);
+                g.setColor(new Color(0xfff3b0));
+                circle(g, sx(p[0]), sy(p[1]), 0.3 * U);
+                g.setStroke(new BasicStroke((float) (0.06 * U)));
+                g.setColor(new Color(0x8b5a2b));
+                g.draw(new Ellipse2D.Double(sx(p[0]) - 0.3 * U, sy(p[1]) - 0.3 * U, 0.6 * U, 0.6 * U));
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ChineseCheckers().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the path of the last move as a line.</li>
+    <li>Make the computer look two moves ahead, with minimax, in a two player game.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/chinese-checkers/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/chinese-checkers/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

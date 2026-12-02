@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "sudoku", "number": "03", "title": "Sudoku",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "puzzle", "backtracking", "recursion", "inputs", "regex", "keyboard", "arrow keys", "unique solution"],
     "keep_finished": True,
     "intro": [

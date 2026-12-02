@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "five-in-a-row", "number": "12", "title": "Five in a Row",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "gomoku", "luffarschack", "computer player", "ai", "score", "open ends", "pseudo-element", "nth-child", "radial-gradient", "css grid"],
     "keep_finished": True,
     "intro": [

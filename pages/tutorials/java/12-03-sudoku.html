@@ -1,0 +1,515 @@
+---
+layout: default
+title: "Sudoku"
+permalink: /tutorials/java/sudoku/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "sudoku", "backtracking", "recursion", "puzzle generation", "unique solution", "counting solutions", "2D arrays", "clone", "background thread", "Ui.background", "key bindings", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sudoku</h1>
+<p>A new Sudoku every game, from easy to expert, and always with exactly one solution. Making a puzzle is a nice piece of computer science: fill a board by backtracking, then take numbers away one by one, checking each time that the puzzle still has only one solution.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/sudoku/menu.webp" alt="The menu of Sudoku" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/sudoku/game.webp" alt="Sudoku running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>sudoku</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Sudoku.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Sudoku</code></pre>
+
+  <h2>Step 2: The rule</h2>
+<pre><code class="language-java">private static boolean canPlace(int[][] b, int row, int col, int n) {
+    for (int i = 0; i &lt; 9; i++) if (b[row][i] == n || b[i][col] == n) return false;
+    int br = row - row % 3, bc = col - col % 3;
+    for (int r = 0; r &lt; 3; r++) for (int c = 0; c &lt; 3; c++) if (b[br + r][bc + c] == n) return false;
+    return true;
+}</code></pre>
+  <p>A number fits in a square if it isn't already in its row, its column, or its box of 3 × 3. <code>row - row % 3</code> is the first row of the box.</p>
+
+  <h2>Step 3: Filling a board</h2>
+<pre><code class="language-java">private boolean fillBoard(int[][] b) {
+    for (int row = 0; row &lt; 9; row++) {
+        for (int col = 0; col &lt; 9; col++) {
+            if (b[row][col] != 0) continue;
+            List&lt;Integer&gt; numbers = new ArrayList&lt;&gt;(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9));
+            Collections.shuffle(numbers, random);
+            for (int n : numbers) {
+                if (canPlace(b, row, col, n)) {
+                    b[row][col] = n;
+                    if (fillBoard(b)) return true;
+                    b[row][col] = 0;  // didn't work: undo and try the next
+                }
+            }
+            return false;  // nothing fits here
+        }
+    }
+    return true;  // no empty squares left
+}</code></pre>
+  <p><strong>Backtracking</strong>: find the first empty square, and try the numbers 1 to 9 in a random order. For each that fits, put it in and fill the rest of the board, by calling the same method. If that works, done; if not, take the number out and try the next. If nothing fits, give up and let the caller try its next number. The random order makes every board different.</p>
+
+  <h2>Step 4: Counting solutions</h2>
+<pre><code class="language-java">// Count solutions up to a limit, always trying the square with the fewest choices first.
+private static int countSolutions(int[][] b, int limit) {
+    int bestRow = -1, bestCol = -1;
+    List&lt;Integer&gt; bestOptions = null;
+    for (int row = 0; row &lt; 9; row++) {
+        for (int col = 0; col &lt; 9; col++) {
+            if (b[row][col] != 0) continue;
+            List&lt;Integer&gt; options = new ArrayList&lt;&gt;();
+            for (int n = 1; n &lt;= 9; n++) if (canPlace(b, row, col, n)) options.add(n);
+            if (options.isEmpty()) return 0;  // a dead end
+            if (bestOptions == null || options.size() &lt; bestOptions.size()) {
+                bestRow = row;
+                bestCol = col;
+                bestOptions = options;
+            }
+        }
+    }
+    if (bestOptions == null) return 1;  // the board is full: that is one solution
+    int count = 0;
+    for (int n : bestOptions) {
+        b[bestRow][bestCol] = n;
+        count += countSolutions(b, limit - count);
+        if (count &gt;= limit) break;
+    }
+    b[bestRow][bestCol] = 0;
+    return count;
+}</code></pre>
+  <p>The same search, but counting the ways to finish the board instead of stopping at the first, and stopping at a limit. It always tries the empty square with the fewest choices first: a square with one choice is forced, and a square with none is a dead end found early. That makes it fast enough to run hundreds of times.</p>
+
+  <h2>Step 5: Making the puzzle</h2>
+<pre><code class="language-java">private int[][] makePuzzle(int[][] full, int givenCount) {
+    int[][] puzzle = new int[9][];
+    for (int r = 0; r &lt; 9; r++) puzzle[r] = full[r].clone();
+    int filled = 81;
+    List&lt;Integer&gt; squares = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; 81; i++) squares.add(i);
+    Collections.shuffle(squares, random);
+    for (int square : squares) {
+        if (filled &lt;= givenCount) break;
+        int r = square / 9, c = square % 9, value = puzzle[r][c];
+        puzzle[r][c] = 0;
+        if (countSolutions(puzzle, 2) == 1) filled--;
+        else puzzle[r][c] = value;  // put it back
+    }
+    return puzzle;
+}</code></pre>
+  <p>Take numbers away in a random order. After each, count the solutions, up to 2: if there is still exactly one, the number can go; if not, put it back. Stop when only as many are left as the level gives.</p>
+<pre><code class="language-java">private void newGame() {
+    game++;
+    int thisGame = game;
+    ready = false;
+    status = "Making a new puzzle...";
+    activeRow = activeCol = -1;
+    int count = given.get(level);
+    Ui.background(() -&gt; {
+        int[][] full = new int[9][9];
+        fillBoard(full);
+        return new int[][][]{full, makePuzzle(full, count)};
+    }, result -&gt; {
+        if (thisGame != game) return;
+        int[][] full = result[0], puzzle = result[1];
+        solution = full;
+        values = new int[9][];
+        fixed = new boolean[9][9];
+        for (int r = 0; r &lt; 9; r++) {
+            values[r] = puzzle[r].clone();
+            for (int c = 0; c &lt; 9; c++) fixed[r][c] = puzzle[r][c] != 0;
+        }
+        hinted = new boolean[9][9];
+        wrong = new boolean[9][9];
+        ready = true;
+        status = "";
+        show();
+    }, e -&gt; {});
+}</code></pre>
+  <p>This takes a moment for the hard levels, so it runs with <code>Ui.background</code>, and the board says "Making a new puzzle..." meanwhile. The arrays are cloned, row by row, since a 2D array is an array of arrays.</p>
+
+  <h2>Step 6: Playing</h2>
+<pre><code class="language-java">private void setValue(int n) {
+    if (activeRow &lt; 0 || !ready || fixed[activeRow][activeCol]) return;
+    values[activeRow][activeCol] = n;
+    wrong[activeRow][activeCol] = false;
+    status = "";
+    Sound.play(Sound.Tone.of(900, 40, Sound.Wave.TRIANGLE, 0.1).attack(1));
+    show();
+}</code></pre>
+<pre><code class="language-java">private void check() {
+    if (!ready) return;
+    int empty = 0, wrongCount = 0;
+    for (int r = 0; r &lt; 9; r++) {
+        for (int c = 0; c &lt; 9; c++) {
+            wrong[r][c] = false;
+            if (fixed[r][c]) continue;
+            if (values[r][c] == 0) empty++;
+            else if (values[r][c] != solution[r][c]) {
+                wrongCount++;
+                wrong[r][c] = true;
+            }
+        }
+    }
+    if (wrongCount &gt; 0) status = wrongCount + (wrongCount == 1 ? " number is" : " numbers are") + " wrong.";
+    else if (empty &gt; 0) status = "No mistakes so far. " + empty + (empty == 1 ? " square" : " squares") + " left.";
+    else {
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        status = "Solved! Well done!";
+    }
+    show();
+}</code></pre>
+  <p>Click a square, then a number, or type it. Check marks the wrong numbers red.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Start an easy game: 40 numbers given.</li>
+    <li>Put a wrong number in and press Check: it turns red.</li>
+    <li>Press Hint: the right number appears in the selected square.</li>
+    <li>Use the arrow keys to move, and the number keys to fill in.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Sudoku.java</strong></p>
+{% raw %}<pre><code class="language-java">// Sudoku: a new puzzle every game.
+//
+// 1. Fill an empty board with numbers in a random order, backing up
+//    whenever a square has nothing that fits: that is the solution.
+// 2. Take numbers away one by one, in a random order. After each one,
+//    count the solutions (stopping at 2): if there is more than one, put
+//    the number back. So the puzzle always has exactly one solution.
+//
+// Making a puzzle takes a moment, so it is done on a thread of its own.
+
+import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class Sudoku extends Game {
+    static final double BOARD = 400, PAD = 3, CELL = (BOARD - 2 * PAD - 4) / 9;
+
+    private final Map&lt;String, Integer&gt; given = Map.of("easy", 40, "medium", 35, "hard", 30, "expert", 25);
+    private final List&lt;String&gt; levels = List.of("easy", "medium", "hard", "expert");
+    private final Random random = new Random();
+
+    private String level = "easy";
+    private int[][] solution = new int[9][9];
+    private int[][] values = new int[9][9];         // what is on the board now
+    private boolean[][] fixed = new boolean[9][9];  // given numbers and hints can't be changed
+    private boolean[][] hinted = new boolean[9][9];
+    private boolean[][] wrong = new boolean[9][9];
+    private int activeRow = -1, activeCol = -1;
+    private boolean ready = false;
+    private String status = "";
+    private int game = 0;
+
+    private BoardView board;
+    private Ui.Text statusText;
+
+    public Sudoku() {
+        super("Sudoku");
+    }
+
+    @Override protected boolean canContinue() { return ready; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        level = prefs.get("level", "easy");
+        menu.add(choice("Difficulty", List.of("Easy", "Medium", "Hard", "Expert"), Math.max(0, levels.indexOf(level)), i -&gt; {
+            level = levels.get(i);
+            prefs.put("level", level);
+        }));
+    }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    private void newGame() {
+        game++;
+        int thisGame = game;
+        ready = false;
+        status = "Making a new puzzle...";
+        activeRow = activeCol = -1;
+        int count = given.get(level);
+        Ui.background(() -&gt; {
+            int[][] full = new int[9][9];
+            fillBoard(full);
+            return new int[][][]{full, makePuzzle(full, count)};
+        }, result -&gt; {
+            if (thisGame != game) return;
+            int[][] full = result[0], puzzle = result[1];
+            solution = full;
+            values = new int[9][];
+            fixed = new boolean[9][9];
+            for (int r = 0; r &lt; 9; r++) {
+                values[r] = puzzle[r].clone();
+                for (int c = 0; c &lt; 9; c++) fixed[r][c] = puzzle[r][c] != 0;
+            }
+            hinted = new boolean[9][9];
+            wrong = new boolean[9][9];
+            ready = true;
+            status = "";
+            show();
+        }, e -&gt; {});
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!ready &amp;&amp; game == 0) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Sudoku"));
+        board = new BoardView();
+        card.add(Ui.gap(10));
+        card.add(board);
+        card.add(Ui.gap(20));
+        JPanel pad = Ui.grid(5, 6);
+        for (String label : List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "×")) {
+            Ui.Button b = Ui.button(label, Ui.Style.BLACK, 18, () -&gt; setValue(label.equals("×") ? 0 : Integer.parseInt(label)));
+            if (label.equals("×")) b.setToolTipText("Erase");
+            pad.add(b);
+        }
+        card.add(pad);
+        card.add(Ui.gap(16));
+        card.add(Ui.grid(3, 6, Ui.button("Check", Ui.Style.BLACK, 16, this::check), Ui.button("Hint", Ui.Style.BLACK, 16, this::hint),
+            Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+                newGame();
+                show();
+            })));
+        statusText = Ui.text("", 17, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        card.add(Ui.gap(8));
+        card.add(Ui.text("Click a square, then a number. The keys 1 to 9, the arrows and Delete work too.", 13, Ui.MUTED));
+        // The keyboard: numbers, Delete or Backspace to erase, and the arrows to move.
+        InputMap keys = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        for (int n = 1; n &lt;= 9; n++) {
+            int value = n;
+            keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_0 + n, 0), "n" + n);
+            keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_NUMPAD0 + n, 0), "n" + n);
+            card.getActionMap().put("n" + n, action(() -&gt; setValue(value)));
+        }
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "erase");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "erase");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_0, 0), "erase");
+        card.getActionMap().put("erase", action(() -&gt; setValue(0)));
+        int[][] arrows = {{KeyEvent.VK_UP, -1, 0}, {KeyEvent.VK_DOWN, 1, 0}, {KeyEvent.VK_LEFT, 0, -1}, {KeyEvent.VK_RIGHT, 0, 1}};
+        for (int[] a : arrows) {
+            keys.put(KeyStroke.getKeyStroke(a[0], 0), "move" + a[0]);
+            card.getActionMap().put("move" + a[0], action(() -&gt; {
+                if (activeRow &lt; 0) select(4, 4);
+                else select((activeRow + a[1] + 9) % 9, (activeCol + a[2] + 9) % 9);
+            }));
+        }
+        show();
+        return page.root();
+    }
+
+    private static Action action(Runnable r) {
+        return new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { r.run(); }
+        };
+    }
+
+    // --- Making a puzzle -------------------------------------------------------------------
+
+    private static boolean canPlace(int[][] b, int row, int col, int n) {
+        for (int i = 0; i &lt; 9; i++) if (b[row][i] == n || b[i][col] == n) return false;
+        int br = row - row % 3, bc = col - col % 3;
+        for (int r = 0; r &lt; 3; r++) for (int c = 0; c &lt; 3; c++) if (b[br + r][bc + c] == n) return false;
+        return true;
+    }
+
+    private boolean fillBoard(int[][] b) {
+        for (int row = 0; row &lt; 9; row++) {
+            for (int col = 0; col &lt; 9; col++) {
+                if (b[row][col] != 0) continue;
+                List&lt;Integer&gt; numbers = new ArrayList&lt;&gt;(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9));
+                Collections.shuffle(numbers, random);
+                for (int n : numbers) {
+                    if (canPlace(b, row, col, n)) {
+                        b[row][col] = n;
+                        if (fillBoard(b)) return true;
+                        b[row][col] = 0;  // didn't work: undo and try the next
+                    }
+                }
+                return false;  // nothing fits here
+            }
+        }
+        return true;  // no empty squares left
+    }
+
+    // Count solutions up to a limit, always trying the square with the fewest choices first.
+    private static int countSolutions(int[][] b, int limit) {
+        int bestRow = -1, bestCol = -1;
+        List&lt;Integer&gt; bestOptions = null;
+        for (int row = 0; row &lt; 9; row++) {
+            for (int col = 0; col &lt; 9; col++) {
+                if (b[row][col] != 0) continue;
+                List&lt;Integer&gt; options = new ArrayList&lt;&gt;();
+                for (int n = 1; n &lt;= 9; n++) if (canPlace(b, row, col, n)) options.add(n);
+                if (options.isEmpty()) return 0;  // a dead end
+                if (bestOptions == null || options.size() &lt; bestOptions.size()) {
+                    bestRow = row;
+                    bestCol = col;
+                    bestOptions = options;
+                }
+            }
+        }
+        if (bestOptions == null) return 1;  // the board is full: that is one solution
+        int count = 0;
+        for (int n : bestOptions) {
+            b[bestRow][bestCol] = n;
+            count += countSolutions(b, limit - count);
+            if (count &gt;= limit) break;
+        }
+        b[bestRow][bestCol] = 0;
+        return count;
+    }
+
+    private int[][] makePuzzle(int[][] full, int givenCount) {
+        int[][] puzzle = new int[9][];
+        for (int r = 0; r &lt; 9; r++) puzzle[r] = full[r].clone();
+        int filled = 81;
+        List&lt;Integer&gt; squares = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 81; i++) squares.add(i);
+        Collections.shuffle(squares, random);
+        for (int square : squares) {
+            if (filled &lt;= givenCount) break;
+            int r = square / 9, c = square % 9, value = puzzle[r][c];
+            puzzle[r][c] = 0;
+            if (countSolutions(puzzle, 2) == 1) filled--;
+            else puzzle[r][c] = value;  // put it back
+        }
+        return puzzle;
+    }
+
+    // --- Playing ---------------------------------------------------------------------------
+
+    private void select(int r, int c) {
+        activeRow = r;
+        activeCol = c;
+        show();
+    }
+
+    private void setValue(int n) {
+        if (activeRow &lt; 0 || !ready || fixed[activeRow][activeCol]) return;
+        values[activeRow][activeCol] = n;
+        wrong[activeRow][activeCol] = false;
+        status = "";
+        Sound.play(Sound.Tone.of(900, 40, Sound.Wave.TRIANGLE, 0.1).attack(1));
+        show();
+    }
+
+    private void check() {
+        if (!ready) return;
+        int empty = 0, wrongCount = 0;
+        for (int r = 0; r &lt; 9; r++) {
+            for (int c = 0; c &lt; 9; c++) {
+                wrong[r][c] = false;
+                if (fixed[r][c]) continue;
+                if (values[r][c] == 0) empty++;
+                else if (values[r][c] != solution[r][c]) {
+                    wrongCount++;
+                    wrong[r][c] = true;
+                }
+            }
+        }
+        if (wrongCount &gt; 0) status = wrongCount + (wrongCount == 1 ? " number is" : " numbers are") + " wrong.";
+        else if (empty &gt; 0) status = "No mistakes so far. " + empty + (empty == 1 ? " square" : " squares") + " left.";
+        else {
+            Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            status = "Solved! Well done!";
+        }
+        show();
+    }
+
+    // Fill in the selected square, or a random open one, with the right number.
+    private void hint() {
+        if (!ready) return;
+        int r = activeRow, c = activeCol;
+        if (r &lt; 0 || fixed[r][c]) {
+            List&lt;int[]&gt; open = new ArrayList&lt;&gt;();
+            for (int i = 0; i &lt; 81; i++) if (!fixed[i / 9][i % 9] &amp;&amp; values[i / 9][i % 9] != solution[i / 9][i % 9]) open.add(new int[]{i / 9, i % 9});
+            if (open.isEmpty()) return;
+            int[] cell = open.get(random.nextInt(open.size()));
+            r = cell[0];
+            c = cell[1];
+        }
+        values[r][c] = solution[r][c];
+        wrong[r][c] = false;
+        hinted[r][c] = true;
+        fixed[r][c] = true;  // a hint is always right, so lock it
+        status = "";
+        show();
+    }
+
+    private void show() {
+        if (board == null) return;
+        board.repaint();
+        statusText.setText(status);
+    }
+
+    /** The 9 x 9 board, with thicker lines between the 3 x 3 boxes. */
+    final class BoardView extends CanvasView {
+        BoardView() {
+            super(BOARD, BOARD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        private double edge(int i) {
+            return PAD + i * CELL + (i / 3) * 2;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != DOWN) return;
+            for (int r = 0; r &lt; 9; r++) {
+                for (int c = 0; c &lt; 9; c++) {
+                    if (x &gt;= edge(c) &amp;&amp; x &lt; edge(c) + CELL &amp;&amp; y &gt;= edge(r) &amp;&amp; y &lt; edge(r) + CELL) select(r, c);
+                }
+            }
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            g.setColor(Color.BLACK);
+            g.fill(new Rectangle2D.Double(0, 0, BOARD, BOARD));
+            for (int r = 0; r &lt; 9; r++) {
+                for (int c = 0; c &lt; 9; c++) {
+                    double x = edge(c), y = edge(r);
+                    boolean related = activeRow &gt;= 0 &amp;&amp; (r == activeRow || c == activeCol || (r / 3 == activeRow / 3 &amp;&amp; c / 3 == activeCol / 3));
+                    boolean isGiven = fixed[r][c] &amp;&amp; !hinted[r][c];
+                    Color bg = r == activeRow &amp;&amp; c == activeCol ? new Color(0xcfe0fa) : wrong[r][c] ? new Color(0xffdddd)
+                        : hinted[r][c] ? new Color(0xd0f0d0) : isGiven ? new Color(0xe0e0e0) : related ? new Color(0xeef3fb) : Color.WHITE;
+                    g.setColor(new Color(0xcccccc));
+                    g.fill(new Rectangle2D.Double(x, y, CELL, CELL));
+                    g.setColor(bg);
+                    g.fill(new Rectangle2D.Double(x + 0.5, y + 0.5, CELL - 1, CELL - 1));
+                    if (ready &amp;&amp; values[r][c] != 0) {
+                        g.setColor(wrong[r][c] ? new Color(0xbb0000) : Ui.INK);
+                        g.setFont(Ui.font(24, isGiven));
+                        Ui.centerText(g, String.valueOf(values[r][c]), x + CELL / 2, y + CELL / 2);
+                    }
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Sudoku().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add notes: small numbers in a square, for the ones you think could go there.</li>
+    <li>Make the hardest puzzle you can: take away as many as possible while it stays unique.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/sudoku/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/sudoku/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

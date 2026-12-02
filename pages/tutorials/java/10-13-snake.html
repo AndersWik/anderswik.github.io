@@ -1,0 +1,433 @@
+---
+layout: default
+title: "Snake"
+permalink: /tutorials/java/snake/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "snake", "arcade", "grid", "record", "List", "game loop", "CanvasView", "update", "key bindings", "InputMap", "ActionMap", "swipe", "mouse drag", "Preferences", "best score", "Map.of"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Snake</h1>
+<p>The classic: steer the snake to the food, grow longer, and don't hit the walls or yourself. Every piece of food makes it a little faster. Turn with the arrow keys or by dragging the mouse; quick presses are kept in a short list, so none are lost between two moves.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/snake/menu.webp" alt="The menu of Snake" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/snake/game.webp" alt="Snake running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>snake</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Snake.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Snake</code></pre>
+
+  <h2>Step 2: The snake</h2>
+<pre><code class="language-java">private record Square(int x, int y) {}</code></pre>
+<pre><code class="language-java">private String screen = "ready";  // "ready", "playing", "paused", "gameOver"
+private List&lt;Square&gt; snake = new ArrayList&lt;&gt;();  // the head first
+private String direction = "right";
+private final List&lt;String&gt; turns = new ArrayList&lt;&gt;();  // turns asked for, not done yet
+private Square food = null;
+private int score = 0;
+private double delay = START_DELAY, sinceMove = 0;
+private boolean started = false;</code></pre>
+  <p>The snake is a list of squares, the head first. Moving is adding a new head in front and taking the last square of the tail away; eating is the same, but keeping the tail, so the snake is one longer.</p>
+<pre><code class="language-java">static final Map&lt;String, int[]&gt; DIRECTIONS = Map.of("up", new int[]{0, -1}, "down", new int[]{0, 1}, "left", new int[]{-1, 0},
+    "right", new int[]{1, 0});</code></pre>
+<pre><code class="language-java">static final Map&lt;String, String&gt; OPPOSITE = Map.of("up", "down", "down", "up", "left", "right", "right", "left");</code></pre>
+
+  <h2>Step 3: Moving</h2>
+<pre><code class="language-java">private void step() {
+    if (!turns.isEmpty()) direction = turns.remove(0);
+    Square head = snake.get(0);
+    int[] m = DIRECTIONS.get(direction);
+    Square next = new Square(head.x() + m[0], head.y() + m[1]);
+    boolean eats = food != null &amp;&amp; next.x() == food.x() &amp;&amp; next.y() == food.y();
+    List&lt;Square&gt; body = eats ? snake : snake.subList(0, snake.size() - 1);
+    boolean hitWall = next.x() &lt; 0 || next.x() &gt;= CELLS || next.y() &lt; 0 || next.y() &gt;= CELLS;
+    boolean hitSelf = body.stream().anyMatch(s -&gt; s.x() == next.x() &amp;&amp; s.y() == next.y());
+    if (hitWall || hitSelf) {
+        gameOver();
+        return;
+    }
+    snake.add(0, next);  // a new head in front...
+    if (eats) {
+        score++;
+        delay = Math.max(FASTEST, delay - SPEED_UP);
+        Sound.play(Sound.Tone.of(660, 60, Sound.Wave.SQUARE, 0.08), Sound.Tone.of(990, 80, Sound.Wave.SQUARE, 0.08).delay(60));
+        placeFood();
+    } else {
+        snake.remove(snake.size() - 1);  // ...and the last square of the tail away
+    }
+}</code></pre>
+  <p>The new head is the old one plus the direction. It hits the wall if it is off the board, and itself if it lands on its body. The tip of the tail moves away in the same step, so the head may move onto where the tail was: unless it eats, the body to check is the snake without its last square, <code>subList(0, size - 1)</code>.</p>
+<pre><code class="language-java">private void placeFood() {
+    List&lt;Square&gt; free = new ArrayList&lt;&gt;();
+    for (int y = 0; y &lt; CELLS; y++) for (int x = 0; x &lt; CELLS; x++) if (!onSnake(x, y)) free.add(new Square(x, y));
+    food = free.isEmpty() ? null : free.get(random.nextInt(free.size()));
+}</code></pre>
+  <p>Food goes on a random free square: make the list of free squares, and pick one.</p>
+
+  <h2>Step 4: Timing</h2>
+<pre><code class="language-java">@Override protected void update(double dt) {
+    time += dt;
+    if (!screen.equals("playing")) return;
+    sinceMove += dt * 1000;
+    while (sinceMove &gt;= delay &amp;&amp; screen.equals("playing")) {
+        sinceMove -= delay;
+        step();
+    }
+}</code></pre>
+  <p>The game loop runs every frame, but the snake only moves every <code>delay</code> milliseconds: the time is added up in <code>sinceMove</code>, and a step is taken each time it passes the delay. The delay goes down by 4 ms with each piece of food, down to 60.</p>
+
+  <h2>Step 5: Turning</h2>
+<pre><code class="language-java">private void turn(String to) {
+    String last = turns.isEmpty() ? direction : turns.get(turns.size() - 1);
+    if (to.equals(last) || to.equals(OPPOSITE.get(last)) || turns.size() &gt;= 3) return;
+    turns.add(to);
+}</code></pre>
+  <p>Turns are kept in a list of at most three, done one per step. Pressing up and then left quickly between two steps would otherwise lose the up. A turn back the way the snake came, or the same way again, is ignored.</p>
+{% raw %}<pre><code class="language-java">InputMap keys = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+String[][] bindings = {{"UP", "up"}, {"W", "up"}, {"DOWN", "down"}, {"S", "down"}, {"LEFT", "left"}, {"A", "left"},
+    {"RIGHT", "right"}, {"D", "right"}};
+for (String[] b : bindings) {
+    keys.put(KeyStroke.getKeyStroke(b[0]), "turn-" + b[1]);
+    card.getActionMap().put("turn-" + b[1], action(() -&gt; {
+        if (!screen.equals("playing")) go();
+        else turn(b[1]);
+    }));
+}</code></pre>{% endraw %}
+  <p>The arrow keys and W, A, S, D are bound with an <code>InputMap</code> and <code>ActionMap</code>, as in the <a href="/tutorials/java/calculator/">calculator</a>. A drag of the mouse turns too, once it has gone 30 pixels one way.</p>
+
+  <h2>Step 6: Drawing</h2>
+<pre><code class="language-java">@Override protected void draw(Ctx ctx) {
+    ctx.fillStyle("#111111");
+    ctx.fillRect(0, 0, BOARD, BOARD);
+    ctx.fillStyle("#161616");
+    for (int y = 0; y &lt; CELLS; y++) for (int x = y % 2; x &lt; CELLS; x += 2) ctx.fillRect(x * SIZE, y * SIZE, SIZE, SIZE);
+    if (food != null) {
+        ctx.fillStyle("#e53935");
+        ctx.beginPath();
+        ctx.arc(food.x() * SIZE + SIZE / 2, food.y() * SIZE + SIZE / 2, SIZE / 2 - 3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    for (int i = 0; i &lt; snake.size(); i++) {
+        Square s = snake.get(i);
+        int light = i == 0 ? 60 : 45 - Math.min(20, i);
+        ctx.fillStyle("hsl(120, 70%, " + light + "%)");
+        ctx.fillRect(s.x() * SIZE + 1, s.y() * SIZE + 1, SIZE - 2, SIZE - 2);
+    }
+    if (!snake.isEmpty()) {
+        Square head = snake.get(0);
+        int[] m = DIRECTIONS.get(direction);
+        double cx = head.x() * SIZE + SIZE / 2 + m[0] * SIZE / 5, cy = head.y() * SIZE + SIZE / 2 + m[1] * SIZE / 5;
+        ctx.fillStyle("black");
+        for (int side : new int[]{-1, 1}) {
+            ctx.beginPath();
+            ctx.arc(cx + m[1] * side * SIZE / 5, cy + m[0] * side * SIZE / 5, SIZE / 10, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    ctx.textAlign("left");
+    ctx.fillStyle("white");
+    ctx.font("16px Arial");
+    ctx.fillText("Score: " + score, 10, 22);
+    ctx.textAlign("right");
+    ctx.fillStyle("#888888");
+    ctx.fillText("Best: " + best(), BOARD - 10, 22);
+    boolean blink = (int) (time * 2) % 2 == 0;
+    switch (screen) {
+        case "ready" -&gt; message(ctx, "Snake", List.of("Arrow keys to turn.", blink ? "Press space or click to start" : ""));
+        case "paused" -&gt; message(ctx, "Pause", List.of(blink ? "Press space or click to go on" : ""));
+        case "gameOver" -&gt; message(ctx, "Game over", List.of("Score: " + score + "   Best: " + best(), "Press space to play again"));
+        default -&gt; { }
+    }
+}</code></pre>
+  <p>A dark checkerboard, the red food, and the snake in green, the head lighter and the body darker towards the tail, with <code>hsl()</code> colors. The eyes sit to the front of the head, on both sides, whichever way it goes.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Press space: the snake starts going right.</li>
+    <li>Press up and left very quickly: it turns twice, one step apart.</li>
+    <li>Press left while going right: nothing.</li>
+    <li>Eat ten pieces: it is clearly faster.</li>
+    <li>Beat your best: it is saved.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Snake.java</strong></p>
+{% raw %}<pre><code class="language-java">// Snake: eat the food and grow, and don't hit the walls or yourself.
+//
+// The board is 20 x 20 squares, drawn on a canvas of 480 x 480. The snake
+// moves one square every `delay` ms, a little faster for each piece of
+// food. Key presses are kept in a short list of turns, so quick presses are
+// not lost between two moves.
+
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class Snake extends Game {
+    static final int CELLS = 20;               // the board is 20 x 20 squares
+    static final double START_DELAY = 150;     // ms between two moves at the start
+    static final double FASTEST = 60;          // never faster than this
+    static final double SPEED_UP = 4;          // ms faster for each piece of food
+    static final double SWIPE = 30;            // how far the mouse must be dragged to count as a swipe
+    static final double BOARD = 480;
+    static final double SIZE = BOARD / CELLS;  // one square
+    static final Map&lt;String, int[]&gt; DIRECTIONS = Map.of("up", new int[]{0, -1}, "down", new int[]{0, 1}, "left", new int[]{-1, 0},
+        "right", new int[]{1, 0});
+    static final Map&lt;String, String&gt; OPPOSITE = Map.of("up", "down", "down", "up", "left", "right", "right", "left");
+
+    private record Square(int x, int y) {}
+
+    private final Random random = new Random();
+    private String screen = "ready";  // "ready", "playing", "paused", "gameOver"
+    private List&lt;Square&gt; snake = new ArrayList&lt;&gt;();  // the head first
+    private String direction = "right";
+    private final List&lt;String&gt; turns = new ArrayList&lt;&gt;();  // turns asked for, not done yet
+    private Square food = null;
+    private int score = 0;
+    private double delay = START_DELAY, sinceMove = 0;
+    private boolean started = false;
+
+    private BoardView board;
+
+    public Snake() {
+        super("Snake");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !screen.equals("gameOver"); }
+
+    @Override protected void onNewGame() {
+        newGame();
+        screen = "ready";
+    }
+
+    @Override protected void onLeaveGame() {
+        if (screen.equals("playing")) screen = "paused";
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Snake"));
+        board = new BoardView();
+        card.add(board);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Turn the snake with the arrow keys (or W, A, S and D), or drag the mouse on the board: up, down, left or right.",
+            "Eat the red food to grow one square longer. Every piece of food makes the snake a little faster.",
+            "Don't hit the walls, or yourself.",
+            "Press the space bar to start and to pause.")));
+        InputMap keys = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        String[][] bindings = {{"UP", "up"}, {"W", "up"}, {"DOWN", "down"}, {"S", "down"}, {"LEFT", "left"}, {"A", "left"},
+            {"RIGHT", "right"}, {"D", "right"}};
+        for (String[] b : bindings) {
+            keys.put(KeyStroke.getKeyStroke(b[0]), "turn-" + b[1]);
+            card.getActionMap().put("turn-" + b[1], action(() -&gt; {
+                if (!screen.equals("playing")) go();
+                else turn(b[1]);
+            }));
+        }
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "space");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_P, 0), "space");
+        card.getActionMap().put("space", action(() -&gt; {
+            if (screen.equals("playing")) screen = "paused";
+            else go();
+        }));
+        board.startLoop();
+        return page.root();
+    }
+
+    private static Action action(Runnable r) {
+        return new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { r.run(); }
+        };
+    }
+
+    // Start, go on after a pause, or play again.
+    private void go() {
+        if (screen.equals("gameOver")) newGame();
+        screen = "playing";
+    }
+
+    private int best() {
+        return prefs.getInt("best", 0);
+    }
+
+    private void newGame() {
+        int middle = CELLS / 2;
+        snake = new ArrayList&lt;&gt;(List.of(new Square(middle, middle), new Square(middle - 1, middle), new Square(middle - 2, middle)));
+        direction = "right";
+        turns.clear();
+        score = 0;
+        delay = START_DELAY;
+        sinceMove = 0;
+        placeFood();
+        started = true;
+    }
+
+    private void placeFood() {
+        List&lt;Square&gt; free = new ArrayList&lt;&gt;();
+        for (int y = 0; y &lt; CELLS; y++) for (int x = 0; x &lt; CELLS; x++) if (!onSnake(x, y)) free.add(new Square(x, y));
+        food = free.isEmpty() ? null : free.get(random.nextInt(free.size()));
+    }
+
+    private boolean onSnake(int x, int y) {
+        return snake.stream().anyMatch(s -&gt; s.x() == x &amp;&amp; s.y() == y);
+    }
+
+    private void turn(String to) {
+        String last = turns.isEmpty() ? direction : turns.get(turns.size() - 1);
+        if (to.equals(last) || to.equals(OPPOSITE.get(last)) || turns.size() &gt;= 3) return;
+        turns.add(to);
+    }
+
+    private void step() {
+        if (!turns.isEmpty()) direction = turns.remove(0);
+        Square head = snake.get(0);
+        int[] m = DIRECTIONS.get(direction);
+        Square next = new Square(head.x() + m[0], head.y() + m[1]);
+        boolean eats = food != null &amp;&amp; next.x() == food.x() &amp;&amp; next.y() == food.y();
+        List&lt;Square&gt; body = eats ? snake : snake.subList(0, snake.size() - 1);
+        boolean hitWall = next.x() &lt; 0 || next.x() &gt;= CELLS || next.y() &lt; 0 || next.y() &gt;= CELLS;
+        boolean hitSelf = body.stream().anyMatch(s -&gt; s.x() == next.x() &amp;&amp; s.y() == next.y());
+        if (hitWall || hitSelf) {
+            gameOver();
+            return;
+        }
+        snake.add(0, next);  // a new head in front...
+        if (eats) {
+            score++;
+            delay = Math.max(FASTEST, delay - SPEED_UP);
+            Sound.play(Sound.Tone.of(660, 60, Sound.Wave.SQUARE, 0.08), Sound.Tone.of(990, 80, Sound.Wave.SQUARE, 0.08).delay(60));
+            placeFood();
+        } else {
+            snake.remove(snake.size() - 1);  // ...and the last square of the tail away
+        }
+    }
+
+    private void gameOver() {
+        if (score &gt; best()) prefs.putInt("best", score);
+        screen = "gameOver";
+        Sound.play(Sound.Tone.of(300, 500, Sound.Wave.SAWTOOTH, 0.12).to(60));
+    }
+
+    final class BoardView extends CanvasView {
+        private double swipeX, swipeY, time = 0;
+        private boolean swiping = false;
+
+        BoardView() {
+            super(BOARD, BOARD);
+        }
+
+        @Override protected void update(double dt) {
+            time += dt;
+            if (!screen.equals("playing")) return;
+            sinceMove += dt * 1000;
+            while (sinceMove &gt;= delay &amp;&amp; screen.equals("playing")) {
+                sinceMove -= delay;
+                step();
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == DOWN) {
+                if (!screen.equals("playing")) {
+                    go();
+                    return;
+                }
+                swipeX = x;
+                swipeY = y;
+                swiping = true;
+            } else if (action == MOVE) {
+                if (!swiping || !screen.equals("playing")) return;
+                double dx = x - swipeX, dy = y - swipeY;
+                if (Math.max(Math.abs(dx), Math.abs(dy)) &lt; SWIPE) return;
+                if (Math.abs(dx) &gt; Math.abs(dy)) turn(dx &gt; 0 ? "right" : "left");
+                else turn(dy &gt; 0 ? "down" : "up");
+                swipeX = x;
+                swipeY = y;
+            } else {
+                swiping = false;
+            }
+        }
+
+        private void text(Ctx ctx, String text, double x, double y, int size) {
+            ctx.fillStyle("white");
+            ctx.font(size + "px Arial");
+            ctx.textAlign("center");
+            ctx.fillText(text, x, y);
+        }
+
+        private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.65)");
+            ctx.fillRect(0, 0, BOARD, BOARD);
+            text(ctx, title, BOARD / 2, BOARD / 2 - 50, 40);
+            for (int i = 0; i &lt; lines.size(); i++) text(ctx, lines.get(i), BOARD / 2, BOARD / 2 + i * 28, 18);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            ctx.fillStyle("#111111");
+            ctx.fillRect(0, 0, BOARD, BOARD);
+            ctx.fillStyle("#161616");
+            for (int y = 0; y &lt; CELLS; y++) for (int x = y % 2; x &lt; CELLS; x += 2) ctx.fillRect(x * SIZE, y * SIZE, SIZE, SIZE);
+            if (food != null) {
+                ctx.fillStyle("#e53935");
+                ctx.beginPath();
+                ctx.arc(food.x() * SIZE + SIZE / 2, food.y() * SIZE + SIZE / 2, SIZE / 2 - 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            for (int i = 0; i &lt; snake.size(); i++) {
+                Square s = snake.get(i);
+                int light = i == 0 ? 60 : 45 - Math.min(20, i);
+                ctx.fillStyle("hsl(120, 70%, " + light + "%)");
+                ctx.fillRect(s.x() * SIZE + 1, s.y() * SIZE + 1, SIZE - 2, SIZE - 2);
+            }
+            if (!snake.isEmpty()) {
+                Square head = snake.get(0);
+                int[] m = DIRECTIONS.get(direction);
+                double cx = head.x() * SIZE + SIZE / 2 + m[0] * SIZE / 5, cy = head.y() * SIZE + SIZE / 2 + m[1] * SIZE / 5;
+                ctx.fillStyle("black");
+                for (int side : new int[]{-1, 1}) {
+                    ctx.beginPath();
+                    ctx.arc(cx + m[1] * side * SIZE / 5, cy + m[0] * side * SIZE / 5, SIZE / 10, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+            ctx.textAlign("left");
+            ctx.fillStyle("white");
+            ctx.font("16px Arial");
+            ctx.fillText("Score: " + score, 10, 22);
+            ctx.textAlign("right");
+            ctx.fillStyle("#888888");
+            ctx.fillText("Best: " + best(), BOARD - 10, 22);
+            boolean blink = (int) (time * 2) % 2 == 0;
+            switch (screen) {
+                case "ready" -&gt; message(ctx, "Snake", List.of("Arrow keys to turn.", blink ? "Press space or click to start" : ""));
+                case "paused" -&gt; message(ctx, "Pause", List.of(blink ? "Press space or click to go on" : ""));
+                case "gameOver" -&gt; message(ctx, "Game over", List.of("Score: " + score + "   Best: " + best(), "Press space to play again"));
+                default -&gt; { }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Snake().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the snake go through the walls and come out on the other side.</li>
+    <li>Add a golden food that is worth 5 and disappears after a few seconds.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/snake/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/snake/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

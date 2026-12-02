@@ -1,0 +1,1301 @@
+---
+layout: default
+title: 31 (Scat)
+permalink: /tutorials/web/thirty-one/
+chapter: "07"
+chapter_title: "Card games"
+keywords: [javascript, game, cards, 31, thirty-one, scat, blitz, card game, computer player, strategy, CSS cards, setTimeout, Web Audio, noise]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>31 (Scat)</h1>
+  <p>31, also called Scat or Blitz, is a quick card game for two or more players. Everyone has three cards, and a hand is worth the points of its best suit: an ace 11, a picture card 10, and the rest their number. Take a card, throw a card, and knock when you think your hand is the best. The lower hand loses a life.</p>
+  <p>The cards are the same CSS cards as in <a href="/tutorials/web/blackjack/">Blackjack</a> and <a href="/tutorials/web/crazy-eights/">Crazy Eights</a>. The new parts are counting a hand by its best suit, a turn in two halves, and a computer player that decides when to knock.</p>
+  <p><a href="/assets/tutorials/thirty-one.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>thirty-one.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The computer's cards are at the top, the deck and the pile in the middle, and your cards at the bottom. The deck and the pile are buttons, as you take a card by clicking one of them:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;31&lt;/h1&gt;
+  &lt;p class="aka"&gt;Also called Scat or Blitz&lt;/p&gt;
+  &lt;div class="table"&gt;
+    &lt;div id="opponent" class="player"&gt;&lt;/div&gt;
+    &lt;div id="opponent-hand" class="hand" aria-label="The computer's cards"&gt;&lt;/div&gt;
+    &lt;div class="middle"&gt;
+      &lt;button type="button" id="deck" class="pile" aria-label="Draw a card from the deck"&gt;&lt;/button&gt;
+      &lt;button type="button" id="discard" class="pile" aria-label="Take the top card of the pile"&gt;&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div id="hand" class="hand" aria-label="Your cards"&gt;&lt;/div&gt;
+    &lt;div id="you" class="player"&gt;&lt;/div&gt;
+  &lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;div class="buttons"&gt;
+    &lt;button type="button" id="knock" disabled&gt;Knock&lt;/button&gt;
+    &lt;button type="button" id="next" hidden&gt;Next round&lt;/button&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Get as close to &lt;strong&gt;31&lt;/strong&gt; as you can, in cards of one suit. An ace counts 11, a king, queen and jack 10, and the rest their number. Only your best suit counts: A♥ K♥ 4♣ is 21.&lt;/li&gt;
+      &lt;li&gt;Three cards of the same rank, like three 7s, are worth 30½.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Your turn:&lt;/strong&gt; take a card from the deck or the top card of the pile, then throw one of your four cards on the pile. You can't throw back the card you just took from the pile.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;Knock&lt;/strong&gt; instead of taking a card when you think you have the most. The other player gets one last turn, then both hands are shown. You can't knock on your first turn of a round.&lt;/li&gt;
+      &lt;li&gt;The lower hand loses a life. If the one who knocked has the lower hand, they lose two. On a tie the knocker is safe, and the other player loses a life.&lt;/li&gt;
+      &lt;li&gt;&lt;strong&gt;31&lt;/strong&gt; (an ace and two tens of one suit) wins at once: the other player loses a life.&lt;/li&gt;
+      &lt;li&gt;You each have three lives. Lose them all and you lose the game.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>When it's time to throw a card, the cards you may throw stand up, with a gold edge:</p>
+  <pre><code class="language-css">.hand .playing-card.can {
+    transform: translateY(-8px);
+    cursor: pointer;
+}</code></pre>
+  <p>The cards that don't count, the ones outside your best suit, are a little darker:</p>
+  <pre><code class="language-css">.playing-card.dim .front {
+    filter: brightness(0.7);
+}</code></pre>
+
+  <h2>Step 2: Counting a hand</h2>
+  <p>An ace is worth 11, a king, queen and jack 10, and the rest their number:</p>
+  <pre><code class="language-javascript">function cardPoints(card) {
+    if (card.value === "A") {
+        return 11;
+    }
+    if (card.value === "J" || card.value === "Q" || card.value === "K") {
+        return 10;
+    }
+    return Number(card.value);
+}</code></pre>
+  <p>Only one suit counts: the best one. <code>suitPoints</code> adds up the cards of one suit, and <code>handValue</code> tries all four and keeps the highest. Three of a kind is a special hand, worth 30½:</p>
+  <pre><code class="language-javascript">function handValue(hand) {
+    if (hand.length === 3 &amp;&amp; hand.every(function (c) { return c.value === hand[0].value; })) {
+        return 30.5;
+    }
+    return Math.max.apply(null, SUITS.map(function (s) { return suitPoints(hand, s); }));
+}
+
+function suitPoints(hand, s) {
+    return hand.reduce(function (sum, c) { return c.suit === s ? sum + cardPoints(c) : sum; }, 0);
+}</code></pre>
+  <p><code>Math.max.apply(null, list)</code> gives the highest number in a list. A♥ K♥ 4♣ is 21 in hearts and 4 in clubs, so the hand is worth 21.</p>
+
+  <h2>Step 3: A round</h2>
+  <p>Each player gets three cards, and one card is turned up to start the pile. The deal goes to the other player every round, and the player after the dealer starts. Three cards that make 31 straight from the deal win at once:</p>
+  <pre><code class="language-javascript">function newRound() {
+    deck = newDeck();
+    hands = [deck.splice(0, 3), deck.splice(0, 3)];
+    pile = [deck.pop()];
+    turns = [0, 0];
+    knocker = null;
+    taken = null;
+    dealer = other(dealer);
+    current = other(dealer);
+    nextButton.hidden = true;
+    // A hand of 31 from the deal wins straight away.
+    const blitz = [0, 1].filter(function (p) { return handValue(hands[p]) === 31; });
+    if (blitz.length &gt; 0) {
+        endRound(blitz.length === 2 ? null : blitz[0], "deal");
+        return;
+    }
+    say(current === 0 ? "New round. You start." : "New round. Ada starts.");
+    startTurn();
+}</code></pre>
+  <p>When the deck runs out, the pile is shuffled into a new deck, all but its top card:</p>
+  <pre><code class="language-javascript">function drawCard() {
+    if (deck.length === 0) {
+        const top = pile.pop();
+        deck = shuffle(pile);
+        pile = [top];
+    }
+    return deck.pop();
+}</code></pre>
+
+  <h2>Step 4: Your turn, in two halves</h2>
+  <p>A turn has two halves, kept in <code>phase</code>: first you take a card (<code>"take"</code>), then you throw one (<code>"throw"</code>). Taking the top of the pile remembers the card in <code>taken</code>, as it may not go straight back:</p>
+  <pre><code class="language-javascript">function takeFromPile() {
+    if (!yourTurn("take")) {
+        return;
+    }
+    const card = pile.pop();
+    hands[0].push(card);
+    taken = card;
+    phase = "throw";
+    flick();
+    say("You take " + cardName(card) + ". Now throw another card on the pile.");
+    show(card);
+}
+
+function throwCard(card) {
+    if (!yourTurn("throw")) {
+        return;
+    }
+    if (card === taken) {
+        say("You can't throw back the card you took from the pile. Throw another one.");
+        return;
+    }
+    hands[0].splice(hands[0].indexOf(card), 1);
+    pile.push(card);
+    snap();
+    say("You throw " + cardName(card) + ".");
+    endTurn(0);
+}</code></pre>
+  <p>After the throw, a hand of 31 wins the round. If not, it's the other player's turn:</p>
+  <pre><code class="language-javascript">function endTurn(player) {
+    turns[player]++;
+    if (handValue(hands[player]) === 31) {
+        endRound(player, "31");
+        return;
+    }
+    current = other(player);
+    startTurn();
+}</code></pre>
+
+  <h2>Step 5: Knocking</h2>
+  <p>Instead of taking a card, a player can knock, but not on their first turn of the round. The other player gets one last turn:</p>
+  <pre><code class="language-javascript">function knock(player) {
+    knocker = player;
+    turns[player]++;
+    knockSound();
+    say(player === 0 ? "You knock!" : "Ada knocks!");
+    current = other(player);
+    startTurn();
+}</code></pre>
+  <p>That last turn is easy to code: when the turn comes back to the player who knocked, the round is over, and the hands are shown:</p>
+  <pre><code class="language-javascript">function startTurn() {
+    taken = null;
+    // Back to the one who knocked: everyone has had their last turn.
+    if (knocker === current) {
+        showdown();
+        return;
+    }
+    phase = "take";
+    show();
+    if (current === 1) {
+        const thisGame = game;
+        setTimeout(function () {
+            if (thisGame === game) {
+                computerTurn();
+            }
+        }, COMPUTER_PAUSE);
+        return;
+    }
+    if (knocker !== null) {
+        sayMore("Your last turn.");
+    } else {
+        sayMore(turns[0] === 0 ? "Your turn: take a card from the deck or the pile." :
+            "Your turn: take a card, or knock.");
+    }
+}</code></pre>
+  <p>The lower hand loses a life. Knocking with the lower hand costs two, and on a tie the knocker is safe:</p>
+  <pre><code class="language-javascript">function showdown() {
+    const k = knocker;
+    const o = other(k);
+    const kv = handValue(hands[k]);
+    const ov = handValue(hands[o]);
+    let loser;
+    let lost = 1;
+    if (kv &lt; ov) {
+        loser = k;
+        lost = 2;
+    } else {
+        loser = o;
+    }
+    lives[loser] = Math.max(0, lives[loser] - lost);
+    const text = "You have " + valueText(handValue(hands[0])) + ", Ada has " + valueText(handValue(hands[1])) + ". " +
+        (kv === ov ? "A tie, and the knocker is safe. " : "") +
+        (loser === 0 ? "You lose " : "Ada loses ") + (lost === 2 ? "two lives" : "a life") +
+        (lost === 2 ? " for knocking with the lower hand." : ".");
+    finish(loser, text);
+}</code></pre>
+
+  <h2>Step 6: The computer player</h2>
+  <p>With four cards, the computer tries throwing each one, and keeps the three worth the most. When two choices are worth the same, it keeps more cards of one suit, as they can grow into a better hand, and throws the cheaper card. <code>keep</code> is the card taken from the pile, which it may not throw:</p>
+  <pre><code class="language-javascript">function bestThrow(hand, keep) {
+    let best = null;
+    let bestScore = -Infinity;
+    hand.forEach(function (card) {
+        if (card === keep) {
+            return;
+        }
+        const rest = hand.filter(function (c) { return c !== card; });
+        const most = Math.max.apply(null, SUITS.map(function (s) {
+            return rest.filter(function (c) { return c.suit === s; }).length;
+        }));
+        const score = handValue(rest) + most * 0.3 - cardPoints(card) * 0.01;
+        if (score &gt; bestScore) {
+            bestScore = score;
+            best = card;
+        }
+    });
+    const rest = hand.filter(function (c) { return c !== best; });
+    return { card: best, value: handValue(rest) };
+}</code></pre>
+  <p>It knocks when its hand is good enough. Early in a round it waits for 27 or 28 points, and the longer the round goes on, the less it asks for, down to 22, as your hand has had time to grow too:</p>
+  <pre><code class="language-javascript">function wantsToKnock(value) {
+    if (knocker !== null || turns[1] === 0) {
+        return false;
+    }
+    const need = Math.max(22, 28 - turns[1]) + (Math.random() &lt; 0.5 ? 0 : 1);
+    return value &gt;= need;
+}</code></pre>
+  <p>If it doesn't knock, it takes the top of the pile when that card makes its hand better, and otherwise draws from the deck:</p>
+  <pre><code class="language-javascript">function computerTurn() {
+    if (current !== 1 || phase !== "take") {
+        return;
+    }
+    const hand = hands[1];
+    const value = handValue(hand);
+    if (wantsToKnock(value)) {
+        knock(1);
+        return;
+    }
+    // Take the top of the pile if it makes the hand better, else draw.
+    const top = topCard();
+    const withTop = bestThrow(hand.concat([top]), top);
+    let text;
+    if (withTop.value &gt; value) {
+        pile.pop();
+        hand.push(top);
+        taken = top;
+        text = "Ada takes " + cardName(top) + " from the pile";
+    } else {
+        hand.push(drawCard());
+        taken = null;
+        text = "Ada draws from the deck";
+    }
+    flick();
+    const thrown = bestThrow(hand, taken).card;
+    hand.splice(hand.indexOf(thrown), 1);
+    pile.push(thrown);
+    setTimeout(snap, 150);
+    say(text + " and throws " + cardName(thrown) + ".");
+    endTurn(1);
+}</code></pre>
+  <p>The computer's turn starts with a <code>setTimeout</code> in <code>startTurn</code>, so you can see what it does. In 300 test games against a simple player, every game went to the end, every hand had three cards between turns, and the 52 cards were always all there: in the deck, the pile or a hand.</p>
+
+  <h2>Step 7: Showing which cards count</h2>
+  <p>When the hands are shown, the cards outside the best suit are dimmed, so you can see how the points were counted. Three of a kind counts all three cards, so nothing is dimmed then:</p>
+  <pre><code class="language-javascript">function bestSuit(hand) {
+    return SUITS.reduce(function (a, b) { return suitPoints(hand, b) &gt; suitPoints(hand, a) ? b : a; });
+}
+
+function markCounting(elements, hand) {
+    if (handValue(hand) === 30.5) {
+        return;
+    }
+    const s = bestSuit(hand);
+    hand.forEach(function (card, i) {
+        if (card.suit !== s) {
+            elements[i].classList.add("dim");
+        }
+    });
+}</code></pre>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Take the top of the pile, and try to throw it straight back: it should say no.</li>
+    <li>Try to knock on your first turn: the button should be grey. Knock on your second turn, and check that the computer gets one more turn before the hands are shown.</li>
+    <li>Knock with a poor hand, and check that you lose two lives.</li>
+    <li>Collect three cards of one suit, and check that the points under your hand are right.</li>
+    <li>Play until someone is out of lives, and start again.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>thirty-one.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;31 (Scat)&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 640px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 16px;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* --- The table -------------------------------------------------------------- */
+
+    /* Green felt with a wooden rail, as in Blackjack. The cards are sized in
+       em, so this font size sets how big they are. */
+    .table {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        padding: 16px 10px 22px;
+        border-radius: 16px;
+        background: radial-gradient(circle at 50% 40%, #2f7a52, #1d5136 80%);
+        box-shadow: inset 0 0 0 8px #6b4423, inset 0 0 20px rgba(0, 0, 0, 0.4);
+        font-size: 17px;
+    }
+
+    .aka {
+        margin: -6px 0 14px;
+        color: #666666;
+        font-size: 14px;
+    }
+
+    /* The computer's name and lives, its cards, the deck and the pile, your
+       cards, and your name and lives. */
+    .player {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 12px;
+        width: fit-content;
+        margin: 0 auto;
+        padding: 4px 12px;
+        border-radius: 10px;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: bold;
+    }
+
+    /* The player whose turn it is. */
+    .player.now {
+        background-color: rgba(255, 210, 63, 0.25);
+        box-shadow: 0 0 0 2px #ffd23f;
+    }
+
+    .lives {
+        color: #ff8080;
+        font-size: 18px;
+        letter-spacing: 2px;
+    }
+
+    .middle {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 28px;
+    }
+
+    .pile {
+        min-width: 4.6em;
+        min-height: 6.6em;
+        padding: 0;
+        border: none;
+        border-radius: 6px;
+        background: none;
+        font-size: inherit;
+    }
+
+    .pile:disabled {
+        cursor: default;
+    }
+
+    /* The deck and the pile, when you can take a card. */
+    .pile.can {
+        cursor: pointer;
+    }
+
+    .pile.can .playing-card .face {
+        box-shadow: 0 0 0 2px #ffd23f, -1px 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .pile.can:hover .playing-card,
+    .pile.can:focus-visible .playing-card {
+        transform: translateY(-4px);
+    }
+
+    .hand {
+        display: flex;
+        justify-content: center;
+        gap: 8px;
+        min-height: 6.6em;
+    }
+
+    .hand .playing-card {
+        transition: transform 0.15s, opacity 0.15s;
+    }
+
+    /* While throwing: the cards you may throw stand up, with a gold edge. */
+    .hand .playing-card.can {
+        transform: translateY(-8px);
+        cursor: pointer;
+    }
+
+    .hand .playing-card.can .front {
+        box-shadow: 0 0 0 2px #ffd23f, -1px 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .hand .playing-card.can:hover {
+        transform: translateY(-14px);
+    }
+
+    /* Cards that are not in the suit that counts. */
+    .playing-card.dim .front {
+        filter: brightness(0.7);
+    }
+
+    /* A card just taken, and a card just thrown on the pile. */
+    .playing-card.new {
+        animation: slide 0.3s ease-out;
+    }
+
+    @keyframes slide {
+        from {
+            transform: translateY(-40px) scale(0.85);
+            opacity: 0.4;
+        }
+    }
+
+    .playing-card.fly {
+        animation: fly 0.3s ease-out;
+    }
+
+    @keyframes fly {
+        from {
+            transform: translateY(30px) scale(0.85);
+            opacity: 0.4;
+        }
+    }
+
+    /* --- The cards, as in Blackjack, Hi-Lo and Klondike ------------------------ */
+
+    .playing-card {
+        position: relative;
+        width: 4.6em;
+        height: 6.6em;
+        transform-style: preserve-3d;
+        font-size: inherit;
+    }
+
+    .playing-card.down .front {
+        display: none;
+    }
+
+    .face {
+        position: absolute;
+        inset: 0;
+        border-radius: 6px;
+        box-shadow: -1px 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .front {
+        background-color: #ffffff;
+        border: 1px solid #c9c9c9;
+        color: #1a1a1a;
+        font-family: Georgia, "DejaVu Serif", "Times New Roman", serif;
+    }
+
+    .playing-card.red .front {
+        color: #c8102e;
+    }
+
+    .back {
+        background-color: #1d4fa8;
+        background-image:
+            repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 6px),
+            repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 6px);
+        border: 4px solid #ffffff;
+        outline: 1px solid #c9c9c9;
+        box-sizing: border-box;
+    }
+
+    .playing-card:not(.down) .back {
+        display: none;
+    }
+
+    .corner {
+        position: absolute;
+        font-size: 0.95em;
+        font-weight: bold;
+        line-height: 1;
+        text-align: center;
+    }
+
+    .corner.top {
+        top: 0.25em;
+        left: 0.25em;
+    }
+
+    .corner.bottom {
+        bottom: 0.25em;
+        right: 0.25em;
+        transform: rotate(180deg);
+    }
+
+    .pip {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 2.3em;
+    }
+
+    #status {
+        min-height: 3em;
+        margin: 12px 0 8px;
+        font-size: 17px;
+    }
+
+    .buttons {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+    }
+
+    .buttons button {
+        padding: 10px 22px;
+        border: none;
+        border-radius: 6px;
+        background-color: #222222;
+        color: #ffffff;
+        font-size: 16px;
+        cursor: pointer;
+    }
+
+    #knock:not(:disabled),
+    #next {
+        background-color: #e8b455;
+        color: #222222;
+    }
+
+    .buttons button:disabled {
+        opacity: 0.35;
+        cursor: default;
+    }
+
+    .rules {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        text-align: center;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    .rules ul {
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin: 8px 0;
+        line-height: 1.45;
+    }
+
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            padding: 12px;
+            margin: 8px;
+        }
+
+        .table {
+            font-size: 12px;
+        }
+
+        .hand {
+            gap: 5px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;31&lt;/h1&gt;
+    &lt;p class="aka"&gt;Also called Scat or Blitz&lt;/p&gt;
+    &lt;div class="table"&gt;
+      &lt;div id="opponent" class="player"&gt;&lt;/div&gt;
+      &lt;div id="opponent-hand" class="hand" aria-label="The computer's cards"&gt;&lt;/div&gt;
+      &lt;div class="middle"&gt;
+        &lt;button type="button" id="deck" class="pile" aria-label="Draw a card from the deck"&gt;&lt;/button&gt;
+        &lt;button type="button" id="discard" class="pile" aria-label="Take the top card of the pile"&gt;&lt;/button&gt;
+      &lt;/div&gt;
+      &lt;div id="hand" class="hand" aria-label="Your cards"&gt;&lt;/div&gt;
+      &lt;div id="you" class="player"&gt;&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;div class="buttons"&gt;
+      &lt;button type="button" id="knock" disabled&gt;Knock&lt;/button&gt;
+      &lt;button type="button" id="next" hidden&gt;Next round&lt;/button&gt;
+      &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Get as close to &lt;strong&gt;31&lt;/strong&gt; as you can, in cards of one suit. An ace counts 11, a king, queen and jack 10, and the rest their number. Only your best suit counts: A♥ K♥ 4♣ is 21.&lt;/li&gt;
+        &lt;li&gt;Three cards of the same rank, like three 7s, are worth 30½.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Your turn:&lt;/strong&gt; take a card from the deck or the top card of the pile, then throw one of your four cards on the pile. You can't throw back the card you just took from the pile.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;Knock&lt;/strong&gt; instead of taking a card when you think you have the most. The other player gets one last turn, then both hands are shown. You can't knock on your first turn of a round.&lt;/li&gt;
+        &lt;li&gt;The lower hand loses a life. If the one who knocked has the lower hand, they lose two. On a tie the knocker is safe, and the other player loses a life.&lt;/li&gt;
+        &lt;li&gt;&lt;strong&gt;31&lt;/strong&gt; (an ace and two tens of one suit) wins at once: the other player loses a life.&lt;/li&gt;
+        &lt;li&gt;You each have three lives. Lose them all and you lose the game.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * 31, also called Scat or Blitz: three cards each, and the best hand is
+     * the most points in one suit, up to 31. Take a card, throw a card, and
+     * knock when you think you have the most. You against the computer.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SUITS = ["♠", "♥", "♦", "♣"];
+    const SUIT_NAMES = { "♠": "spades", "♥": "hearts", "♦": "diamonds", "♣": "clubs" };
+    const VALUES = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+    const NAMES = ["You", "Ada"];
+    const LIVES = 3;
+    const COMPUTER_PAUSE = 1000;  // ms before the computer plays
+
+    const opponentBox = document.getElementById("opponent");
+    const opponentHand = document.getElementById("opponent-hand");
+    const deckButton = document.getElementById("deck");
+    const discardButton = document.getElementById("discard");
+    const handBox = document.getElementById("hand");
+    const youBox = document.getElementById("you");
+    const statusText = document.getElementById("status");
+    const knockButton = document.getElementById("knock");
+    const nextButton = document.getElementById("next");
+    const restartButton = document.getElementById("restart");
+
+    // --- State ---------------------------------------------------------------
+
+    let deck = [];
+    let pile = [];           // the thrown cards; the last one is on top
+    let hands = [[], []];    // hands[0] is yours, hands[1] the computer's
+    let lives = [LIVES, LIVES];
+    let turns = [0, 0];      // turns played this round, you can't knock on your first
+    let current = 0;         // whose turn it is
+    let dealer = 1;          // the other player starts the round
+    let knocker = null;      // who knocked this round, if anyone
+    let taken = null;        // the card taken from the pile this turn: it can't go back
+    let phase = "take";      // "take" (a card), "throw" (a card), "between" (rounds), "over"
+    let game = 0;            // goes up with every new game, to stop old timers
+
+    function isRed(card) {
+        return card.suit === "♥" || card.suit === "♦";
+    }
+
+    function topCard() {
+        return pile[pile.length - 1];
+    }
+
+    function other(player) {
+        return 1 - player;
+    }
+
+    // --- Cards ------------------------------------------------------------------
+
+    function newDeck() {
+        const cards = [];
+        SUITS.forEach(function (s) {
+            VALUES.forEach(function (v) {
+                cards.push({ suit: s, value: v });
+            });
+        });
+        return shuffle(cards);
+    }
+
+    function shuffle(cards) {
+        for (let i = cards.length - 1; i &gt; 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [cards[i], cards[j]] = [cards[j], cards[i]];
+        }
+        return cards;
+    }
+
+    // Ace 11, picture cards 10, the rest their number.
+    function cardPoints(card) {
+        if (card.value === "A") {
+            return 11;
+        }
+        if (card.value === "J" || card.value === "Q" || card.value === "K") {
+            return 10;
+        }
+        return Number(card.value);
+    }
+
+    // The points of a hand: the best suit, or 30½ for three of a kind.
+    function handValue(hand) {
+        if (hand.length === 3 &amp;&amp; hand.every(function (c) { return c.value === hand[0].value; })) {
+            return 30.5;
+        }
+        return Math.max.apply(null, SUITS.map(function (s) { return suitPoints(hand, s); }));
+    }
+
+    function suitPoints(hand, s) {
+        return hand.reduce(function (sum, c) { return c.suit === s ? sum + cardPoints(c) : sum; }, 0);
+    }
+
+    function valueText(value) {
+        return value === 30.5 ? "30½" : String(value);
+    }
+
+    // The suit that counts in a hand, to show which cards make the points.
+    function bestSuit(hand) {
+        return SUITS.reduce(function (a, b) { return suitPoints(hand, b) &gt; suitPoints(hand, a) ? b : a; });
+    }
+
+    // Take the top card of the deck. When the deck is empty, the pile is
+    // shuffled into a new deck, all but its top card.
+    function drawCard() {
+        if (deck.length === 0) {
+            const top = pile.pop();
+            deck = shuffle(pile);
+            pile = [top];
+        }
+        return deck.pop();
+    }
+
+    function cardName(card) {
+        return card.value + card.suit;
+    }
+
+    // --- Rounds -------------------------------------------------------------------
+
+    function newGame() {
+        game++;
+        lives = [LIVES, LIVES];
+        dealer = 0;              // newRound passes the deal on: Ada deals first, so you start
+        newRound();
+    }
+
+    function newRound() {
+        deck = newDeck();
+        hands = [deck.splice(0, 3), deck.splice(0, 3)];
+        pile = [deck.pop()];
+        turns = [0, 0];
+        knocker = null;
+        taken = null;
+        dealer = other(dealer);
+        current = other(dealer);
+        nextButton.hidden = true;
+        // A hand of 31 from the deal wins straight away.
+        const blitz = [0, 1].filter(function (p) { return handValue(hands[p]) === 31; });
+        if (blitz.length &gt; 0) {
+            endRound(blitz.length === 2 ? null : blitz[0], "deal");
+            return;
+        }
+        say(current === 0 ? "New round. You start." : "New round. Ada starts.");
+        startTurn();
+    }
+
+    function startTurn() {
+        taken = null;
+        // Back to the one who knocked: everyone has had their last turn.
+        if (knocker === current) {
+            showdown();
+            return;
+        }
+        phase = "take";
+        show();
+        if (current === 1) {
+            const thisGame = game;
+            setTimeout(function () {
+                if (thisGame === game) {
+                    computerTurn();
+                }
+            }, COMPUTER_PAUSE);
+            return;
+        }
+        if (knocker !== null) {
+            sayMore("Your last turn.");
+        } else {
+            sayMore(turns[0] === 0 ? "Your turn: take a card from the deck or the pile." :
+                "Your turn: take a card, or knock.");
+        }
+    }
+
+    // After a card is thrown: 31 wins at once, else it's the other player's turn.
+    function endTurn(player) {
+        turns[player]++;
+        if (handValue(hands[player]) === 31) {
+            endRound(player, "31");
+            return;
+        }
+        current = other(player);
+        startTurn();
+    }
+
+    function knock(player) {
+        knocker = player;
+        turns[player]++;
+        knockSound();
+        say(player === 0 ? "You knock!" : "Ada knocks!");
+        current = other(player);
+        startTurn();
+    }
+
+    // Both hands are shown. The lower one loses a life, or two if it's the
+    // knocker's. On a tie the knocker is safe.
+    function showdown() {
+        const k = knocker;
+        const o = other(k);
+        const kv = handValue(hands[k]);
+        const ov = handValue(hands[o]);
+        let loser;
+        let lost = 1;
+        if (kv &lt; ov) {
+            loser = k;
+            lost = 2;
+        } else {
+            loser = o;
+        }
+        lives[loser] = Math.max(0, lives[loser] - lost);
+        const text = "You have " + valueText(handValue(hands[0])) + ", Ada has " + valueText(handValue(hands[1])) + ". " +
+            (kv === ov ? "A tie, and the knocker is safe. " : "") +
+            (loser === 0 ? "You lose " : "Ada loses ") + (lost === 2 ? "two lives" : "a life") +
+            (lost === 2 ? " for knocking with the lower hand." : ".");
+        finish(loser, text);
+    }
+
+    // A round won with 31: from the deal, or after a turn. Winner null when
+    // both got 31 from the deal, and nobody loses.
+    function endRound(winner, how) {
+        let text;
+        let loser = null;
+        if (winner === null) {
+            text = "You both got 31 from the deal! Nobody loses a life.";
+        } else {
+            loser = other(winner);
+            lives[loser] = Math.max(0, lives[loser] - 1);
+            text = (winner === 0 ? "31! You win the round" : "Ada has 31 and wins the round") +
+                (how === "deal" ? " straight from the deal" : "") + ". " +
+                (loser === 0 ? "You lose a life." : "Ada loses a life.");
+        }
+        finish(loser, text);
+    }
+
+    function finish(loser, text) {
+        if (lives[0] === 0 || lives[1] === 0) {
+            phase = "over";
+            if (lives[1] === 0) {
+                say(text + " Ada is out of lives: you win the game! 🎉");
+                cheer();
+            } else {
+                say(text + " You are out of lives: Ada wins the game.");
+                loseSound();
+            }
+        } else {
+            phase = "between";
+            say(text);
+            if (loser === 1) {
+                cheer();
+            } else if (loser === 0) {
+                loseSound();
+            }
+        }
+        show();
+    }
+
+    function say(text) {
+        statusText.textContent = text;
+    }
+
+    function sayMore(text) {
+        statusText.textContent = (statusText.textContent ? statusText.textContent + " " : "") + text;
+    }
+
+    // --- Your moves ----------------------------------------------------------------
+
+    function yourTurn(wanted) {
+        return current === 0 &amp;&amp; phase === wanted;
+    }
+
+    function takeFromDeck() {
+        if (!yourTurn("take")) {
+            return;
+        }
+        const card = drawCard();
+        hands[0].push(card);
+        taken = null;
+        phase = "throw";
+        flick();
+        say("You draw " + cardName(card) + ". Now throw a card on the pile.");
+        show(card);
+    }
+
+    function takeFromPile() {
+        if (!yourTurn("take")) {
+            return;
+        }
+        const card = pile.pop();
+        hands[0].push(card);
+        taken = card;
+        phase = "throw";
+        flick();
+        say("You take " + cardName(card) + ". Now throw another card on the pile.");
+        show(card);
+    }
+
+    function throwCard(card) {
+        if (!yourTurn("throw")) {
+            return;
+        }
+        if (card === taken) {
+            say("You can't throw back the card you took from the pile. Throw another one.");
+            return;
+        }
+        hands[0].splice(hands[0].indexOf(card), 1);
+        pile.push(card);
+        snap();
+        say("You throw " + cardName(card) + ".");
+        endTurn(0);
+    }
+
+    function canKnock() {
+        return yourTurn("take") &amp;&amp; knocker === null &amp;&amp; turns[0] &gt; 0;
+    }
+
+    // --- The computer ----------------------------------------------------------------
+
+    // The best three of four cards: which card to throw, and the points left.
+    // The points decide; on a tie it keeps more cards of one suit, which can
+    // grow into a better hand, and throws the cheaper card.
+    function bestThrow(hand, keep) {
+        let best = null;
+        let bestScore = -Infinity;
+        hand.forEach(function (card) {
+            if (card === keep) {
+                return;
+            }
+            const rest = hand.filter(function (c) { return c !== card; });
+            const most = Math.max.apply(null, SUITS.map(function (s) {
+                return rest.filter(function (c) { return c.suit === s; }).length;
+            }));
+            const score = handValue(rest) + most * 0.3 - cardPoints(card) * 0.01;
+            if (score &gt; bestScore) {
+                bestScore = score;
+                best = card;
+            }
+        });
+        const rest = hand.filter(function (c) { return c !== best; });
+        return { card: best, value: handValue(rest) };
+    }
+
+    // Knock when the hand is good enough. Early in a round that takes more
+    // points than later, when the other hand has had time to grow.
+    function wantsToKnock(value) {
+        if (knocker !== null || turns[1] === 0) {
+            return false;
+        }
+        const need = Math.max(22, 28 - turns[1]) + (Math.random() &lt; 0.5 ? 0 : 1);
+        return value &gt;= need;
+    }
+
+    function computerTurn() {
+        if (current !== 1 || phase !== "take") {
+            return;
+        }
+        const hand = hands[1];
+        const value = handValue(hand);
+        if (wantsToKnock(value)) {
+            knock(1);
+            return;
+        }
+        // Take the top of the pile if it makes the hand better, else draw.
+        const top = topCard();
+        const withTop = bestThrow(hand.concat([top]), top);
+        let text;
+        if (withTop.value &gt; value) {
+            pile.pop();
+            hand.push(top);
+            taken = top;
+            text = "Ada takes " + cardName(top) + " from the pile";
+        } else {
+            hand.push(drawCard());
+            taken = null;
+            text = "Ada draws from the deck";
+        }
+        flick();
+        const thrown = bestThrow(hand, taken).card;
+        hand.splice(hand.indexOf(thrown), 1);
+        pile.push(thrown);
+        setTimeout(snap, 150);
+        say(text + " and throws " + cardName(thrown) + ".");
+        endTurn(1);
+    }
+
+    // --- Sound -----------------------------------------------------------------------------
+
+    let audio = null;
+
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    function noise(seconds, loudness, frequency) {
+        if (!audio) {
+            return;
+        }
+        const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * seconds), audio.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i &lt; data.length; i++) {
+            data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+        }
+        const source = audio.createBufferSource();
+        source.buffer = buffer;
+        const filter = audio.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = frequency;
+        const volume = audio.createGain();
+        volume.gain.value = loudness;
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+    }
+
+    // A card put down on the pile, one slid off the deck, and a knock on the table.
+    function snap() {
+        noise(0.06, 0.5, 2500);
+    }
+
+    function flick() {
+        noise(0.12, 0.3, 4000);
+    }
+
+    function knockSound() {
+        noise(0.08, 1.2, 180);
+        setTimeout(function () { noise(0.08, 1.2, 180); }, 140);
+    }
+
+    function tones(frequencies, step) {
+        if (!audio) {
+            return;
+        }
+        frequencies.forEach(function (f, k) {
+            const osc = audio.createOscillator();
+            const volume = audio.createGain();
+            const start = audio.currentTime + k * step;
+            osc.type = "triangle";
+            osc.frequency.value = f;
+            volume.gain.setValueAtTime(0.12, start);
+            volume.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+            osc.connect(volume).connect(audio.destination);
+            osc.start(start);
+            osc.stop(start + 0.25);
+        });
+    }
+
+    function cheer() {
+        tones([523, 659, 784], 0.1);
+    }
+
+    function loseSound() {
+        tones([392, 330, 262], 0.14);
+    }
+
+    // --- Showing it --------------------------------------------------------------------------
+
+    // A card, as in Blackjack and Crazy Eights.
+    function cardElement(card, faceUp) {
+        const element = document.createElement("div");
+        element.className = "playing-card";
+        if (!faceUp) {
+            element.classList.add("down");
+        } else if (isRed(card)) {
+            element.classList.add("red");
+        }
+        element.setAttribute("role", "img");
+        element.setAttribute("aria-label", faceUp ? card.value + " of " + SUIT_NAMES[card.suit] : "A card, face down");
+        const front = document.createElement("div");
+        front.className = "face front";
+        if (faceUp) {
+            front.innerHTML =
+                '&lt;span class="corner top"&gt;' + card.value + "&lt;br&gt;" + card.suit + "&lt;/span&gt;" +
+                '&lt;span class="pip"&gt;' + card.suit + "&lt;/span&gt;" +
+                '&lt;span class="corner bottom"&gt;' + card.value + "&lt;br&gt;" + card.suit + "&lt;/span&gt;";
+        }
+        const back = document.createElement("div");
+        back.className = "face back";
+        element.append(front, back);
+        return element;
+    }
+
+    // Three lives as hearts, the lost ones empty.
+    function livesText(n) {
+        return "♥".repeat(n) + "♡".repeat(LIVES - n);
+    }
+
+    // The cards that make the points stand out; the others are dimmed.
+    function markCounting(elements, hand) {
+        if (handValue(hand) === 30.5) {
+            return;
+        }
+        const s = bestSuit(hand);
+        hand.forEach(function (card, i) {
+            if (card.suit !== s) {
+                elements[i].classList.add("dim");
+            }
+        });
+    }
+
+    function nameLine(box, player, shown) {
+        box.innerHTML = "";
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = NAMES[player] + (shown ? " · " + valueText(handValue(hands[player])) : "") +
+            (knocker === player ? " · knocked" : "");
+        const hearts = document.createElement("span");
+        hearts.className = "lives";
+        hearts.textContent = livesText(lives[player]);
+        hearts.setAttribute("aria-label", lives[player] + (lives[player] === 1 ? " life" : " lives"));
+        box.append(name, hearts);
+        box.classList.toggle("now", current === player &amp;&amp; (phase === "take" || phase === "throw"));
+    }
+
+    // fresh: the card you just took, so it slides in.
+    function show(fresh) {
+        const reveal = phase === "between" || phase === "over";
+
+        // The computer's cards, face down until the round is over.
+        nameLine(opponentBox, 1, reveal);
+        opponentHand.innerHTML = "";
+        const theirs = hands[1].map(function (card) { return cardElement(card, reveal); });
+        if (reveal) {
+            markCounting(theirs, hands[1]);
+        }
+        theirs.forEach(function (e) { opponentHand.appendChild(e); });
+
+        // The deck, face down, and the pile, face up.
+        const taking = yourTurn("take");
+        deckButton.innerHTML = "";
+        deckButton.appendChild(cardElement(null, false));
+        deckButton.disabled = !taking;
+        deckButton.classList.toggle("can", taking);
+        discardButton.innerHTML = "";
+        if (pile.length &gt; 0) {
+            const top = cardElement(topCard(), true);
+            if (!taking) {
+                top.classList.add("fly");
+            }
+            discardButton.appendChild(top);
+            discardButton.setAttribute("aria-label", "Take the " + topCard().value + " of " + SUIT_NAMES[topCard().suit] + " from the pile");
+        }
+        discardButton.disabled = !taking || pile.length === 0;
+        discardButton.classList.toggle("can", taking);
+
+        // Your hand, sorted by suit and rank. While throwing, every card you may
+        // throw stands up.
+        handBox.innerHTML = "";
+        const throwing = yourTurn("throw");
+        const sorted = hands[0].slice().sort(function (a, b) {
+            return SUITS.indexOf(a.suit) - SUITS.indexOf(b.suit) || VALUES.indexOf(a.value) - VALUES.indexOf(b.value);
+        });
+        const mine = sorted.map(function (card) {
+            const element = cardElement(card, true);
+            if (card === fresh) {
+                element.classList.add("new");
+            }
+            if (throwing &amp;&amp; card !== taken) {
+                element.classList.add("can");
+                element.setAttribute("aria-label", "Throw the " + card.value + " of " + SUIT_NAMES[card.suit]);
+                element.setAttribute("role", "button");
+                element.tabIndex = 0;
+            }
+            element.addEventListener("click", function () {
+                startAudio();
+                throwCard(card);
+            });
+            element.addEventListener("keydown", function (event) {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    throwCard(card);
+                }
+            });
+            return element;
+        });
+        if (!throwing) {
+            markCounting(mine, sorted);
+        }
+        mine.forEach(function (e) { handBox.appendChild(e); });
+        nameLine(youBox, 0, !throwing);
+
+        knockButton.disabled = !canKnock();
+        nextButton.hidden = phase !== "between";
+        restartButton.textContent = phase === "over" ? "Play again" : "New game";
+    }
+
+    deckButton.addEventListener("click", function () {
+        startAudio();
+        takeFromDeck();
+    });
+    discardButton.addEventListener("click", function () {
+        startAudio();
+        takeFromPile();
+    });
+    knockButton.addEventListener("click", function () {
+        startAudio();
+        if (canKnock()) {
+            knock(0);
+        }
+    });
+    nextButton.addEventListener("click", function () {
+        startAudio();
+        if (phase === "between") {
+            newRound();
+        }
+    });
+    restartButton.addEventListener("click", function () {
+        startAudio();
+        newGame();
+    });
+
+    // --- Start --------------------------------------------------------------------------------
+
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make three aces worth 32, the best hand there is.</li>
+    <li>Add more computer players, each with three lives. The one who knocks still gets no more turns.</li>
+    <li>Let a player with no lives left stay in once more, "on the bike", before they are out.</li>
+    <li>Make the computer remember the cards you take from the pile, and stop throwing you cards of that suit.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>31 is played by tapping the cards, so it works well on a phone. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

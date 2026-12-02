@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "code", "number": "18", "title": "Code",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "code breaking", "mastermind", "bulls and cows", "counting",
                  "filter", "every", "base conversion", "all combinations", "computer player", "keyboard", "localStorage"],
     "intro": [
