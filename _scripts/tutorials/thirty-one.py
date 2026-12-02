@@ -1,7 +1,7 @@
 """The tutorial for thirty-one. Build it with: python3 _scripts/make-tutorial.py thirty-one"""
 
 SPEC = {
-    "slug": "thirty-one", "number": "01", "title": "31 (Scat)",
+    "slug": "thirty-one", "number": "02", "title": "31 (Scat)",
     "chapter": "07", "chapter_title": "Card games",
     "keywords": ["javascript", "game", "cards", "31", "thirty-one", "scat", "blitz", "card game",
                  "computer player", "strategy", "CSS cards", "setTimeout", "Web Audio", "noise"],

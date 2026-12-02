@@ -1,8 +1,8 @@
 """The tutorial for crazy-eights. Build it with: python3 _scripts/make-tutorial.py crazy-eights"""
 
 SPEC = {
-    "slug": "crazy-eights", "number": "24", "title": "Crazy Eights",
-    "chapter": "08", "chapter_title": "Board games",
+    "slug": "crazy-eights", "number": "01", "title": "Crazy Eights",
+    "chapter": "07", "chapter_title": "Card games",
     "keywords": ["javascript", "game", "cards", "crazy eights", "card game", "turns", "computer players",
                  "strategy", "CSS cards", "setTimeout", "Web Audio", "noise"],
     "intro": [

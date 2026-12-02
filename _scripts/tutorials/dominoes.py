@@ -1,7 +1,7 @@
 """The tutorial for dominoes. Build it with: python3 _scripts/make-tutorial.py dominoes"""
 
 SPEC = {
-    "slug": "dominoes", "number": "25", "title": "Dominoes",
+    "slug": "dominoes", "number": "24", "title": "Dominoes",
     "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "canvas", "dominoes", "draw game", "boneyard", "layout",
                  "computer players", "responsive canvas", "turns"],
