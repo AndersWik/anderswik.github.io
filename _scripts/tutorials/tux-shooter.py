@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "tux-shooter", "number": "10", "title": "Tux Shooter",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "game loop", "requestAnimationFrame", "drawing with code", "bezierCurveTo", "gradients", "clip", "offscreen canvas", "Map", "mouse", "screens", "state machine", "levels", "Web Audio"],
     "open": "<a href=\"/assets/tux-shooter/standalone.html\">Open the finished game</a>",
     "finished": "assets/tux-shooter/standalone.html",

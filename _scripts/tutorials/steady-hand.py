@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "steady-hand", "number": "02", "title": "Steady Hand",
-    "chapter": "13", "chapter_title": "Mobile games",
+    "chapter": "14", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "canvas", "devicemotion", "rotationRate", "gyroscope", "sensor", "requestPermission", "spring", "damping", "physics", "clip", "vibrate", "pointermove", "localStorage"],
     "open": "<a href=\"/assets/tutorials/steady-hand.html\">Open the finished game</a> (on a phone, to feel the gyroscope)",
     "intro": [

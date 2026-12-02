@@ -1,0 +1,404 @@
+---
+layout: default
+title: "Five in a Row"
+permalink: /tutorials/android/five-in-a-row/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [kotlin, android, five in a row, gomoku, heuristic, scoring, open ends, candidates, Pair, destructuring, Elvis operator, custom view, Canvas]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Five in a Row</h1>
+<p>Five in a Row, also called Gomoku: take turns putting black and white stones on the points of a 15 by 15 board, and be the first with five in a line. The board is too big for the computer to look many moves ahead, so the hard computer <strong>scores</strong> every point instead: how good would a stone there be for me, and how good for you?</p>
+<p class="android-shots"><img src="/assets/tutorials/android/five-in-a-row/menu.webp" alt="The menu of Five in a Row" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/five-in-a-row/game.webp" alt="Five in a Row running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.fiveinarow</code> and the app name <strong>Five in Row</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.fiveinarow</code>.</p>
+
+  <h2>Step 2: Five in a line</h2>
+<pre><code class="language-kotlin">private fun lineFrom(row: Int, col: Int, dr: Int, dc: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    var r = row + dr
+    var c = col + dc
+    while (isInside(r, c) &amp;&amp; grid[r][c] == who) { line += r to c; r += dr; c += dc }
+    return line
+}</code></pre>
+<pre><code class="language-kotlin">private fun findWin(row: Int, col: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt;? {
+    for ((dr, dc) in directions) {
+        val line = listOf(row to col) + lineFrom(row, col, dr, dc, who) + lineFrom(row, col, -dr, -dc, who)
+        if (line.size &gt;= WIN) return line
+    }
+    return null
+}</code></pre>
+<pre><code class="language-kotlin">private fun play(row: Int, col: Int) {
+    if (over || grid[row][col] != 0) return
+    grid[row][col] = player
+    moves++
+    lastMove = row to col
+    Sound.play(Tone(if (player == 1) 520.0 else 620.0, 60, Wave.TRIANGLE, 0.2, toFreq = 300.0, attackMs = 1))
+    val line = findWin(row, col, player)
+    if (line != null) {
+        winning = line
+        over = true
+        status = "${names[player]} wins!"
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    } else if (moves == SIZE * SIZE) {
+        over = true
+        status = "The board is full. It's a draw!"
+    } else {
+        player = if (player == 1) 2 else 1
+        showTurn()
+        if (isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+    }
+    show()
+}</code></pre>
+  <p>As in <a href="/tutorials/android/four-in-a-row/">Four in a Row</a>, only lines through the new stone are counted, in four directions, both ways.</p>
+
+  <h2>Step 3: Where to look</h2>
+<pre><code class="language-kotlin">// The free points within "distance" of a stone: the only places worth thinking about.
+private fun candidates(distance: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val list = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    for (r in 0 until SIZE) for (c in 0 until SIZE) if (grid[r][c] == 0 &amp;&amp; hasNeighbor(r, c, distance)) list += r to c
+    return list.ifEmpty { listOf(7 to 7) }
+}</code></pre>
+<pre><code class="language-kotlin">private fun hasNeighbor(row: Int, col: Int, distance: Int): Boolean {
+    for (r in row - distance..row + distance) for (c in col - distance..col + distance) if (isInside(r, c) &amp;&amp; grid[r][c] != 0) return true
+    return false
+}</code></pre>
+  <p>Most of the 225 points are far from any stone, and not worth thinking about. The computer only looks at free points with a stone within one or two points of them. On an empty board, the only candidate is the middle.</p>
+<pre><code class="language-kotlin">private fun easyMove(): Pair&lt;Int, Int&gt; {
+    val choices = candidates(1)
+    return choices.find { (r, c) -&gt; findWin(r, c, COMPUTER) != null } ?: choices.find { (r, c) -&gt; findWin(r, c, HUMAN) != null } ?: choices.random()
+}</code></pre>
+  <p>The easy computer wins if it can, blocks if it must, and otherwise plays next to a stone at random. <code>findWin</code> works on an empty point too: it counts the stones next to it as if one were there.</p>
+
+  <h2>Step 4: Scoring a point</h2>
+<pre><code class="language-kotlin">private fun scorePoint(row: Int, col: Int, who: Int): Double {
+    var score = 0.0
+    for ((dr, dc) in directions) {
+        val forward = lineFrom(row, col, dr, dc, who)
+        val back = lineFrom(row, col, -dr, -dc, who)
+        val length = 1 + forward.size + back.size
+        val openEnds = isOpen(row + (forward.size + 1) * dr, col + (forward.size + 1) * dc) +
+            isOpen(row - (back.size + 1) * dr, col - (back.size + 1) * dc)
+        score += lineScore(length, openEnds)
+    }
+    return score
+}</code></pre>
+<pre><code class="language-kotlin">private fun isOpen(r: Int, c: Int) = if (isInside(r, c) &amp;&amp; grid[r][c] == 0) 1 else 0</code></pre>
+<pre><code class="language-kotlin">private fun lineScore(length: Int, openEnds: Int): Double {
+    if (length &gt;= WIN) return 100000.0
+    if (openEnds == 0) return 0.0 // blocked at both ends, it can never be five
+    val scores = mapOf(4 to listOf(1000, 10000), 3 to listOf(100, 1000), 2 to listOf(10, 100), 1 to listOf(1, 10))
+    return scores.getValue(length)[openEnds - 1].toDouble()
+}</code></pre>
+  <p>For each direction, a stone on the point would make a line of some length, with 0, 1 or 2 <strong>open ends</strong>: free points at the ends, where it can grow. A line closed at both ends can never be five, and is worth nothing. Each stone longer is worth ten times more, and two open ends ten times more than one: an open four can't be blocked at both ends, so it wins.</p>
+<pre><code class="language-kotlin">private fun hardMove(): Pair&lt;Int, Int&gt; {
+    var best = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    var bestScore = Double.NEGATIVE_INFINITY
+    candidates(2).forEach { (r, c) -&gt;
+        val score = scorePoint(r, c, COMPUTER) + 0.9 * scorePoint(r, c, HUMAN)
+        if (score &gt; bestScore) { bestScore = score; best = mutableListOf(r to c) } else if (score == bestScore) best += r to c
+    }
+    return best.random()
+}</code></pre>
+  <p>The hard computer adds the score of a point for itself and 0.9 of its score for you: a point that blocks your four is almost as good as one that makes its own. Points that score the same are picked from at random.</p>
+
+  <h2>Step 5: The board</h2>
+  <p>The board is a wooden square with 15 lines each way and the five star points. Stones go on the points where the lines cross, not in the squares, so a tap is rounded to the nearest point:</p>
+<pre><code class="language-kotlin">override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (event.action == MotionEvent.ACTION_UP) {
+        performClick()
+        val d = 8 * resources.displayMetrics.density
+        val c = ((event.x - d) / cell() - 0.5f).roundToInt()
+        val r = ((event.y - d) / cell() - 0.5f).roundToInt()
+        if (isInside(r, c) &amp;&amp; !isComputersTurn()) play(r, c)
+    }
+    return true
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Make an open three against the hard computer: it blocks one end.</li>
+    <li>Make four in a line: the computer always blocks it, if it can.</li>
+    <li>Win: the five stones are marked.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/fiveinarow/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.fiveinarow
+
+// Five in a Row (Gomoku): be the first with five stones in a line.
+//
+// The hard computer scores every free point near the stones: how long a
+// line a stone there would make for itself, and how long a line it would
+// stop you from making, and whether the ends of that line are open.
+// An open four can't be stopped, so it is worth a lot.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+class MainActivity : GameActivity() {
+
+    private val names = mapOf(1 to "Black", 2 to "White")
+    private val directions = listOf(0 to 1, 1 to 0, 1 to 1, 1 to -1)
+    private val stars = listOf(3 to 3, 3 to 11, 7 to 7, 11 to 3, 11 to 11)
+    private val modes = listOf("pvp", "easy", "hard")
+
+    private var mode = "easy"
+    private var grid = Array(SIZE) { IntArray(SIZE) }
+    private var player = 1
+    private var moves = 0
+    private var lastMove: Pair&lt;Int, Int&gt;? = null
+    private var over = false
+    private var winning = listOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    private var status = ""
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var board: BoardView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = moves &gt; 0 &amp;&amp; !over
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "easy")!!
+        menu.addView(choice("Play against", listOf("A friend", "Computer (easy)", "Computer (hard)"), modes.indexOf(mode).coerceAtLeast(0)) {
+            mode = modes[it]; prefs.edit().putString("mode", mode).apply()
+        })
+    }
+
+    override fun onNewGame() {
+        handler.removeCallbacksAndMessages(null)
+        grid = Array(SIZE) { IntArray(SIZE) }
+        player = 1; moves = 0; lastMove = null; over = false; winning = emptyList()
+        showTurn()
+    }
+
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Five in a Row"))
+        board = BoardView(this)
+        card.addView(board, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text(status, 18f, C.TEXT).margins(0, 16, 0, 10)
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { onNewGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Two players, black and white, take turns placing a stone on any free point where the lines cross. Black starts.",
+            "Stones are never moved or taken away.",
+            "Winning: the first to get five or more stones in a row wins: across, down or diagonally.",
+            "Blocking: four in a row with both ends free can't be stopped, so block a row of three before it gets there.",
+            "If the board fills up with no five in a row, it's a draw.",
+            "The game is also called Gomoku, and in Sweden luffarschack.",
+        )))
+        show()
+        if (isComputersTurn() &amp;&amp; !over) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+        return page
+    }
+
+    private fun isInside(r: Int, c: Int) = r in 0 until SIZE &amp;&amp; c in 0 until SIZE
+    private fun isComputersTurn() = mode != "pvp" &amp;&amp; player == COMPUTER
+
+    private fun showTurn() {
+        status = if (isComputersTurn()) "${names[player]} is thinking..." else "${names[player]}'s turn."
+    }
+
+    private fun show() {
+        if (!::board.isInitialized) return
+        statusText.text = status
+        board.invalidate()
+    }
+
+    private fun lineFrom(row: Int, col: Int, dr: Int, dc: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val line = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        var r = row + dr
+        var c = col + dc
+        while (isInside(r, c) &amp;&amp; grid[r][c] == who) { line += r to c; r += dr; c += dc }
+        return line
+    }
+
+    private fun findWin(row: Int, col: Int, who: Int): List&lt;Pair&lt;Int, Int&gt;&gt;? {
+        for ((dr, dc) in directions) {
+            val line = listOf(row to col) + lineFrom(row, col, dr, dc, who) + lineFrom(row, col, -dr, -dc, who)
+            if (line.size &gt;= WIN) return line
+        }
+        return null
+    }
+
+    private fun play(row: Int, col: Int) {
+        if (over || grid[row][col] != 0) return
+        grid[row][col] = player
+        moves++
+        lastMove = row to col
+        Sound.play(Tone(if (player == 1) 520.0 else 620.0, 60, Wave.TRIANGLE, 0.2, toFreq = 300.0, attackMs = 1))
+        val line = findWin(row, col, player)
+        if (line != null) {
+            winning = line
+            over = true
+            status = "${names[player]} wins!"
+            Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else if (moves == SIZE * SIZE) {
+            over = true
+            status = "The board is full. It's a draw!"
+        } else {
+            player = if (player == 1) 2 else 1
+            showTurn()
+            if (isComputersTurn()) handler.postDelayed({ computerMove() }, COMPUTER_DELAY)
+        }
+        show()
+    }
+
+    private fun computerMove() {
+        if (over || !isComputersTurn()) return
+        val (r, c) = if (mode == "easy") easyMove() else hardMove()
+        play(r, c)
+    }
+
+    // The free points within "distance" of a stone: the only places worth thinking about.
+    private fun candidates(distance: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val list = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        for (r in 0 until SIZE) for (c in 0 until SIZE) if (grid[r][c] == 0 &amp;&amp; hasNeighbor(r, c, distance)) list += r to c
+        return list.ifEmpty { listOf(7 to 7) }
+    }
+
+    private fun hasNeighbor(row: Int, col: Int, distance: Int): Boolean {
+        for (r in row - distance..row + distance) for (c in col - distance..col + distance) if (isInside(r, c) &amp;&amp; grid[r][c] != 0) return true
+        return false
+    }
+
+    private fun easyMove(): Pair&lt;Int, Int&gt; {
+        val choices = candidates(1)
+        return choices.find { (r, c) -&gt; findWin(r, c, COMPUTER) != null } ?: choices.find { (r, c) -&gt; findWin(r, c, HUMAN) != null } ?: choices.random()
+    }
+
+    private fun hardMove(): Pair&lt;Int, Int&gt; {
+        var best = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        var bestScore = Double.NEGATIVE_INFINITY
+        candidates(2).forEach { (r, c) -&gt;
+            val score = scorePoint(r, c, COMPUTER) + 0.9 * scorePoint(r, c, HUMAN)
+            if (score &gt; bestScore) { bestScore = score; best = mutableListOf(r to c) } else if (score == bestScore) best += r to c
+        }
+        return best.random()
+    }
+
+    private fun scorePoint(row: Int, col: Int, who: Int): Double {
+        var score = 0.0
+        for ((dr, dc) in directions) {
+            val forward = lineFrom(row, col, dr, dc, who)
+            val back = lineFrom(row, col, -dr, -dc, who)
+            val length = 1 + forward.size + back.size
+            val openEnds = isOpen(row + (forward.size + 1) * dr, col + (forward.size + 1) * dc) +
+                isOpen(row - (back.size + 1) * dr, col - (back.size + 1) * dc)
+            score += lineScore(length, openEnds)
+        }
+        return score
+    }
+
+    private fun isOpen(r: Int, c: Int) = if (isInside(r, c) &amp;&amp; grid[r][c] == 0) 1 else 0
+
+    private fun lineScore(length: Int, openEnds: Int): Double {
+        if (length &gt;= WIN) return 100000.0
+        if (openEnds == 0) return 0.0 // blocked at both ends, it can never be five
+        val scores = mapOf(4 to listOf(1000, 10000), 3 to listOf(100, 1000), 2 to listOf(10, 100), 1 to listOf(1, 10))
+        return scores.getValue(length)[openEnds - 1].toDouble()
+    }
+
+    /** The wooden board with its lines, and the stones on the points. */
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(w, w)
+        }
+
+        private fun cell() = (width - 16 * resources.displayMetrics.density) / SIZE
+        private fun at(i: Int) = 8 * resources.displayMetrics.density + (i + 0.5f) * cell()
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val cell = cell()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xffdcb675.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 8 * d, 8 * d, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = d
+            paint.color = 0xffb8924f.toInt()
+            canvas.drawRoundRect(0.5f, 0.5f, width - 0.5f, height - 0.5f, 8 * d, 8 * d, paint)
+            paint.color = 0xff5a4320.toInt()
+            for (i in 0 until SIZE) {
+                canvas.drawLine(at(0), at(i), at(SIZE - 1), at(i), paint)
+                canvas.drawLine(at(i), at(0), at(i), at(SIZE - 1), paint)
+            }
+            paint.style = Paint.Style.FILL
+            stars.forEach { (r, c) -&gt; canvas.drawCircle(at(c), at(r), 2.5f * d, paint) }
+            for (r in 0 until SIZE) for (c in 0 until SIZE) {
+                val who = grid[r][c]
+                if (who == 0) continue
+                val x = at(c)
+                val y = at(r)
+                val rad = cell * 0.44f
+                if ((r to c) in winning) {
+                    paint.color = 0xffd93a3a.toInt()
+                    canvas.drawCircle(x, y, rad + 3 * d, paint)
+                }
+                paint.setShadowLayer(2 * d, d, 2 * d, 0x73000000)
+                paint.shader = if (who == 1) RadialGradient(x - rad * 0.3f, y - rad * 0.4f, rad * 1.1f, 0xff666666.toInt(), 0xff111111.toInt(), Shader.TileMode.CLAMP)
+                else RadialGradient(x - rad * 0.3f, y - rad * 0.4f, rad * 1.4f, 0xffffffff.toInt(), 0xffd6d6d6.toInt(), Shader.TileMode.CLAMP)
+                canvas.drawCircle(x, y, rad, paint)
+                paint.shader = null
+                paint.clearShadowLayer()
+                if (lastMove == r to c) {
+                    paint.color = 0xffd93a3a.toInt()
+                    canvas.drawCircle(x, y, rad * 0.25f, paint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                performClick()
+                val d = 8 * resources.displayMetrics.density
+                val c = ((event.x - d) / cell() - 0.5f).roundToInt()
+                val r = ((event.y - d) / cell() - 0.5f).roundToInt()
+                if (isInside(r, c) &amp;&amp; !isComputersTurn()) play(r, c)
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 15             // the board is 15 by 15 points
+        const val WIN = 5               // stones in a row to win
+        const val HUMAN = 1
+        const val COMPUTER = 2
+        const val COMPUTER_DELAY = 500L // ms before the computer moves
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let the hard computer look one move ahead: for each of its best ten points, what is your best answer?</li>
+    <li>Add the rule that six in a row doesn't count.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/five-in-a-row/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

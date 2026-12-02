@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "nim", "number": "22", "title": "Nim",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "nim", "matchsticks", "binary", "XOR", "bitwise", "game theory",
                  "computer player", "perfect play", "buttons", "CSS transitions"],
     "intro": [

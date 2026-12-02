@@ -1,0 +1,933 @@
+---
+layout: default
+title: "Wordsmith"
+permalink: /tutorials/android/wordsmith/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, word game, scrabble-like, word list, HashSet, prefixes, trie, recursion, move generation, scoring, bonus squares, background thread, Volatile, companion object, custom view]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Wordsmith</h1>
+<p>Wordsmith: a word game on a 9 by 9 board against the computer. Make words from your six letters, across or down, touching the words already there. Letters are worth more the rarer they are, and bonus squares double or triple a letter or a word. Use all six letters at once for 20 more.</p>
+  <p>The computer finds every word it could play, using a big word list and a trick that makes the search fast.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/wordsmith/menu.webp" alt="The menu of Wordsmith" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/wordsmith/game.webp" alt="Wordsmith running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.wordsmith</code> and the app name <strong>Wordsmith</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.wordsmith</code>.</p>
+<p>Its data goes in <code>app/src/main/assets/</code>: <code>words.txt</code>, the same file as the web version uses. The app reads it with <code>assets.open(...)</code>.</p>
+
+  <h2>Step 2: The word list</h2>
+<pre><code class="language-kotlin">@Volatile var words: Set&lt;String&gt;? = null
+@Volatile var prefixes: Set&lt;String&gt;? = null
+var loading = false</code></pre>
+<pre><code class="language-kotlin">private fun loadWords() {
+    if (words != null || loading) return
+    loading = true
+    background({
+        val list = assets.open("words.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
+        val w = HashSet&lt;String&gt;(list.size * 2)
+        val p = HashSet&lt;String&gt;(list.size * 4)
+        for (word in list) {
+            w.add(word)
+            for (n in 1 until word.length) p.add(word.substring(0, n))
+        }
+        w to p
+    }) { result -&gt;
+        val (w, p) = result.getOrThrow()
+        words = w
+        prefixes = p
+        loading = false
+        if (inGame) {
+            if (yourTurn &amp;&amp; fresh.isEmpty() &amp;&amp; status == LOADING) status = FIRST
+            show()
+            if (!yourTurn &amp;&amp; !over) computerSoon()
+        }
+    }
+}</code></pre>
+  <p>The words are in <code>assets/words.txt</code>, the same file as the web version, one word a line. Reading tens of thousands of words takes a moment, so it is done with <code>background</code>, and kept in the <code>companion object</code>, so it is read once while the app runs, not every game.</p>
+  <p>As well as the words, every <strong>prefix</strong> is kept: every start of a word, "c", "ca" and "cat" for "cats". With them, the computer can stop as soon as no word starts with the letters it has. <code>@Volatile</code> makes sure the main thread sees the sets the background thread made.</p>
+
+  <h2>Step 3: Letters and the board</h2>
+<pre><code class="language-kotlin">val VALUES = mapOf(
+    'a' to 1, 'e' to 1, 'i' to 1, 'o' to 1, 'n' to 1, 'r' to 1, 't' to 1, 's' to 1, 'l' to 1,
+    'd' to 2, 'u' to 2, 'g' to 2, 'h' to 2,
+    'c' to 3, 'm' to 3, 'p' to 3, 'b' to 3, 'y' to 3,
+    'f' to 4, 'w' to 4, 'k' to 4, 'v' to 4,
+    'j' to 6, 'x' to 6,
+    'q' to 8, 'z' to 8)</code></pre>
+<pre><code class="language-kotlin">val COUNTS = mapOf(
+    'e' to 9, 'a' to 6, 'i' to 5, 'o' to 5, 'n' to 4, 'r' to 4, 't' to 4, 's' to 4, 'l' to 3,
+    'd' to 3, 'u' to 3, 'g' to 2, 'h' to 2, 'c' to 2, 'm' to 2, 'p' to 2, 'b' to 2, 'y' to 2,
+    'f' to 1, 'w' to 1, 'k' to 1, 'v' to 1, 'j' to 1, 'x' to 1, 'q' to 1, 'z' to 1)</code></pre>
+<pre><code class="language-kotlin">private fun makeBonuses() {
+    bonus = Array(SIZE) { Array(SIZE) { "" } }
+    bonus[MIDDLE][MIDDLE] = "start"
+    // Each bonus goes on four squares, turned around the middle.
+    for (kind in listOf("dw", "tl", "dl", "dl")) {
+        for (tries in 0 until 100) {
+            val r = Random.nextInt(5)
+            val c = Random.nextInt(5)
+            val turned = listOf(r to c, c to SIZE - 1 - r, SIZE - 1 - r to SIZE - 1 - c, SIZE - 1 - c to r)
+            if (turned.all { (a, b) -&gt; bonus[a][b] == "" &amp;&amp; Math.abs(a - MIDDLE) + Math.abs(b - MIDDLE) &gt; 1 }) {
+                turned.forEach { (a, b) -&gt; bonus[a][b] = kind }
+                break
+            }
+        }
+    }
+}</code></pre>
+  <p>The bonus squares are new every game. Each kind goes on four squares, turned round the middle, so the board is the same from every side.</p>
+
+  <h2>Step 4: Checking a move</h2>
+<pre><code class="language-kotlin">private fun evaluateMove(placed: List&lt;Placed&gt;): Result {
+    val words = words ?: return Result(false)
+    if (placed.isEmpty()) return Result(false)
+    val at = HashMap&lt;Int, Char&gt;()
+    placed.forEach { at[it.r * SIZE + it.c] = it.letter }
+    fun letterAt(r: Int, c: Int): Char? = if (inside(r, c)) at[r * SIZE + c] ?: board[r][c] else null
+    val sameRow = placed.all { it.r == placed[0].r }
+    val sameCol = placed.all { it.c == placed[0].c }
+    if (!sameRow &amp;&amp; !sameCol) return Result(false, "Put your letters in one row or one column.")
+
+    // The whole word through (r, c), going (dr, dc).
+    fun wordAt(r0: Int, c0: Int, dr: Int, dc: Int): List&lt;Cell&gt; {
+        var r = r0
+        var c = c0
+        while (letterAt(r - dr, c - dc) != null) { r -= dr; c -= dc }
+        val cells = mutableListOf&lt;Cell&gt;()
+        while (true) {
+            val l = letterAt(r, c) ?: break
+            cells.add(Cell(r, c, l, at.containsKey(r * SIZE + c)))
+            r += dr; c += dc
+        }
+        return cells
+    }
+
+    var dr = if (sameRow) 0 else 1
+    var dc = if (sameRow) 1 else 0
+    // One letter: the word is across if it makes one, else down.
+    if (placed.size == 1 &amp;&amp; wordAt(placed[0].r, placed[0].c, 0, 1).size &lt; 2) { dr = 1; dc = 0 }
+    val main = wordAt(placed[0].r, placed[0].c, dr, dc)
+    if (!placed.all { p -&gt; main.any { it.r == p.r &amp;&amp; it.c == p.c } }) {
+        return Result(false, "Your letters must make one word, with no gaps.")
+    }
+    val found = mutableListOf&lt;List&lt;Cell&gt;&gt;()
+    if (main.size &gt;= 2) found.add(main)
+    placed.forEach { p -&gt; val cross = wordAt(p.r, p.c, dc, dr); if (cross.size &gt;= 2) found.add(cross) }
+    if (found.isEmpty()) return Result(false, "A word needs at least two letters.")
+
+    val empty = board.all { row -&gt; row.all { it == null } }
+    if (empty) {
+        if (!at.containsKey(MIDDLE * SIZE + MIDDLE)) return Result(false, "The first word must cover the gold square in the middle.")
+    } else if (!found.any { cells -&gt; cells.any { !it.isNew } }) {
+        return Result(false, "Your word must touch a word on the board.")
+    }
+
+    var points = 0
+    val list = mutableListOf&lt;String&gt;()
+    for (cells in found) {
+        val text = cells.map { it.letter }.joinToString("")
+        if (text !in words) return Result(false, "\"${text.uppercase()}\" isn't in the word list.")
+        var sum = 0
+        var times = 1
+        for (x in cells) {
+            val b = if (x.isNew) bonus[x.r][x.c] else ""
+            sum += VALUES.getValue(x.letter) * when (b) { "dl" -&gt; 2; "tl" -&gt; 3; else -&gt; 1 }
+            if (b == "dw" || b == "start") times *= 2
+        }
+        points += sum * times
+        list.add(text)
+    }
+    if (placed.size == RACK) points += FULL_RACK_BONUS
+    return Result(true, points = points, words = list)
+}</code></pre>
+  <p>A move is the letters put on the board this turn. They must be in one row or column, and make one word with the letters already there, with no gaps. <code>wordAt</code> walks back to the start of the word through a square, then forward to its end. Each new letter may also make a word across the other way, and all those words must be in the list. The first word covers the middle; later ones must touch a word on the board.</p>
+  <p>Bonus squares only count for the letters put on them this turn.</p>
+
+  <h2>Step 5: Placing letters</h2>
+<pre><code class="language-kotlin">private fun tapRack(k: Int) {
+    if (!myTurn() || fresh.any { it.from == k }) return
+    picked = if (picked == k) -1 else k
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun tapSquare(r: Int, c: Int) {
+    if (!myTurn()) return
+    val mine = fresh.indexOfFirst { it.r == r &amp;&amp; it.c == c }
+    if (mine &gt;= 0) {
+        fresh.removeAt(mine) // back to the rack
+    } else if (board[r][c] == null &amp;&amp; picked &gt;= 0) {
+        fresh.add(Placed(r, c, you[picked], picked))
+        picked = -1
+        click()
+    }
+    preview()
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun preview() {
+    val result = evaluateMove(fresh)
+    status = when {
+        fresh.isEmpty() -&gt; "Your turn."
+        result.ok -&gt; "${result.words.joinToString(", ") { it.uppercase() }}: ${result.points} points."
+        else -&gt; result.why
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun playYours() {
+    if (!myTurn()) return
+    val result = evaluateMove(fresh)
+    if (!result.ok) { status = result.why; show(); return }
+    fresh.forEach { board[it.r][it.c] = it.letter }
+    val used = fresh.map { it.from }.toSet()
+    you = you.filterIndexed { k, _ -&gt; k !in used }.toMutableList()
+    refill(you)
+    scoreYou += result.points
+    status = "You played ${result.words.joinToString(", ") { it.uppercase() }} for ${result.points} points." +
+        if (fresh.size == RACK) " All six letters! 🎉" else ""
+    fresh.clear()
+    picked = -1
+    lastMove = emptyList()
+    passes = 0
+    chime()
+    endTurn()
+}</code></pre>
+  <p>Tap a letter in your rack, then a square. While you place letters, the status shows what the move would be worth, or what is wrong with it.</p>
+
+  <h2>Step 6: Finding every move</h2>
+<pre><code class="language-kotlin">private fun allMoves(rack: List&lt;Char&gt;): List&lt;Move&gt; {
+    val moves = mutableListOf&lt;Move&gt;()
+    for ((dr, dc) in listOf(0 to 1, 1 to 0)) {
+        for (line in 0 until SIZE) for (start in 0 until SIZE) {
+            val r0 = if (dr == 1) start else line
+            val c0 = if (dr == 1) line else start
+            if (inside(r0 - dr, c0 - dc) &amp;&amp; board[r0 - dr][c0 - dc] != null) continue // a word can't start just after a letter
+            extend(r0, c0, dr, dc, "", rack, emptyList(), moves)
+        }
+    }
+    return moves
+}</code></pre>
+<pre><code class="language-kotlin">private fun extend(r: Int, c: Int, dr: Int, dc: Int, sofar: String, rack: List&lt;Char&gt;, placed: List&lt;Placed&gt;, moves: MutableList&lt;Move&gt;) {
+    if (!inside(r, c)) return
+    val words = words!!
+    val prefixes = prefixes!!
+    fun tryLetter(letter: Char, isNew: Boolean) {
+        val word = sofar + letter
+        val isWord = word in words
+        val isPrefix = word in prefixes
+        if (!isWord &amp;&amp; !isPrefix) return
+        val next = if (isNew) placed + Placed(r, c, letter) else placed
+        val ends = !inside(r + dr, c + dc) || board[r + dr][c + dc] == null
+        if (ends &amp;&amp; isWord &amp;&amp; next.isNotEmpty()) {
+            val result = evaluateMove(next)
+            if (result.ok) moves.add(Move(next, result.points, result.words))
+        }
+        if (isPrefix) {
+            val rest = if (isNew) rack.toMutableList().also { it.remove(letter) } else rack
+            extend(r + dr, c + dc, dr, dc, word, rest, next, moves)
+        }
+    }
+    val there = board[r][c]
+    if (there != null) { tryLetter(there, false); return }
+    rack.toSet().forEach { tryLetter(it, true) }
+}</code></pre>
+  <p>From every square, in both directions, the computer builds words letter by letter. On a square with a letter, it must use that letter; on an empty one, it tries each letter of its rack. A word that is in the list, and ends where the board is empty, is a move. If the letters so far are a prefix, it goes on to the next square. If they aren't, it stops: no word starts that way. That is what makes it fast.</p>
+<pre><code class="language-kotlin">private fun computerMove(rack: List&lt;Char&gt;, level: String): Move? {
+    val moves = allMoves(rack).sortedByDescending { it.points }
+    if (moves.isEmpty()) return null
+    return when (level) {
+        "hard" -&gt; moves[0]
+        "medium" -&gt; moves[(moves.size * 0.2 * Random.nextDouble()).toInt()]
+        else -&gt; {
+            val short = moves.filter { it.placed.size &lt;= 3 }
+            val list = short.ifEmpty { moves }
+            list[(list.size * (0.3 + 0.5 * Random.nextDouble())).toInt()]
+        }
+    }
+}</code></pre>
+  <p>The hard computer plays its best move. Medium picks among the top fifth, and easy prefers short words from the middle of the list.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Make a first word that misses the gold square: it says so.</li>
+    <li>Put a letter next to a word, making a word the other way: both score.</li>
+    <li>Use all six letters: 20 points more.</li>
+    <li>Play the hard computer: it finds words you didn't think of.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/wordsmith/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.wordsmith
+
+// Wordsmith: a word game on a small board against the computer.
+//
+// The word list is assets/words.txt, the same file as the web version. It
+// is read on a thread of its own the first time, into a set of the words
+// and a set of every start of a word ("ca" and "cat" for "cats"). The
+// prefixes let the computer stop early when no word starts that way.
+//
+// The computer tries every row and column, from every square, adding its
+// letters one by one (and the letters already on the board) as long as
+// they are the start of a word. Every whole word that fits is a move.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Placed(val r: Int, val c: Int, val letter: Char, val from: Int = -1)
+    private class Cell(val r: Int, val c: Int, val letter: Char, val isNew: Boolean)
+    private class Result(val ok: Boolean, val why: String = "", val points: Int = 0, val words: List&lt;String&gt; = emptyList())
+    private class Move(val placed: List&lt;Placed&gt;, val points: Int, val words: List&lt;String&gt;)
+
+    private val levels = listOf("easy", "medium", "hard")
+    private var level = "medium"
+
+    private var board = Array(SIZE) { arrayOfNulls&lt;Char&gt;(SIZE) }
+    private var bonus = Array(SIZE) { Array(SIZE) { "" } } // "", "dl", "tl", "dw" or "start"
+    private var bag = mutableListOf&lt;Char&gt;()
+    private var you = mutableListOf&lt;Char&gt;()
+    private var them = mutableListOf&lt;Char&gt;()
+    private var scoreYou = 0
+    private var scoreThem = 0
+    private var fresh = mutableListOf&lt;Placed&gt;() // your letters on the board this turn
+    private var picked = -1
+    private var lastMove = listOf&lt;Placed&gt;()
+    private var yourTurn = true
+    private var passes = 0
+    private var over = false
+    private var started = false
+    private var game = 0
+    private var status = ""
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var boardView: BoardView
+    private lateinit var rackView: RackView
+    private lateinit var statusText: TextView
+    private lateinit var youText: TextView
+    private lateinit var themText: TextView
+    private lateinit var bagText: TextView
+    private lateinit var playButton: Button
+    private lateinit var recallButton: Button
+    private lateinit var mixButton: Button
+    private lateinit var swapButton: Button
+    private lateinit var passButton: Button
+    private lateinit var restartButton: Button
+
+    override val canContinue get() = started &amp;&amp; !over
+
+    override fun menuOptions(menu: LinearLayout) {
+        level = prefs.getString("level", "medium")!!
+        menu.addView(choice("Computer", listOf("Easy", "Medium", "Hard"), levels.indexOf(level).coerceAtLeast(0)) {
+            level = levels[it]; prefs.edit().putString("level", level).apply()
+        })
+    }
+
+    override fun onNewGame() = newGame()
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        // The computer's turn starts again when you come back.
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Wordsmith"))
+        val scores = row(Gravity.CENTER_VERTICAL)
+        youText = text("", 16f, C.TEXT, gravity = Gravity.START)
+        bagText = text("", 13f, C.MUTED)
+        themText = text("", 16f, C.TEXT, gravity = Gravity.END)
+        scores.addView(youText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        scores.addView(bagText, LinearLayout.LayoutParams(0, WRAP, 1.2f))
+        scores.addView(themText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(scores, lp().apply { bottomMargin = dp(8) })
+        boardView = BoardView(this)
+        card.addView(boardView, lp())
+        rackView = RackView(this)
+        card.addView(rackView, LinearLayout.LayoutParams(MATCH, dp(64)).apply { topMargin = dp(10) })
+        statusText = text("", 16f, C.TEXT).margins(0, 6, 0, 10)
+        statusText.minLines = 2
+        card.addView(statusText)
+        val buttons = FlowLayout(this, dp(6), center = true)
+        playButton = button("Play", Style.GOLD, 15f) { playYours() }.apply { typeface = Fonts.bold }
+        recallButton = button("Take back", Style.BLACK, 15f) { recall() }
+        mixButton = button("Mix", Style.BLACK, 15f) { mix() }
+        swapButton = button("Swap all", Style.BLACK, 15f) { swapYours() }
+        passButton = button("Pass", Style.BLACK, 15f) { passYours() }
+        listOf(playButton, recallButton, mixButton, swapButton, passButton).forEach { buttons.addView(it) }
+        card.addView(buttons, lp())
+        restartButton = button("New game", Style.PRIMARY, 16f) { newGame(); show() }
+        card.addView(restartButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(12) })
+        card.addView(rules(listOf(
+            "Make words with your letters on the board, across or down. Every word they make with the letters already there must be a real word.",
+            "Tap a letter, then a square to put it there. Tap it on the board to take it back. When it makes a good move, Play shows the points.",
+            "The first word must cover the gold square in the middle. After that, a new word must touch a word on the board.",
+            "Each letter is worth its small number. A dot doubles the letter on it, a star triples it, and a gem doubles the whole word. Every game has new places for them.",
+            "Use all six of your letters in one move for 20 extra points. The game ends when the bag is empty and one player has used all their letters, or nobody can move. Letters left in your hand are taken off your score.",
+            "Pick how good the computer is in the menu.",
+        )))
+        show()
+        if (!yourTurn &amp;&amp; !over) computerSoon()
+        loadWords()
+        return page
+    }
+
+    // --- The words -------------------------------------------------------------------------
+
+    private fun loadWords() {
+        if (words != null || loading) return
+        loading = true
+        background({
+            val list = assets.open("words.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
+            val w = HashSet&lt;String&gt;(list.size * 2)
+            val p = HashSet&lt;String&gt;(list.size * 4)
+            for (word in list) {
+                w.add(word)
+                for (n in 1 until word.length) p.add(word.substring(0, n))
+            }
+            w to p
+        }) { result -&gt;
+            val (w, p) = result.getOrThrow()
+            words = w
+            prefixes = p
+            loading = false
+            if (inGame) {
+                if (yourTurn &amp;&amp; fresh.isEmpty() &amp;&amp; status == LOADING) status = FIRST
+                show()
+                if (!yourTurn &amp;&amp; !over) computerSoon()
+            }
+        }
+    }
+
+    // --- A new game ------------------------------------------------------------------------
+
+    private fun makeBonuses() {
+        bonus = Array(SIZE) { Array(SIZE) { "" } }
+        bonus[MIDDLE][MIDDLE] = "start"
+        // Each bonus goes on four squares, turned around the middle.
+        for (kind in listOf("dw", "tl", "dl", "dl")) {
+            for (tries in 0 until 100) {
+                val r = Random.nextInt(5)
+                val c = Random.nextInt(5)
+                val turned = listOf(r to c, c to SIZE - 1 - r, SIZE - 1 - r to SIZE - 1 - c, SIZE - 1 - c to r)
+                if (turned.all { (a, b) -&gt; bonus[a][b] == "" &amp;&amp; Math.abs(a - MIDDLE) + Math.abs(b - MIDDLE) &gt; 1 }) {
+                    turned.forEach { (a, b) -&gt; bonus[a][b] = kind }
+                    break
+                }
+            }
+        }
+    }
+
+    private fun newGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        makeBonuses()
+        board = Array(SIZE) { arrayOfNulls&lt;Char&gt;(SIZE) }
+        bag = COUNTS.flatMap { (letter, n) -&gt; List(n) { letter } }.shuffled().toMutableList()
+        you = mutableListOf()
+        them = mutableListOf()
+        refill(you)
+        refill(them)
+        scoreYou = 0
+        scoreThem = 0
+        fresh.clear()
+        picked = -1
+        lastMove = emptyList()
+        yourTurn = true
+        passes = 0
+        over = false
+        started = true
+        status = if (words == null) LOADING else FIRST
+    }
+
+    private fun refill(rack: MutableList&lt;Char&gt;) {
+        while (rack.size &lt; RACK &amp;&amp; bag.isNotEmpty()) rack.add(bag.removeAt(bag.size - 1))
+    }
+
+    private fun inside(r: Int, c: Int) = r in 0 until SIZE &amp;&amp; c in 0 until SIZE
+
+    // --- Checking a move -------------------------------------------------------------------
+
+    private fun evaluateMove(placed: List&lt;Placed&gt;): Result {
+        val words = words ?: return Result(false)
+        if (placed.isEmpty()) return Result(false)
+        val at = HashMap&lt;Int, Char&gt;()
+        placed.forEach { at[it.r * SIZE + it.c] = it.letter }
+        fun letterAt(r: Int, c: Int): Char? = if (inside(r, c)) at[r * SIZE + c] ?: board[r][c] else null
+        val sameRow = placed.all { it.r == placed[0].r }
+        val sameCol = placed.all { it.c == placed[0].c }
+        if (!sameRow &amp;&amp; !sameCol) return Result(false, "Put your letters in one row or one column.")
+
+        // The whole word through (r, c), going (dr, dc).
+        fun wordAt(r0: Int, c0: Int, dr: Int, dc: Int): List&lt;Cell&gt; {
+            var r = r0
+            var c = c0
+            while (letterAt(r - dr, c - dc) != null) { r -= dr; c -= dc }
+            val cells = mutableListOf&lt;Cell&gt;()
+            while (true) {
+                val l = letterAt(r, c) ?: break
+                cells.add(Cell(r, c, l, at.containsKey(r * SIZE + c)))
+                r += dr; c += dc
+            }
+            return cells
+        }
+
+        var dr = if (sameRow) 0 else 1
+        var dc = if (sameRow) 1 else 0
+        // One letter: the word is across if it makes one, else down.
+        if (placed.size == 1 &amp;&amp; wordAt(placed[0].r, placed[0].c, 0, 1).size &lt; 2) { dr = 1; dc = 0 }
+        val main = wordAt(placed[0].r, placed[0].c, dr, dc)
+        if (!placed.all { p -&gt; main.any { it.r == p.r &amp;&amp; it.c == p.c } }) {
+            return Result(false, "Your letters must make one word, with no gaps.")
+        }
+        val found = mutableListOf&lt;List&lt;Cell&gt;&gt;()
+        if (main.size &gt;= 2) found.add(main)
+        placed.forEach { p -&gt; val cross = wordAt(p.r, p.c, dc, dr); if (cross.size &gt;= 2) found.add(cross) }
+        if (found.isEmpty()) return Result(false, "A word needs at least two letters.")
+
+        val empty = board.all { row -&gt; row.all { it == null } }
+        if (empty) {
+            if (!at.containsKey(MIDDLE * SIZE + MIDDLE)) return Result(false, "The first word must cover the gold square in the middle.")
+        } else if (!found.any { cells -&gt; cells.any { !it.isNew } }) {
+            return Result(false, "Your word must touch a word on the board.")
+        }
+
+        var points = 0
+        val list = mutableListOf&lt;String&gt;()
+        for (cells in found) {
+            val text = cells.map { it.letter }.joinToString("")
+            if (text !in words) return Result(false, "\"${text.uppercase()}\" isn't in the word list.")
+            var sum = 0
+            var times = 1
+            for (x in cells) {
+                val b = if (x.isNew) bonus[x.r][x.c] else ""
+                sum += VALUES.getValue(x.letter) * when (b) { "dl" -&gt; 2; "tl" -&gt; 3; else -&gt; 1 }
+                if (b == "dw" || b == "start") times *= 2
+            }
+            points += sum * times
+            list.add(text)
+        }
+        if (placed.size == RACK) points += FULL_RACK_BONUS
+        return Result(true, points = points, words = list)
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun allMoves(rack: List&lt;Char&gt;): List&lt;Move&gt; {
+        val moves = mutableListOf&lt;Move&gt;()
+        for ((dr, dc) in listOf(0 to 1, 1 to 0)) {
+            for (line in 0 until SIZE) for (start in 0 until SIZE) {
+                val r0 = if (dr == 1) start else line
+                val c0 = if (dr == 1) line else start
+                if (inside(r0 - dr, c0 - dc) &amp;&amp; board[r0 - dr][c0 - dc] != null) continue // a word can't start just after a letter
+                extend(r0, c0, dr, dc, "", rack, emptyList(), moves)
+            }
+        }
+        return moves
+    }
+
+    private fun extend(r: Int, c: Int, dr: Int, dc: Int, sofar: String, rack: List&lt;Char&gt;, placed: List&lt;Placed&gt;, moves: MutableList&lt;Move&gt;) {
+        if (!inside(r, c)) return
+        val words = words!!
+        val prefixes = prefixes!!
+        fun tryLetter(letter: Char, isNew: Boolean) {
+            val word = sofar + letter
+            val isWord = word in words
+            val isPrefix = word in prefixes
+            if (!isWord &amp;&amp; !isPrefix) return
+            val next = if (isNew) placed + Placed(r, c, letter) else placed
+            val ends = !inside(r + dr, c + dc) || board[r + dr][c + dc] == null
+            if (ends &amp;&amp; isWord &amp;&amp; next.isNotEmpty()) {
+                val result = evaluateMove(next)
+                if (result.ok) moves.add(Move(next, result.points, result.words))
+            }
+            if (isPrefix) {
+                val rest = if (isNew) rack.toMutableList().also { it.remove(letter) } else rack
+                extend(r + dr, c + dc, dr, dc, word, rest, next, moves)
+            }
+        }
+        val there = board[r][c]
+        if (there != null) { tryLetter(there, false); return }
+        rack.toSet().forEach { tryLetter(it, true) }
+    }
+
+    private fun computerMove(rack: List&lt;Char&gt;, level: String): Move? {
+        val moves = allMoves(rack).sortedByDescending { it.points }
+        if (moves.isEmpty()) return null
+        return when (level) {
+            "hard" -&gt; moves[0]
+            "medium" -&gt; moves[(moves.size * 0.2 * Random.nextDouble()).toInt()]
+            else -&gt; {
+                val short = moves.filter { it.placed.size &lt;= 3 }
+                val list = short.ifEmpty { moves }
+                list[(list.size * (0.3 + 0.5 * Random.nextDouble())).toInt()]
+            }
+        }
+    }
+
+    private fun computerSoon() {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game &amp;&amp; inGame) computerTurn() }, COMPUTER_PAUSE)
+    }
+
+    private fun computerTurn() {
+        if (words == null) return // it moves when the words are loaded
+        val thisGame = game
+        val rack = them.toList()
+        background({ computerMove(rack, level) }) { result -&gt;
+            if (thisGame != game || yourTurn || over) return@background
+            val move = result.getOrThrow()
+            if (move == null) {
+                if (bag.size &gt;= RACK) {
+                    swapLetters(them)
+                    status = "The computer swaps its letters."
+                } else {
+                    passes++
+                    status = "The computer passes."
+                }
+                endTurn()
+                return@background
+            }
+            move.placed.forEach { p -&gt; board[p.r][p.c] = p.letter; them.remove(p.letter) }
+            refill(them)
+            scoreThem += move.points
+            lastMove = move.placed
+            passes = 0
+            status = "The computer played ${move.words.joinToString(", ") { it.uppercase() }} for ${move.points} points. Your turn."
+            chime()
+            endTurn()
+        }
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private fun endTurn() {
+        val rack = if (yourTurn) you else them
+        if ((bag.isEmpty() &amp;&amp; rack.isEmpty()) || passes &gt;= 4) {
+            finishGame(if (bag.isEmpty() &amp;&amp; rack.isEmpty()) yourTurn else null)
+            return
+        }
+        yourTurn = !yourTurn
+        show()
+        if (!yourTurn) computerSoon()
+    }
+
+    // youWentOut: true if you used all your letters, false if the computer did, null if nobody did.
+    private fun finishGame(youWentOut: Boolean?) {
+        over = true
+        val leftYou = you.sumOf { VALUES.getValue(it) }
+        val leftThem = them.sumOf { VALUES.getValue(it) }
+        scoreYou -= leftYou
+        scoreThem -= leftThem
+        when (youWentOut) {
+            true -&gt; scoreYou += leftYou + leftThem
+            false -&gt; scoreThem += leftYou + leftThem
+            null -&gt; {}
+        }
+        val text = when {
+            scoreYou &gt; scoreThem -&gt; "You win, $scoreYou to $scoreThem! 🎉"
+            scoreYou &lt; scoreThem -&gt; "The computer wins, $scoreThem to $scoreYou."
+            else -&gt; "A tie, $scoreYou each!"
+        }
+        status = "Game over. $text"
+        if (scoreYou &gt; scoreThem) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        show()
+    }
+
+    private fun swapLetters(rack: MutableList&lt;Char&gt;) {
+        bag.addAll(rack)
+        rack.clear()
+        bag.shuffle()
+        refill(rack)
+        passes++
+    }
+
+    private fun myTurn() = yourTurn &amp;&amp; !over &amp;&amp; words != null
+
+    private fun playYours() {
+        if (!myTurn()) return
+        val result = evaluateMove(fresh)
+        if (!result.ok) { status = result.why; show(); return }
+        fresh.forEach { board[it.r][it.c] = it.letter }
+        val used = fresh.map { it.from }.toSet()
+        you = you.filterIndexed { k, _ -&gt; k !in used }.toMutableList()
+        refill(you)
+        scoreYou += result.points
+        status = "You played ${result.words.joinToString(", ") { it.uppercase() }} for ${result.points} points." +
+            if (fresh.size == RACK) " All six letters! 🎉" else ""
+        fresh.clear()
+        picked = -1
+        lastMove = emptyList()
+        passes = 0
+        chime()
+        endTurn()
+    }
+
+    private fun tapRack(k: Int) {
+        if (!myTurn() || fresh.any { it.from == k }) return
+        picked = if (picked == k) -1 else k
+        show()
+    }
+
+    private fun tapSquare(r: Int, c: Int) {
+        if (!myTurn()) return
+        val mine = fresh.indexOfFirst { it.r == r &amp;&amp; it.c == c }
+        if (mine &gt;= 0) {
+            fresh.removeAt(mine) // back to the rack
+        } else if (board[r][c] == null &amp;&amp; picked &gt;= 0) {
+            fresh.add(Placed(r, c, you[picked], picked))
+            picked = -1
+            click()
+        }
+        preview()
+        show()
+    }
+
+    private fun preview() {
+        val result = evaluateMove(fresh)
+        status = when {
+            fresh.isEmpty() -&gt; "Your turn."
+            result.ok -&gt; "${result.words.joinToString(", ") { it.uppercase() }}: ${result.points} points."
+            else -&gt; result.why
+        }
+    }
+
+    private fun recall() {
+        fresh.clear()
+        picked = -1
+        status = "Your turn."
+        show()
+    }
+
+    private fun mix() {
+        if (fresh.isNotEmpty() || !myTurn()) return
+        you.shuffle()
+        picked = -1
+        show()
+    }
+
+    private fun swapYours() {
+        if (!myTurn() || bag.size &lt; RACK) return
+        recall()
+        swapLetters(you)
+        status = "You swapped your letters."
+        endTurn()
+    }
+
+    private fun passYours() {
+        if (!myTurn()) return
+        recall()
+        passes++
+        status = "You pass."
+        endTurn()
+    }
+
+    private fun click() = Sound.play(Tone(900.0, 50, Wave.TRIANGLE, 0.12, exponential = true))
+    private fun chime() = Sound.play(Tone(660.0, 150, Wave.TRIANGLE, 0.12, exponential = true),
+        Tone(990.0, 200, Wave.TRIANGLE, 0.1, delayMs = 80, exponential = true))
+
+    private fun show() {
+        if (!::boardView.isInitialized) return
+        youText.text = "You  $scoreYou"
+        themText.text = "Computer  $scoreThem"
+        bagText.text = "${bag.size} letters in the bag"
+        statusText.text = status
+        val mine = myTurn()
+        val result = if (fresh.isNotEmpty()) evaluateMove(fresh) else Result(false)
+        playButton.enabled(mine &amp;&amp; result.ok)
+        playButton.text = if (result.ok) "Play: ${result.points}" else "Play"
+        recallButton.enabled(mine &amp;&amp; fresh.isNotEmpty())
+        mixButton.enabled(mine &amp;&amp; fresh.isEmpty())
+        swapButton.enabled(mine &amp;&amp; fresh.isEmpty() &amp;&amp; bag.size &gt;= RACK)
+        passButton.enabled(mine)
+        restartButton.visibility = if (over) View.VISIBLE else View.GONE
+        boardView.invalidate()
+        rackView.invalidate()
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // A letter tile in r. border: 0 for none.
+    private fun drawTile(canvas: Canvas, r: RectF, letter: Char, border: Int, lifted: Boolean = false) {
+        val radius = r.width() * 0.1f
+        val light = if (border == NEW_BLUE) 0xfffff7dc.toInt() else 0xfffdf0cf.toInt()
+        val dark = if (border == NEW_BLUE) 0xffffe39a.toInt() else 0xffefd9a3.toInt()
+        if (lifted) { paint.setShadowLayer(dpf(4), 0f, dpf(2), 0x55000000) }
+        paint.shader = LinearGradient(0f, r.top, 0f, r.bottom, light, dark, Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(r, radius, radius, paint)
+        paint.shader = null
+        paint.clearShadowLayer()
+        // The darker bottom edge.
+        paint.color = 0x59785014
+        canvas.drawRect(r.left + radius, r.bottom - r.height() * 0.05f, r.right - radius, r.bottom, paint)
+        if (border != 0) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = r.width() * 0.07f
+            paint.color = border
+            val inset = paint.strokeWidth / 2
+            canvas.drawRoundRect(RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset), radius, radius, paint)
+            paint.style = Paint.Style.FILL
+        }
+        paint.color = 0xff2b1d0e.toInt()
+        paint.typeface = Fonts.bold
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = r.height() * 0.55f
+        canvas.drawText(letter.uppercaseChar().toString(), r.centerX(), r.centerY() + paint.textSize * 0.36f, paint)
+        paint.textSize = r.height() * 0.22f
+        paint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(VALUES.getValue(letter).toString(), r.right - r.width() * 0.07f, r.bottom - r.height() * 0.08f, paint)
+    }
+
+    inner class BoardView(context: Context) : View(context) {
+        private val pad get() = dpf(8)
+        private val gap get() = dpf(3)
+        private fun step() = (width - 2 * pad + gap) / SIZE
+
+        init { contentDescription = "The board" }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val size = MeasureSpec.getSize(w)
+            setMeasuredDimension(size, size)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            paint.color = 0xff2f3e55.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(10), dpf(10), paint)
+            val s = step()
+            val cell = s - gap
+            for (r in 0 until SIZE) for (c in 0 until SIZE) {
+                val rect = RectF(pad + c * s, pad + r * s, pad + c * s + cell, pad + r * s + cell)
+                val b = bonus[r][c]
+                paint.color = when (b) {
+                    "dl" -&gt; 0xffbfe3d0.toInt(); "tl" -&gt; 0xffa7c7f2.toInt()
+                    "dw" -&gt; 0xfff3c4d4.toInt(); "start" -&gt; 0xfff6d98c.toInt()
+                    else -&gt; 0xffd8dee8.toInt()
+                }
+                canvas.drawRoundRect(rect, dpf(4), dpf(4), paint)
+                val mine = fresh.firstOrNull { it.r == r &amp;&amp; it.c == c }
+                val letter = board[r][c] ?: mine?.letter
+                if (letter != null) {
+                    val border = when {
+                        mine != null -&gt; NEW_BLUE
+                        lastMove.any { it.r == r &amp;&amp; it.c == c } -&gt; 0xff22c55e.toInt()
+                        else -&gt; 0
+                    }
+                    drawTile(canvas, rect, letter, border)
+                } else if (b != "") {
+                    paint.color = 0x8c1e283c.toInt()
+                    paint.typeface = Fonts.regular
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = cell * if (b == "dl") 0.3f else 0.45f
+                    val sign = when (b) { "dl" -&gt; "●"; "tl" -&gt; "★"; "dw" -&gt; "◆"; else -&gt; "✦" }
+                    canvas.drawText(sign, rect.centerX(), rect.centerY() + paint.textSize * 0.36f, paint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val s = step()
+                val c = ((event.x - pad) / s).toInt()
+                val r = ((event.y - pad) / s).toInt()
+                if (inside(r, c)) tapSquare(r, c)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    inner class RackView(context: Context) : View(context) {
+        private fun tileSize() = minOf(dpf(46), (width - dpf(6) * (RACK - 1)) / RACK)
+
+        init { contentDescription = "Your letters" }
+
+        // The rack letters that are not on the board, and where they are drawn.
+        private fun slots(): List&lt;Pair&lt;Int, RectF&gt;&gt; {
+            val shown = you.indices.filter { k -&gt; fresh.none { it.from == k } }
+            val t = tileSize()
+            val gap = dpf(6)
+            val total = shown.size * t + (shown.size - 1).coerceAtLeast(0) * gap
+            val left = (width - total) / 2
+            val top = (height - t) / 2 + dpf(4)
+            return shown.mapIndexed { i, k -&gt;
+                val lift = if (k == picked) dpf(8) else 0f
+                k to RectF(left + i * (t + gap), top - lift, left + i * (t + gap) + t, top - lift + t)
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            for ((k, rect) in slots()) {
+                if (k == picked) {
+                    paint.color = C.GOLD
+                    val o = dpf(3)
+                    canvas.drawRoundRect(rect.left - o, rect.top - o, rect.right + o, rect.bottom + o, rect.width() * 0.14f, rect.width() * 0.14f, paint)
+                }
+                drawTile(canvas, rect, you[k], 0, lifted = true)
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                slots().firstOrNull { (_, rect) -&gt; event.x in rect.left..rect.right }?.let { tapRack(it.first) }
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    companion object {
+        const val SIZE = 9
+        const val MIDDLE = 4                 // the start square is in the middle
+        const val RACK = 6                   // letters in a hand
+        const val FULL_RACK_BONUS = 20       // for using all six letters in one move
+        const val COMPUTER_PAUSE = 700L
+        const val NEW_BLUE = 0xff2563eb.toInt()
+        const val LOADING = "Loading the words…"
+        const val FIRST = "Your turn: make a word over the gold square."
+
+        val VALUES = mapOf(
+            'a' to 1, 'e' to 1, 'i' to 1, 'o' to 1, 'n' to 1, 'r' to 1, 't' to 1, 's' to 1, 'l' to 1,
+            'd' to 2, 'u' to 2, 'g' to 2, 'h' to 2,
+            'c' to 3, 'm' to 3, 'p' to 3, 'b' to 3, 'y' to 3,
+            'f' to 4, 'w' to 4, 'k' to 4, 'v' to 4,
+            'j' to 6, 'x' to 6,
+            'q' to 8, 'z' to 8)
+        val COUNTS = mapOf(
+            'e' to 9, 'a' to 6, 'i' to 5, 'o' to 5, 'n' to 4, 'r' to 4, 't' to 4, 's' to 4, 'l' to 3,
+            'd' to 3, 'u' to 3, 'g' to 2, 'h' to 2, 'c' to 2, 'm' to 2, 'p' to 2, 'b' to 2, 'y' to 2,
+            'f' to 1, 'w' to 1, 'k' to 1, 'v' to 1, 'j' to 1, 'x' to 1, 'q' to 1, 'z' to 1)
+
+        // Kept between games (and screens): reading them takes a moment.
+        @Volatile var words: Set&lt;String&gt;? = null
+        @Volatile var prefixes: Set&lt;String&gt;? = null
+        var loading = false
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a blank tile, which can be any letter and is worth 0.</li>
+    <li>Show your best possible move at the end of each turn.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/wordsmith/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

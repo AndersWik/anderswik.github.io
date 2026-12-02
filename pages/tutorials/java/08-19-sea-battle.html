@@ -1,0 +1,790 @@
+---
+layout: default
+title: "Sea Battle"
+permalink: /tutorials/java/sea-battle/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "battleship", "sea battle", "grid", "random placement", "ships", "class", "record", "probability", "hunt and target", "heat map", "stream", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sea Battle</h1>
+<p>Hide your fleet of five ships, and sink the computer's hidden fleet before it sinks yours. The easy computer shoots at random, and around a hit. The hard one counts, for every square, how many ways the ships still afloat could lie over it, and shoots where that is highest: a probability heat map.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/sea-battle/menu.webp" alt="The menu of Sea Battle" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/sea-battle/game.webp" alt="Sea Battle running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>sea-battle</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/SeaBattle.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res SeaBattle</code></pre>
+
+  <h2>Step 2: Ships and seas</h2>
+<pre><code class="language-java">static final List&lt;Kind&gt; FLEET = List.of(new Kind("Carrier", 5), new Kind("Battleship", 4), new Kind("Cruiser", 3),
+    new Kind("Submarine", 3), new Kind("Destroyer", 2));</code></pre>
+<pre><code class="language-java">private static final class Ship {
+    final String name;
+    final int size;
+    final List&lt;Integer&gt; cells;
+    final boolean across;
+    int hits = 0;
+
+    Ship(String name, int size, List&lt;Integer&gt; cells, boolean across) {
+        this.name = name;
+        this.size = size;
+        this.cells = cells;
+        this.across = across;
+    }
+
+    boolean sunk() { return hits == size; }
+}</code></pre>
+<pre><code class="language-java">private static final class Sea {
+    final List&lt;Ship&gt; ships = new ArrayList&lt;&gt;();
+    final String[] shots = new String[SIZE * SIZE];  // null, "miss", "hit" or "empty"
+}</code></pre>
+  <p>A sea is 100 squares, 0 to 99 row by row, with the ships on it and what each square has been shot with: <code>null</code> for not yet, "miss", "hit" or "empty" (known to be empty).</p>
+<pre><code class="language-java">private static List&lt;Integer&gt; shipCells(int start, int size, boolean across) {
+    List&lt;Integer&gt; cells = new ArrayList&lt;&gt;();
+    for (int k = 0; k &lt; size; k++) {
+        int r = start / SIZE + (across ? 0 : k), c = start % SIZE + (across ? k : 0);
+        if (r &gt;= SIZE || c &gt;= SIZE) return null;
+        cells.add(r * SIZE + c);
+    }
+    return cells;
+}</code></pre>
+<pre><code class="language-java">// Ships may not touch, not even at the corners.
+private static boolean fits(Sea sea, List&lt;Integer&gt; cells) {
+    if (cells == null) return false;
+    for (int i : cells) {
+        if (shipAt(sea, i) != null) return false;
+        for (int n : neighbors(i)) if (shipAt(sea, n) != null) return false;
+    }
+    return true;
+}</code></pre>
+  <p>A ship is the squares from its start, across or down. Ships may not touch, not even at the corners, so every square and its eight neighbors must be free.</p>
+
+  <h2>Step 3: A random fleet</h2>
+<pre><code class="language-java">private Sea randomFleet() {
+    while (true) {
+        Sea sea = new Sea();
+        boolean placed = true;
+        for (Kind kind : FLEET) {
+            boolean ok = false;
+            for (int tries = 0; tries &lt; 200 &amp;&amp; !ok; tries++) {
+                boolean across = random.nextBoolean();
+                List&lt;Integer&gt; cells = shipCells(random.nextInt(SIZE * SIZE), kind.size(), across);
+                if (fits(sea, cells)) {
+                    sea.ships.add(new Ship(kind.name(), kind.size(), cells, across));
+                    ok = true;
+                }
+            }
+            placed &amp;= ok;
+            if (!placed) break;
+        }
+        if (placed) return sea;
+    }
+}</code></pre>
+  <p>Each ship is tried at random places until it fits. Very rarely the first ships leave no room for the last; then the whole sea starts over: <code>while (true)</code> until it works.</p>
+
+  <h2>Step 4: Firing</h2>
+<pre><code class="language-java">// Shoot at square i: "miss", "hit" or "sunk".
+private static String fire(Sea sea, int i) {
+    Ship ship = shipAt(sea, i);
+    if (ship == null) {
+        sea.shots[i] = "miss";
+        return "miss";
+    }
+    sea.shots[i] = "hit";
+    ship.hits++;
+    if (!ship.sunk()) return "hit";
+    // Around a sunk ship there can't be another one.
+    for (int cell : ship.cells) for (int n : neighbors(cell)) if (sea.shots[n] == null) sea.shots[n] = "empty";
+    return "sunk";
+}</code></pre>
+  <p>When a ship sinks, the squares around it are marked empty: there can't be another ship there, so nobody needs to shoot them.</p>
+
+  <h2>Step 5: The easy computer</h2>
+{% raw %}<pre><code class="language-java">private int easyShot(Sea sea) {
+    List&lt;Integer&gt; hits = openHits(sea);
+    if (!hits.isEmpty()) {
+        List&lt;Integer&gt; tries = new ArrayList&lt;&gt;();
+        boolean sameRow = hits.stream().allMatch(h -&gt; h / SIZE == hits.get(0) / SIZE);
+        boolean sameCol = hits.stream().allMatch(h -&gt; h % SIZE == hits.get(0) % SIZE);
+        for (int h : hits) {
+            for (int[] d : new int[][]{{0, 1}, {0, -1}, {1, 0}, {-1, 0}}) {
+                if (hits.size() &gt; 1 &amp;&amp; ((sameRow &amp;&amp; d[0] != 0) || (sameCol &amp;&amp; d[1] != 0))) continue;
+                int r = h / SIZE + d[0], c = h % SIZE + d[1];
+                if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE &amp;&amp; sea.shots[r * SIZE + c] == null) tries.add(r * SIZE + c);
+            }
+        }
+        if (!tries.isEmpty()) return tries.get(random.nextInt(tries.size()));
+    }
+    List&lt;Integer&gt; free = unshot(sea);
+    return free.get(random.nextInt(free.size()));
+}</code></pre>{% endraw %}
+  <p>With a hit on a ship still afloat, shoot next to it, along the line if there are two hits. Otherwise, anywhere.</p>
+
+  <h2>Step 6: The hard computer</h2>
+<pre><code class="language-java">private int hardShot(Sea sea) {
+    Set&lt;Integer&gt; hits = new HashSet&lt;&gt;(openHits(sea));
+    double[] counts = new double[SIZE * SIZE];
+    for (Ship ship : sea.ships) {
+        if (ship.sunk()) continue;
+        for (int start = 0; start &lt; SIZE * SIZE; start++) {
+            for (boolean across : new boolean[]{true, false}) {
+                List&lt;Integer&gt; cells = shipCells(start, ship.size, across);
+                if (cells == null) continue;
+                if (!cells.stream().allMatch(c -&gt; sea.shots[c] == null || hits.contains(c))) continue;
+                long covered = cells.stream().filter(hits::contains).count();
+                if (!hits.isEmpty() &amp;&amp; covered == 0) continue;
+                double weight = Math.pow(20, covered);
+                for (int i : cells) if (sea.shots[i] == null) counts[i] += weight;
+            }
+        }
+    }
+    List&lt;Integer&gt; free = unshot(sea);
+    double top = free.stream().mapToDouble(i -&gt; counts[i]).max().orElse(0);
+    List&lt;Integer&gt; best = free.stream().filter(i -&gt; counts[i] == top).toList();
+    return best.get(random.nextInt(best.size()));
+}</code></pre>
+  <p>For every ship still afloat, try every place it could lie: every start, across and down. A place is possible if all its squares are unshot, or hits. Each possible place adds to the count of each of its squares, and a place over hits counts 20 times more for each hit, so the computer finishes off a ship it has found. The square with the highest count is the most likely to hide a ship. The ships' places are secret, but their sizes are not, which is all it needs.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Place your ships, or press Random, and start.</li>
+    <li>Hit a ship: the computer's turn, and then yours again.</li>
+    <li>Sink a ship: the squares around it are marked.</li>
+    <li>Against Hard, see how quickly it finds your ships after the first hit.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/SeaBattle.java</strong></p>
+{% raw %}<pre><code class="language-java">// Sea Battle: sink the computer's hidden fleet before it sinks yours.
+//
+// Each sea is 10 x 10 squares, numbered 0 to 99 row by row. The easy
+// computer shoots at random, and around a hit. The hard one counts, for
+// every square, how many ways the ships still afloat could lie over it
+// (much more for ways that cover a hit), and shoots where that is highest.
+//
+// The seas are shown one above the other: while you place your ships only
+// your own, and while you play the enemy's first, and yours smaller.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.HashSet;
+import javax.swing.*;
+
+public class SeaBattle extends Game {
+    static final int SIZE = 10;
+    static final String LETTERS = "ABCDEFGHIJ";
+    static final int COMPUTER_DELAY = 700;  // ms before the computer shoots
+    static final double BOARD = 400, PAD = 4, STEP = (BOARD - 2 * PAD) / (SIZE + 1);
+
+    private record Kind(String name, int size) {}
+
+    static final List&lt;Kind&gt; FLEET = List.of(new Kind("Carrier", 5), new Kind("Battleship", 4), new Kind("Cruiser", 3),
+        new Kind("Submarine", 3), new Kind("Destroyer", 2));
+
+    private static final class Ship {
+        final String name;
+        final int size;
+        final List&lt;Integer&gt; cells;
+        final boolean across;
+        int hits = 0;
+
+        Ship(String name, int size, List&lt;Integer&gt; cells, boolean across) {
+            this.name = name;
+            this.size = size;
+            this.cells = cells;
+            this.across = across;
+        }
+
+        boolean sunk() { return hits == size; }
+    }
+
+    private static final class Sea {
+        final List&lt;Ship&gt; ships = new ArrayList&lt;&gt;();
+        final String[] shots = new String[SIZE * SIZE];  // null, "miss", "hit" or "empty"
+    }
+
+    private final Random random = new Random();
+    private String level = "hard";
+    private Sea mySea = new Sea(), enemySea = new Sea();
+    private String phase = "placing";  // "placing", "playing", "over"
+    private boolean yourTurn = true, horizontal = true, started = false;
+    private List&lt;Kind&gt; toPlace = new ArrayList&lt;&gt;();
+    private Integer lastMine = null, lastEnemy = null;
+    private long shotAt = 0;
+    private String status = "";
+    private int game = 0;
+    private Timer computer;
+
+    private SeaView myView, enemyView;
+    private JPanel myBox, enemyBox, seas, placingBox;
+    private JLabel myList, enemyList;
+    private Ui.Button startButton;
+    private Ui.Text statusText, scoreText;
+
+    public SeaBattle() {
+        super("Sea Battle");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        level = prefs.get("level", "hard");
+        menu.add(choice("Computer", List.of("Easy", "Hard"), level.equals("easy") ? 0 : 1, i -&gt; {
+            level = i == 0 ? "easy" : "hard";
+            prefs.put("level", level);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        game++;
+        mySea = new Sea();
+        enemySea = randomFleet();
+        phase = "placing";
+        yourTurn = true;
+        toPlace = new ArrayList&lt;&gt;(FLEET);
+        horizontal = true;
+        lastMine = null;
+        lastEnemy = null;
+        status = "";
+        started = true;
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+        game++;
+    }
+
+    private JLabel fleetLabel() {
+        JLabel l = new JLabel("", SwingConstants.CENTER);
+        l.setFont(Ui.font(13));
+        l.setForeground(Ui.TEXT);
+        l.setAlignmentX(Component.CENTER_ALIGNMENT);
+        return l;
+    }
+
+    private JPanel seaBox(String name, SeaView view, JLabel list) {
+        JPanel box = Ui.column();
+        box.add(Ui.text(name, 17, Ui.INK, true));
+        box.add(Ui.gap(6));
+        box.add(view);
+        box.add(Ui.gap(6));
+        box.add(list);
+        return box;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Sea Battle"));
+        myView = new SeaView(true);
+        enemyView = new SeaView(false);
+        myList = fleetLabel();
+        enemyList = fleetLabel();
+        myBox = seaBox("Your fleet", myView, myList);
+        enemyBox = seaBox("Enemy waters", enemyView, enemyList);
+        seas = Ui.column();
+        card.add(seas);
+        startButton = Ui.button("Start", Ui.Style.GOLD, 15, this::startBattle).compact();
+        startButton.setFont(Ui.font(15, true));
+        placingBox = Ui.inline(6, Ui.button("Rotate", Ui.Style.BLACK, 15, () -&gt; {
+            horizontal = !horizontal;
+            show();
+        }).compact(), Ui.button("Random", Ui.Style.BLACK, 15, () -&gt; {
+            mySea = randomFleet();
+            toPlace.clear();
+            show();
+        }).compact(), startButton);
+        card.add(Ui.gap(12));
+        card.add(placingBox);
+        statusText = Ui.text(" ", 16, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        scoreText = Ui.text("", 14, Ui.MUTED);
+        card.add(Ui.gap(4));
+        card.add(scoreText);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "You and the computer each have a fleet of five ships, hidden on a sea of 10 by 10 squares: a carrier (5 squares), a battleship (4), a cruiser (3), a submarine (3) and a destroyer (2).",
+            "First, place your ships on your sea: click where a ship should go, and press Rotate (or right-click) to turn it. Click a ship again to pick it up. Or press Random. Ships may not touch each other, not even at the corners.",
+            "Then take turns to shoot: click a square in the enemy's waters. A white splash is a miss, fire is a hit. When every square of a ship is hit, it sinks, and the squares around it are marked: no other ship can be there.",
+            "Sink the whole enemy fleet before the computer sinks yours.")));
+        show();
+        if (phase.equals("playing") &amp;&amp; !yourTurn) computerSoon();
+        return page.root();
+    }
+
+    // --- The seas --------------------------------------------------------------------------
+
+    private static List&lt;Integer&gt; shipCells(int start, int size, boolean across) {
+        List&lt;Integer&gt; cells = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt; size; k++) {
+            int r = start / SIZE + (across ? 0 : k), c = start % SIZE + (across ? k : 0);
+            if (r &gt;= SIZE || c &gt;= SIZE) return null;
+            cells.add(r * SIZE + c);
+        }
+        return cells;
+    }
+
+    private static List&lt;Integer&gt; neighbors(int i) {
+        List&lt;Integer&gt; result = new ArrayList&lt;&gt;();
+        for (int dr = -1; dr &lt;= 1; dr++) {
+            for (int dc = -1; dc &lt;= 1; dc++) {
+                int r = i / SIZE + dr, c = i % SIZE + dc;
+                if ((dr != 0 || dc != 0) &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE) result.add(r * SIZE + c);
+            }
+        }
+        return result;
+    }
+
+    private static Ship shipAt(Sea sea, int i) {
+        for (Ship s : sea.ships) if (s.cells.contains(i)) return s;
+        return null;
+    }
+
+    // Ships may not touch, not even at the corners.
+    private static boolean fits(Sea sea, List&lt;Integer&gt; cells) {
+        if (cells == null) return false;
+        for (int i : cells) {
+            if (shipAt(sea, i) != null) return false;
+            for (int n : neighbors(i)) if (shipAt(sea, n) != null) return false;
+        }
+        return true;
+    }
+
+    private Sea randomFleet() {
+        while (true) {
+            Sea sea = new Sea();
+            boolean placed = true;
+            for (Kind kind : FLEET) {
+                boolean ok = false;
+                for (int tries = 0; tries &lt; 200 &amp;&amp; !ok; tries++) {
+                    boolean across = random.nextBoolean();
+                    List&lt;Integer&gt; cells = shipCells(random.nextInt(SIZE * SIZE), kind.size(), across);
+                    if (fits(sea, cells)) {
+                        sea.ships.add(new Ship(kind.name(), kind.size(), cells, across));
+                        ok = true;
+                    }
+                }
+                placed &amp;= ok;
+                if (!placed) break;
+            }
+            if (placed) return sea;
+        }
+    }
+
+    // Shoot at square i: "miss", "hit" or "sunk".
+    private static String fire(Sea sea, int i) {
+        Ship ship = shipAt(sea, i);
+        if (ship == null) {
+            sea.shots[i] = "miss";
+            return "miss";
+        }
+        sea.shots[i] = "hit";
+        ship.hits++;
+        if (!ship.sunk()) return "hit";
+        // Around a sunk ship there can't be another one.
+        for (int cell : ship.cells) for (int n : neighbors(cell)) if (sea.shots[n] == null) sea.shots[n] = "empty";
+        return "sunk";
+    }
+
+    private static boolean fleetSunk(Sea sea) {
+        return sea.ships.stream().allMatch(Ship::sunk);
+    }
+
+    private static List&lt;Integer&gt; openHits(Sea sea) {
+        List&lt;Integer&gt; list = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; sea.shots.length; i++) {
+            Ship s = shipAt(sea, i);
+            if ("hit".equals(sea.shots[i]) &amp;&amp; s != null &amp;&amp; !s.sunk()) list.add(i);
+        }
+        return list;
+    }
+
+    private static List&lt;Integer&gt; unshot(Sea sea) {
+        List&lt;Integer&gt; list = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; sea.shots.length; i++) if (sea.shots[i] == null) list.add(i);
+        return list;
+    }
+
+    private int easyShot(Sea sea) {
+        List&lt;Integer&gt; hits = openHits(sea);
+        if (!hits.isEmpty()) {
+            List&lt;Integer&gt; tries = new ArrayList&lt;&gt;();
+            boolean sameRow = hits.stream().allMatch(h -&gt; h / SIZE == hits.get(0) / SIZE);
+            boolean sameCol = hits.stream().allMatch(h -&gt; h % SIZE == hits.get(0) % SIZE);
+            for (int h : hits) {
+                for (int[] d : new int[][]{{0, 1}, {0, -1}, {1, 0}, {-1, 0}}) {
+                    if (hits.size() &gt; 1 &amp;&amp; ((sameRow &amp;&amp; d[0] != 0) || (sameCol &amp;&amp; d[1] != 0))) continue;
+                    int r = h / SIZE + d[0], c = h % SIZE + d[1];
+                    if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE &amp;&amp; sea.shots[r * SIZE + c] == null) tries.add(r * SIZE + c);
+                }
+            }
+            if (!tries.isEmpty()) return tries.get(random.nextInt(tries.size()));
+        }
+        List&lt;Integer&gt; free = unshot(sea);
+        return free.get(random.nextInt(free.size()));
+    }
+
+    private int hardShot(Sea sea) {
+        Set&lt;Integer&gt; hits = new HashSet&lt;&gt;(openHits(sea));
+        double[] counts = new double[SIZE * SIZE];
+        for (Ship ship : sea.ships) {
+            if (ship.sunk()) continue;
+            for (int start = 0; start &lt; SIZE * SIZE; start++) {
+                for (boolean across : new boolean[]{true, false}) {
+                    List&lt;Integer&gt; cells = shipCells(start, ship.size, across);
+                    if (cells == null) continue;
+                    if (!cells.stream().allMatch(c -&gt; sea.shots[c] == null || hits.contains(c))) continue;
+                    long covered = cells.stream().filter(hits::contains).count();
+                    if (!hits.isEmpty() &amp;&amp; covered == 0) continue;
+                    double weight = Math.pow(20, covered);
+                    for (int i : cells) if (sea.shots[i] == null) counts[i] += weight;
+                }
+            }
+        }
+        List&lt;Integer&gt; free = unshot(sea);
+        double top = free.stream().mapToDouble(i -&gt; counts[i]).max().orElse(0);
+        List&lt;Integer&gt; best = free.stream().filter(i -&gt; counts[i] == top).toList();
+        return best.get(random.nextInt(best.size()));
+    }
+
+    private static String squareName(int i) {
+        return "" + LETTERS.charAt(i % SIZE) + (i / SIZE + 1);
+    }
+
+    // --- Playing ---------------------------------------------------------------------------
+
+    private void placeAt(int i) {
+        if (!phase.equals("placing")) return;
+        Ship ship = shipAt(mySea, i);
+        if (ship != null) {
+            // Pick a placed ship up again.
+            mySea.ships.remove(ship);
+            toPlace.add(0, FLEET.stream().filter(k -&gt; k.name().equals(ship.name)).findFirst().orElseThrow());
+            horizontal = ship.across;
+            show();
+            return;
+        }
+        if (toPlace.isEmpty()) return;
+        Kind kind = toPlace.get(0);
+        List&lt;Integer&gt; cells = shipCells(i, kind.size(), horizontal);
+        if (fits(mySea, cells)) {
+            mySea.ships.add(new Ship(kind.name(), kind.size(), cells, horizontal));
+            toPlace.remove(0);
+            Sound.play(Sound.Tone.of(500, 60, Sound.Wave.TRIANGLE, 0.12).attack(1));
+        } else {
+            Sound.play(Sound.Tone.of(160, 120, Sound.Wave.SQUARE, 0.06));
+        }
+        show();
+    }
+
+    private void startBattle() {
+        if (!toPlace.isEmpty()) return;
+        phase = "playing";
+        yourTurn = true;
+        status = "Fire! Click a square in the enemy's waters.";
+        show();
+    }
+
+    private void shotSound(String result) {
+        switch (result) {
+            case "miss" -&gt; Sound.play(Sound.Tone.of(900, 200, Sound.Wave.SINE, 0.12).to(300));
+            case "hit" -&gt; Sound.play(Sound.Tone.of(120, 300, Sound.Wave.SAWTOOTH, 0.2).to(50));
+            default -&gt; Sound.play(Sound.Tone.of(120, 300, Sound.Wave.SAWTOOTH, 0.2).to(50), Sound.Tone.of(80, 600, Sound.Wave.SAWTOOTH, 0.2).to(30).delay(250));
+        }
+    }
+
+    private void shootEnemy(int i) {
+        if (!phase.equals("playing") || !yourTurn || enemySea.shots[i] != null) return;
+        String result = fire(enemySea, i);
+        Ship ship = shipAt(enemySea, i);
+        lastEnemy = i;
+        shotAt = System.currentTimeMillis();
+        shotSound(result);
+        status = switch (result) {
+            case "miss" -&gt; squareName(i) + ": a miss.";
+            case "hit" -&gt; squareName(i) + ": a hit!";
+            default -&gt; squareName(i) + ": you sank the " + ship.name.toLowerCase() + "!";
+        };
+        if (fleetSunk(enemySea)) {
+            gameOver(true);
+            return;
+        }
+        yourTurn = false;
+        show();
+        computerSoon();
+    }
+
+    private void computerSoon() {
+        int thisGame = game;
+        computer = Ui.later(COMPUTER_DELAY, () -&gt; {
+            if (thisGame == game) computerShoots();
+        });
+    }
+
+    private void computerShoots() {
+        int i = level.equals("hard") ? hardShot(mySea) : easyShot(mySea);
+        String result = fire(mySea, i);
+        Ship ship = shipAt(mySea, i);
+        lastMine = i;
+        shotAt = System.currentTimeMillis();
+        shotSound(result);
+        status += " The computer shoots at " + squareName(i) + switch (result) {
+            case "miss" -&gt; ": a miss.";
+            case "hit" -&gt; " and hits your " + ship.name.toLowerCase() + "!";
+            default -&gt; " and sinks your " + ship.name.toLowerCase() + "!";
+        };
+        if (fleetSunk(mySea)) {
+            gameOver(false);
+            return;
+        }
+        yourTurn = true;
+        show();
+    }
+
+    private void gameOver(boolean youWon) {
+        phase = "over";
+        String key = youWon ? "won-you" : "won-computer";
+        prefs.putInt(key, prefs.getInt(key, 0) + 1);
+        int shots = 0;
+        for (String s : enemySea.shots) if ("miss".equals(s) || "hit".equals(s)) shots++;
+        status = youWon ? "You sank the whole enemy fleet in " + shots + " shots. You win!"
+            : "The computer sank your whole fleet. Its ships are shown now.";
+        if (youWon) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        show();
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private String fleetText(Sea sea, boolean placing) {
+        StringBuilder b = new StringBuilder("&lt;html&gt;&lt;center&gt;");
+        for (int n = 0; n &lt; FLEET.size(); n++) {
+            Kind kind = FLEET.get(n);
+            if (n &gt; 0) b.append(n == 3 ? "&lt;br&gt;" : "&amp;nbsp;&amp;nbsp;&amp;nbsp;");
+            Ship ship = sea.ships.stream().filter(s -&gt; s.name.equals(kind.name())).findFirst().orElse(null);
+            String text = kind.name() + " " + "■".repeat(kind.size());
+            if (ship != null &amp;&amp; ship.sunk()) b.append("&lt;s&gt;&lt;font color='#aaaaaa'&gt;").append(text).append("&lt;/font&gt;&lt;/s&gt;");
+            else if (placing &amp;&amp; !toPlace.isEmpty() &amp;&amp; toPlace.get(0) == kind) b.append("&lt;b&gt;&lt;font color='#1a5f99'&gt;").append(text).append("&lt;/font&gt;&lt;/b&gt;");
+            else b.append(text);
+        }
+        return b.append("&lt;/center&gt;&lt;/html&gt;").toString();
+    }
+
+    private void show() {
+        if (seas == null) return;
+        // Placing: only your sea. Playing: the enemy's waters first, and yours smaller under them.
+        seas.removeAll();
+        if (phase.equals("placing")) {
+            seas.add(myBox);
+        } else {
+            seas.add(enemyBox);
+            seas.add(Ui.gap(16));
+            seas.add(myBox);
+        }
+        seas.revalidate();
+        myView.small = !phase.equals("placing");
+        myView.revalidate();
+        myList.setText(fleetText(mySea, phase.equals("placing")));
+        enemyList.setText(fleetText(enemySea, false));
+        placingBox.setVisible(phase.equals("placing"));
+        Ui.enabled(startButton, toPlace.isEmpty());
+        if (phase.equals("placing")) {
+            status = toPlace.isEmpty() ? "Your fleet is ready. Press Start!"
+                : "Place your " + toPlace.get(0).name().toLowerCase() + " (" + toPlace.get(0).size() + " squares): click on your sea.";
+        }
+        statusText.setText(status);
+        int you = prefs.getInt("won-you", 0), comp = prefs.getInt("won-computer", 0);
+        scoreText.setText(you + comp &gt; 0 ? "Games won: you " + you + ", the computer " + comp + "." : "");
+        myView.repaint();
+        enemyView.repaint();
+        if (lastMine != null || lastEnemy != null) {
+            Ui.animate(650, t -&gt; {
+                myView.repaint();
+                enemyView.repaint();
+            }, null);
+        }
+    }
+
+    final class SeaView extends CanvasView {
+        final boolean mine;
+        boolean small = false;     // your sea, under the enemy's, while playing
+        Integer preview = null;    // the square the mouse is on
+
+        SeaView(boolean mine) {
+            super(BOARD, BOARD);
+            this.mine = mine;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override public void mouseExited(java.awt.event.MouseEvent e) {
+                    preview = null;
+                    repaint();
+                }
+
+                @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                    // A right-click turns the ship to place.
+                    if (SwingUtilities.isRightMouseButton(e) &amp;&amp; mine &amp;&amp; phase.equals("placing")) {
+                        horizontal = !horizontal;
+                        repaint();
+                    }
+                }
+            });
+        }
+
+        @Override public Dimension getPreferredSize() {
+            Dimension d = super.getPreferredSize();
+            return small ? new Dimension(d.width, (int) (d.height * 0.62)) : d;
+        }
+
+        private Integer squareAt(double x, double y) {
+            int c = (int) ((x - PAD) / STEP) - 1, r = (int) ((y - PAD) / STEP) - 1;
+            return r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE &amp;&amp; x &gt;= PAD &amp;&amp; y &gt;= PAD ? r * SIZE + c : null;
+        }
+
+        @Override protected void onHover(double x, double y) {
+            Integer at = squareAt(x, y);
+            if (!java.util.Objects.equals(at, preview)) {
+                preview = at;
+                repaint();
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == MOVE) onHover(x, y);
+            if (action != UP) return;
+            Integer at = squareAt(x, y);
+            if (at == null) return;
+            if (mine) placeAt(at);
+            else shootEnemy(at);
+            repaint();
+        }
+
+        private void dot(Graphics2D g, double cx, double cy, double r, Paint p) {
+            g.setPaint(p);
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            Sea sea = mine ? mySea : enemySea;
+            double s = STEP;
+            g.setColor(new Color(0x0d3b66));
+            g.fill(new RoundRectangle2D.Double(0, 0, BOARD, BOARD, 16, 16));
+            // The letters along the top, and the numbers down the side.
+            g.setColor(new Color(255, 255, 255, 0xbf));
+            g.setFont(Ui.font((float) (s * 0.42), true));
+            for (int k = 0; k &lt; SIZE; k++) {
+                Ui.centerText(g, String.valueOf(LETTERS.charAt(k)), PAD + (k + 1.5) * s, PAD + s * 0.5);
+                Ui.centerText(g, String.valueOf(k + 1), PAD + s * 0.5, PAD + (k + 1.5) * s);
+            }
+            boolean showShips = mine || phase.equals("over");
+            List&lt;Integer&gt; previewCells = null;
+            boolean previewGood = false;
+            if (mine &amp;&amp; phase.equals("placing") &amp;&amp; preview != null &amp;&amp; !toPlace.isEmpty()) {
+                List&lt;Integer&gt; cells = shipCells(preview, toPlace.get(0).size(), horizontal);
+                previewGood = fits(mySea, cells);
+                previewCells = cells != null ? cells : List.of(preview);
+            }
+            Integer last = mine ? lastMine : lastEnemy;
+            boolean open = !mine &amp;&amp; phase.equals("playing") &amp;&amp; yourTurn;
+            for (int i = 0; i &lt; SIZE * SIZE; i++) {
+                double x = PAD + (i % SIZE + 1) * s, y = PAD + (i / SIZE + 1) * s;
+                Rectangle2D rect = new Rectangle2D.Double(x + 0.5, y + 0.5, s - 1, s - 1);
+                Ship ship = shipAt(sea, i);
+                String shot = sea.shots[i];
+                if (ship != null &amp;&amp; (showShips || ship.sunk())) {
+                    // The ends of a ship are round.
+                    int place = ship.cells.indexOf(i);
+                    boolean first = place == 0, lastCell = place == ship.size - 1;
+                    Shape body = new RoundRectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight(), 4, 4);
+                    java.awt.geom.Area area = new java.awt.geom.Area(body);
+                    if (first || lastCell) {
+                        area = new java.awt.geom.Area(new RoundRectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight(), s, s));
+                        double hw = rect.getWidth() / 2, hh = rect.getHeight() / 2;
+                        if (!first || !lastCell) {
+                            // Square off the side that joins the next part of the ship.
+                            Rectangle2D join;
+                            if (ship.across) join = first ? new Rectangle2D.Double(rect.getX() + hw, rect.getY(), hw, rect.getHeight())
+                                : new Rectangle2D.Double(rect.getX(), rect.getY(), hw, rect.getHeight());
+                            else join = first ? new Rectangle2D.Double(rect.getX(), rect.getY() + hh, rect.getWidth(), hh)
+                                : new Rectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), hh);
+                            area.add(new java.awt.geom.Area(join));
+                        }
+                    }
+                    g.setPaint(ship.sunk()
+                        ? new GradientPaint((float) rect.getX(), (float) rect.getY(), new Color(0x5a4a44), (float) rect.getMaxX(), (float) rect.getMaxY(), new Color(0x2e2420))
+                        : new GradientPaint((float) rect.getX(), (float) rect.getY(), new Color(0xa7b0bb), (float) rect.getMaxX(), (float) rect.getMaxY(), new Color(0x6b7480)));
+                    g.fill(area);
+                } else {
+                    g.setPaint(new GradientPaint((float) rect.getX(), (float) rect.getY(), new Color(0x2a7fc0), (float) rect.getMaxX(), (float) rect.getMaxY(), new Color(0x1a5f99)));
+                    g.fill(new RoundRectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight(), 4, 4));
+                }
+                if (previewCells != null &amp;&amp; previewCells.contains(i)) {
+                    g.setColor(previewGood ? new Color(0x78, 0xe6, 0x8c, 0xd9) : new Color(0xf0, 0x5a, 0x5a, 0xd9));
+                    g.fill(new RoundRectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight(), 4, 4));
+                }
+                double cx = rect.getCenterX(), cy = rect.getCenterY();
+                if ("miss".equals(shot)) {
+                    dot(g, cx, cy, s * 0.16 + 3, new Color(255, 255, 255, 0x4d));
+                    dot(g, cx, cy, s * 0.16, new Color(255, 255, 255, 0xd9));
+                } else if ("empty".equals(shot)) {
+                    dot(g, cx, cy, s * 0.08, new Color(255, 255, 255, 0x59));
+                } else if ("hit".equals(shot)) {
+                    boolean sunk = ship != null &amp;&amp; ship.sunk();
+                    double r = sunk ? s * 0.18 : s * 0.32;
+                    if (!sunk) dot(g, cx, cy, r + 4, new Color(0xff, 0x78, 0x1e, 0x50));
+                    dot(g, cx, cy, r, sunk
+                        ? new RadialGradientPaint(new Point2D.Double(cx, cy), (float) r, new float[]{0, 1}, new Color[]{new Color(0xff8a50), new Color(0x8b1d12)})
+                        : new RadialGradientPaint(new Point2D.Double(cx, cy), (float) r, new float[]{0, 0.45f, 1},
+                            new Color[]{new Color(0xfff3a0), new Color(0xff9a1f), new Color(0xd4231a)}));
+                }
+                // The latest shot: a ring that grows, like a splash.
+                if (last != null &amp;&amp; i == last) {
+                    double t = Math.max(0, Math.min(1, (System.currentTimeMillis() - shotAt) / 600.0));
+                    if (t &lt; 1) {
+                        g.setStroke(new BasicStroke(2));
+                        g.setColor(new Color(255, 255, 255, (int) ((1 - t) * 255)));
+                        double rr = s * (0.3 + 0.5 * t);
+                        g.draw(new Ellipse2D.Double(cx - rr, cy - rr, 2 * rr, 2 * rr));
+                    }
+                }
+                if (open &amp;&amp; shot == null &amp;&amp; preview != null &amp;&amp; i == preview) {
+                    g.setColor(new Color(0x5f, 0xa8, 0xe0, 0x66));
+                    g.fill(new RoundRectangle2D.Double(rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight(), 4, 4));
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new SeaBattle().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the hard computer's heat map over your sea, as colors.</li>
+    <li>Allow ships to touch, in the menu, and see how the computer does.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/sea-battle/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/sea-battle/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

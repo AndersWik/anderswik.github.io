@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "minesweeper", "number": "04", "title": "Minesweeper",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "minesweeper", "grid", "neighbors", "flood fill", "contextmenu", "right-click", "setInterval", "css variables", "container query units", "pseudo-elements", "css triangle"],
     "keep_finished": True,
     "intro": [

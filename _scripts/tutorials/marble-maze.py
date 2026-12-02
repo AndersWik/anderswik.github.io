@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "marble-maze", "number": "01", "title": "Marble Maze",
-    "chapter": "13", "chapter_title": "Mobile games",
+    "chapter": "14", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "canvas", "deviceorientation", "tilt", "sensor", "gyroscope", "accelerometer", "maze", "maze generation", "recursive backtracker", "seeded random", "breadth-first search", "physics", "collision", "vibrate", "localStorage"],
     "open": "<a href=\"/assets/tutorials/marble-maze.html\">Open the finished game</a> (on a phone, to tilt it)",
     "intro": [

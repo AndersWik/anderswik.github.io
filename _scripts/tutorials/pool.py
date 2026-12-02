@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "pool", "number": "01", "title": "Pool",
-    "chapter": "10", "chapter_title": "Table sport",
+    "chapter": "11", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "physics", "collision", "friction", "billiards", "8-ball", "mouse", "power bar", "clip", "radial gradient", "ray casting", "ghost ball", "setLineDash", "CSS custom properties", "Web Audio"],
     "intro": [
         "A game of 8-ball for one player. Aim with the mouse, hold the button to build up power, and let go to shoot the white ball. The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15). Pot all of your group, then the black 8. If the 8 goes in too early, you lose.",

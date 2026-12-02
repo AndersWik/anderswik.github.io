@@ -1,0 +1,575 @@
+---
+layout: default
+title: "Chore Wheel"
+permalink: /tutorials/android/chore-wheel/
+chapter: "13"
+chapter_title: "Novelty games"
+keywords: [kotlin, android, chore wheel, spinner, angles, radians, easing, ease out, modulo, function type, lambda, CanvasView, Ctx, FlowLayout, JSON, SharedPreferences]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Chore Wheel</h1>
+<p>Chore Wheel: who does which chore this week? Write the chores and the people. The chores are slices of the wheel, and every person has a gold tab round it. Spin the wheel, and when it stops, each person does the chore under their tab.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/chore-wheel/menu.webp" alt="The menu of Chore Wheel" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/chore-wheel/game.webp" alt="Chore Wheel running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.chorewheel</code> and the app name <strong>Chore Wheel</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.chorewheel</code>.</p>
+
+  <h2>Step 2: Angles</h2>
+<pre><code class="language-kotlin">// The angle of a person's tab: the first at the top, the others spread round.
+private fun tabAngle(i: Int) = -PI / 2 + i * PI * 2 / people.size</code></pre>
+<pre><code class="language-kotlin">// The chore under an angle, with the wheel turned as it is now.
+private fun choreAt(angle: Double): Int {
+    val slice = PI * 2 / chores.size
+    val onWheel = ((angle - wheelAngle) % (PI * 2) + PI * 2) % (PI * 2)
+    return floor(onWheel / slice).toInt()
+}</code></pre>
+  <p>All angles are in radians, as on a canvas: 0 to the right, π/2 down. The first person's tab is at the top, −π/2, and the others are spread evenly round. To find the chore under a tab, take the wheel's own turn away from the tab's angle: that is the angle on the wheel. Divided by the size of a slice, it is the chore's number. The modulo, done twice, keeps the angle between 0 and 2π even when it is negative.</p>
+
+  <h2>Step 3: Spinning</h2>
+<pre><code class="language-kotlin">private fun easeOut(t: Double) = 1 - (1 - t).pow(4)</code></pre>
+<pre><code class="language-kotlin">private fun spin() {
+    if (spinning || chores.isEmpty() || people.isEmpty()) return
+    spinning = true
+    result = emptyList()
+    showResult()
+    render()
+    val start = wheelAngle
+    val target = start + TURNS * PI * 2 + Random.nextDouble() * PI * 2
+    val slice = PI * 2 / chores.size
+    wheel.lastPeg = floor((start + PI / 2) / slice).toInt()
+    wheel.spin = { elapsed -&gt;
+        val t = min(1.0, elapsed / SPIN_TIME)
+        wheelAngle = start + (target - start) * easeOut(t)
+        wheel.lights = (elapsed / 0.12).toInt()
+        val peg = floor((wheelAngle + PI / 2) / slice).toInt()
+        if (peg != wheel.lastPeg) {
+            wheel.lastPeg = peg
+            tick()
+        }
+        if (t &gt;= 1) {
+            wheelAngle %= PI * 2
+            finishSpin()
+        }
+    }
+    wheel.startSpin()
+    wheel.startLoop()
+}</code></pre>
+  <p>Where the wheel stops is picked first: at least five turns, plus a random part of one. Then the wheel goes there in 4.5 seconds, with an <strong>ease out</strong> curve: <code>1 − (1 − t)⁴</code> rises fast at first and flattens at the end, so the wheel slows down softly. A tick sounds every time a peg passes the top tab.</p>
+<pre><code class="language-kotlin">inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+    var lights = 0
+    var lastPeg = 0
+    var spin: ((Double) -&gt; Unit)? = null
+    private var elapsed = 0.0
+
+    override fun update(dt: Float) {
+        elapsed += dt
+        spin?.invoke(elapsed)
+    }</code></pre>
+  <p>The wheel view is given the spinning as a function: <code>spin</code> is a <code>((Double) -&gt; Unit)?</code>, a function that takes the time since the start, or null when the wheel is still. <code>update</code> calls it every frame with <code>invoke</code>.</p>
+<pre><code class="language-kotlin">private fun finishSpin() {
+    wheel.stopLoop()
+    wheel.spin = null
+    spinning = false
+    render()
+    ding()
+    result = people.mapIndexed { i, person -&gt; person to choreAt(tabAngle(i)) }
+    showResult()
+}</code></pre>
+<pre><code class="language-kotlin">private fun showResult() {
+    resultBox.removeAllViews()
+    result.forEachIndexed { i, (person, chore) -&gt;
+        val card = row(Gravity.CENTER_VERTICAL).apply {
+            background = rounded(0xfff6f1e4.toInt(), dpf(10))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        card.addView(View(this).apply { background = rounded(Css.color(color(chore)), dpf(7)) },
+            LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
+        card.addView(TextView(this).apply {
+            textSize = 15f
+            setTextColor(C.TEXT)
+            text = android.text.SpannableStringBuilder().append(person, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
+                .append(" → ").append(chores.getOrElse(chore) { "" })
+        })
+        card.scaleX = 0.6f; card.scaleY = 0.6f; card.alpha = 0f
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(i * 80L).setDuration(350).start()
+        resultBox.addView(card)
+    }
+}</code></pre>
+  <p>The results pop in one after the other: each card starts small and see-through, and grows in, 80 milliseconds after the one before.</p>
+
+  <h2>Step 4: Saving</h2>
+<pre><code class="language-kotlin">private fun load() {
+    try {
+        val saved = JSONObject(prefs.getString("wheel", "{}")!!)
+        chores = saved.optJSONArray("chores")?.let { a -&gt; MutableList(a.length()) { a.getString(it) } } ?: mutableListOf()
+        people = saved.optJSONArray("people")?.let { a -&gt; MutableList(a.length()) { a.getString(it) } } ?: mutableListOf()
+    } catch (e: Exception) {
+        chores = mutableListOf(); people = mutableListOf()
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun save() = prefs.edit().putString("wheel",
+    JSONObject().put("chores", JSONArray(chores)).put("people", JSONArray(people)).toString()).apply()</code></pre>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Add four chores and two people, and spin: each person gets a chore.</li>
+    <li>Listen: the ticks slow down with the wheel.</li>
+    <li>Close the app and open it again: the chores and people are still there.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/chorewheel/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.chorewheel
+
+// Chore Wheel: who does which chore this week?
+//
+// The chores are slices of the wheel. Every person has a gold tab round
+// the wheel, spread out evenly. Spin the wheel: when it stops, each person
+// does the chore under their tab.
+//
+// The wheel slows down with an "ease out" curve, so it stops softly, and a
+// peg ticks past the first tab like on a real wheel of fortune.
+
+import android.content.Context
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private val colors = listOf("#e8b455", "#3b82f6", "#e0484f", "#22a06b", "#a855f7", "#f97316", "#0ea5e9", "#ec4899", "#84cc16", "#64748b")
+
+    private var chores = mutableListOf&lt;String&gt;()
+    private var people = mutableListOf&lt;String&gt;()
+    private var wheelAngle = 0.0 // radians the wheel is turned
+    private var spinning = false
+    private var result = listOf&lt;Pair&lt;String, Int&gt;&gt;() // person and chore index, after a spin
+
+    private lateinit var wheel: WheelView
+    private lateinit var spinButton: Button
+    private lateinit var resultBox: FlowLayout
+    private lateinit var choreList: FlowLayout
+    private lateinit var peopleList: FlowLayout
+
+    override val canContinue get() = chores.isNotEmpty() || people.isNotEmpty()
+
+    override fun onNewGame() {
+        load()
+        result = emptyList()
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Chore Wheel"))
+        val table = felt().apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
+        wheel = WheelView(this)
+        table.addView(wheel, LinearLayout.LayoutParams(MATCH, WRAP))
+        card.addView(table, lp())
+        spinButton = button("Spin", Style.GOLD, 18f) { spin() }.apply { typeface = Fonts.bold }
+        card.addView(spinButton, lp().apply { topMargin = dp(14) })
+        resultBox = FlowLayout(this, dp(8), center = true).apply { minimumHeight = dp(24) }
+        card.addView(resultBox, lp().apply { setMargins(0, dp(14), 0, dp(4)) })
+
+        val (choreInput, choreSection) = section("Chores", "Dishes, vacuum…", 20, "Add the chore") { chores }
+        choreList = choreSection
+        val (personInput, peopleSection) = section("People", "Anna, Bo…", 12, "Add the person") { people }
+        peopleList = peopleSection
+        card.addView(choreInput, lp().apply { topMargin = dp(14) })
+        card.addView(personInput, lp().apply { topMargin = dp(14) })
+
+        card.addView(accordion("How it works") { body -&gt;
+            listOf(
+                "Add the chores, and the people who share them. They are saved on this phone for next time.",
+                "Every person gets a gold tab round the wheel. Spin it: when it stops, each person does the chore their tab points at.",
+                "With more chores than people, some chores are left over this time. With more people than chores, some people share one.",
+            ).forEach { body.addView(text("• $it", 15f, C.TEXT, gravity = Gravity.START).margins(0, 8, 0, 0)) }
+        }.margins(0, 16, 0, 0))
+        render()
+        showResult()
+        return page
+    }
+
+    /** A heading, a field with a + button, and the list of chips under it. */
+    private fun section(name: String, hint: String, max: Int, addLabel: String, items: () -&gt; MutableList&lt;String&gt;): Pair&lt;View, FlowLayout&gt; {
+        val box = column(Gravity.START)
+        box.addView(text(name, 16f, C.INK, bold = true, gravity = Gravity.START).margins(0, 0, 0, 6))
+        val row = row(Gravity.CENTER_VERTICAL)
+        val input = EditText(this).apply {
+            this.hint = hint
+            isSingleLine = true
+            textSize = 15f
+            typeface = Fonts.regular
+            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            background = rounded(Color.WHITE, dpf(8), dp(2), 0xffdddddd.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        val add = Button(this).apply {
+            text = "+"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            background = rounded(0xff222222.toInt(), dpf(8))
+            stateListAnimator = null
+            contentDescription = addLabel
+        }
+        val doAdd = {
+            val text = input.text.toString().trim()
+            if (!spinning &amp;&amp; text.isNotEmpty()) {
+                items().add(text)
+                input.setText("")
+                result = emptyList()
+                save()
+                render()
+                showResult()
+            }
+        }
+        add.setOnClickListener { doAdd() }
+        input.setOnEditorActionListener { _, _, _ -&gt; doAdd(); true }
+        row.addView(input, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(add, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginStart = dp(4) })
+        box.addView(row, lp())
+        val chips = FlowLayout(this, dp(5))
+        box.addView(chips, lp().apply { topMargin = dp(8) })
+        return box to chips
+    }
+
+    private fun color(i: Int) = colors[i % colors.size]
+
+    private fun showList(list: FlowLayout, items: MutableList&lt;String&gt;, colored: Boolean) {
+        list.removeAllViews()
+        items.forEachIndexed { index, item -&gt;
+            val chip = row(Gravity.CENTER_VERTICAL).apply {
+                background = rounded(0xfff2f2f2.toInt(), dpf(14))
+                setPadding(dp(10), dp(4), dp(4), dp(4))
+            }
+            if (colored) chip.addView(View(this).apply { background = rounded(Css.color(color(index)), dpf(5)) },
+                LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(4) })
+            chip.addView(TextView(this).apply { text = item; textSize = 14f; setTextColor(C.TEXT); typeface = Fonts.regular })
+            chip.addView(Button(this).apply {
+                text = "✕"
+                textSize = 11f
+                background = rounded(0xffdddddd.toInt(), dpf(11))
+                stateListAnimator = null
+                setPadding(0, 0, 0, 0)
+                contentDescription = "Remove $item"
+                setOnClickListener {
+                    if (!spinning) {
+                        items.removeAt(index)
+                        result = emptyList()
+                        save()
+                        render()
+                        showResult()
+                    }
+                }
+            }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(4) })
+            list.addView(chip)
+        }
+    }
+
+    private fun render() {
+        showList(choreList, chores, true)
+        showList(peopleList, people, false)
+        val can = !spinning &amp;&amp; chores.isNotEmpty() &amp;&amp; people.isNotEmpty()
+        spinButton.isEnabled = can
+        spinButton.alpha = if (can) 1f else 0.5f
+        wheel.invalidate()
+    }
+
+    // --- The wheel ---------------------------------------------------------------------
+
+    // The angle of a person's tab: the first at the top, the others spread round.
+    private fun tabAngle(i: Int) = -PI / 2 + i * PI * 2 / people.size
+
+    // The chore under an angle, with the wheel turned as it is now.
+    private fun choreAt(angle: Double): Int {
+        val slice = PI * 2 / chores.size
+        val onWheel = ((angle - wheelAngle) % (PI * 2) + PI * 2) % (PI * 2)
+        return floor(onWheel / slice).toInt()
+    }
+
+    private fun easeOut(t: Double) = 1 - (1 - t).pow(4)
+
+    private fun spin() {
+        if (spinning || chores.isEmpty() || people.isEmpty()) return
+        spinning = true
+        result = emptyList()
+        showResult()
+        render()
+        val start = wheelAngle
+        val target = start + TURNS * PI * 2 + Random.nextDouble() * PI * 2
+        val slice = PI * 2 / chores.size
+        wheel.lastPeg = floor((start + PI / 2) / slice).toInt()
+        wheel.spin = { elapsed -&gt;
+            val t = min(1.0, elapsed / SPIN_TIME)
+            wheelAngle = start + (target - start) * easeOut(t)
+            wheel.lights = (elapsed / 0.12).toInt()
+            val peg = floor((wheelAngle + PI / 2) / slice).toInt()
+            if (peg != wheel.lastPeg) {
+                wheel.lastPeg = peg
+                tick()
+            }
+            if (t &gt;= 1) {
+                wheelAngle %= PI * 2
+                finishSpin()
+            }
+        }
+        wheel.startSpin()
+        wheel.startLoop()
+    }
+
+    private fun finishSpin() {
+        wheel.stopLoop()
+        wheel.spin = null
+        spinning = false
+        render()
+        ding()
+        result = people.mapIndexed { i, person -&gt; person to choreAt(tabAngle(i)) }
+        showResult()
+    }
+
+    private fun showResult() {
+        resultBox.removeAllViews()
+        result.forEachIndexed { i, (person, chore) -&gt;
+            val card = row(Gravity.CENTER_VERTICAL).apply {
+                background = rounded(0xfff6f1e4.toInt(), dpf(10))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+            card.addView(View(this).apply { background = rounded(Css.color(color(chore)), dpf(7)) },
+                LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
+            card.addView(TextView(this).apply {
+                textSize = 15f
+                setTextColor(C.TEXT)
+                text = android.text.SpannableStringBuilder().append(person, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
+                    .append(" → ").append(chores.getOrElse(chore) { "" })
+            })
+            card.scaleX = 0.6f; card.scaleY = 0.6f; card.alpha = 0f
+            card.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(i * 80L).setDuration(350).start()
+            resultBox.addView(card)
+        }
+    }
+
+    // --- Saving ------------------------------------------------------------------------
+
+    private fun load() {
+        try {
+            val saved = JSONObject(prefs.getString("wheel", "{}")!!)
+            chores = saved.optJSONArray("chores")?.let { a -&gt; MutableList(a.length()) { a.getString(it) } } ?: mutableListOf()
+            people = saved.optJSONArray("people")?.let { a -&gt; MutableList(a.length()) { a.getString(it) } } ?: mutableListOf()
+        } catch (e: Exception) {
+            chores = mutableListOf(); people = mutableListOf()
+        }
+    }
+
+    private fun save() = prefs.edit().putString("wheel",
+        JSONObject().put("chores", JSONArray(chores)).put("people", JSONArray(people)).toString()).apply()
+
+    // --- Sounds ------------------------------------------------------------------------
+
+    private fun tick() = Sound.play(Tone(1800.0, 25, Wave.SQUARE, 0.05, toFreq = 900.0, attackMs = 1))
+    private fun ding() = Sound.play(Tone(1320.0, 600, Wave.SINE, 0.15, attackMs = 1))
+
+    /** The wheel, drawn like the web version's 400 x 400 canvas. */
+    inner class WheelView(context: Context) : CanvasView(context, 400f, 400f) {
+        var lights = 0
+        var lastPeg = 0
+        var spin: ((Double) -&gt; Unit)? = null
+        private var elapsed = 0.0
+
+        override fun update(dt: Float) {
+            elapsed += dt
+            spin?.invoke(elapsed)
+        }
+
+        init { contentDescription = "The chore wheel" }
+
+        fun startSpin() { elapsed = 0.0 }
+
+        private fun circle(ctx: Ctx, x: Double, y: Double, r: Double, fill: Any) {
+            ctx.beginPath()
+            ctx.arc(x, y, r, 0, PI * 2)
+            ctx.fillStyle = fill
+            ctx.fill()
+        }
+
+        override fun draw(ctx: Ctx) {
+            if (spin == null) elapsed = 0.0
+            val c = CENTER
+            // The wooden wheel, with a shadow under it.
+            ctx.save()
+            ctx.shadowColor = "rgba(0, 0, 0, 0.45)"
+            ctx.shadowBlur = 16
+            ctx.shadowOffsetY = 6
+            val wood = ctx.createRadialGradient(c, c, RADIUS * 0.85, c, c, RADIUS)
+            wood.addColorStop(0, "#4a2a12")
+            wood.addColorStop(0.5, "#9a6434")
+            wood.addColorStop(1, "#4a2a12")
+            circle(ctx, c, c, RADIUS, wood)
+            ctx.restore()
+
+            // The slices, one per chore, with the chore written along it.
+            val list = chores
+            val slice = PI * 2 / max(1, list.size)
+            if (list.size &lt; 2) circle(ctx, c, c, FACE, if (list.isNotEmpty()) color(0) else "#9aa3ad")
+            list.forEachIndexed { i, chore -&gt;
+                val start = wheelAngle + i * slice
+                if (list.size &gt; 1) {
+                    ctx.beginPath()
+                    ctx.moveTo(c, c)
+                    ctx.arc(c, c, FACE, start, start + slice)
+                    ctx.closePath()
+                    ctx.fillStyle = color(i)
+                    ctx.fill()
+                    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)"
+                    ctx.lineWidth = 2
+                    ctx.stroke()
+                }
+                // Text on the left half is turned, so it is never upside down.
+                val middle = start + slice / 2
+                val turned = cos(middle) &lt; 0
+                ctx.save()
+                ctx.translate(c, c)
+                ctx.rotate(middle + if (turned) PI else 0.0)
+                ctx.fillStyle = "#ffffff"
+                ctx.shadowColor = "rgba(0, 0, 0, 0.45)"
+                ctx.shadowBlur = 3
+                ctx.textAlign = if (turned) "left" else "right"
+                ctx.textBaseline = "middle"
+                ctx.font = "bold " + (if (list.size &gt; 8) 12 else 15) + "px Arial"
+                var text = chore
+                while (ctx.measureText(text).width &gt; FACE - 52 &amp;&amp; text.length &gt; 3) text = text.dropLast(2) + "…"
+                ctx.fillText(text, if (turned) -(FACE - 12) else FACE - 12, 0)
+                ctx.restore()
+            }
+            if (list.isEmpty()) {
+                ctx.fillStyle = "#ffffff"
+                ctx.font = "bold 15px Arial"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText("Add chores below", c, c - 60)
+            }
+
+            // A shine over the face, the pegs between the slices, and the lights on the rim.
+            val shine = ctx.createLinearGradient(0, c - FACE, 0, c + FACE)
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.25)")
+            shine.addColorStop(0.5, "rgba(255, 255, 255, 0)")
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.15)")
+            circle(ctx, c, c, FACE, shine)
+            if (list.size &gt; 1) list.indices.forEach { i -&gt;
+                val a = wheelAngle + i * slice
+                circle(ctx, c + cos(a) * (FACE - 4), c + sin(a) * (FACE - 4), 3.5, "#f6d77a")
+            }
+            for (i in 0 until 28) {
+                val a = i * PI * 2 / 28
+                val on = !spinning || (i + lights) % 3 == 0
+                circle(ctx, c + cos(a) * (RADIUS - 8), c + sin(a) * (RADIUS - 8), 3.5, if (on) "#fff3c0" else "#7a5a2a")
+            }
+
+            // The hub, with a little house on it.
+            val hub = ctx.createRadialGradient(c - 10, c - 10, 3, c, c, 34)
+            hub.addColorStop(0, "#fff3c0")
+            hub.addColorStop(0.6, "#e8b455")
+            hub.addColorStop(1, "#9a6a1c")
+            circle(ctx, c, c, 34.0, hub)
+            ctx.fillStyle = "#6b4423"
+            ctx.beginPath()
+            ctx.moveTo(c - 15, c - 1)
+            ctx.lineTo(c, c - 15)
+            ctx.lineTo(c + 15, c - 1)
+            ctx.closePath()
+            ctx.fill()
+            ctx.fillRect(c - 10, c - 2, 20, 15)
+            ctx.fillStyle = "#e8b455"
+            ctx.fillRect(c - 3, c + 4, 6, 9)
+            drawTabs(ctx)
+        }
+
+        private fun drawTabs(ctx: Ctx) {
+            if (people.isEmpty()) {
+                drawPoint(ctx, -PI / 2, "#b3202a")
+                return
+            }
+            people.forEachIndexed { i, person -&gt;
+                val a = tabAngle(i)
+                drawPoint(ctx, a, "#e8b455")
+                val x = CENTER + cos(a) * TABS
+                val y = CENTER + sin(a) * TABS
+                ctx.font = "bold 13px Arial"
+                val tw = min(84.0, ctx.measureText(person).width + 14.0)
+                val left = max(2.0, min(400 - tw - 2, x - tw / 2))
+                val top = max(2.0, min(400.0 - 24, y - 11))
+                ctx.fillStyle = "#e8b455"
+                ctx.strokeStyle = "#7a5214"
+                ctx.lineWidth = 1.5
+                ctx.beginPath()
+                ctx.roundRect(left, top, tw, 22, 11)
+                ctx.fill()
+                ctx.stroke()
+                ctx.fillStyle = "#2b1d0e"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText(person, left + tw / 2, top + 11, tw - 10)
+            }
+        }
+
+        // A pointer at the rim. The first one is pushed by the pegs while spinning.
+        private fun drawPoint(ctx: Ctx, angle: Double, fill: String) {
+            val slice = PI * 2 / max(1, chores.size)
+            var push = 0.0
+            if (spinning &amp;&amp; kotlin.math.abs(angle + PI / 2) &lt; 0.001) {
+                val between = (((angle - wheelAngle) % slice) + slice) % slice / slice
+                push = max(0.0, 1 - between / 0.3) * 0.35
+            }
+            ctx.save()
+            ctx.translate(CENTER + cos(angle) * (RADIUS + 4), CENTER + sin(angle) * (RADIUS + 4))
+            ctx.rotate(angle + PI / 2 + push)
+            ctx.beginPath()
+            ctx.moveTo(-9, -6)
+            ctx.lineTo(9, -6)
+            ctx.lineTo(0, 16)
+            ctx.closePath()
+            ctx.fillStyle = fill
+            ctx.fill()
+            ctx.strokeStyle = "#4a2e15"
+            ctx.lineWidth = 1.5
+            ctx.stroke()
+            ctx.restore()
+        }
+    }
+
+    companion object {
+        const val SPIN_TIME = 4.5 // seconds
+        const val TURNS = 5       // whole turns, at least
+        const val CENTER = 200.0
+        const val RADIUS = 150.0  // the wheel, with its rim
+        const val FACE = 132.0    // the slices, inside the rim
+        const val TABS = 176.0    // where the people's tabs are
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Remember who did what last week, and spin again if someone gets the same chore.</li>
+    <li>Give chores a weight, so big chores get bigger slices.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/chore-wheel/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

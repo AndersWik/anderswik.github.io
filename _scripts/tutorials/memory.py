@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "memory", "number": "05", "title": "Memory",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "memory", "cards", "pairs", "shuffle", "images", "objects", "setTimeout", "clearTimeout", "css background"],
     "open": "<a href=\"/assets/memory/standalone.html\">Open the finished game</a>",
     "finished": "assets/memory/standalone.html",

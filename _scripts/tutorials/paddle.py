@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "paddle", "number": "01", "title": "Paddle",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "game loop", "two players", "keyboard", "held keys", "computer player", "angles", "bounce", "pixel font", "shadowBlur", "Web Audio", "OscillatorNode", "square wave", "\"::after\""],
     "intro": [
         "Hit the ball back with your paddle. If it gets past the other player, you get a point. First to five wins. You can play against the computer, or against a friend on the same keyboard.",

@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "peg-solitaire", "number": "20", "title": "Peg Solitaire",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "puzzle", "peg solitaire", "board as data", "depth-first search",
                  "backtracking", "memoization", "Set", "bits", "CSS transition", "undo", "localStorage"],
     "intro": [

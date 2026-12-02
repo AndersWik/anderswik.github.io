@@ -1,0 +1,1218 @@
+---
+layout: default
+title: Novuss
+permalink: /tutorials/web/novuss/
+chapter: "11"
+chapter_title: "Table sport"
+keywords: [javascript, game, canvas, novuss, koroona, couronne, physics, collisions, mass, momentum, friction, pointer events, drag to shoot, simulation, computer player]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Novuss</h1>
+  <p>Novuss is a board game from Estonia, played in the Nordic countries too, as Koroona or Couronne. Each player has 8 pucks, and shoots a bigger red striker with a cue to knock them into the four corner pockets. Pocket one of your own, and you shoot again. The first to pocket all 8 wins.</p>
+  <p>The rolling and bouncing come from <a href="/tutorials/web/pool/">Pool</a>, with one new thing: the striker is heavier than the pucks, so the collisions must take weight into account. You shoot by pulling back from the striker, like a slingshot, which works with a finger too. And the computer plays in a new way: before each shot, it tries hundreds of shots on a copy of the board, plays each one out with the same physics, and picks the best.</p>
+  <p><a href="/assets/tutorials/novuss.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>novuss.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The board is one square canvas:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Novuss&lt;/h1&gt;
+  &lt;canvas id="board" width="600" height="600" aria-label="The Novuss board"&gt;&lt;/canvas&gt;
+  &lt;div class="score"&gt;
+    &lt;p&gt;&lt;span class="puck-icon light"&gt;&lt;/span&gt; &lt;span id="name-light"&gt;You&lt;/span&gt;: &lt;span id="count-light" class="number"&gt;0&lt;/span&gt; / 8&lt;/p&gt;
+    &lt;p&gt;&lt;span class="puck-icon dark"&gt;&lt;/span&gt; &lt;span id="name-dark"&gt;Computer&lt;/span&gt;: &lt;span id="count-dark" class="number"&gt;0&lt;/span&gt; / 8&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="mode"&gt;Play against:&lt;/label&gt;
+    &lt;select id="mode"&gt;
+      &lt;option value="easy"&gt;The computer (easy)&lt;/option&gt;
+      &lt;option value="hard" selected&gt;The computer (hard)&lt;/option&gt;
+      &lt;option value="pvp"&gt;A friend&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Novuss comes from Estonia, and is played in the Nordic countries too, as Koroona or Couronne. This is a simple version of it.&lt;/li&gt;
+      &lt;li&gt;Each player has 8 pucks: you have the light ones and shoot from the bottom, the other player has the dark ones and shoots from the top. They start in a ring in the middle.&lt;/li&gt;
+      &lt;li&gt;Shoot the red striker with the cue to knock your pucks into the corner pockets. Press on the striker, pull back, and let go: the further you pull, the harder the shot. To move the striker first, press anywhere on your line.&lt;/li&gt;
+      &lt;li&gt;Pocket one of your own pucks, and you shoot again. A puck of the other color that goes in counts for the other player.&lt;/li&gt;
+      &lt;li&gt;If the striker goes in a pocket, that is a foul: one of your pocketed pucks comes back to the middle.&lt;/li&gt;
+      &lt;li&gt;The first player to pocket all 8 pucks wins.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p><code>touch-action: none</code> makes sure pulling the cue back with a finger doesn't scroll the page:</p>
+  <pre><code class="language-css">canvas {
+    display: block;
+    width: 600px;
+    max-width: 100%;
+    height: auto;
+    margin: 12px auto 0;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    touch-action: none;
+    cursor: pointer;
+}</code></pre>
+
+  <h2>Step 2: The pieces</h2>
+  <p>Every piece, the 16 pucks and the striker, is the same kind of object, with a size and a weight:</p>
+  <pre><code class="language-javascript">function newPiece(kind, x, y) {
+    const striker = kind === "striker";
+    return {
+        kind: kind, x: x, y: y, vx: 0, vy: 0, pocketed: false,
+        radius: striker ? STRIKER_RADIUS : PUCK_RADIUS,
+        weight: striker ? STRIKER_WEIGHT : 1
+    };
+}
+
+function setUp() {
+    pieces = [newPiece("striker", SIZE / 2, LINE_Y.light)];
+    for (let i = 0; i &lt; 16; i++) {
+        const angle = i * Math.PI * 2 / 16;
+        pieces.push(newPiece(i % 2 === 0 ? "light" : "dark",
+            SIZE / 2 + Math.cos(angle) * 58, SIZE / 2 + Math.sin(angle) * 58));
+    }
+}</code></pre>
+  <p>The pucks start in a ring, a crown, in the middle. 16 pucks of 22 pixels round a ring of radius 58: each is 22.6 pixels from the next, so they just don't touch.</p>
+
+  <h2>Step 3: Moving and slowing down</h2>
+  <p>One half step of the physics, for any list of pieces:</p>
+  <pre><code class="language-javascript">function physicsStep(list, events) {
+    const live = list.filter(function (p) { return !p.pocketed; });
+    live.forEach(function (p) {
+        p.x += p.vx;
+        p.y += p.vy;
+        // The frame.
+        if (p.x &lt; EDGE + p.radius || p.x &gt; SIZE - EDGE - p.radius) {
+            p.x = Math.max(EDGE + p.radius, Math.min(SIZE - EDGE - p.radius, p.x));
+            p.vx = -p.vx * WALL_BOUNCE;
+            sound(events, 140, 0.05, Math.abs(p.vx) * 0.03);
+        }
+        if (p.y &lt; EDGE + p.radius || p.y &gt; SIZE - EDGE - p.radius) {
+            p.y = Math.max(EDGE + p.radius, Math.min(SIZE - EDGE - p.radius, p.y));
+            p.vy = -p.vy * WALL_BOUNCE;
+            sound(events, 140, 0.05, Math.abs(p.vy) * 0.03);
+        }
+    });
+    for (let i = 0; i &lt; live.length; i++) {
+        for (let j = i + 1; j &lt; live.length; j++) {
+            collide(live[i], live[j], events);
+        }
+    }
+    live.forEach(function (p) {
+        p.vx *= FRICTION;
+        p.vy *= FRICTION;
+        if (Math.hypot(p.vx, p.vy) &lt; 0.03) {
+            p.vx = 0;
+            p.vy = 0;
+        }
+        // Over a pocket: it drops in.
+        const pocket = POCKETS.some(function (k) { return Math.hypot(p.x - k.x, p.y - k.y) &lt; POCKET_RADIUS - 6; });
+        if (pocket) {
+            p.pocketed = true;
+            p.vx = 0;
+            p.vy = 0;
+            if (p.kind === "striker") {
+                events.striker = true;
+            } else {
+                events[p.kind]++;
+            }
+            sound(events, 220, 0.2, 0.3);
+        }
+    });
+}</code></pre>
+  <p>Each piece moves by its speed, bounces off the frame, and slows down a little: friction. Very slow pieces stop, so the shot ends. Over a pocket, a piece drops in, and <code>events</code> counts what went in. The function changes only the list it gets: that is what lets the computer try shots on a copy.</p>
+
+  <h2>Step 4: Heavy and light</h2>
+  <p>In Pool all balls weigh the same, and two that hit simply swap their speeds along the line between them. Here the striker weighs twice as much as a puck. A heavy piece is pushed less by the same push, so the change in speed is the push divided by the weight:</p>
+  <pre><code class="language-javascript">function collide(a, b, events) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const distance = Math.hypot(dx, dy);
+    const touch = a.radius + b.radius;
+    if (distance === 0 || distance &gt;= touch) {
+        return;
+    }
+    const nx = dx / distance;
+    const ny = dy / distance;
+    // Push them apart, the lighter one further.
+    const overlap = touch - distance;
+    const total = a.weight + b.weight;
+    a.x -= nx * overlap * b.weight / total;
+    a.y -= ny * overlap * b.weight / total;
+    b.x += nx * overlap * a.weight / total;
+    b.y += ny * overlap * a.weight / total;
+    // How fast they move towards each other, along the line between them.
+    const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+    if (closing &lt;= 0) {
+        return;
+    }
+    const push = (1 + BOUNCE) * closing / (1 / a.weight + 1 / b.weight);
+    a.vx -= push / a.weight * nx;
+    a.vy -= push / a.weight * ny;
+    b.vx += push / b.weight * nx;
+    b.vy += push / b.weight * ny;
+    sound(events, 900, 0.04, Math.min(0.3, closing * 0.05));   // the tock of wood on wood
+}</code></pre>
+  <p>The push is worked out so that the total <strong>momentum</strong>, weight times speed, is the same before and after, as in real life. A striker at speed 10 that hits a still puck head-on goes on at 3.5, and the puck shoots off at 13: 2 × 10 = 2 × 3.5 + 13.</p>
+
+  <h2>Step 5: Pulling back the cue</h2>
+  <p>Press on the striker and pull back, like a slingshot: the shot goes the other way, and harder the further you pull. Press on your line to move the striker along it first:</p>
+  <pre><code class="language-javascript">canvas.addEventListener("pointermove", function (event) {
+    if (!drag || !humansTurn()) {
+        return;
+    }
+    const p = boardPosition(event);
+    const s = striker();
+    if (drag === "place") {
+        placeStriker(p.x);
+        return;
+    }
+    const pullX = s.x - p.x;
+    const pullY = s.y - p.y;
+    const length = Math.hypot(pullX, pullY);
+    if (length &gt; 8) {
+        aimX = pullX / length;
+        aimY = pullY / length;
+        power = Math.min(1, (length - 8) / PULL);
+    } else {
+        power = 0;
+    }
+});</code></pre>
+  <p>While you pull, a dotted line shows where the striker will go, up to the first piece it will touch, and the cue is drawn behind it, pulled back as far as the power.</p>
+
+  <h2>Step 6: The rules after each shot</h2>
+  <p>When everything has stopped, the game looks at what went in:</p>
+  <pre><code class="language-javascript">function afterShot() {
+    const me = turn;
+    let text;
+    if (shot.striker) {
+        // A foul: one of your pocketed pucks comes back to the middle.
+        const back = pieces.find(function (p) { return p.kind === me &amp;&amp; p.pocketed; });
+        if (back) {
+            putInMiddle(back);
+        }
+        text = "Foul: the striker went in." + (back ? " A puck comes back to the middle." : "");
+        turn = other(me);
+    } else if (shot[me] &gt; 0) {
+        text = shot[me] + (shot[me] === 1 ? " puck" : " pucks") + " in! " + NAMES[me] + (me === "light" &amp;&amp; NAMES.light === "You" ? " shoot again." : " shoots again.");
+    } else {
+        text = shot[other(me)] &gt; 0 ? "That one counts for " + NAMES[other(me)].toLowerCase() + "." : "Nothing went in.";
+        turn = other(me);
+    }
+
+    // Has someone pocketed all 8?
+    const winner = ["light", "dark"].find(function (side) { return pocketedCount(side) === 8; });
+    if (winner) {
+        phase = "over";
+        statusText.textContent = winner === "light" &amp;&amp; NAMES.light === "You" ? "You win! 🎉" : NAMES[winner] + " wins!";
+        show();
+        return;
+    }
+    phase = "aim";
+    // The striker goes back to the middle of the next player's line, or
+    // as near it as there is room.
+    const s = striker();
+    s.pocketed = false;
+    s.y = LINE_Y[turn];
+    s.x = SIZE / 2;
+    placeStriker(SIZE / 2);
+    statusText.textContent = text + " " + whoseTurn();
+    show();
+    if (isComputersTurn()) {
+        computerTimer = setTimeout(computerPlays, 300);
+    }
+}</code></pre>
+  <p>The foul is checked before the winner: if your last puck goes in together with the striker, the foul brings a puck back, and you haven't won yet.</p>
+
+  <h2>Step 7: The computer tries shots</h2>
+  <p>How should the computer aim? Working out bounces and collisions with maths is hard. But the game already knows how to play a shot out: the physics. So the computer simply tries a shot on a copy of the board, and sees what happens:</p>
+  <pre><code class="language-javascript">function tryShot(x, dirX, dirY, strength, side) {
+    const copy = pieces.map(function (p) { return Object.assign({}, p); });
+    const s = copy[0];
+    s.x = x;
+    s.y = LINE_Y[side];
+    if (!free(s.x, s.y, s.radius, copy)) {
+        return -Infinity;
+    }
+    s.vx = dirX * strength * MAX_SPEED;
+    s.vy = dirY * strength * MAX_SPEED;
+    const events = { light: 0, dark: 0, striker: false, loud: false };
+    for (let n = 0; n &lt; 3000 &amp;&amp; !stopped(copy); n++) {
+        physicsStep(copy, events);
+    }
+    // Own pucks in: good. The other's pucks in, or the striker: bad. Then,
+    // a little, own pucks left close to a pocket: good for the next shot.
+    let score = events[side] * 10 - events[other(side)] * 8 - (events.striker ? 14 : 0);
+    copy.forEach(function (p) {
+        if (p.kind === side &amp;&amp; !p.pocketed) {
+            const nearest = Math.min.apply(null, POCKETS.map(function (k) { return Math.hypot(p.x - k.x, p.y - k.y); }));
+            score -= nearest * 0.004;
+        }
+    });
+    return score;
+}</code></pre>
+  <p><code>Object.assign({}, p)</code> copies a piece, so the real pieces don't move. Each shot gets a score: its own pucks in are good, the other player's pucks and the striker in are bad.</p>
+  <p>Then it tries hundreds of shots and keeps the best. Half are aimed at one of its pucks so it would go to a pocket: the striker must touch the puck on the far side from the pocket, at the "ghost" position. The other half are random, which sometimes finds a lucky bounce:</p>
+  <pre><code class="language-javascript">function computerPlays() {
+    const side = turn;
+    const hard = MODES[modeSelect.value] === "hard";
+    const deadline = performance.now() + (hard ? 900 : 300);
+    const lineY = LINE_Y[side];
+    const towards = side === "dark" ? 1 : -1;   // the dark line is at the top: shoot down
+    const mine = pieces.filter(function (p) { return p.kind === side &amp;&amp; !p.pocketed; });
+    let best = null;
+    for (let n = 0; n &lt; (hard ? 400 : 60) &amp;&amp; performance.now() &lt; deadline; n++) {
+        const x = LINE_LEFT + Math.random() * (LINE_RIGHT - LINE_LEFT);
+        let dx;
+        let dy;
+        if (n % 2 === 0 &amp;&amp; mine.length &gt; 0) {
+            const puck = mine[Math.floor(Math.random() * mine.length)];
+            const pocket = POCKETS[Math.floor(Math.random() * 4)];
+            const px = pocket.x - puck.x;
+            const py = pocket.y - puck.y;
+            const pl = Math.hypot(px, py);
+            // The "ghost": where the striker must be when it touches the puck.
+            const gx = puck.x - px / pl * (PUCK_RADIUS + STRIKER_RADIUS);
+            const gy = puck.y - py / pl * (PUCK_RADIUS + STRIKER_RADIUS);
+            dx = gx - x;
+            dy = gy - lineY;
+        } else {
+            const angle = (Math.random() - 0.5) * 2.6;
+            dx = Math.sin(angle);
+            dy = Math.cos(angle) * towards;
+        }
+        const length = Math.hypot(dx, dy) || 1;
+        const strength = 0.35 + Math.random() * 0.65;
+        const score = tryShot(x, dx / length, dy / length, strength, side);
+        if (best === null || score &gt; best.score) {
+            best = { score: score, x: x, dx: dx / length, dy: dy / length, strength: strength };
+        }
+    }
+    // Nobody is perfect: a little wobble in the aim, more when easy.
+    const wobble = (Math.random() - 0.5) * (hard ? 0.02 : 0.12);
+    const angle = Math.atan2(best.dy, best.dx) + wobble;
+    placeStriker(best.x);
+    aimX = Math.cos(angle);
+    aimY = Math.sin(angle);
+    power = best.strength;
+    statusText.textContent = NAMES[side] + " takes aim...";
+    show();
+    computerTimer = setTimeout(function () {
+        shoot(aimX, aimY, best.strength);
+    }, COMPUTER_DELAY);
+}</code></pre>
+  <p>The hard computer tries 400 shots, the easy one 60, and wobbles more when it shoots. When the computers played each other, the hard one won all four games, in 14 to 27 shots.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Check the collision in the console: a striker at speed 10 hitting a still puck head-on should leave the total momentum at 20.</li>
+    <li>Pull back a little and a lot: the shot should be soft and hard. Press on your line to move the striker, and try to put it on top of a puck: it shouldn't go there.</li>
+    <li>Shoot the striker into a pocket after you have pocketed a puck: the puck should come back to the middle.</li>
+    <li>Let the computer play itself, without the pauses: games should end, and the hard computer should beat the easy one.</li>
+    <li>Play with a friend: the dark player shoots from the top line.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>novuss.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Novuss&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 640px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The board: square, shrinks to fit a phone. touch-action: none, so pulling
+       the cue back with a finger doesn't scroll the page. */
+    canvas {
+        display: block;
+        width: 600px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 10px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+        touch-action: none;
+        cursor: pointer;
+    }
+
+    /* How many pucks each player has pocketed. */
+    .score {
+        display: flex;
+        justify-content: center;
+        gap: 32px;
+        margin-top: 14px;
+        font-size: 18px;
+        font-weight: bold;
+    }
+
+    .score p {
+        margin: 0;
+    }
+
+    .number {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-size: 22px;
+    }
+
+    .puck-icon {
+        display: inline-block;
+        width: 16px;
+        height: 16px;
+        vertical-align: -2px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 3px rgba(0, 0, 0, 0.25);
+    }
+
+    .puck-icon.light {
+        background-color: #f3e6cc;
+    }
+
+    .puck-icon.dark {
+        background-color: #2b211c;
+    }
+
+    #status {
+        min-height: 2.8em;
+        margin: 10px 0;
+        font-size: 17px;
+    }
+
+    button {
+        padding: 15px 30px;
+        font-size: 18px;
+        background-color: #000000;
+        color: #ffffff;
+        border: 5px solid #3d3b3b;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    select {
+        margin-top: 16px;
+        padding: 6px;
+        font-size: 16px;
+    }
+
+    /* The rules: click "How to play" to open them. */
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    /* On a phone, less room round the board, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+
+        .score {
+            gap: 16px;
+            font-size: 15px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Novuss&lt;/h1&gt;
+    &lt;canvas id="board" width="600" height="600" aria-label="The Novuss board"&gt;&lt;/canvas&gt;
+    &lt;div class="score"&gt;
+      &lt;p&gt;&lt;span class="puck-icon light"&gt;&lt;/span&gt; &lt;span id="name-light"&gt;You&lt;/span&gt;: &lt;span id="count-light" class="number"&gt;0&lt;/span&gt; / 8&lt;/p&gt;
+      &lt;p&gt;&lt;span class="puck-icon dark"&gt;&lt;/span&gt; &lt;span id="name-dark"&gt;Computer&lt;/span&gt;: &lt;span id="count-dark" class="number"&gt;0&lt;/span&gt; / 8&lt;/p&gt;
+    &lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;p&gt;
+      &lt;label for="mode"&gt;Play against:&lt;/label&gt;
+      &lt;select id="mode"&gt;
+        &lt;option value="easy"&gt;The computer (easy)&lt;/option&gt;
+        &lt;option value="hard" selected&gt;The computer (hard)&lt;/option&gt;
+        &lt;option value="pvp"&gt;A friend&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Novuss comes from Estonia, and is played in the Nordic countries too, as Koroona or Couronne. This is a simple version of it.&lt;/li&gt;
+        &lt;li&gt;Each player has 8 pucks: you have the light ones and shoot from the bottom, the other player has the dark ones and shoots from the top. They start in a ring in the middle.&lt;/li&gt;
+        &lt;li&gt;Shoot the red striker with the cue to knock your pucks into the corner pockets. Press on the striker, pull back, and let go: the further you pull, the harder the shot. To move the striker first, press anywhere on your line.&lt;/li&gt;
+        &lt;li&gt;Pocket one of your own pucks, and you shoot again. A puck of the other color that goes in counts for the other player.&lt;/li&gt;
+        &lt;li&gt;If the striker goes in a pocket, that is a foul: one of your pocketed pucks comes back to the middle.&lt;/li&gt;
+        &lt;li&gt;The first player to pocket all 8 pucks wins.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Novuss: the Estonian board game with pucks and a cue, played in the
+     * Nordic countries too, as Koroona or Couronne. Shoot the striker with the
+     * cue to knock your pucks into the corner pockets. This is a simple version:
+     *
+     *   - Each player has 8 pucks. They start in a ring in the middle.
+     *   - You shoot from your line: light from the bottom, dark from the top.
+     *   - Pocket one of your own pucks, and you shoot again. The other
+     *     player's pucks that go in count for them.
+     *   - The striker in a pocket is a foul: one of your pocketed pucks comes
+     *     back to the middle.
+     *   - The first to pocket all 8 wins.
+     *
+     * The computer tries many shots in a copy of the board, plays each one out
+     * with the same physics as the game, and picks the best.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;          // one update, in ms
+    const SIZE = 600;                // the board, in pixels
+    const EDGE = 26;                 // the frame: pieces bounce off it
+    const PUCK_RADIUS = 11;
+    const STRIKER_RADIUS = 14;
+    const STRIKER_WEIGHT = 2;        // the striker is twice as heavy as a puck
+    const POCKET_RADIUS = 24;
+    const FRICTION = 0.985;          // speed kept every half step
+    const BOUNCE = 0.95;             // speed kept when two pieces hit
+    const WALL_BOUNCE = 0.75;        // speed kept when a piece hits the frame
+    const MAX_SPEED = 16;            // pixels a half step, at full power
+    const PULL = 140;                // pixels to pull back for full power
+    const LINE_LEFT = 160;           // the shooting lines go from here...
+    const LINE_RIGHT = 440;          // ...to here
+    const LINE_Y = { light: SIZE - 110, dark: 110 };
+    const COMPUTER_DELAY = 900;      // ms the computer shows its aim before shooting
+    const NAMES = { light: "You", dark: "The computer" };
+
+    // Who plays the dark pucks, for every choice in the drop-down list.
+    const MODES = { easy: "easy", hard: "hard", pvp: "human" };
+
+    const POCKETS = [
+        { x: EDGE + 12, y: EDGE + 12 }, { x: SIZE - EDGE - 12, y: EDGE + 12 },
+        { x: EDGE + 12, y: SIZE - EDGE - 12 }, { x: SIZE - EDGE - 12, y: SIZE - EDGE - 12 }
+    ];
+
+    // --- Elements on the page ------------------------------------------------
+
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    const canvas = byId("board");
+    const ctx = canvas.getContext("2d");
+    const statusText = byId("status");
+    const restartButton = byId("restart");
+    const modeSelect = byId("mode");
+
+    // --- State ---------------------------------------------------------------
+
+    let pieces = [];         // { kind: "light", "dark" or "striker", x, y, vx, vy, radius, weight, pocketed }
+    let turn = "light";
+    let phase = "aim";       // "aim": waiting for a shot, "moving", "over"
+    let shot = null;         // what happened in this shot: { light, dark, striker }
+    let drag = null;         // "aim" or "place", while a finger or the mouse is down
+    let aimX = 0;            // the way the shot will go, as an arrow of length 1
+    let aimY = -1;
+    let power = 0;
+    let computerTimer = null;
+    let audio = null;
+
+    // --- The pieces ----------------------------------------------------------
+
+    function newPiece(kind, x, y) {
+        const striker = kind === "striker";
+        return {
+            kind: kind, x: x, y: y, vx: 0, vy: 0, pocketed: false,
+            radius: striker ? STRIKER_RADIUS : PUCK_RADIUS,
+            weight: striker ? STRIKER_WEIGHT : 1
+        };
+    }
+
+    // The 16 pucks in a ring in the middle, light and dark in turn, and the
+    // striker on the first player's line.
+    function setUp() {
+        pieces = [newPiece("striker", SIZE / 2, LINE_Y.light)];
+        for (let i = 0; i &lt; 16; i++) {
+            const angle = i * Math.PI * 2 / 16;
+            pieces.push(newPiece(i % 2 === 0 ? "light" : "dark",
+                SIZE / 2 + Math.cos(angle) * 58, SIZE / 2 + Math.sin(angle) * 58));
+        }
+    }
+
+    function striker() {
+        return pieces[0];
+    }
+
+    function other(side) {
+        return side === "light" ? "dark" : "light";
+    }
+
+    // How many pucks of a side are in the pockets.
+    function pocketedCount(side) {
+        return pieces.filter(function (p) { return p.kind === side &amp;&amp; p.pocketed; }).length;
+    }
+
+    // Is there room for a piece at (x, y)? Not on top of another piece.
+    function free(x, y, radius, list) {
+        return (list || pieces).every(function (p) {
+            return p.pocketed || p.kind === "striker" || Math.hypot(p.x - x, p.y - y) &gt;= p.radius + radius + 1;
+        });
+    }
+
+    // --- Physics -------------------------------------------------------------
+
+    // One half step for a list of pieces: move, bounce off the frame and each
+    // other, slow down, and drop into pockets. "events" counts what went in.
+    // It works on any list, so the computer can try shots on a copy.
+    function physicsStep(list, events) {
+        const live = list.filter(function (p) { return !p.pocketed; });
+        live.forEach(function (p) {
+            p.x += p.vx;
+            p.y += p.vy;
+            // The frame.
+            if (p.x &lt; EDGE + p.radius || p.x &gt; SIZE - EDGE - p.radius) {
+                p.x = Math.max(EDGE + p.radius, Math.min(SIZE - EDGE - p.radius, p.x));
+                p.vx = -p.vx * WALL_BOUNCE;
+                sound(events, 140, 0.05, Math.abs(p.vx) * 0.03);
+            }
+            if (p.y &lt; EDGE + p.radius || p.y &gt; SIZE - EDGE - p.radius) {
+                p.y = Math.max(EDGE + p.radius, Math.min(SIZE - EDGE - p.radius, p.y));
+                p.vy = -p.vy * WALL_BOUNCE;
+                sound(events, 140, 0.05, Math.abs(p.vy) * 0.03);
+            }
+        });
+        for (let i = 0; i &lt; live.length; i++) {
+            for (let j = i + 1; j &lt; live.length; j++) {
+                collide(live[i], live[j], events);
+            }
+        }
+        live.forEach(function (p) {
+            p.vx *= FRICTION;
+            p.vy *= FRICTION;
+            if (Math.hypot(p.vx, p.vy) &lt; 0.03) {
+                p.vx = 0;
+                p.vy = 0;
+            }
+            // Over a pocket: it drops in.
+            const pocket = POCKETS.some(function (k) { return Math.hypot(p.x - k.x, p.y - k.y) &lt; POCKET_RADIUS - 6; });
+            if (pocket) {
+                p.pocketed = true;
+                p.vx = 0;
+                p.vy = 0;
+                if (p.kind === "striker") {
+                    events.striker = true;
+                } else {
+                    events[p.kind]++;
+                }
+                sound(events, 220, 0.2, 0.3);
+            }
+        });
+    }
+
+    // Two pieces hit. The heavier one is pushed less: the push is shared by
+    // weight. Each piece's change in speed is the push divided by its weight.
+    function collide(a, b, events) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const distance = Math.hypot(dx, dy);
+        const touch = a.radius + b.radius;
+        if (distance === 0 || distance &gt;= touch) {
+            return;
+        }
+        const nx = dx / distance;
+        const ny = dy / distance;
+        // Push them apart, the lighter one further.
+        const overlap = touch - distance;
+        const total = a.weight + b.weight;
+        a.x -= nx * overlap * b.weight / total;
+        a.y -= ny * overlap * b.weight / total;
+        b.x += nx * overlap * a.weight / total;
+        b.y += ny * overlap * a.weight / total;
+        // How fast they move towards each other, along the line between them.
+        const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (closing &lt;= 0) {
+            return;
+        }
+        const push = (1 + BOUNCE) * closing / (1 / a.weight + 1 / b.weight);
+        a.vx -= push / a.weight * nx;
+        a.vy -= push / a.weight * ny;
+        b.vx += push / b.weight * nx;
+        b.vy += push / b.weight * ny;
+        sound(events, 900, 0.04, Math.min(0.3, closing * 0.05));   // the tock of wood on wood
+    }
+
+    function stopped(list) {
+        return list.every(function (p) { return p.pocketed || (p.vx === 0 &amp;&amp; p.vy === 0); });
+    }
+
+    // --- Shooting ------------------------------------------------------------
+
+    function shoot(dirX, dirY, strength) {
+        const s = striker();
+        s.vx = dirX * strength * MAX_SPEED;
+        s.vy = dirY * strength * MAX_SPEED;
+        shot = { light: 0, dark: 0, striker: false, loud: true };
+        phase = "moving";
+        power = 0;
+        sound(shot, 600, 0.06, 0.1 + strength * 0.2);   // the cue hits the striker
+        show();
+    }
+
+    // Everything has stopped: what happened, and whose turn is next?
+    function afterShot() {
+        const me = turn;
+        let text;
+        if (shot.striker) {
+            // A foul: one of your pocketed pucks comes back to the middle.
+            const back = pieces.find(function (p) { return p.kind === me &amp;&amp; p.pocketed; });
+            if (back) {
+                putInMiddle(back);
+            }
+            text = "Foul: the striker went in." + (back ? " A puck comes back to the middle." : "");
+            turn = other(me);
+        } else if (shot[me] &gt; 0) {
+            text = shot[me] + (shot[me] === 1 ? " puck" : " pucks") + " in! " + NAMES[me] + (me === "light" &amp;&amp; NAMES.light === "You" ? " shoot again." : " shoots again.");
+        } else {
+            text = shot[other(me)] &gt; 0 ? "That one counts for " + NAMES[other(me)].toLowerCase() + "." : "Nothing went in.";
+            turn = other(me);
+        }
+
+        // Has someone pocketed all 8?
+        const winner = ["light", "dark"].find(function (side) { return pocketedCount(side) === 8; });
+        if (winner) {
+            phase = "over";
+            statusText.textContent = winner === "light" &amp;&amp; NAMES.light === "You" ? "You win! 🎉" : NAMES[winner] + " wins!";
+            show();
+            return;
+        }
+        phase = "aim";
+        // The striker goes back to the middle of the next player's line, or
+        // as near it as there is room.
+        const s = striker();
+        s.pocketed = false;
+        s.y = LINE_Y[turn];
+        s.x = SIZE / 2;
+        placeStriker(SIZE / 2);
+        statusText.textContent = text + " " + whoseTurn();
+        show();
+        if (isComputersTurn()) {
+            computerTimer = setTimeout(computerPlays, 300);
+        }
+    }
+
+    // Put a puck back in the middle, or as near as there is room.
+    function putInMiddle(puck) {
+        for (let r = 0; r &lt; 200; r += 4) {
+            for (let a = 0; a &lt; Math.PI * 2; a += 0.4) {
+                const x = SIZE / 2 + Math.cos(a) * r;
+                const y = SIZE / 2 + Math.sin(a) * r;
+                if (free(x, y, puck.radius)) {
+                    puck.x = x;
+                    puck.y = y;
+                    puck.pocketed = false;
+                    return;
+                }
+            }
+        }
+    }
+
+    // Move the striker along the line, but not on top of a puck: then it
+    // stays where it was, or, if it was on a puck already, goes to the nearest
+    // free place.
+    function placeStriker(x) {
+        const s = striker();
+        const wanted = Math.max(LINE_LEFT, Math.min(LINE_RIGHT, x));
+        if (free(wanted, s.y, s.radius)) {
+            s.x = wanted;
+            return;
+        }
+        if (!free(s.x, s.y, s.radius)) {
+            for (let d = 0; d &lt; LINE_RIGHT - LINE_LEFT; d += 2) {
+                for (const tryX of [wanted + d, wanted - d]) {
+                    if (tryX &gt;= LINE_LEFT &amp;&amp; tryX &lt;= LINE_RIGHT &amp;&amp; free(tryX, s.y, s.radius)) {
+                        s.x = tryX;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    function whoseTurn() {
+        if (turn === "light" &amp;&amp; NAMES.light === "You") {
+            return "Your turn.";
+        }
+        return NAMES[turn] + (isComputersTurn() ? " is thinking..." : "'s turn.");
+    }
+
+    // --- The computer --------------------------------------------------------
+
+    function isComputersTurn() {
+        return phase !== "over" &amp;&amp; turn === "dark" &amp;&amp; MODES[modeSelect.value] !== "human";
+    }
+
+    // Play a shot out on a copy of the board, and say how good it was.
+    function tryShot(x, dirX, dirY, strength, side) {
+        const copy = pieces.map(function (p) { return Object.assign({}, p); });
+        const s = copy[0];
+        s.x = x;
+        s.y = LINE_Y[side];
+        if (!free(s.x, s.y, s.radius, copy)) {
+            return -Infinity;
+        }
+        s.vx = dirX * strength * MAX_SPEED;
+        s.vy = dirY * strength * MAX_SPEED;
+        const events = { light: 0, dark: 0, striker: false, loud: false };
+        for (let n = 0; n &lt; 3000 &amp;&amp; !stopped(copy); n++) {
+            physicsStep(copy, events);
+        }
+        // Own pucks in: good. The other's pucks in, or the striker: bad. Then,
+        // a little, own pucks left close to a pocket: good for the next shot.
+        let score = events[side] * 10 - events[other(side)] * 8 - (events.striker ? 14 : 0);
+        copy.forEach(function (p) {
+            if (p.kind === side &amp;&amp; !p.pocketed) {
+                const nearest = Math.min.apply(null, POCKETS.map(function (k) { return Math.hypot(p.x - k.x, p.y - k.y); }));
+                score -= nearest * 0.004;
+            }
+        });
+        return score;
+    }
+
+    // Many shots to try: half of them aimed at one of our pucks so that it
+    // would go to a pocket (the striker must hit it on the far side from the
+    // pocket), the other half at random.
+    function computerPlays() {
+        const side = turn;
+        const hard = MODES[modeSelect.value] === "hard";
+        const deadline = performance.now() + (hard ? 900 : 300);
+        const lineY = LINE_Y[side];
+        const towards = side === "dark" ? 1 : -1;   // the dark line is at the top: shoot down
+        const mine = pieces.filter(function (p) { return p.kind === side &amp;&amp; !p.pocketed; });
+        let best = null;
+        for (let n = 0; n &lt; (hard ? 400 : 60) &amp;&amp; performance.now() &lt; deadline; n++) {
+            const x = LINE_LEFT + Math.random() * (LINE_RIGHT - LINE_LEFT);
+            let dx;
+            let dy;
+            if (n % 2 === 0 &amp;&amp; mine.length &gt; 0) {
+                const puck = mine[Math.floor(Math.random() * mine.length)];
+                const pocket = POCKETS[Math.floor(Math.random() * 4)];
+                const px = pocket.x - puck.x;
+                const py = pocket.y - puck.y;
+                const pl = Math.hypot(px, py);
+                // The "ghost": where the striker must be when it touches the puck.
+                const gx = puck.x - px / pl * (PUCK_RADIUS + STRIKER_RADIUS);
+                const gy = puck.y - py / pl * (PUCK_RADIUS + STRIKER_RADIUS);
+                dx = gx - x;
+                dy = gy - lineY;
+            } else {
+                const angle = (Math.random() - 0.5) * 2.6;
+                dx = Math.sin(angle);
+                dy = Math.cos(angle) * towards;
+            }
+            const length = Math.hypot(dx, dy) || 1;
+            const strength = 0.35 + Math.random() * 0.65;
+            const score = tryShot(x, dx / length, dy / length, strength, side);
+            if (best === null || score &gt; best.score) {
+                best = { score: score, x: x, dx: dx / length, dy: dy / length, strength: strength };
+            }
+        }
+        // Nobody is perfect: a little wobble in the aim, more when easy.
+        const wobble = (Math.random() - 0.5) * (hard ? 0.02 : 0.12);
+        const angle = Math.atan2(best.dy, best.dx) + wobble;
+        placeStriker(best.x);
+        aimX = Math.cos(angle);
+        aimY = Math.sin(angle);
+        power = best.strength;
+        statusText.textContent = NAMES[side] + " takes aim...";
+        show();
+        computerTimer = setTimeout(function () {
+            shoot(aimX, aimY, best.strength);
+        }, COMPUTER_DELAY);
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    // Only real shots make sounds, not the computer's tries.
+    function sound(events, frequency, seconds, loudness) {
+        if (!events.loud || !audio || loudness &lt; 0.01) {
+            return;
+        }
+        const now = audio.currentTime;
+        const tone = audio.createOscillator();
+        const volume = audio.createGain();
+        tone.type = "triangle";
+        tone.frequency.setValueAtTime(frequency, now);
+        tone.frequency.exponentialRampToValueAtTime(frequency * 0.6, now + seconds);
+        volume.gain.setValueAtTime(Math.min(0.4, loudness), now);
+        volume.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+        tone.connect(volume).connect(audio.destination);
+        tone.start(now);
+        tone.stop(now + seconds);
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function drawBoard() {
+        // The frame: dark wood.
+        ctx.fillStyle = "#4a2e16";
+        ctx.beginPath();
+        ctx.roundRect(0, 0, SIZE, SIZE, 14);
+        ctx.fill();
+        // The board: light birch plywood with a faint grain.
+        const wood = ctx.createLinearGradient(0, 0, SIZE, SIZE);
+        wood.addColorStop(0, "#f2dfb4");
+        wood.addColorStop(1, "#dcc08a");
+        ctx.fillStyle = wood;
+        ctx.fillRect(EDGE, EDGE, SIZE - EDGE * 2, SIZE - EDGE * 2);
+        ctx.strokeStyle = "rgba(150, 110, 60, 0.12)";
+        ctx.lineWidth = 2;
+        for (let y = EDGE + 8; y &lt; SIZE - EDGE; y += 11) {
+            ctx.beginPath();
+            ctx.moveTo(EDGE, y);
+            ctx.bezierCurveTo(200, y + 6, 400, y - 6, SIZE - EDGE, y + 2);
+            ctx.stroke();
+        }
+
+        // The markings, in dark red: the two shooting lines with a circle at
+        // each end, the circle in the middle, and lines towards the pockets.
+        ctx.strokeStyle = "#8a1c1c";
+        ctx.lineWidth = 2;
+        ["light", "dark"].forEach(function (side) {
+            const y = LINE_Y[side];
+            ctx.beginPath();
+            ctx.moveTo(LINE_LEFT, y - 16);
+            ctx.lineTo(LINE_RIGHT, y - 16);
+            ctx.moveTo(LINE_LEFT, y + 16);
+            ctx.lineTo(LINE_RIGHT, y + 16);
+            ctx.stroke();
+            [LINE_LEFT, LINE_RIGHT].forEach(function (x) {
+                ctx.beginPath();
+                ctx.arc(x, y, 16, 0, Math.PI * 2);
+                ctx.stroke();
+            });
+        });
+        ctx.beginPath();
+        ctx.arc(SIZE / 2, SIZE / 2, 80, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(SIZE / 2, SIZE / 2, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "#8a1c1c";
+        ctx.fill();
+        POCKETS.forEach(function (pocket) {
+            const sx = pocket.x &lt; SIZE / 2 ? 1 : -1;
+            const sy = pocket.y &lt; SIZE / 2 ? 1 : -1;
+            ctx.beginPath();
+            ctx.moveTo(pocket.x + sx * 34, pocket.y + sy * 34);
+            ctx.lineTo(pocket.x + sx * 110, pocket.y + sy * 110);
+            ctx.stroke();
+        });
+
+        // The pockets: dark holes with a net.
+        POCKETS.forEach(function (pocket) {
+            ctx.beginPath();
+            ctx.arc(pocket.x, pocket.y, POCKET_RADIUS, 0, Math.PI * 2);
+            const hole = ctx.createRadialGradient(pocket.x, pocket.y, 4, pocket.x, pocket.y, POCKET_RADIUS);
+            hole.addColorStop(0, "#000000");
+            hole.addColorStop(1, "#2a1a0c");
+            ctx.fillStyle = hole;
+            ctx.fill();
+            ctx.save();
+            ctx.clip();
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+            ctx.lineWidth = 1;
+            for (let d = -POCKET_RADIUS; d &lt; POCKET_RADIUS; d += 6) {
+                ctx.beginPath();
+                ctx.moveTo(pocket.x + d, pocket.y - POCKET_RADIUS);
+                ctx.lineTo(pocket.x + d + POCKET_RADIUS, pocket.y + POCKET_RADIUS);
+                ctx.moveTo(pocket.x + d + POCKET_RADIUS, pocket.y - POCKET_RADIUS);
+                ctx.lineTo(pocket.x + d, pocket.y + POCKET_RADIUS);
+                ctx.stroke();
+            }
+            ctx.restore();
+        });
+    }
+
+    // A puck: a flat wooden disc, with a ring cut into it and a shine.
+    function drawPiece(p) {
+        const colors = {
+            light: ["#fbf1dc", "#d8c39a"],
+            dark: ["#4a3a30", "#1e1612"],
+            striker: ["#e8584b", "#9a1f17"]
+        }[p.kind];
+        ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.beginPath();
+        ctx.arc(p.x + 2, p.y + 3, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        const disc = ctx.createRadialGradient(p.x - p.radius / 3, p.y - p.radius / 3, 1, p.x, p.y, p.radius);
+        disc.addColorStop(0, colors[0]);
+        disc.addColorStop(1, colors[1]);
+        ctx.fillStyle = disc;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 0.6, 0, Math.PI * 2);
+        ctx.strokeStyle = p.kind === "dark" ? "rgba(255, 255, 255, 0.2)" : "rgba(0, 0, 0, 0.2)";
+        ctx.stroke();
+    }
+
+    // Where the shot will go: a dotted line to where the striker first touches
+    // something, a ghost striker there, and the cue pulled back behind it.
+    function drawAim() {
+        const s = striker();
+        // How far the striker can go before it touches a puck or the frame.
+        let distance = 600;
+        pieces.forEach(function (p) {
+            if (p === s || p.pocketed) {
+                return;
+            }
+            const fx = p.x - s.x;
+            const fy = p.y - s.y;
+            const along = fx * aimX + fy * aimY;
+            const beside = fx * fx + fy * fy - along * along;
+            const reach = p.radius + s.radius;
+            if (along &gt; 0 &amp;&amp; beside &lt; reach * reach) {
+                distance = Math.min(distance, along - Math.sqrt(reach * reach - beside));
+            }
+        });
+        const gx = s.x + aimX * distance;
+        const gy = s.y + aimY * distance;
+        ctx.strokeStyle = "rgba(40, 20, 10, 0.6)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (distance &lt; 600) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, s.radius, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        // The cue: behind the striker, pulled back as far as the power.
+        const gap = s.radius + 6 + power * 60;
+        const tipX = s.x - aimX * gap;
+        const tipY = s.y - aimY * gap;
+        const wood = ctx.createLinearGradient(tipX, tipY, tipX - aimX * 300, tipY - aimY * 300);
+        wood.addColorStop(0, "#f1dcae");
+        wood.addColorStop(1, "#6b4423");
+        ctx.strokeStyle = wood;
+        ctx.lineWidth = 7;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - aimX * 300, tipY - aimY * 300);
+        ctx.stroke();
+        ctx.lineCap = "butt";
+    }
+
+    function draw() {
+        drawBoard();
+        pieces.forEach(function (p) {
+            if (!p.pocketed) {
+                drawPiece(p);
+            }
+        });
+        if (phase === "aim" &amp;&amp; (power &gt; 0 || isComputersTurn())) {
+            drawAim();
+        }
+    }
+
+    function show() {
+        byId("count-light").textContent = pocketedCount("light");
+        byId("count-dark").textContent = pocketedCount("dark");
+        byId("name-light").textContent = NAMES.light;
+        byId("name-dark").textContent = NAMES.dark;
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+        while (leftover &gt;= STEP) {
+            if (phase === "moving") {
+                // Two half steps, so a fast piece can't jump through another.
+                physicsStep(pieces, shot);
+                physicsStep(pieces, shot);
+                if (stopped(pieces)) {
+                    afterShot();
+                }
+            }
+            leftover -= STEP;
+        }
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Pulling the cue -------------------------------------------------------
+
+    function boardPosition(event) {
+        const box = canvas.getBoundingClientRect();
+        return { x: (event.clientX - box.left) * SIZE / box.width, y: (event.clientY - box.top) * SIZE / box.height };
+    }
+
+    function humansTurn() {
+        return phase === "aim" &amp;&amp; !isComputersTurn();
+    }
+
+    // Press on the striker to pull the cue back, or on your line to move it.
+    canvas.addEventListener("pointerdown", function (event) {
+        startAudio();
+        if (!humansTurn()) {
+            return;
+        }
+        const p = boardPosition(event);
+        const s = striker();
+        if (Math.hypot(p.x - s.x, p.y - s.y) &lt; s.radius + 22) {
+            drag = "aim";
+        } else if (Math.abs(p.y - LINE_Y[turn]) &lt; 32) {
+            drag = "place";
+            placeStriker(p.x);
+        } else {
+            statusText.textContent = "Press on the red striker and pull back, or press on your line to move it.";
+            return;
+        }
+        canvas.setPointerCapture(event.pointerId);
+    });
+
+    // Pulling back: the shot goes the other way, and harder the further you pull.
+    canvas.addEventListener("pointermove", function (event) {
+        if (!drag || !humansTurn()) {
+            return;
+        }
+        const p = boardPosition(event);
+        const s = striker();
+        if (drag === "place") {
+            placeStriker(p.x);
+            return;
+        }
+        const pullX = s.x - p.x;
+        const pullY = s.y - p.y;
+        const length = Math.hypot(pullX, pullY);
+        if (length &gt; 8) {
+            aimX = pullX / length;
+            aimY = pullY / length;
+            power = Math.min(1, (length - 8) / PULL);
+        } else {
+            power = 0;
+        }
+    });
+
+    canvas.addEventListener("pointerup", function () {
+        if (drag === "aim" &amp;&amp; power &gt; 0.05 &amp;&amp; humansTurn()) {
+            shoot(aimX, aimY, power);
+        }
+        drag = null;
+        power = 0;
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    function newGame() {
+        clearTimeout(computerTimer);
+        NAMES.light = MODES[modeSelect.value] === "human" ? "Light" : "You";
+        NAMES.dark = MODES[modeSelect.value] === "human" ? "Dark" : "The computer";
+        setUp();
+        turn = "light";
+        phase = "aim";
+        power = 0;
+        statusText.textContent = whoseTurn() + " Press on the red striker, pull back, and let go.";
+        show();
+    }
+
+    restartButton.addEventListener("click", newGame);
+    modeSelect.addEventListener("change", newGame);
+
+    newGame();
+    draw();
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Try the rules of a real Novuss club, for example pucks that start in rows along the sides instead of a ring, or a rule that the striker must touch one of your own pucks first.</li>
+    <li>Add four players, one on each side, playing two against two.</li>
+    <li>Show the computer's best shot as a hint for you, on the easy level.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Novuss is played with a finger or the mouse, so it works on a phone, but it is best on a bigger screen. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

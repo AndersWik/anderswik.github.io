@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "reversi", "number": "03", "title": "Reversi",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "othello", "two players", "directions", "2d array", "css grid", "pseudo-element", "pass"],
     "keep_finished": True,
     "intro": [

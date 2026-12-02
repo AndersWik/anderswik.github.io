@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "echo", "number": "05", "title": "Echo",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "memory", "sequence", "timers", "setTimeout", "requestAnimationFrame",
                  "web audio", "pentatonic scale", "keyboard", "pointer events", "CSS custom properties", "localStorage"],
     "intro": [

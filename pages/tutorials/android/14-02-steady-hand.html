@@ -1,0 +1,457 @@
+---
+layout: default
+title: "Steady Hand"
+permalink: /tutorials/android/steady-hand/
+chapter: "14"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, steady hand, gyroscope, rotation rate, spring, damper, damped oscillator, physics, sensor, vibration pattern, VibrationEffect.createWaveform, CanvasView]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Steady Hand</h1>
+<p>Steady Hand: hold the phone like a cup of coffee, and keep it still for ten seconds without spilling. Every level fills the cup a little higher. It uses the <strong>gyroscope</strong>, which feels how fast the phone turns, and a little physics to make the coffee slosh.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/steady-hand/menu.webp" alt="The menu of Steady Hand" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/steady-hand/game.webp" alt="Steady Hand running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.steadyhand</code> and the app name <strong>Steady Hand</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.steadyhand</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: The gyroscope</h2>
+<pre><code class="language-kotlin">override fun onSensorChanged(event: SensorEvent) {
+    gyroscope = true
+    // Degrees a second, around the phone's up-down axis (sloshes sideways) and its left-right axis.
+    turningX = Math.toDegrees(event.values[1].toDouble()).toFloat()
+    turningY = Math.toDegrees(event.values[0].toDouble()).toFloat()
+}</code></pre>
+  <p>The gyroscope gives the turning speed round each of the phone's three axes, in radians a second. Turning round the up-down axis tips the coffee sideways; turning round the left-right axis tips it forward or back.</p>
+<pre><code class="language-kotlin">override fun onResume() {
+    super.onResume()
+    sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+}</code></pre>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    sensors.unregisterListener(this)
+    onLeaveGame()
+}</code></pre>
+
+  <h2>Step 3: The coffee is a spring</h2>
+<pre><code class="language-kotlin">private fun moveCoffee(seconds: Float) {
+    val fx = PUSH * turningX - STIFFNESS * sloshX - DAMPING * sloshVx
+    sloshVx += fx * seconds
+    sloshX += sloshVx * seconds
+    val fy = PUSH * turningY - STIFFNESS * sloshY - DAMPING * sloshVy
+    sloshVy += fy * seconds
+    sloshY += sloshVy * seconds
+}</code></pre>
+  <p>The surface of the coffee is a <strong>spring with a damper</strong>, a damped oscillator, in two directions. Three forces act on how far it leans:</p>
+  <ul>
+    <li>Your turning pushes it.</li>
+    <li>The spring, <code>STIFFNESS</code>, pulls it back to flat, more the further it leans.</li>
+    <li>The damper, <code>DAMPING</code>, works against its speed, so the sloshing calms down.</li>
+  </ul>
+  <p>Force changes speed, and speed changes the lean. A quick twitch makes the coffee slosh back and forth a few times before it settles, as real coffee does.</p>
+
+  <h2>Step 4: Levels</h2>
+<pre><code class="language-kotlin">private fun room(n: Int) = max(0.5f, 30 * 0.82f.pow(n - 1))   // how far the coffee may lean</code></pre>
+<pre><code class="language-kotlin">private fun fill(n: Int) = min(0.95f, 1 - room(n) / (CUP_BOTTOM - CUP_TOP))</code></pre>
+  <p>The room the coffee has to lean is 30 pixels on level 1, and 82% of that on every level after. The cup is drawn as full as the room left at the top.</p>
+<pre><code class="language-kotlin">private fun update() {
+    val seconds = STEP
+    clock += STEP * 1000
+    moveCoffee(seconds)
+    if (screen == "countdown") {
+        if (clock &gt;= COUNTDOWN) {
+            screen = "holding"
+            clock = 0f
+            sloshX = 0f; sloshY = 0f; sloshVx = 0f; sloshVy = 0f
+            message = "Hold still!"
+            show()
+        }
+        return
+    }
+    if (screen == "holding") {
+        if (!gyroscope &amp;&amp; clock &gt; NO_SENSOR_TIME &amp;&amp; message == "Hold still!") { message = "No gyroscope readings: this phone can't feel you move."; show() }
+        wobbleSum += sloshSize()
+        wobbleSteps++
+        if (sloshSize() &gt; room(level)) spill() else if (clock &gt;= HOLD_TIME) win()
+    }
+    if (screen == "spilled") for (d in drops) { d.vy += 0.4f; d.x += d.vx; d.y += d.vy }
+}</code></pre>
+  <p>A three second countdown lets you get steady first. During the hold, the lean is added up, for a steadiness score at the end. If the phone has no gyroscope, or it sends nothing, the game says so instead of letting you win by doing nothing.</p>
+
+  <h2>Step 5: Spilling</h2>
+<pre><code class="language-kotlin">private fun spill() {
+    screen = "spilled"
+    val side = if (sloshX &gt;= 0) 1 else -1
+    repeat(14) { drops.add(Drop(if (side &gt; 0) CUP_RIGHT else CUP_LEFT, CUP_TOP + 4, side * (1 + Random.nextFloat() * 3), -2 - Random.nextFloat() * 3)) }
+    vibrate(longArrayOf(0, 60, 40, 60))
+    Sound.play(Tone(800.0, 400, Wave.NOISE, 0.2))
+    message = "Spilled after ${String.format("%.1f", clock / 1000)} seconds! Try again."
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun vibrate(pattern: LongArray) {
+    val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1)) else @Suppress("DEPRECATION") v.vibrate(pattern, -1)
+}</code></pre>
+  <p>Spilling throws drops over the side the coffee leaned to, and buzzes twice: a <strong>waveform</strong> is a list of off and on times, here wait 0, buzz 60, wait 40, buzz 60.</p>
+<pre><code class="language-kotlin">private fun win() {
+    screen = "levelDone"
+    val average = wobbleSum / wobbleSteps
+    val steadiness = max(0, (100 * (1 - average / room(level))).roundToInt())
+    if (level &gt; best()) prefs.edit().putInt("best", level).apply()
+    Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+    message = "Level $level done! Steadiness $steadiness%. The next cup is fuller."
+    show()
+}</code></pre>
+
+  <h2>Step 6: Test it</h2>
+  <ul>
+    <li>Hold the phone still: the coffee lies flat, and you win.</li>
+    <li>Twitch your hand: the coffee sloshes back and forth, and settles.</li>
+    <li>Turn the phone quickly: it spills, with a buzz.</li>
+    <li>Reach level 5: the cup is almost full.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/steadyhand/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.steadyhand
+
+// Steady Hand: hold the phone like a cup of coffee, and keep it still for
+// ten seconds without spilling.
+//
+// The coffee's surface is a spring with a damper: every bit of turning the
+// gyroscope feels pushes it, the spring pulls it back to flat, and the
+// damper calms it down. If it leans more than the room left in the cup, it
+// spills. Every level fills the cup a little higher.
+//
+// The cup is drawn on a canvas of 360 x 400, like the web version.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private class Drop(var x: Float, var y: Float, var vx: Float, var vy: Float)
+
+    private var screen = "menu"          // "menu", "countdown", "holding", "spilled", "levelDone"
+    private var level = 1
+    private var clock = 0f               // ms into the countdown or the hold
+    private var sloshX = 0f              // the coffee's surface: how far it leans...
+    private var sloshY = 0f
+    private var sloshVx = 0f             // ...and how fast
+    private var sloshVy = 0f
+    private var turningX = 0f            // the latest rotation rate, in degrees a second
+    private var turningY = 0f
+    private var wobbleSum = 0f
+    private var wobbleSteps = 0
+    private var drops = mutableListOf&lt;Drop&gt;()
+    private var gyroscope = false        // has the gyroscope sent anything?
+    private var message = "Hold your phone like a cup of coffee, and tap Start."
+
+    private lateinit var sensors: SensorManager
+    private lateinit var cup: CupView
+    private lateinit var messageText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = screen == "levelDone" || screen == "spilled"
+
+    override fun onNewGame() {
+        screen = "menu"
+        level = 1
+        clock = 0f
+        sloshX = 0f; sloshY = 0f; sloshVx = 0f; sloshVy = 0f
+        drops.clear()
+        message = "Hold your phone like a cup of coffee, and tap Start."
+    }
+
+    override fun onLeaveGame() {
+        // Leaving in the middle of a try counts as a spill.
+        if (screen == "countdown" || screen == "holding") { screen = "spilled"; message = "Paused. Tap Try again." }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+        onLeaveGame()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        gyroscope = true
+        // Degrees a second, around the phone's up-down axis (sloshes sideways) and its left-right axis.
+        turningX = Math.toDegrees(event.values[1].toDouble()).toFloat()
+        turningY = Math.toDegrees(event.values[0].toDouble()).toFloat()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Steady Hand"))
+        cup = CupView(this)
+        card.addView(cup, lp())
+        messageText = text("", 16f, C.TEXT).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        startButton = button("Start", Style.GOLD, 17f) { startLevel(if (screen == "levelDone") level + 1 else level) }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Hold the phone in front of you, like a cup of coffee, and keep it as still as you can for 10 seconds.",
+            "Every little wobble makes the coffee slosh. If it goes over the edge, it spills, and you try again.",
+            "Every level fills the cup a little higher, so it spills more easily.",
+            "The phone's gyroscope feels even a tiny tremble. Tip: hold it with both hands, elbows against your body, and breathe out slowly.",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) == null) message = "This phone has no gyroscope, so it can't feel you move."
+        show()
+        cup.startLoop()
+        return page
+    }
+
+    private fun best() = prefs.getInt("best", 0)
+    private fun room(n: Int) = max(0.5f, 30 * 0.82f.pow(n - 1))   // how far the coffee may lean
+    private fun fill(n: Int) = min(0.95f, 1 - room(n) / (CUP_BOTTOM - CUP_TOP))
+    private fun sloshSize() = hypot(sloshX, sloshY)
+
+    private fun moveCoffee(seconds: Float) {
+        val fx = PUSH * turningX - STIFFNESS * sloshX - DAMPING * sloshVx
+        sloshVx += fx * seconds
+        sloshX += sloshVx * seconds
+        val fy = PUSH * turningY - STIFFNESS * sloshY - DAMPING * sloshVy
+        sloshVy += fy * seconds
+        sloshY += sloshVy * seconds
+    }
+
+    private fun startLevel(n: Int) {
+        level = n
+        clock = 0f
+        sloshX = 0f; sloshY = 0f; sloshVx = 0f; sloshVy = 0f
+        drops.clear()
+        wobbleSum = 0f
+        wobbleSteps = 0
+        screen = "countdown"
+        message = "Level $n: get steady..."
+        show()
+    }
+
+    private fun update() {
+        val seconds = STEP
+        clock += STEP * 1000
+        moveCoffee(seconds)
+        if (screen == "countdown") {
+            if (clock &gt;= COUNTDOWN) {
+                screen = "holding"
+                clock = 0f
+                sloshX = 0f; sloshY = 0f; sloshVx = 0f; sloshVy = 0f
+                message = "Hold still!"
+                show()
+            }
+            return
+        }
+        if (screen == "holding") {
+            if (!gyroscope &amp;&amp; clock &gt; NO_SENSOR_TIME &amp;&amp; message == "Hold still!") { message = "No gyroscope readings: this phone can't feel you move."; show() }
+            wobbleSum += sloshSize()
+            wobbleSteps++
+            if (sloshSize() &gt; room(level)) spill() else if (clock &gt;= HOLD_TIME) win()
+        }
+        if (screen == "spilled") for (d in drops) { d.vy += 0.4f; d.x += d.vx; d.y += d.vy }
+    }
+
+    private fun spill() {
+        screen = "spilled"
+        val side = if (sloshX &gt;= 0) 1 else -1
+        repeat(14) { drops.add(Drop(if (side &gt; 0) CUP_RIGHT else CUP_LEFT, CUP_TOP + 4, side * (1 + Random.nextFloat() * 3), -2 - Random.nextFloat() * 3)) }
+        vibrate(longArrayOf(0, 60, 40, 60))
+        Sound.play(Tone(800.0, 400, Wave.NOISE, 0.2))
+        message = "Spilled after ${String.format("%.1f", clock / 1000)} seconds! Try again."
+        show()
+    }
+
+    private fun win() {
+        screen = "levelDone"
+        val average = wobbleSum / wobbleSteps
+        val steadiness = max(0, (100 * (1 - average / room(level))).roundToInt())
+        if (level &gt; best()) prefs.edit().putInt("best", level).apply()
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        message = "Level $level done! Steadiness $steadiness%. The next cup is fuller."
+        show()
+    }
+
+    private fun vibrate(pattern: LongArray) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1)) else @Suppress("DEPRECATION") v.vibrate(pattern, -1)
+    }
+
+    private fun show() {
+        if (!::cup.isInitialized) return
+        messageText.text = message
+        startButton.text = when (screen) { "spilled" -&gt; "Try again"; "levelDone" -&gt; "Next level"; else -&gt; "Start" }
+        startButton.enabled(screen != "countdown" &amp;&amp; screen != "holding")
+    }
+
+    inner class CupView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init { contentDescription = "A cup of coffee" }
+
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) {
+                if (screen != "menu" &amp;&amp; screen != "levelDone") this@MainActivity.update()
+                leftover -= STEP
+            }
+        }
+
+        private fun cupPath(ctx: Ctx) {
+            ctx.beginPath()
+            ctx.moveTo(CUP_LEFT - 6, CUP_TOP)
+            ctx.lineTo(CUP_LEFT + 6, CUP_BOTTOM)
+            ctx.lineTo(CUP_RIGHT - 6, CUP_BOTTOM)
+            ctx.lineTo(CUP_RIGHT + 6, CUP_TOP)
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "#f4ead8"
+            ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            val room = room(level)
+            val height = CUP_BOTTOM - CUP_TOP
+            val surface = CUP_BOTTOM - fill(level) * height // the coffee level when it is still
+            ctx.fillStyle = "#c8995e" // the table
+            ctx.fillRect(0, CUP_BOTTOM + 14, WIDTH, HEIGHT)
+            val lean = max(-1.4f, min(1.4f, sloshX / (CUP_RIGHT - CUP_LEFT) * 2))
+            val width = CUP_RIGHT - CUP_LEFT
+            ctx.save()
+            cupPath(ctx)
+            ctx.clip()
+            ctx.fillStyle = "#6f4e37"
+            ctx.beginPath()
+            ctx.moveTo(CUP_LEFT, CUP_BOTTOM)
+            var x = 0f
+            while (x &lt;= width) {
+                val ripple = sin(x / 14 + clock / 120) * min(6f, abs(sloshY) * 0.4f)
+                ctx.lineTo(CUP_LEFT + x, surface + (x - width / 2) * lean + ripple)
+                x += 5
+            }
+            ctx.lineTo(CUP_RIGHT, CUP_BOTTOM)
+            ctx.closePath()
+            ctx.fill()
+            ctx.strokeStyle = "#c69c6d" // the crema on top
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            x = 0f
+            while (x &lt;= width) {
+                val ripple = sin(x / 14 + clock / 120) * min(6f, abs(sloshY) * 0.4f)
+                val y = surface + (x - width / 2) * lean + ripple
+                if (x == 0f) ctx.moveTo(CUP_LEFT + x, y) else ctx.lineTo(CUP_LEFT + x, y)
+                x += 5
+            }
+            ctx.stroke()
+            ctx.restore()
+            ctx.lineWidth = 8
+            ctx.strokeStyle = "#ffffff" // the handle
+            ctx.beginPath()
+            ctx.arc(CUP_RIGHT + 22, (CUP_TOP + CUP_BOTTOM) / 2, 34, -PI / 2.2, PI / 2.2)
+            ctx.stroke()
+            ctx.lineWidth = 6
+            cupPath(ctx)
+            ctx.stroke()
+            if (screen != "spilled" &amp;&amp; sloshSize() &lt; room * 0.5f) {
+                // Steam, while it is calm.
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"
+                ctx.lineWidth = 3
+                listOf(-30, 0, 30).forEachIndexed { i, dx -&gt;
+                    ctx.beginPath()
+                    var y = 0f
+                    while (y &lt; 50) {
+                        val sx = (CUP_LEFT + CUP_RIGHT) / 2 + dx + sin(y / 9 + clock / 300 + i) * 6
+                        if (y == 0f) ctx.moveTo(sx, CUP_TOP - 12 - y) else ctx.lineTo(sx, CUP_TOP - 12 - y)
+                        y += 4
+                    }
+                    ctx.stroke()
+                }
+            }
+            ctx.fillStyle = "#6f4e37"
+            for (d in drops) { ctx.beginPath(); ctx.arc(d.x, min(d.y, CUP_BOTTOM + 18), 4, 0, PI * 2); ctx.fill() }
+            // How close it is to spilling.
+            val full = min(1f, sloshSize() / room)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.15)"
+            ctx.fillRect(30, HEIGHT - 40, WIDTH - 60, 14)
+            ctx.fillStyle = "hsl(${(120 - 120 * full).roundToInt()}, 70%, 45%)"
+            ctx.fillRect(30, HEIGHT - 40, (WIDTH - 60) * full, 14)
+            ctx.fillStyle = "#3b2a1a"
+            ctx.font = "bold 16px Arial"
+            ctx.textAlign = "left"
+            ctx.fillText("Level $level", 14, 26)
+            ctx.textAlign = "right"
+            ctx.fillText(if (best() &gt; 0) "Best: level ${best()}" else "", WIDTH - 14, 26)
+            ctx.textAlign = "center"
+            ctx.font = "bold 40px Arial"
+            when (screen) {
+                "countdown" -&gt; ctx.fillText("${ceil((COUNTDOWN - clock) / 1000).toInt()}", WIDTH / 2, 80)
+                "holding" -&gt; ctx.fillText(String.format("%.1f", (HOLD_TIME - clock) / 1000), WIDTH / 2, 80)
+                "levelDone" -&gt; ctx.fillText("Steady!", WIDTH / 2, 80)
+                "spilled" -&gt; ctx.fillText("Spilled!", WIDTH / 2, 80)
+            }
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val HOLD_TIME = 10000f     // ms to hold still
+        const val COUNTDOWN = 3000f      // ms of "3, 2, 1" to get steady first
+        const val STIFFNESS = 30f        // how hard the coffee is pulled back to flat
+        const val DAMPING = 3f           // how fast the sloshing calms down
+        const val PUSH = 30f             // how much one degree a second of turning pushes the coffee
+        const val NO_SENSOR_TIME = 1500f // ms without a gyroscope reading before we say there is none
+        const val WIDTH = 360f
+        const val HEIGHT = 400f
+        const val CUP_LEFT = 110f
+        const val CUP_RIGHT = 250f
+        const val CUP_TOP = 120f
+        const val CUP_BOTTOM = 300f
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Make the coffee a different drink: honey, with a lot more damping.</li>
+    <li>Walk with the phone: a level where you must take ten steps without spilling.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/steady-hand/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,1177 @@
+---
+layout: default
+title: "Bowling"
+permalink: /tutorials/java/bowling/
+chapter: "11"
+chapter_title: "Table sport"
+keywords: ["java", "swing", "bowling", "score sheet", "strikes", "spares", "frames", "physics", "collisions", "mass", "spin", "hook", "swipe", "mouse", "timing", "computer player", "simulation", "JComponent", "paintComponent", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Bowling</h1>
+<p>Ten-pin bowling: swipe the ball up the lane, hook it into the pocket, and knock down the pins, with a full score sheet of strikes and spares. Against the computer, a friend, or on your own. The ball and pins bump like billiard balls, the ball four and a half times as heavy, and a pin pushed far enough from its spot falls.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/bowling/menu.webp" alt="The menu of Bowling" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/bowling/game.webp" alt="Bowling running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>bowling</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Bowling.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Bowling</code></pre>
+
+  <h2>Step 2: Scoring</h2>
+<pre><code class="language-java">private static List&lt;Frame&gt; frames(List&lt;Integer&gt; rolls) {
+    List&lt;Frame&gt; result = new ArrayList&lt;&gt;();
+    int i = 0, f = 0;
+    while (f &lt; 10 &amp;&amp; i &lt; rolls.size()) {
+        int start = i;
+        i += f == 9 ? 3 : rolls.get(i) == 10 ? 1 : 2;
+        result.add(new Frame(new ArrayList&lt;&gt;(rolls.subList(start, Math.min(i, rolls.size()))), start));
+        f++;
+    }
+    Integer total = 0;
+    for (int n = 0; n &lt; result.size(); n++) {
+        Frame frame = result.get(n);
+        List&lt;Integer&gt; r = rolls;
+        int s = frame.start;
+        Integer value;
+        if (n == 9) {
+            value = tenthDone(frame.balls) ? frame.balls.stream().mapToInt(Integer::intValue).sum() : null;
+        } else if (r.get(s) == 10) {
+            value = s + 2 &lt; r.size() ? 10 + r.get(s + 1) + r.get(s + 2) : null;  // strike
+        } else if (frame.balls.size() == 2) {
+            int two = r.get(s) + r.get(s + 1);
+            value = two &lt; 10 ? Integer.valueOf(two) : s + 2 &lt; r.size() ? Integer.valueOf(10 + r.get(s + 2)) : null;  // open, or spare
+        } else {
+            value = null;
+        }
+        total = value == null || total == null ? null : total + value;
+        frame.total = total;
+    }
+    return result;
+}</code></pre>
+  <p>Bowling's scoring is the classic programming puzzle. A frame is two balls, or one for a strike. A strike scores 10 plus the next two balls, a spare 10 plus the next one, so a frame's total can't be known until those balls are rolled: then it is <code>null</code>. The tenth frame has up to three balls.</p>
+<pre><code class="language-java">// X for a strike, / for a spare, - for none.
+private static List&lt;String&gt; marks(List&lt;Integer&gt; balls) {
+    List&lt;String&gt; result = new ArrayList&lt;&gt;();
+    int standing = 10;
+    for (int n : balls) {
+        result.add(n == 10 &amp;&amp; standing == 10 ? "X" : n == standing ? "/" : n == 0 ? "-" : String.valueOf(n));
+        standing -= n;
+        if (standing == 0) standing = 10;
+    }
+    return result;
+}</code></pre>
+  <p>The marks on the sheet: X for a strike, / for a spare, - for none.</p>
+
+  <h2>Step 3: Ball and pins</h2>
+<pre><code class="language-java">// Two round things bump: (x, y, vx, vy) of a and b, as arrays to change.
+private static void collide(double[] a, double[] b, double radius, double weightA, double weightB, double bounce, Events events) {
+    double dx = b[0] - a[0], dy = b[1] - a[1];
+    double distance = Math.hypot(dx, dy);
+    if (distance == 0 || distance &gt;= radius) return;
+    double nx = dx / distance, ny = dy / distance;
+    double overlap = radius - distance;
+    double total = weightA + weightB;
+    a[0] -= nx * overlap * weightB / total;
+    a[1] -= ny * overlap * weightB / total;
+    b[0] += nx * overlap * weightA / total;
+    b[1] += ny * overlap * weightA / total;
+    double closing = (a[2] - b[2]) * nx + (a[3] - b[3]) * ny;
+    if (closing &lt;= 0) return;
+    double push = (1 + bounce) * closing / (1 / weightA + 1 / weightB);
+    a[2] -= push / weightA * nx;
+    a[3] -= push / weightA * ny;
+    b[2] += push / weightB * nx;
+    b[3] += push / weightB * ny;
+    if (events != null) events.hits = Math.max(events.hits, closing);
+}</code></pre>
+  <p>One collision method for both ball and pins and pins and pins, with a weight for each, so the heavy ball pushes pins aside and hardly slows down. It works on arrays of x, y, vx and vy, so the same code serves both kinds of objects.</p>
+<pre><code class="language-java">private static void physicsStep(World w, Events events) {
+    Ball ball = w.ball;
+    for (int s = 0; s &lt; SUBSTEPS; s++) {
+        if (ball != null &amp;&amp; !ball.gone) {
+            if (!ball.gutter) ball.vx += ball.spin * (ball.y &lt; HOOK_Y ? HOOK : SLICK) / SUBSTEPS;
+            ball.x += ball.vx / SUBSTEPS;
+            ball.y += ball.vy / SUBSTEPS;
+            if (!ball.gutter &amp;&amp; (ball.x &lt; LANE_LEFT || ball.x &gt; LANE_RIGHT)) {
+                ball.gutter = true;
+                ball.x = ball.x &lt; LANE_LEFT ? LANE_LEFT - GUTTER / 2 : LANE_RIGHT + GUTTER / 2;
+                ball.vx = 0;
+                if (events != null) events.gutter = true;
+            }
+            if (ball.y &lt; PIT_Y - BALL_RADIUS) ball.gone = true;
+        }
+        List&lt;Pin&gt; live = new ArrayList&lt;&gt;();
+        for (Pin p : w.pins) if (!p.gone) live.add(p);
+        for (Pin p : live) {
+            p.x += p.vx / SUBSTEPS;
+            p.y += p.vy / SUBSTEPS;
+            double left = LANE_LEFT - GUTTER + PIN_RADIUS, right = LANE_RIGHT + GUTTER - PIN_RADIUS;
+            if ((p.x &lt; left &amp;&amp; p.vx &lt; 0) || (p.x &gt; right &amp;&amp; p.vx &gt; 0)) p.vx = -p.vx * PIN_BOUNCE;
+            p.x = Math.max(left, Math.min(right, p.x));
+            if (p.x &lt; LANE_LEFT || p.x &gt; LANE_RIGHT) p.down = true;  // into a gutter
+            if (p.y &lt; PIT_Y) {  // into the pit
+                p.down = true;
+                p.gone = true;
+            }
+        }
+        if (ball != null &amp;&amp; !ball.gone &amp;&amp; !ball.gutter) {
+            for (Pin p : live) {
+                double[] a = arr(ball), b = arr(p);
+                collide(a, b, BALL_RADIUS + PIN_RADIUS, BALL_WEIGHT, 1, BALL_BOUNCE, events);
+                set(ball, a);
+                set(p, b);
+            }
+        }
+        for (int i = 0; i &lt; live.size(); i++) for (int j = i + 1; j &lt; live.size(); j++) {
+            double[] a = arr(live.get(i)), b = arr(live.get(j));
+            collide(a, b, 2 * PIN_RADIUS, 1, 1, PIN_BOUNCE, events);
+            set(live.get(i), a);
+            set(live.get(j), b);
+        }
+    }
+    if (ball != null) {
+        ball.vx *= BALL_FRICTION;
+        ball.vy *= BALL_FRICTION;
+    }
+    for (Pin p : w.pins) {
+        p.vx *= PIN_FRICTION;
+        p.vy *= PIN_FRICTION;
+        if (Math.hypot(p.vx, p.vy) &lt; 0.05) {
+            p.vx = 0;
+            p.vy = 0;
+        }
+        if (!p.down &amp;&amp; Math.hypot(p.x - p.spotX, p.y - p.spotY) &gt; PIN_FALL) {
+            p.down = true;
+            p.angle = Math.atan2(p.vy, p.vx);
+        }
+    }
+}</code></pre>
+  <p>Spin pushes the ball sideways, a little on the oiled front of the lane and much more near the pins: the <em>hook</em>. A ball over the edge drops into the gutter; pins can fly into the gutters and the pit.</p>
+
+  <h2>Step 4: Reading a swipe</h2>
+<pre><code class="language-java">// Speed, direction and spin from the points of a swipe.
+private Throw readSwipe(List&lt;SwipePoint&gt; points) {
+    if (points.size() &lt; 3) return null;
+    SwipePoint first = points.get(0), last = points.get(points.size() - 1);
+    if (first.y() - last.y() &lt; 40) return null;  // not up the lane
+    int k = points.size() - 1;
+    while (k &gt; 0 &amp;&amp; last.t() - points.get(k - 1).t() &lt; 100) k--;
+    SwipePoint from = points.get(Math.max(0, k - 1));
+    long ms = Math.max(1, last.t() - from.t());
+    double speed = Math.hypot(last.x() - from.x(), last.y() - from.y()) / ms * (1000.0 / 60) * 0.5;
+    SwipePoint middle = points.get(points.size() / 2);
+    double startWay = Math.atan2(middle.x() - first.x(), first.y() - middle.y());
+    double endWay = Math.atan2(last.x() - from.x(), from.y() - last.y());
+    return new Throw(ballX, Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed)), Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, startWay)),
+        Math.max(-1, Math.min(1, (endWay - startWay) / 0.35)), 0);
+}</code></pre>
+  <p>A swipe is a list of mouse points with their times. The speed comes from the last tenth of a second of it; the direction from the first half; the spin from how much the end turned away from the start. Each is limited to what the game allows.</p>
+
+  <h2>Step 5: The computer</h2>
+<pre><code class="language-java">private Throw computerThrow(World w, String levelName) {
+    Level level = LEVELS.getOrDefault(levelName, LEVELS.get("medium"));
+    double sum = 0;
+    int standing = 0;
+    for (Pin p : w.pins) if (!p.down) {
+        sum += p.x;
+        standing++;
+    }
+    double aimX = sum / Math.max(1, standing);
+    Throw best = null;
+    for (int k = 0; k &lt; level.tries(); k++) {
+        double x = CENTER + (random.nextDouble() * 2 - 1) * 70;
+        double spin = random.nextDouble() * 2 - 1;
+        double speed = 8 + random.nextDouble() * 3;
+        double target = aimX + (random.nextDouble() * 2 - 1) * 30 - spin * 25;  // aim to the side the hook comes from
+        double angle = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, Math.atan2(target - x, BALL_Y - HEAD_PIN_Y)));
+        int pins = tryThrow(w, x, speed, angle, spin);
+        if (best == null || pins &gt; best.pins()) best = new Throw(x, speed, angle, spin, pins);
+    }
+    double x = best.x() + (random.nextDouble() * 2 - 1) * level.miss();
+    double angle = best.angle() + (random.nextDouble() * 2 - 1) * level.miss() / 1500;
+    return new Throw(Math.max(LANE_LEFT + BALL_RADIUS, Math.min(LANE_RIGHT - BALL_RADIUS, x)), best.speed(), angle, best.spin(), 0);
+}</code></pre>
+  <p>The computer tries a number of throws on a copy of the lane, with the same physics, and rolls the one that knocks down the most pins, a little off on the easier levels. It aims at the middle of the pins still standing, from the side the hook comes from.</p>
+
+  <h2>Step 6: After a ball</h2>
+<pre><code class="language-java">private void afterRoll() {
+    int pins = knocked(world);
+    Player p = player();
+    p.rolls().add(pins);
+    List&lt;Frame&gt; all = frames(p.rolls());
+    int f = all.size() - 1;
+    List&lt;Integer&gt; balls = all.get(f).balls;
+    String text = pins == 0 ? "No pins." : pins + (pins == 1 ? " pin." : " pins.");
+    List&lt;String&gt; shown = marks(balls);
+    String mark = shown.get(shown.size() - 1);
+    if (mark.equals("X") || mark.equals("/")) {
+        text = mark.equals("X") ? "Strike!" : "Spare!";
+        double[] notes = {523, 659, 784};
+        for (int k = 0; k &lt; notes.length; k++) Sound.play(Sound.Tone.of(notes[k], 180, Sound.Wave.TRIANGLE, 0.12).delay(k * 90));
+    }
+    if (frameDone(f, balls)) {
+        world = new World(null, rack());
+        if (gameDone(p.rolls())) text += " " + (p.name().equals("You") ? "Your" : p.name() + "'s") + " game: " + finalScore(p.rolls()) + ".";
+        current = (current + 1) % players.size();
+        if (players.stream().allMatch(pl -&gt; gameDone(pl.rolls()))) {
+            gameOver(text);
+            return;
+        }
+        while (gameDone(player().rolls())) current = (current + 1) % players.size();
+    } else if (world.pins.stream().allMatch(pin -&gt; pin.down)) {
+        world = new World(null, rack());
+    } else {
+        // Sweep away the fallen pins; the standing ones stay where they are.
+        List&lt;Pin&gt; standing = new ArrayList&lt;&gt;();
+        for (Pin pin : world.pins) if (!pin.down) standing.add(new Pin(pin.x, pin.y));
+        world = new World(null, standing);
+    }
+    status = text;
+    banner = text;
+    phase = "pause";
+    refresh();
+    later(1300, this::startBall);
+}</code></pre>
+  <p>Fallen pins are swept away, and the standing ones stay where they are, maybe a little off their spots. After a frame, a new rack.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Swipe straight up, fast: most pins fall.</li>
+    <li>Curve the end of the swipe to the left: the ball hooks left near the pins.</li>
+    <li>Get a spare: the next ball's pins are added to the frame.</li>
+    <li>Play on your own: your best game is saved.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Bowling.java</strong></p>
+{% raw %}<pre><code class="language-java">// Bowling: ten frames, ten pins, and a ball you swipe up the lane.
+//
+// The lane is a canvas of 340 x 680, like the web version. The ball and
+// the pins move in 4 small steps each update, and bump into each other
+// like billiard balls, the ball 4.5 times as heavy. A pin moved more than
+// PIN_FALL pixels from its spot has fallen.
+//
+// A swipe of the mouse gives the ball its speed (how fast the end of the
+// swipe moved), its direction (the first half of the swipe) and its spin
+// (how much the swipe curved at the end). Spin pushes the ball sideways,
+// little on the oiled front part of the lane and more near the pins: the hook.
+//
+// The computer tries a number of throws on a copy of the lane, and rolls
+// the one that knocks down the most pins, a little off on easier levels.
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class Bowling extends Game {
+    static final double STEP = 1.0 / 60;
+    static final int SUBSTEPS = 4;           // the ball and pins move in 4 small steps per update
+    static final double PIN_RADIUS = 12;
+    static final double BALL_RADIUS = 20;
+    static final double BALL_WEIGHT = 4.5;   // a 16 lb ball and 3.5 lb pins
+    static final double PIN_SPACING = 60;    // between the pins in the triangle
+    static final double BALL_FRICTION = 0.9985;
+    static final double PIN_FRICTION = 0.965;  // pins tumble, and stop quickly
+    static final double BALL_BOUNCE = 0.6;   // speed kept when the ball hits a pin
+    static final double PIN_BOUNCE = 0.9;    // when two pins hit, or a pin hits the side
+    static final double PIN_FALL = 6;        // a pin moved this far from its spot falls over
+    static final double MIN_SPEED = 4;       // pixels an update
+    static final double MAX_SPEED = 11;
+    static final double MAX_ANGLE = 0.2;     // radians either side of straight up the lane
+    static final double HOOK = 0.15;         // sideways push of full spin, near the pins
+    static final double SLICK = 0.02;        // ...and on the oil, in the first part of the lane
+    static final int COMPUTER_PAUSE = 800;
+    static final double LANE_W = 340;
+    static final double LANE_H = 680;
+    static final double LANE_LEFT = 60;
+    static final double LANE_RIGHT = 280;
+    static final double GUTTER = 24;         // the gutters, on both sides of the lane
+    static final double CENTER = (LANE_LEFT + LANE_RIGHT) / 2;
+    static final double PIT_Y = 26;          // behind the pins: the pit
+    static final double HEAD_PIN_Y = 210;    // the front pin
+    static final double HOOK_Y = 440;        // past here the oil is gone, and the ball hooks
+    static final double FOUL_Y = 620;
+    static final double BALL_Y = 650;        // where the ball waits
+    static final List&lt;double[]&gt; SPOTS = new ArrayList&lt;&gt;();
+
+    static {
+        for (int row = 0; row &lt; 4; row++) {
+            for (int i = 0; i &lt;= row; i++) SPOTS.add(new double[]{CENTER + (i - row / 2.0) * PIN_SPACING, HEAD_PIN_Y - row * PIN_SPACING * 0.866});
+        }
+    }
+
+    static final class Pin {
+        double x, y, vx, vy, spotX, spotY, angle;
+        boolean down, gone;
+
+        Pin(double x, double y) {
+            this.x = x;
+            this.y = y;
+            this.spotX = x;
+            this.spotY = y;
+        }
+
+        Pin copy() {
+            Pin p = new Pin(x, y);
+            p.vx = vx;
+            p.vy = vy;
+            p.spotX = spotX;
+            p.spotY = spotY;
+            p.down = down;
+            p.gone = gone;
+            p.angle = angle;
+            return p;
+        }
+    }
+
+    static final class Ball {
+        double x, y, vx, vy;
+        final double spin;
+        boolean gutter, gone;
+
+        Ball(double x, double y, double vx, double vy, double spin) {
+            this.x = x;
+            this.y = y;
+            this.vx = vx;
+            this.vy = vy;
+            this.spin = spin;
+        }
+
+        Ball copy() {
+            Ball b = new Ball(x, y, vx, vy, spin);
+            b.gutter = gutter;
+            b.gone = gone;
+            return b;
+        }
+    }
+
+    static final class World {
+        Ball ball;
+        List&lt;Pin&gt; pins;
+
+        World(Ball ball, List&lt;Pin&gt; pins) {
+            this.ball = ball;
+            this.pins = pins;
+        }
+
+        World copy() {
+            List&lt;Pin&gt; list = new ArrayList&lt;&gt;();
+            for (Pin p : pins) list.add(p.copy());
+            return new World(ball == null ? null : ball.copy(), list);
+        }
+    }
+
+    static final class Events {
+        double hits = 0;
+        boolean gutter = false;
+    }
+
+    record Player(String name, boolean computer, List&lt;Integer&gt; rolls) {
+        Player(String name, boolean computer) { this(name, computer, new ArrayList&lt;&gt;()); }
+    }
+
+    static final class Frame {
+        final List&lt;Integer&gt; balls;
+        final int start;
+        Integer total = null;
+
+        Frame(List&lt;Integer&gt; balls, int start) {
+            this.balls = balls;
+            this.start = start;
+        }
+    }
+
+    record Throw(double x, double speed, double angle, double spin, int pins) {}
+    record Level(int tries, double miss) {}
+    record SwipePoint(double x, double y, long t) {}
+
+    static final Map&lt;String, Level&gt; LEVELS = Map.of("easy", new Level(6, 18), "medium", new Level(20, 8), "hard", new Level(40, 3));
+
+    private final List&lt;String&gt; modeKeys = List.of("easy", "medium", "hard", "two", "solo");
+    private String mode = "medium";
+
+    private final Random random = new Random();
+    private World world = new World(null, rack());
+    private List&lt;Player&gt; players = List.of();
+    private int current = 0;
+    private double ballX = CENTER;
+    private String phase = "aim";            // "aim", "thinking", "rolling", "pause", "over"
+    private List&lt;SwipePoint&gt; swipe = null;
+    private boolean placing = false;
+    private int rollSteps = 0;
+    private String banner = "";
+    private String status = "";
+    private boolean started = false;
+    private int game = 0;
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private LaneView lane;
+    private SheetsView sheets;
+    private Ui.Text statusText;
+
+    public Bowling() {
+        super("Bowling");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "medium");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("Against the computer (easy)", "Against the computer (medium)", "Against the computer (hard)",
+            "Two players, taking turns", "On your own");
+        Ui.Button[] buttons = new Ui.Button[names.size()];
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            buttons[i] = Ui.button(names.get(i), modeKeys.get(i).equals(mode) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, () -&gt; {
+                mode = modeKeys.get(index);
+                prefs.put("mode", mode);
+                for (int j = 0; j &lt; buttons.length; j++) buttons[j].style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            menu.add(buttons[i]);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        players = switch (mode) {
+            case "two" -&gt; List.of(new Player("Player 1", false), new Player("Player 2", false));
+            case "solo" -&gt; List.of(new Player("You", false));
+            default -&gt; List.of(new Player("You", false), new Player("Computer", true));
+        };
+        current = 0;
+        world = new World(null, rack());
+        started = true;
+        phase = "thinking";  // the first ball starts when the lane is shown
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Bowling"));
+        sheets = new SheetsView();
+        card.add(sheets);
+        card.add(Ui.gap(8));
+        lane = new LaneView();
+        // The lane is tall: make it fit in the window.
+        lane.setPreferredSize(new Dimension(300, 560));
+        card.add(lane);
+        statusText = Ui.text(" ", 15, Ui.TEXT);
+        card.add(Ui.pad(statusText, 10, 0, 10, 0));
+        card.add(Ui.inline(0, Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            sheets.revalidate();
+            startBall();
+        }).compact()));
+        card.add(Ui.rules(List.of(
+            "Swipe up from the ball with the mouse to roll it: press on the ball, drag up the lane and let go. The faster you swipe, the faster it goes. Curve your swipe at the end, and the ball hooks that way when it gets near the pins.",
+            "Drag anywhere below the red foul line to move the ball left or right before you roll.",
+            "A game is 10 frames, with two balls in each to knock down the 10 pins.",
+            "All 10 with the first ball is a strike (X): 10, plus the pins of your next two balls. All 10 with two balls is a spare (/): 10, plus the pins of your next ball.",
+            "A strike or spare in the 10th frame gives you extra balls, so the best game is 12 strikes in a row: 300.")));
+        lane.startLoop();
+        switch (phase) {
+            case "thinking", "pause" -&gt; startBall();
+            case "aim" -&gt; {
+                if (player().computer()) startBall();
+                else refresh();
+            }
+            default -&gt; refresh();
+        }
+        return page.root();
+    }
+
+    // --- Scoring ---------------------------------------------------------------------------
+
+    private static List&lt;Frame&gt; frames(List&lt;Integer&gt; rolls) {
+        List&lt;Frame&gt; result = new ArrayList&lt;&gt;();
+        int i = 0, f = 0;
+        while (f &lt; 10 &amp;&amp; i &lt; rolls.size()) {
+            int start = i;
+            i += f == 9 ? 3 : rolls.get(i) == 10 ? 1 : 2;
+            result.add(new Frame(new ArrayList&lt;&gt;(rolls.subList(start, Math.min(i, rolls.size()))), start));
+            f++;
+        }
+        Integer total = 0;
+        for (int n = 0; n &lt; result.size(); n++) {
+            Frame frame = result.get(n);
+            List&lt;Integer&gt; r = rolls;
+            int s = frame.start;
+            Integer value;
+            if (n == 9) {
+                value = tenthDone(frame.balls) ? frame.balls.stream().mapToInt(Integer::intValue).sum() : null;
+            } else if (r.get(s) == 10) {
+                value = s + 2 &lt; r.size() ? 10 + r.get(s + 1) + r.get(s + 2) : null;  // strike
+            } else if (frame.balls.size() == 2) {
+                int two = r.get(s) + r.get(s + 1);
+                value = two &lt; 10 ? Integer.valueOf(two) : s + 2 &lt; r.size() ? Integer.valueOf(10 + r.get(s + 2)) : null;  // open, or spare
+            } else {
+                value = null;
+            }
+            total = value == null || total == null ? null : total + value;
+            frame.total = total;
+        }
+        return result;
+    }
+
+    private static boolean tenthDone(List&lt;Integer&gt; balls) {
+        return balls.size() == 3 || (balls.size() == 2 &amp;&amp; balls.get(0) + balls.get(1) &lt; 10);
+    }
+
+    private static boolean frameDone(int f, List&lt;Integer&gt; balls) {
+        return f == 9 ? tenthDone(balls) : balls.get(0) == 10 || balls.size() == 2;
+    }
+
+    private static boolean gameDone(List&lt;Integer&gt; rolls) {
+        List&lt;Frame&gt; all = frames(rolls);
+        return all.size() == 10 &amp;&amp; tenthDone(all.get(9).balls);
+    }
+
+    private static int finalScore(List&lt;Integer&gt; rolls) {
+        List&lt;Frame&gt; all = frames(rolls);
+        if (all.isEmpty() || all.get(all.size() - 1).total == null) return 0;
+        return all.get(all.size() - 1).total;
+    }
+
+    // X for a strike, / for a spare, - for none.
+    private static List&lt;String&gt; marks(List&lt;Integer&gt; balls) {
+        List&lt;String&gt; result = new ArrayList&lt;&gt;();
+        int standing = 10;
+        for (int n : balls) {
+            result.add(n == 10 &amp;&amp; standing == 10 ? "X" : n == standing ? "/" : n == 0 ? "-" : String.valueOf(n));
+            standing -= n;
+            if (standing == 0) standing = 10;
+        }
+        return result;
+    }
+
+    // --- The physics -----------------------------------------------------------------------
+
+    private static List&lt;Pin&gt; rack() {
+        List&lt;Pin&gt; pins = new ArrayList&lt;&gt;();
+        for (double[] s : SPOTS) pins.add(new Pin(s[0], s[1]));
+        return pins;
+    }
+
+    // Two round things bump: (x, y, vx, vy) of a and b, as arrays to change.
+    private static void collide(double[] a, double[] b, double radius, double weightA, double weightB, double bounce, Events events) {
+        double dx = b[0] - a[0], dy = b[1] - a[1];
+        double distance = Math.hypot(dx, dy);
+        if (distance == 0 || distance &gt;= radius) return;
+        double nx = dx / distance, ny = dy / distance;
+        double overlap = radius - distance;
+        double total = weightA + weightB;
+        a[0] -= nx * overlap * weightB / total;
+        a[1] -= ny * overlap * weightB / total;
+        b[0] += nx * overlap * weightA / total;
+        b[1] += ny * overlap * weightA / total;
+        double closing = (a[2] - b[2]) * nx + (a[3] - b[3]) * ny;
+        if (closing &lt;= 0) return;
+        double push = (1 + bounce) * closing / (1 / weightA + 1 / weightB);
+        a[2] -= push / weightA * nx;
+        a[3] -= push / weightA * ny;
+        b[2] += push / weightB * nx;
+        b[3] += push / weightB * ny;
+        if (events != null) events.hits = Math.max(events.hits, closing);
+    }
+
+    private static double[] arr(Pin p) { return new double[]{p.x, p.y, p.vx, p.vy}; }
+    private static double[] arr(Ball b) { return new double[]{b.x, b.y, b.vx, b.vy}; }
+
+    private static void set(Pin p, double[] a) {
+        p.x = a[0];
+        p.y = a[1];
+        p.vx = a[2];
+        p.vy = a[3];
+    }
+
+    private static void set(Ball b, double[] a) {
+        b.x = a[0];
+        b.y = a[1];
+        b.vx = a[2];
+        b.vy = a[3];
+    }
+
+    private static void physicsStep(World w, Events events) {
+        Ball ball = w.ball;
+        for (int s = 0; s &lt; SUBSTEPS; s++) {
+            if (ball != null &amp;&amp; !ball.gone) {
+                if (!ball.gutter) ball.vx += ball.spin * (ball.y &lt; HOOK_Y ? HOOK : SLICK) / SUBSTEPS;
+                ball.x += ball.vx / SUBSTEPS;
+                ball.y += ball.vy / SUBSTEPS;
+                if (!ball.gutter &amp;&amp; (ball.x &lt; LANE_LEFT || ball.x &gt; LANE_RIGHT)) {
+                    ball.gutter = true;
+                    ball.x = ball.x &lt; LANE_LEFT ? LANE_LEFT - GUTTER / 2 : LANE_RIGHT + GUTTER / 2;
+                    ball.vx = 0;
+                    if (events != null) events.gutter = true;
+                }
+                if (ball.y &lt; PIT_Y - BALL_RADIUS) ball.gone = true;
+            }
+            List&lt;Pin&gt; live = new ArrayList&lt;&gt;();
+            for (Pin p : w.pins) if (!p.gone) live.add(p);
+            for (Pin p : live) {
+                p.x += p.vx / SUBSTEPS;
+                p.y += p.vy / SUBSTEPS;
+                double left = LANE_LEFT - GUTTER + PIN_RADIUS, right = LANE_RIGHT + GUTTER - PIN_RADIUS;
+                if ((p.x &lt; left &amp;&amp; p.vx &lt; 0) || (p.x &gt; right &amp;&amp; p.vx &gt; 0)) p.vx = -p.vx * PIN_BOUNCE;
+                p.x = Math.max(left, Math.min(right, p.x));
+                if (p.x &lt; LANE_LEFT || p.x &gt; LANE_RIGHT) p.down = true;  // into a gutter
+                if (p.y &lt; PIT_Y) {  // into the pit
+                    p.down = true;
+                    p.gone = true;
+                }
+            }
+            if (ball != null &amp;&amp; !ball.gone &amp;&amp; !ball.gutter) {
+                for (Pin p : live) {
+                    double[] a = arr(ball), b = arr(p);
+                    collide(a, b, BALL_RADIUS + PIN_RADIUS, BALL_WEIGHT, 1, BALL_BOUNCE, events);
+                    set(ball, a);
+                    set(p, b);
+                }
+            }
+            for (int i = 0; i &lt; live.size(); i++) for (int j = i + 1; j &lt; live.size(); j++) {
+                double[] a = arr(live.get(i)), b = arr(live.get(j));
+                collide(a, b, 2 * PIN_RADIUS, 1, 1, PIN_BOUNCE, events);
+                set(live.get(i), a);
+                set(live.get(j), b);
+            }
+        }
+        if (ball != null) {
+            ball.vx *= BALL_FRICTION;
+            ball.vy *= BALL_FRICTION;
+        }
+        for (Pin p : w.pins) {
+            p.vx *= PIN_FRICTION;
+            p.vy *= PIN_FRICTION;
+            if (Math.hypot(p.vx, p.vy) &lt; 0.05) {
+                p.vx = 0;
+                p.vy = 0;
+            }
+            if (!p.down &amp;&amp; Math.hypot(p.x - p.spotX, p.y - p.spotY) &gt; PIN_FALL) {
+                p.down = true;
+                p.angle = Math.atan2(p.vy, p.vx);
+            }
+        }
+    }
+
+    private static boolean settled(World w) {
+        Ball b = w.ball;
+        boolean ballDone = b == null || b.gone || Math.hypot(b.vx, b.vy) &lt; 0.1;
+        if (!ballDone) return false;
+        for (Pin p : w.pins) if (!p.gone &amp;&amp; (p.vx != 0 || p.vy != 0)) return false;
+        return true;
+    }
+
+    private static int knocked(World w) {
+        int n = 0;
+        for (Pin p : w.pins) if (p.down) n++;
+        return n;
+    }
+
+    private static void launch(World w, double x, double speed, double angle, double spin) {
+        w.ball = new Ball(x, BALL_Y, Math.sin(angle) * speed, -Math.cos(angle) * speed, spin);
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private static int tryThrow(World w, double x, double speed, double angle, double spin) {
+        World test = w.copy();
+        launch(test, x, speed, angle, spin);
+        int n = 0;
+        while (n &lt; 900 &amp;&amp; !settled(test)) {
+            physicsStep(test, null);
+            n++;
+        }
+        return knocked(test) - knocked(w);
+    }
+
+    private Throw computerThrow(World w, String levelName) {
+        Level level = LEVELS.getOrDefault(levelName, LEVELS.get("medium"));
+        double sum = 0;
+        int standing = 0;
+        for (Pin p : w.pins) if (!p.down) {
+            sum += p.x;
+            standing++;
+        }
+        double aimX = sum / Math.max(1, standing);
+        Throw best = null;
+        for (int k = 0; k &lt; level.tries(); k++) {
+            double x = CENTER + (random.nextDouble() * 2 - 1) * 70;
+            double spin = random.nextDouble() * 2 - 1;
+            double speed = 8 + random.nextDouble() * 3;
+            double target = aimX + (random.nextDouble() * 2 - 1) * 30 - spin * 25;  // aim to the side the hook comes from
+            double angle = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, Math.atan2(target - x, BALL_Y - HEAD_PIN_Y)));
+            int pins = tryThrow(w, x, speed, angle, spin);
+            if (best == null || pins &gt; best.pins()) best = new Throw(x, speed, angle, spin, pins);
+        }
+        double x = best.x() + (random.nextDouble() * 2 - 1) * level.miss();
+        double angle = best.angle() + (random.nextDouble() * 2 - 1) * level.miss() / 1500;
+        return new Throw(Math.max(LANE_LEFT + BALL_RADIUS, Math.min(LANE_RIGHT - BALL_RADIUS, x)), best.speed(), angle, best.spin(), 0);
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private Player player() { return players.get(current); }
+
+    private void startBall() {
+        phase = "aim";
+        world.ball = null;
+        ballX = CENTER;
+        Player p = player();
+        List&lt;Frame&gt; all = frames(p.rolls());
+        int frameNumber = all.isEmpty() || frameDone(all.size() - 1, all.get(all.size() - 1).balls) ? all.size() + 1 : all.size();
+        String name = p.name().equals("You") ? "Your" : p.name() + "'s";
+        status = name + " turn: frame " + frameNumber + ". " + (p.computer() ? "" : "Swipe up from the ball.");
+        refresh();
+        if (p.computer()) {
+            phase = "thinking";
+            int thisGame = game;
+            World w = world.copy();
+            String level = mode;
+            Ui.background(() -&gt; computerThrow(w, level), t -&gt; {
+                if (thisGame != game) return;
+                phase = "aim";
+                ballX = t.x();
+                later(COMPUTER_PAUSE, () -&gt; {
+                    if (phase.equals("aim")) roll(t.x(), t.speed(), t.angle(), t.spin());
+                });
+            }, e -&gt; e.printStackTrace());
+        }
+    }
+
+    private void roll(double x, double speed, double angle, double spin) {
+        launch(world, x, speed, angle, spin);
+        phase = "rolling";
+        rollSteps = 0;
+        Sound.play(Sound.Tone.of(55, 1800, Sound.Wave.TRIANGLE, 0.12).linear());
+    }
+
+    private void afterRoll() {
+        int pins = knocked(world);
+        Player p = player();
+        p.rolls().add(pins);
+        List&lt;Frame&gt; all = frames(p.rolls());
+        int f = all.size() - 1;
+        List&lt;Integer&gt; balls = all.get(f).balls;
+        String text = pins == 0 ? "No pins." : pins + (pins == 1 ? " pin." : " pins.");
+        List&lt;String&gt; shown = marks(balls);
+        String mark = shown.get(shown.size() - 1);
+        if (mark.equals("X") || mark.equals("/")) {
+            text = mark.equals("X") ? "Strike!" : "Spare!";
+            double[] notes = {523, 659, 784};
+            for (int k = 0; k &lt; notes.length; k++) Sound.play(Sound.Tone.of(notes[k], 180, Sound.Wave.TRIANGLE, 0.12).delay(k * 90));
+        }
+        if (frameDone(f, balls)) {
+            world = new World(null, rack());
+            if (gameDone(p.rolls())) text += " " + (p.name().equals("You") ? "Your" : p.name() + "'s") + " game: " + finalScore(p.rolls()) + ".";
+            current = (current + 1) % players.size();
+            if (players.stream().allMatch(pl -&gt; gameDone(pl.rolls()))) {
+                gameOver(text);
+                return;
+            }
+            while (gameDone(player().rolls())) current = (current + 1) % players.size();
+        } else if (world.pins.stream().allMatch(pin -&gt; pin.down)) {
+            world = new World(null, rack());
+        } else {
+            // Sweep away the fallen pins; the standing ones stay where they are.
+            List&lt;Pin&gt; standing = new ArrayList&lt;&gt;();
+            for (Pin pin : world.pins) if (!pin.down) standing.add(new Pin(pin.x, pin.y));
+            world = new World(null, standing);
+        }
+        status = text;
+        banner = text;
+        phase = "pause";
+        refresh();
+        later(1300, this::startBall);
+    }
+
+    private void gameOver(String text) {
+        phase = "over";
+        String result;
+        if (players.size() == 1) {
+            int score = finalScore(players.get(0).rolls());
+            int best = prefs.getInt("best", 0);
+            if (score &gt; best) prefs.putInt("best", score);
+            result = "You scored " + score + "." + (score &gt; best ? " A new best!" : " Your best is " + best + ".");
+        } else {
+            Player a = players.get(0), b = players.get(1);
+            int sa = finalScore(a.rolls()), sb = finalScore(b.rolls());
+            if (sa == sb) {
+                result = "A tie, " + sa + " each.";
+            } else {
+                Player winner = sa &gt; sb ? a : b;
+                String who = winner.name().equals("You") ? "You win" : winner.name() + " wins";
+                result = who + ", " + Math.max(sa, sb) + " to " + Math.min(sa, sb) + ".";
+            }
+        }
+        status = text + " " + result;
+        banner = result;
+        refresh();
+    }
+
+    private boolean yourTurn() { return phase.equals("aim") &amp;&amp; !player().computer(); }
+
+    // Speed, direction and spin from the points of a swipe.
+    private Throw readSwipe(List&lt;SwipePoint&gt; points) {
+        if (points.size() &lt; 3) return null;
+        SwipePoint first = points.get(0), last = points.get(points.size() - 1);
+        if (first.y() - last.y() &lt; 40) return null;  // not up the lane
+        int k = points.size() - 1;
+        while (k &gt; 0 &amp;&amp; last.t() - points.get(k - 1).t() &lt; 100) k--;
+        SwipePoint from = points.get(Math.max(0, k - 1));
+        long ms = Math.max(1, last.t() - from.t());
+        double speed = Math.hypot(last.x() - from.x(), last.y() - from.y()) / ms * (1000.0 / 60) * 0.5;
+        SwipePoint middle = points.get(points.size() / 2);
+        double startWay = Math.atan2(middle.x() - first.x(), first.y() - middle.y());
+        double endWay = Math.atan2(last.x() - from.x(), from.y() - last.y());
+        return new Throw(ballX, Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed)), Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, startWay)),
+            Math.max(-1, Math.min(1, (endWay - startWay) / 0.35)), 0);
+    }
+
+    private void refresh() {
+        if (lane == null) return;
+        statusText.setText(status.isEmpty() ? " " : status);
+        sheets.repaint();
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    // The score sheets: a row of ten frames for each player.
+    final class SheetsView extends JComponent {
+        static final int ROW_H = 40;
+        static final int ROW_GAP = 6;
+
+        SheetsView() {
+            setAlignmentX(0.5f);
+        }
+
+        @Override public Dimension getPreferredSize() {
+            return new Dimension(380, ROW_H * players.size() + ROW_GAP * (players.size() - 1) + 1);
+        }
+
+        @Override public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            double width = getWidth() - 1;
+            double nameW = 74;
+            double frameW = (width - nameW) / 10.4;
+            for (int n = 0; n &lt; players.size(); n++) {
+                Player p = players.get(n);
+                double top = n * (ROW_H + ROW_GAP);
+                boolean now = n == current &amp;&amp; !phase.equals("over");
+                List&lt;Frame&gt; all = frames(p.rolls());
+                g.setColor(new Color(0xf4f4f4));
+                g.fill(new Rectangle2D.Double(0, top, nameW, ROW_H));
+                g.setColor(Ui.INK);
+                g.setFont(Ui.font(12, true));
+                g.drawString(p.name(), 4, (float) (top + ROW_H * 0.45));
+                g.setFont(Ui.font(12));
+                g.setColor(new Color(0x666666));
+                int total = 0;
+                for (Frame fr : all) if (fr.total != null) total = fr.total;
+                g.drawString(String.valueOf(total), 4, (float) (top + ROW_H * 0.85));
+                for (int f = 0; f &lt; 10; f++) {
+                    double left = nameW + f * frameW;
+                    double w = f == 9 ? frameW * 1.4 : frameW;
+                    List&lt;Integer&gt; balls = f &lt; all.size() ? all.get(f).balls : List.of();
+                    boolean inPlay = now &amp;&amp; (all.size() == f || (all.size() == f + 1 &amp;&amp; !frameDone(f, balls)));
+                    g.setColor(inPlay ? new Color(0xfff6df) : Color.WHITE);
+                    g.fill(new Rectangle2D.Double(left, top, w, ROW_H));
+                    // The small boxes for the balls, at the top right.
+                    int boxes = f == 9 ? 3 : 2;
+                    double boxW = Math.min(13, w / boxes);
+                    List&lt;String&gt; shown = marks(balls);
+                    g.setFont(Ui.font(11, true));
+                    for (int k = 0; k &lt; boxes; k++) {
+                        double bx = left + w - (boxes - k) * boxW;
+                        g.setStroke(new BasicStroke(1));
+                        g.setColor(new Color(0xdddddd));
+                        g.draw(new Rectangle2D.Double(bx, top, boxW, ROW_H * 0.42));
+                        g.setColor(Ui.INK);
+                        String mark = f &lt; 9 &amp;&amp; !balls.isEmpty() &amp;&amp; balls.get(0) == 10 ? (k == 1 ? "X" : "") : k &lt; shown.size() ? shown.get(k) : "";
+                        Ui.centerText(g, mark, bx + boxW / 2, top + ROW_H * 0.22);
+                    }
+                    if (f &lt; all.size() &amp;&amp; all.get(f).total != null) Ui.centerText(g, String.valueOf(all.get(f).total), left + w / 2, top + ROW_H * 0.72);
+                    g.setColor(new Color(0xcccccc));
+                    g.draw(new Line2D.Double(left, top, left, top + ROW_H));
+                }
+                g.setStroke(new BasicStroke(now ? 2 : 1));
+                g.setColor(now ? Ui.GOLD : new Color(0xbbbbbb));
+                g.draw(new Rectangle2D.Double(0, top, width, ROW_H));
+            }
+            g.dispose();
+        }
+    }
+
+    final class LaneView extends CanvasView {
+        private double leftover = 0;
+
+        LaneView() {
+            super(LANE_W, LANE_H);
+        }
+
+        @Override protected void update(double dt) {
+            if (!phase.equals("rolling")) {
+                leftover = 0;
+                return;
+            }
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP &amp;&amp; phase.equals("rolling")) {
+                Events events = new Events();
+                physicsStep(world, events);
+                rollSteps++;
+                if (events.hits &gt; 0.5) {
+                    int n = Math.min(4, 1 + (int) Math.floor(events.hits / 3));
+                    Sound.Tone[] tones = new Sound.Tone[n];
+                    for (int k = 0; k &lt; n; k++) {
+                        tones[k] = Sound.Tone.of(500 + random.nextDouble() * 700, 50, Sound.Wave.SQUARE, Math.min(0.12, events.hits * 0.015))
+                            .to(200).delay(k * 30);
+                    }
+                    Sound.play(tones);
+                }
+                if (settled(world) || rollSteps &gt; 900) afterRoll();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            long t = System.currentTimeMillis();
+            switch (action) {
+                case DOWN -&gt; {
+                    if (!yourTurn()) return;
+                    if (Math.hypot(x - ballX, y - BALL_Y) &lt; BALL_RADIUS * 2) {
+                        swipe = new ArrayList&lt;&gt;(List.of(new SwipePoint(x, y, t)));
+                    } else if (y &gt; FOUL_Y) {
+                        placing = true;
+                        ballX = Math.max(LANE_LEFT + BALL_RADIUS, Math.min(LANE_RIGHT - BALL_RADIUS, x));
+                    }
+                }
+                case MOVE -&gt; {
+                    if (swipe != null) swipe.add(new SwipePoint(x, y, t));
+                    else if (placing) ballX = Math.max(LANE_LEFT + BALL_RADIUS, Math.min(LANE_RIGHT - BALL_RADIUS, x));
+                }
+                case UP -&gt; {
+                    placing = false;
+                    List&lt;SwipePoint&gt; points = swipe;
+                    if (points == null) return;
+                    points.add(new SwipePoint(x, y, t));
+                    swipe = null;
+                    Throw thrown = readSwipe(points);
+                    if (thrown != null &amp;&amp; yourTurn()) roll(ballX, thrown.speed(), thrown.angle(), thrown.spin());
+                }
+                default -&gt; {
+                    swipe = null;
+                    placing = false;
+                }
+            }
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawLane(ctx);
+            for (Pin p : world.pins) if (!p.gone &amp;&amp; p.down) drawPin(ctx, p);
+            for (Pin p : world.pins) if (!p.gone &amp;&amp; !p.down) drawPin(ctx, p);
+            Ball ball = world.ball;
+            if (ball != null &amp;&amp; !ball.gone) drawBall(ctx, ball.x, ball.y, ball.gutter);
+            else if (phase.equals("aim") || phase.equals("thinking")) drawBall(ctx, ballX, BALL_Y, false);
+            drawSwipe(ctx);
+            drawBanner(ctx);
+        }
+
+        private void drawLane(Ctx ctx) {
+            ctx.fillStyle("#1e2230");
+            ctx.fillRect(0, 0, LANE_W, LANE_H);
+            ctx.fillStyle("#3a4052");  // the gutters
+            ctx.beginPath();
+            ctx.roundRect(LANE_LEFT - GUTTER, PIT_Y, GUTTER, LANE_H - PIT_Y, 10);
+            ctx.roundRect(LANE_RIGHT, PIT_Y, GUTTER, LANE_H - PIT_Y, 10);
+            ctx.fill();
+            ctx.fillStyle("#0b0d14");  // the pit
+            ctx.fillRect(LANE_LEFT - GUTTER, 0, LANE_RIGHT - LANE_LEFT + 2 * GUTTER, PIT_Y);
+            Ctx.Gradient wood = ctx.createLinearGradient(0, PIT_Y, 0, LANE_H);
+            wood.addColorStop(0, "#f1d6a6");
+            wood.addColorStop(0.35, "#e2b97c");
+            wood.addColorStop(1, "#d7a865");
+            ctx.fillStyle(wood);
+            ctx.fillRect(LANE_LEFT, PIT_Y, LANE_RIGHT - LANE_LEFT, LANE_H - PIT_Y);
+            ctx.strokeStyle("rgba(120, 70, 20, 0.15)");  // the boards
+            ctx.lineWidth(1);
+            for (double x = LANE_LEFT + 5.5; x &lt; LANE_RIGHT; x += 5.5) {
+                ctx.beginPath();
+                ctx.moveTo(x, PIT_Y);
+                ctx.lineTo(x, LANE_H);
+                ctx.stroke();
+            }
+            ctx.fillStyle("rgba(255, 255, 255, 0.12)");  // the shine of the oil
+            ctx.fillRect(LANE_LEFT, HOOK_Y, LANE_RIGHT - LANE_LEFT, FOUL_Y - HOOK_Y);
+            ctx.fillStyle("#7a4a1c");  // the arrows to aim by
+            for (int k = -3; k &lt;= 3; k++) {
+                double ax = CENTER + k * 25, ay = 470 + Math.abs(k) * 12;
+                ctx.beginPath();
+                ctx.moveTo(ax, ay - 10);
+                ctx.lineTo(ax - 4, ay + 4);
+                ctx.lineTo(ax + 4, ay + 4);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.fillStyle("#d22f2f");  // the foul line
+            ctx.fillRect(LANE_LEFT - GUTTER, FOUL_Y, LANE_RIGHT - LANE_LEFT + 2 * GUTTER, 3);
+            ctx.fillStyle("rgba(120, 70, 20, 0.35)");
+            for (double[] s : SPOTS) {
+                ctx.beginPath();
+                ctx.arc(s[0], s[1], 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        private void drawPin(Ctx ctx, Pin p) {
+            if (p.down) {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.angle);
+                ctx.fillStyle("rgba(0, 0, 0, 0.25)");
+                ctx.beginPath();
+                ctx.ellipse(2, 3, 19, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("#f6f3ec");
+                ctx.beginPath();
+                ctx.ellipse(-4, 0, 13, 8, 0, 0, Math.PI * 2);
+                ctx.ellipse(11, 0, 7, 5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("#d22f2f");
+                ctx.fillRect(4, -4.5, 2.5, 9);
+                ctx.restore();
+                return;
+            }
+            ctx.fillStyle("rgba(0, 0, 0, 0.25)");
+            ctx.beginPath();
+            ctx.arc(p.x + 3, p.y + 4, PIN_RADIUS, 0, Math.PI * 2);
+            ctx.fill();
+            Ctx.Gradient body = ctx.createRadialGradient(p.x - 4, p.y - 4, 2, p.x, p.y, PIN_RADIUS);
+            body.addColorStop(0, "#ffffff");
+            body.addColorStop(1, "#d9d4c7");
+            ctx.fillStyle(body);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, PIN_RADIUS, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle("#d22f2f");
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle("#ffffff");
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        private void drawBall(Ctx ctx, double x, double y, boolean sunk) {
+            double r = BALL_RADIUS * (sunk ? 0.8 : 1);
+            ctx.fillStyle("rgba(0, 0, 0, 0.3)");
+            ctx.beginPath();
+            ctx.arc(x + 3, y + 5, r, 0, Math.PI * 2);
+            ctx.fill();
+            boolean computer = !players.isEmpty() &amp;&amp; player().computer();
+            Ctx.Gradient shine = ctx.createRadialGradient(x - 7, y - 8, 2, x, y, r);
+            shine.addColorStop(0, "#ffffff");
+            shine.addColorStop(0.2, computer ? "#7dd3fc" : "#f0abfc");
+            shine.addColorStop(1, computer ? "#1e40af" : "#6b21a8");
+            ctx.fillStyle(shine);
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle("#1a1030");  // the finger holes
+            int[][] holes = {{-5, -5}, {5, -5}, {0, 6}};
+            for (int[] h : holes) {
+                ctx.beginPath();
+                ctx.arc(x + h[0], y + h[1], 2.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        private void drawBanner(Ctx ctx) {
+            if ((!phase.equals("pause") &amp;&amp; !phase.equals("over")) || banner.isEmpty()) return;
+            ctx.font("bold 24px Arial");
+            List&lt;String&gt; lines = new ArrayList&lt;&gt;();
+            for (String word : banner.split(" ")) {
+                String last = lines.isEmpty() ? null : lines.get(lines.size() - 1);
+                if (last != null &amp;&amp; ctx.measureText(last + " " + word).width() &lt; LANE_RIGHT - LANE_LEFT - 30) lines.set(lines.size() - 1, last + " " + word);
+                else lines.add(word);
+            }
+            double height = lines.size() * 30 + 20;
+            double top = 330 - height / 2;
+            ctx.fillStyle("rgba(20, 24, 36, 0.85)");
+            ctx.beginPath();
+            ctx.roundRect(LANE_LEFT - 10, top, LANE_RIGHT - LANE_LEFT + 20, height, 12);
+            ctx.fill();
+            ctx.fillStyle("#ffd23f");
+            ctx.textAlign("center");
+            ctx.textBaseline("middle");
+            for (int k = 0; k &lt; lines.size(); k++) ctx.fillText(lines.get(k), CENTER, top + 25 + k * 30);
+            ctx.textBaseline("alphabetic");
+        }
+
+        private void drawSwipe(Ctx ctx) {
+            List&lt;SwipePoint&gt; points = swipe;
+            if (points == null || points.size() &lt; 2) return;
+            ctx.strokeStyle("rgba(255, 210, 63, 0.8)");
+            ctx.lineWidth(4);
+            ctx.lineCap("round");
+            ctx.beginPath();
+            for (int k = 0; k &lt; points.size(); k++) {
+                if (k == 0) ctx.moveTo(points.get(k).x(), points.get(k).y());
+                else ctx.lineTo(points.get(k).x(), points.get(k).y());
+            }
+            ctx.stroke();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Bowling().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the ball's path as a faint line after each roll.</li>
+    <li>Add a practice mode: set up the 7-10 split, and try to pick it up.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/bowling/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/bowling/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

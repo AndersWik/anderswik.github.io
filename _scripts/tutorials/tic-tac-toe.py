@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "tic-tac-toe", "number": "02", "title": "Tic Tac Toe",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "computer player", "lines", "find", "every", "querySelectorAll", "buttons", "classList", "text-stroke", "text-shadow", "color-mix", "pseudo-element", "repeating-linear-gradient"],
     "keep_finished": True,
     "intro": [

@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "checkers", "number": "13", "title": "Checkers",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "checkers", "draughts", "board", "recursion", "multi-jump", "minimax", "alpha-beta", "pruning", "computer player", "slice", "filter"],
     "intro": [
         "Checkers, also called draughts: red against black on the dark squares of an 8 by 8 board. Pieces move one step diagonally forward and jump over the other side's pieces to take them. If you can jump, you must, and if you can jump again from where you land, you must carry on. A piece that reaches the far side becomes a king, which moves both ways. Play a friend, or the computer.",

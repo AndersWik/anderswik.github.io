@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "crazy-eights", "number": "24", "title": "Crazy Eights",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "cards", "crazy eights", "card game", "turns", "computer players",
                  "strategy", "CSS cards", "setTimeout", "Web Audio", "noise"],
     "intro": [

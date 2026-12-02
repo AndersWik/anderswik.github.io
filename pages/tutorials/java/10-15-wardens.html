@@ -1,0 +1,1159 @@
+---
+layout: default
+title: "Wardens"
+permalink: /tutorials/java/wardens/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "tower defense", "path", "waypoints", "distance along path", "towers", "targeting", "projectiles", "splash damage", "slow", "upgrade", "waves", "records", "classes", "fixed time step", "CanvasView", "Ctx", "Preferences"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Wardens</h1>
+<p>A tower defense game: build dart, cannon, frost and sniper towers by the path, upgrade them, and stop the blobs from getting through for twenty waves, with a boss in waves 10 and 20. Two maps. The game runs in fixed steps, two per step at double speed, and every part of it is a small list of objects: towers, blobs, shots and effects.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/wardens/menu.webp" alt="The menu of Wardens" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/wardens/game.webp" alt="Wardens running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>wardens</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Wardens.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Wardens</code></pre>
+
+  <h2>Step 2: The kinds of things</h2>
+<pre><code class="language-java">record Level(int cost, double range, int rate, int damage, double splash, double slow) {
+    Level(int cost, double range, int rate, int damage) { this(cost, range, rate, damage, 0, 1); }
+}</code></pre>
+<pre><code class="language-java">static final Map&lt;String, BlobKind&gt; BLOBS = Map.of(
+    "grunt", new BlobKind(30, 0.9, 0, 5, 1, 11, "#4ade80"),
+    "runner", new BlobKind(18, 1.6, 0, 4, 1, 9, "#facc15"),
+    "tank", new BlobKind(110, 0.55, 3, 12, 2, 14, "#c084fc"),
+    "boss", new BlobKind(1200, 0.45, 4, 80, 10, 19, "#f43f5e"));</code></pre>
+<pre><code class="language-java">static {
+    TOWERS.put("dart", new TowerKind("Dart", "#3b82f6", List.of(new Level(50, 95, 30, 6), new Level(40, 105, 26, 10),
+        new Level(70, 115, 22, 16))));
+    TOWERS.put("cannon", new TowerKind("Cannon", "#6b7280", List.of(new Level(90, 85, 75, 14, 35, 1),
+        new Level(75, 90, 70, 24, 40, 1), new Level(120, 95, 65, 38, 45, 1))));
+    TOWERS.put("frost", new TowerKind("Frost", "#38bdf8", List.of(new Level(70, 75, 45, 2, 0, 0.5),
+        new Level(60, 85, 45, 3, 0, 0.4), new Level(90, 95, 45, 5, 0, 0.3))));
+    TOWERS.put("sniper", new TowerKind("Sniper", "#a855f7", List.of(new Level(120, 190, 100, 45), new Level(100, 210, 95, 80),
+        new Level(150, 230, 90, 130))));
+}</code></pre>
+  <p>Each tower kind has three levels, each with its cost, range, rate of fire and damage, and maybe a splash or a slow. Each blob kind has hit points, speed, armor, the gold it gives and the lives it costs. Records are just right for this: values that never change.</p>
+
+  <h2>Step 3: The path</h2>
+<pre><code class="language-java">private void setUpPath(String name) {
+    int[][] corners = MAPS.get(name);
+    path = new ArrayList&lt;&gt;();
+    for (int[] cr : corners) path.add(center(cr[0], cr[1]));
+    pathLength = 0;
+    pathSquares = new HashSet&lt;&gt;();
+    for (int k = 1; k &lt; corners.length; k++) {
+        pathLength += Math.hypot(path.get(k).x() - path.get(k - 1).x(), path.get(k).y() - path.get(k - 1).y());
+        int c1 = corners[k - 1][0], r1 = corners[k - 1][1], c2 = corners[k][0], r2 = corners[k][1];
+        int steps = Math.max(Math.abs(c2 - c1), Math.abs(r2 - r1));
+        for (int s = 0; s &lt;= steps; s++) pathSquares.add((c1 + Integer.signum(c2 - c1) * s) * 100 + (r1 + Integer.signum(r2 - r1) * s));
+    }
+}</code></pre>
+<pre><code class="language-java">// The place `d` pixels along the path.
+private Point pointAt(double d) {
+    for (int k = 1; k &lt; path.size(); k++) {
+        Point a = path.get(k - 1), b = path.get(k);
+        double length = Math.hypot(b.x() - a.x(), b.y() - a.y());
+        if (d &lt;= length) return new Point(a.x() + (b.x() - a.x()) * d / length, a.y() + (b.y() - a.y()) * d / length);
+        d -= length;
+    }
+    return path.get(path.size() - 1);
+}</code></pre>
+  <p>A map is a list of corners, in squares. A blob's place is not x and y, but how far it has gone along the path, in pixels: <code>d</code>. <code>pointAt</code> walks along the segments of the path until it gets to <code>d</code>, and gives the point there. So moving a blob is just adding to <code>d</code>, and the blob that has gone furthest is easy to find.</p>
+
+  <h2>Step 4: Waves</h2>
+<pre><code class="language-java">private static List&lt;String&gt; makeWave(int n) {
+    List&lt;String&gt; list = new ArrayList&lt;&gt;();
+    for (int k = 0; k &lt; 6 + 2 * n; k++) {
+        String kind = "grunt";
+        if (n &gt;= 3 &amp;&amp; k % 3 == 1) kind = "runner";
+        if (n &gt;= 5 &amp;&amp; k % 5 == 4) kind = "tank";
+        list.add(kind);
+    }
+    if (n % 10 == 0) list.add("boss");
+    return list;
+}</code></pre>
+<pre><code class="language-java">private static double toughness(int n) {
+    return 1 + 0.22 * (n - 1) + 0.012 * (n - 1) * (n - 1);
+}</code></pre>
+<pre><code class="language-java">private void spawn(String kind) {
+    BlobKind b = BLOBS.get(kind);
+    int hp = (int) Math.round(b.hp() * toughness(wave));
+    Point start = pointAt(0);
+    blobs.add(new Blob(kind, hp, b.speed(), b.armor(), start.x(), start.y()));
+}</code></pre>
+  <p>A wave is a list of blob kinds: more each wave, runners from wave 3, tanks from wave 5, and a boss every tenth. The blobs get tougher each wave, with a curve that grows a little faster than a straight line.</p>
+
+  <h2>Step 5: Towers fire</h2>
+<pre><code class="language-java">// The blob in range that has gone furthest.
+private Blob target(Tower tower, double range) {
+    Blob best = null;
+    for (Blob b : blobs) {
+        if (b.hp &gt; 0 &amp;&amp; Math.hypot(b.x - tower.x, b.y - tower.y) &lt;= range &amp;&amp; (best == null || b.d &gt; best.d)) best = b;
+    }
+    return best;
+}</code></pre>
+<pre><code class="language-java">private void fire(Tower t) {
+    Level stats = TOWERS.get(t.type).levels().get(t.level);
+    if (t.cooldown &gt; 0) {
+        t.cooldown--;
+        return;
+    }
+    if (t.type.equals("frost")) {
+        List&lt;Blob&gt; inReach = new ArrayList&lt;&gt;();
+        for (Blob b : blobs) if (b.hp &gt; 0 &amp;&amp; Math.hypot(b.x - t.x, b.y - t.y) &lt;= stats.range()) inReach.add(b);
+        if (inReach.isEmpty()) return;
+        for (Blob b : inReach) {
+            b.slow = Math.min(b.slow, stats.slow());
+            b.slowTime = 60;
+            hurt(b, stats.damage(), false);
+        }
+        effects.add(new Effect("ring", t.x, t.y, stats.range(), 0, 0, "", 20));
+        t.cooldown = stats.rate();
+        return;
+    }
+    Blob b = target(t, stats.range());
+    if (b == null) return;
+    t.angle = Math.atan2(b.y - t.y, b.x - t.x);
+    t.cooldown = stats.rate();
+    switch (t.type) {
+        case "sniper" -&gt; {
+            hurt(b, stats.damage(), true);
+            effects.add(new Effect("beam", t.x, t.y, 0, b.x, b.y, "", 10));
+            Sound.play(Sound.Tone.of(1800, 120, Sound.Wave.SAWTOOTH, 0.05).to(300));
+        }
+        case "dart" -&gt; {
+            shots.add(new Shot("dart", t.x, t.y, b, 0, 0, 7, stats.damage(), 0));
+            Sound.play(Sound.Tone.of(900, 50, Sound.Wave.TRIANGLE, 0.04).to(600));
+        }
+        default -&gt; {
+            // Aim a shell where the blob will be when it lands.
+            double flight = Math.hypot(b.x - t.x, b.y - t.y) / 4;
+            Point ahead = pointAt(Math.min(pathLength, b.d + b.speed * b.slow * flight));
+            shots.add(new Shot("shell", t.x, t.y, null, ahead.x(), ahead.y(), 4, stats.damage(), stats.splash()));
+            Sound.play(Sound.Tone.of(140, 250, Sound.Wave.SINE, 0.08).to(50));
+        }
+    }
+}</code></pre>
+  <p>A tower picks the blob in range that has gone furthest: the most dangerous one. A frost tower slows everything in range. A sniper hits at once, through armor. A dart is a shot that follows its blob. A cannon shell flies to a place, so it aims where the blob <em>will</em> be when it lands: its flight time, times the blob's speed, further along the path.</p>
+<pre><code class="language-java">private void moveShots() {
+    for (Shot s : shots) {
+        double tx = s.target != null ? s.target.x : s.tx;
+        double ty = s.target != null ? s.target.y : s.ty;
+        double distance = Math.hypot(tx - s.x, ty - s.y);
+        if (distance &lt;= s.speed) {
+            s.done = true;
+            if (s.kind.equals("dart")) {
+                hurt(s.target, s.damage, false);
+            } else {
+                for (Blob b : blobs) if (Math.hypot(b.x - tx, b.y - ty) &lt;= s.splash) hurt(b, s.damage, false);
+                effects.add(new Effect("bang", tx, ty, s.splash, 0, 0, "", 14));
+                Sound.play(Sound.Tone.of(140, 250, Sound.Wave.SINE, 0.2).to(50));
+            }
+            continue;
+        }
+        s.x += (tx - s.x) / distance * s.speed;
+        s.y += (ty - s.y) / distance * s.speed;
+        if (s.kind.equals("dart") &amp;&amp; s.target.hp &lt;= 0) s.done = true;  // its blob is gone
+    }
+    shots.removeIf(s -&gt; s.done);
+}</code></pre>
+<pre><code class="language-java">private void hurt(Blob blob, int damage, boolean piercing) {
+    if (blob.hp &lt;= 0) return;
+    blob.hp -= piercing ? damage : Math.max(1, damage - blob.armor);
+    if (blob.hp &lt;= 0) {
+        BlobKind kind = BLOBS.get(blob.kind);
+        gold += kind.gold();
+        effects.add(new Effect("pop", blob.x, blob.y, 0, 0, 0, kind.color(), 18));
+        Sound.play(Sound.Tone.of(500, 70, Sound.Wave.SINE, 0.07).to(900));
+    }
+}</code></pre>
+  <p>Armor takes away from every hit, but never below 1, so small fast hits are poor against tanks.</p>
+
+  <h2>Step 6: An update</h2>
+<pre><code class="language-java">private void update() {
+    if (!phase.equals("wave")) return;
+    if (!queue.isEmpty() &amp;&amp; --spawnTimer &lt;= 0) {
+        String kind = queue.remove(0);
+        spawn(kind);
+        spawnTimer = switch (kind) {
+            case "runner" -&gt; 26;
+            case "boss" -&gt; 90;
+            default -&gt; 40;
+        };
+    }
+    for (Blob b : blobs) {
+        if (b.slowTime &gt; 0 &amp;&amp; --b.slowTime == 0) b.slow = 1;
+        b.d += b.speed * b.slow;
+        Point p = pointAt(b.d);
+        b.x = p.x();
+        b.y = p.y();
+        if (b.d &gt;= pathLength) {
+            lives = Math.max(0, lives - BLOBS.get(b.kind).leak());
+            b.hp = 0;
+            Sound.play(Sound.Tone.of(220, 300, Sound.Wave.SQUARE, 0.08).to(110));
+        }
+    }
+    for (Tower t : towers) fire(t);
+    moveShots();
+    blobs.removeIf(b -&gt; b.hp &lt;= 0);
+    for (Effect e : effects) e.time++;
+    effects.removeIf(e -&gt; e.time &gt;= e.length);
+    if (lives &lt;= 0) {
+        phase = "over";
+        saveBest();
+        status = "The blobs got through in wave " + wave + ". Game over.";
+        refresh();
+        return;
+    }
+    if (queue.isEmpty() &amp;&amp; blobs.isEmpty()) {
+        shots.clear();
+        if (wave == WAVES) {
+            phase = "won";
+            saveBest();
+            status = "You held out for all " + WAVES + " waves, with " + lives + (lives == 1 ? " life" : " lives") + " left!";
+            Sound.melody(new double[]{523, 659, 784, 1047}, 110, Sound.Wave.TRIANGLE, 0.12);
+        } else {
+            int bonus = 20 + 3 * wave;
+            gold += bonus;
+            phase = "build";
+            status = "Wave " + wave + " done: " + bonus + " gold bonus. Build, then start the next wave.";
+        }
+        refresh();
+    }
+}</code></pre>
+  <p>Every step: spawn the next blob of the wave when its time comes, move the blobs, let each tower fire, move the shots, and remove what is dead. A blob that reaches the end costs lives. When the wave is empty, there is a bonus, and it is time to build.</p>
+
+  <h2>Step 7: Building</h2>
+<pre><code class="language-java">private boolean canBuild(int c, int r) {
+    return c &gt;= 0 &amp;&amp; c &lt; COLS &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; ROWS &amp;&amp; !pathSquares.contains(c * 100 + r) &amp;&amp; towerAt(c, r) == null;
+}</code></pre>
+<pre><code class="language-java">private void tapSquare(int c, int r) {
+    Tower t = towerAt(c, r);
+    String type = placing;
+    if (type != null) {
+        if (build(type, c, r)) {
+            status = "Built. " + (phase.equals("build") ? "Start the wave when you're ready." : "");
+            placing = null;
+        } else if (t != null) {
+            placing = null;
+            chosen = t;
+        } else {
+            status = canBuild(c, r) ? "Not enough gold." : "You can't build there: pick a grass square.";
+        }
+    } else {
+        chosen = t;
+    }
+    refresh();
+}</code></pre>
+<pre><code class="language-java">private void upgrade(Tower t) {
+    List&lt;Level&gt; levels = TOWERS.get(t.type).levels();
+    if (t.level + 1 &gt;= levels.size()) return;
+    Level next = levels.get(t.level + 1);
+    if (gold &lt; next.cost()) return;
+    gold -= next.cost();
+    t.spent += next.cost();
+    t.level++;
+    Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(200));
+    refresh();
+}</code></pre>
+  <p>A sold tower gives back 70 % of what was spent on it.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Build two darts near the start, and press Start: the blobs pop.</li>
+    <li>Press 1 to 4 to pick a tower, Escape to stop placing.</li>
+    <li>Click a tower: its range shows, and you can upgrade or sell it.</li>
+    <li>Reach wave 10: the boss.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Wardens.java</strong></p>
+{% raw %}<pre><code class="language-java">// Wardens: build towers by the path, and stop the blobs for 20 waves.
+//
+// The field is 10 x 13 squares of 40, under a bar of 40 with the gold,
+// the lives and the wave: a canvas of 400 x 560, like the web version.
+// A blob's place is how far it has gone along the path, in pixels.
+// The game runs in fixed steps of 1/60 second, two of them per step at
+// double speed.
+
+import java.awt.Color;
+import java.awt.event.ActionEvent;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.swing.*;
+
+public class Wardens extends Game {
+    static final double STEP = 1.0 / 60;
+    static final double TILE = 40;
+    static final int COLS = 10;
+    static final int ROWS = 13;
+    static final double HUD = 40;            // the bar at the top, with gold, lives and wave
+    static final int WAVES = 20;
+    static final int START_GOLD = 160;
+    static final int START_LIVES = 20;
+    static final double SELL_BACK = 0.7;     // a sold tower gives back this much of its cost
+    static final double FIELD_W = 400;
+    static final double FIELD_H = 560;
+
+    record Level(int cost, double range, int rate, int damage, double splash, double slow) {
+        Level(int cost, double range, int rate, int damage) { this(cost, range, rate, damage, 0, 1); }
+    }
+    record TowerKind(String name, String color, List&lt;Level&gt; levels) {}
+    record BlobKind(int hp, double speed, int armor, int gold, int leak, double size, String color) {}
+    record Point(double x, double y) {}
+
+    static final class Tower {
+        final String type;
+        int level;
+        final int c, r;
+        final double x, y;
+        int cooldown = 0;
+        double angle = -Math.PI / 2;
+        int spent;
+
+        Tower(String type, int c, int r, double x, double y, int spent) {
+            this.type = type;
+            this.c = c;
+            this.r = r;
+            this.x = x;
+            this.y = y;
+            this.spent = spent;
+        }
+    }
+
+    static final class Blob {
+        final String kind;
+        int hp;
+        final int maxHp;
+        final double speed;
+        final int armor;
+        double d = 0, slow = 1, x, y;
+        int slowTime = 0;
+
+        Blob(String kind, int hp, double speed, int armor, double x, double y) {
+            this.kind = kind;
+            this.hp = hp;
+            this.maxHp = hp;
+            this.speed = speed;
+            this.armor = armor;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    static final class Shot {
+        final String kind;
+        double x, y;
+        final Blob target;      // a dart follows its blob; a shell flies to a place
+        final double tx, ty, speed, splash;
+        final int damage;
+        boolean done = false;
+
+        Shot(String kind, double x, double y, Blob target, double tx, double ty, double speed, int damage, double splash) {
+            this.kind = kind;
+            this.x = x;
+            this.y = y;
+            this.target = target;
+            this.tx = tx;
+            this.ty = ty;
+            this.speed = speed;
+            this.damage = damage;
+            this.splash = splash;
+        }
+    }
+
+    static final class Effect {
+        final String kind, color;
+        final double x, y, radius, tx, ty;
+        final int length;
+        int time = 0;
+
+        Effect(String kind, double x, double y, double radius, double tx, double ty, String color, int length) {
+            this.kind = kind;
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.tx = tx;
+            this.ty = ty;
+            this.color = color;
+            this.length = length;
+        }
+    }
+
+    static final Map&lt;String, int[][]&gt; MAPS = Map.of(
+        "meadow", new int[][]{{1, -1}, {1, 2}, {8, 2}, {8, 5}, {2, 5}, {2, 8}, {8, 8}, {8, 11}, {4, 11}, {4, 13}},
+        "canyon", new int[][]{{4, -1}, {4, 3}, {1, 3}, {1, 9}, {5, 9}, {5, 6}, {8, 6}, {8, 13}});
+    static final Map&lt;String, TowerKind&gt; TOWERS = new LinkedHashMap&lt;&gt;();
+    static final Map&lt;String, BlobKind&gt; BLOBS = Map.of(
+        "grunt", new BlobKind(30, 0.9, 0, 5, 1, 11, "#4ade80"),
+        "runner", new BlobKind(18, 1.6, 0, 4, 1, 9, "#facc15"),
+        "tank", new BlobKind(110, 0.55, 3, 12, 2, 14, "#c084fc"),
+        "boss", new BlobKind(1200, 0.45, 4, 80, 10, 19, "#f43f5e"));
+
+    static {
+        TOWERS.put("dart", new TowerKind("Dart", "#3b82f6", List.of(new Level(50, 95, 30, 6), new Level(40, 105, 26, 10),
+            new Level(70, 115, 22, 16))));
+        TOWERS.put("cannon", new TowerKind("Cannon", "#6b7280", List.of(new Level(90, 85, 75, 14, 35, 1),
+            new Level(75, 90, 70, 24, 40, 1), new Level(120, 95, 65, 38, 45, 1))));
+        TOWERS.put("frost", new TowerKind("Frost", "#38bdf8", List.of(new Level(70, 75, 45, 2, 0, 0.5),
+            new Level(60, 85, 45, 3, 0, 0.4), new Level(90, 95, 45, 5, 0, 0.3))));
+        TOWERS.put("sniper", new TowerKind("Sniper", "#a855f7", List.of(new Level(120, 190, 100, 45), new Level(100, 210, 95, 80),
+            new Level(150, 230, 90, 130))));
+    }
+
+    private final List&lt;String&gt; maps = List.of("meadow", "canyon");
+    private String map = "meadow";
+
+    private List&lt;Point&gt; path = new ArrayList&lt;&gt;();
+    private double pathLength = 0;
+    private Set&lt;Integer&gt; pathSquares = new HashSet&lt;&gt;();  // c * 100 + r for every square of the path
+    private final List&lt;Tower&gt; towers = new ArrayList&lt;&gt;();
+    private final List&lt;Blob&gt; blobs = new ArrayList&lt;&gt;();
+    private final List&lt;Shot&gt; shots = new ArrayList&lt;&gt;();
+    private final List&lt;Effect&gt; effects = new ArrayList&lt;&gt;();
+    private final List&lt;String&gt; queue = new ArrayList&lt;&gt;();  // the blobs of this wave still to come
+    private int spawnTimer = 0;
+    private int gold = START_GOLD;
+    private int lives = START_LIVES;
+    private int wave = 0;
+    private String phase = "build";            // "build", "wave", "over", "won"
+    private String placing = null;             // the tower type you are about to build
+    private Tower chosen = null;               // the tower you clicked
+    private int speed = 1;
+    private String status = "";
+    private boolean started = false;
+    private boolean paused = false;
+
+    private FieldView field;
+    private final Map&lt;String, Ui.Button&gt; shopButtons = new LinkedHashMap&lt;&gt;();
+    private JPanel panel;
+    private JLabel panelName;
+    private Ui.Button upgradeButton, sellButton, waveButton, speedButton;
+    private Ui.Text statusText;
+
+    public Wardens() {
+        super("Wardens");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !phase.equals("over") &amp;&amp; !phase.equals("won"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        map = prefs.get("map", "meadow");
+        menu.add(choice("Map", List.of("Meadow", "Canyon"), Math.max(0, maps.indexOf(map)), i -&gt; {
+            map = maps.get(i);
+            prefs.put("map", map);
+        }));
+    }
+
+    @Override protected void onNewGame() { newGame(); }
+    @Override protected void onLeaveGame() { paused = true; }
+
+    @Override protected JComponent buildGame() {
+        paused = false;
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Wardens"));
+        field = new FieldView();
+        card.add(field);
+        card.add(Ui.gap(10));
+        // The shop: a button for each tower.
+        shopButtons.clear();
+        List&lt;Ui.Button&gt; shop = new ArrayList&lt;&gt;();
+        int key = 1;
+        for (var entry : TOWERS.entrySet()) {
+            String type = entry.getKey();
+            TowerKind kind = entry.getValue();
+            Ui.Button b = new ShopButton(kind, () -&gt; pick(type));
+            b.setToolTipText(kind.name() + " tower (key " + key + ")");
+            shopButtons.put(type, b);
+            shop.add(b);
+            key++;
+        }
+        card.add(Ui.grid(4, 6, shop.toArray(new Ui.Button[0])));
+        card.add(Ui.gap(8));
+        panelName = Ui.label("", 14, Ui.TEXT, true);
+        upgradeButton = Ui.button("Upgrade", Ui.Style.GOLD, 13, () -&gt; { if (chosen != null) upgrade(chosen); }).compact();
+        sellButton = Ui.button("Sell", Ui.Style.BLACK, 13, () -&gt; { if (chosen != null) sell(chosen); }).compact();
+        panel = new JPanel(new java.awt.BorderLayout(6, 0));
+        panel.setOpaque(false);
+        panel.add(panelName, java.awt.BorderLayout.CENTER);
+        panel.add(Ui.inline(6, upgradeButton, sellButton), java.awt.BorderLayout.EAST);
+        panel.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, 40));
+        card.add(panel);
+        statusText = Ui.text(" ", 15, Ui.TEXT);
+        card.add(Ui.pad(statusText, 10, 0, 10, 0));
+        waveButton = Ui.button("Start", Ui.Style.GOLD, 15, this::startWave).compact();
+        speedButton = Ui.button("Speed ×1", Ui.Style.BLACK, 15, () -&gt; {
+            speed = speed == 1 ? 2 : 1;
+            refresh();
+        }).compact();
+        Ui.Button newButton = Ui.button("New game", Ui.Style.BLACK, 15, () -&gt; {
+            newGame();
+            refresh();
+        }).compact();
+        card.add(Ui.flow(6, true, waveButton, speedButton, newButton));
+        card.add(Ui.rules(List.of(
+            "Blobs march along the path. Every one that gets to the end costs you a life: lose 20, and the game is over. Hold out for 20 waves to win.",
+            "Pick a tower below the field (or press 1 to 4), then click a grass square to build it there. Click a tower to upgrade it, or sell it for most of what it cost.",
+            "Dart: fast, for single blobs. Cannon: slow, but its shells hit every blob nearby. Frost: slows all blobs around it. Sniper: long range, and goes through armor.",
+            "Runners are fast, and tanks have armor that makes small hits weaker. A boss comes in waves 10 and 20.",
+            "Each blob gives gold, and every wave you finish gives a bonus. Press Next wave (or the space bar) when you're ready.",
+            "Pick the map in the menu.")));
+        InputMap keys = card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        ActionMap actions = card.getActionMap();
+        keys.put(KeyStroke.getKeyStroke("SPACE"), "wave");
+        actions.put("wave", action(this::startWave));
+        keys.put(KeyStroke.getKeyStroke("ESCAPE"), "cancel");
+        actions.put("cancel", action(() -&gt; {
+            placing = null;
+            chosen = null;
+            refresh();
+        }));
+        List&lt;String&gt; types = new ArrayList&lt;&gt;(TOWERS.keySet());
+        for (int i = 0; i &lt; types.size(); i++) {
+            String type = types.get(i);
+            keys.put(KeyStroke.getKeyStroke(Character.forDigit(i + 1, 10)), "tower-" + type);
+            actions.put("tower-" + type, action(() -&gt; { if (shopButtons.get(type).isEnabled()) pick(type); }));
+        }
+        refresh();
+        field.startLoop();
+        return page.root();
+    }
+
+    private static Action action(Runnable r) {
+        return new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { r.run(); }
+        };
+    }
+
+    // A shop button: a swatch of the tower's color, its name and its cost.
+    static final class ShopButton extends Ui.Button {
+        private final TowerKind kind;
+        private boolean painting = false;
+
+        ShopButton(TowerKind kind, Runnable onClick) {
+            super(kind.name(), Ui.Style.LIGHT, 13, onClick);
+            this.kind = kind;
+        }
+
+        // The button paints its own background; we paint the text.
+        @Override public String getText() { return painting ? "" : super.getText(); }
+
+        @Override public java.awt.Dimension getPreferredSize() { return new java.awt.Dimension(80, 66); }
+
+        @Override protected void paintComponent(java.awt.Graphics g0) {
+            painting = true;
+            super.paintComponent(g0);
+            painting = false;
+            var g = Ui.smooth(g0.create());
+            if (!isEnabled()) g.setComposite(java.awt.AlphaComposite.SrcOver.derive(0.4f));
+            int cx = getWidth() / 2;
+            g.setColor(Ctx.Css.color(kind.color()));
+            g.fillOval(cx - 9, 7, 18, 18);
+            g.setColor(Color.WHITE);
+            g.setStroke(new java.awt.BasicStroke(2));
+            g.drawOval(cx - 8, 8, 16, 16);
+            g.setColor(Ui.INK);
+            g.setFont(Ui.font(13, true));
+            Ui.centerText(g, kind.name(), cx, 36);
+            g.setColor(Ui.MUTED);
+            g.setFont(Ui.font(11));
+            Ui.centerText(g, kind.levels().get(0).cost() + " gold", cx, 53);
+            g.dispose();
+        }
+    }
+
+    private void pick(String type) {
+        placing = type.equals(placing) ? null : type;
+        chosen = null;
+        if (placing != null) status = "Click a grass square to build a " + TOWERS.get(type).name().toLowerCase() + " tower.";
+        refresh();
+    }
+
+    // --- The path --------------------------------------------------------------------------
+
+    private static Point center(double c, double r) {
+        return new Point(c * TILE + TILE / 2, HUD + r * TILE + TILE / 2);
+    }
+
+    private void setUpPath(String name) {
+        int[][] corners = MAPS.get(name);
+        path = new ArrayList&lt;&gt;();
+        for (int[] cr : corners) path.add(center(cr[0], cr[1]));
+        pathLength = 0;
+        pathSquares = new HashSet&lt;&gt;();
+        for (int k = 1; k &lt; corners.length; k++) {
+            pathLength += Math.hypot(path.get(k).x() - path.get(k - 1).x(), path.get(k).y() - path.get(k - 1).y());
+            int c1 = corners[k - 1][0], r1 = corners[k - 1][1], c2 = corners[k][0], r2 = corners[k][1];
+            int steps = Math.max(Math.abs(c2 - c1), Math.abs(r2 - r1));
+            for (int s = 0; s &lt;= steps; s++) pathSquares.add((c1 + Integer.signum(c2 - c1) * s) * 100 + (r1 + Integer.signum(r2 - r1) * s));
+        }
+    }
+
+    // The place `d` pixels along the path.
+    private Point pointAt(double d) {
+        for (int k = 1; k &lt; path.size(); k++) {
+            Point a = path.get(k - 1), b = path.get(k);
+            double length = Math.hypot(b.x() - a.x(), b.y() - a.y());
+            if (d &lt;= length) return new Point(a.x() + (b.x() - a.x()) * d / length, a.y() + (b.y() - a.y()) * d / length);
+            d -= length;
+        }
+        return path.get(path.size() - 1);
+    }
+
+    // --- Waves -----------------------------------------------------------------------------
+
+    private static List&lt;String&gt; makeWave(int n) {
+        List&lt;String&gt; list = new ArrayList&lt;&gt;();
+        for (int k = 0; k &lt; 6 + 2 * n; k++) {
+            String kind = "grunt";
+            if (n &gt;= 3 &amp;&amp; k % 3 == 1) kind = "runner";
+            if (n &gt;= 5 &amp;&amp; k % 5 == 4) kind = "tank";
+            list.add(kind);
+        }
+        if (n % 10 == 0) list.add("boss");
+        return list;
+    }
+
+    private static double toughness(int n) {
+        return 1 + 0.22 * (n - 1) + 0.012 * (n - 1) * (n - 1);
+    }
+
+    private void spawn(String kind) {
+        BlobKind b = BLOBS.get(kind);
+        int hp = (int) Math.round(b.hp() * toughness(wave));
+        Point start = pointAt(0);
+        blobs.add(new Blob(kind, hp, b.speed(), b.armor(), start.x(), start.y()));
+    }
+
+    private void startWave() {
+        if (!phase.equals("build")) return;
+        wave++;
+        queue.clear();
+        queue.addAll(makeWave(wave));
+        spawnTimer = 0;
+        phase = "wave";
+        status = "Wave " + wave + (wave % 10 == 0 ? ": a boss is coming!" : ".");
+        refresh();
+    }
+
+    private void hurt(Blob blob, int damage, boolean piercing) {
+        if (blob.hp &lt;= 0) return;
+        blob.hp -= piercing ? damage : Math.max(1, damage - blob.armor);
+        if (blob.hp &lt;= 0) {
+            BlobKind kind = BLOBS.get(blob.kind);
+            gold += kind.gold();
+            effects.add(new Effect("pop", blob.x, blob.y, 0, 0, 0, kind.color(), 18));
+            Sound.play(Sound.Tone.of(500, 70, Sound.Wave.SINE, 0.07).to(900));
+        }
+    }
+
+    // The blob in range that has gone furthest.
+    private Blob target(Tower tower, double range) {
+        Blob best = null;
+        for (Blob b : blobs) {
+            if (b.hp &gt; 0 &amp;&amp; Math.hypot(b.x - tower.x, b.y - tower.y) &lt;= range &amp;&amp; (best == null || b.d &gt; best.d)) best = b;
+        }
+        return best;
+    }
+
+    private void update() {
+        if (!phase.equals("wave")) return;
+        if (!queue.isEmpty() &amp;&amp; --spawnTimer &lt;= 0) {
+            String kind = queue.remove(0);
+            spawn(kind);
+            spawnTimer = switch (kind) {
+                case "runner" -&gt; 26;
+                case "boss" -&gt; 90;
+                default -&gt; 40;
+            };
+        }
+        for (Blob b : blobs) {
+            if (b.slowTime &gt; 0 &amp;&amp; --b.slowTime == 0) b.slow = 1;
+            b.d += b.speed * b.slow;
+            Point p = pointAt(b.d);
+            b.x = p.x();
+            b.y = p.y();
+            if (b.d &gt;= pathLength) {
+                lives = Math.max(0, lives - BLOBS.get(b.kind).leak());
+                b.hp = 0;
+                Sound.play(Sound.Tone.of(220, 300, Sound.Wave.SQUARE, 0.08).to(110));
+            }
+        }
+        for (Tower t : towers) fire(t);
+        moveShots();
+        blobs.removeIf(b -&gt; b.hp &lt;= 0);
+        for (Effect e : effects) e.time++;
+        effects.removeIf(e -&gt; e.time &gt;= e.length);
+        if (lives &lt;= 0) {
+            phase = "over";
+            saveBest();
+            status = "The blobs got through in wave " + wave + ". Game over.";
+            refresh();
+            return;
+        }
+        if (queue.isEmpty() &amp;&amp; blobs.isEmpty()) {
+            shots.clear();
+            if (wave == WAVES) {
+                phase = "won";
+                saveBest();
+                status = "You held out for all " + WAVES + " waves, with " + lives + (lives == 1 ? " life" : " lives") + " left!";
+                Sound.melody(new double[]{523, 659, 784, 1047}, 110, Sound.Wave.TRIANGLE, 0.12);
+            } else {
+                int bonus = 20 + 3 * wave;
+                gold += bonus;
+                phase = "build";
+                status = "Wave " + wave + " done: " + bonus + " gold bonus. Build, then start the next wave.";
+            }
+            refresh();
+        }
+    }
+
+    private void fire(Tower t) {
+        Level stats = TOWERS.get(t.type).levels().get(t.level);
+        if (t.cooldown &gt; 0) {
+            t.cooldown--;
+            return;
+        }
+        if (t.type.equals("frost")) {
+            List&lt;Blob&gt; inReach = new ArrayList&lt;&gt;();
+            for (Blob b : blobs) if (b.hp &gt; 0 &amp;&amp; Math.hypot(b.x - t.x, b.y - t.y) &lt;= stats.range()) inReach.add(b);
+            if (inReach.isEmpty()) return;
+            for (Blob b : inReach) {
+                b.slow = Math.min(b.slow, stats.slow());
+                b.slowTime = 60;
+                hurt(b, stats.damage(), false);
+            }
+            effects.add(new Effect("ring", t.x, t.y, stats.range(), 0, 0, "", 20));
+            t.cooldown = stats.rate();
+            return;
+        }
+        Blob b = target(t, stats.range());
+        if (b == null) return;
+        t.angle = Math.atan2(b.y - t.y, b.x - t.x);
+        t.cooldown = stats.rate();
+        switch (t.type) {
+            case "sniper" -&gt; {
+                hurt(b, stats.damage(), true);
+                effects.add(new Effect("beam", t.x, t.y, 0, b.x, b.y, "", 10));
+                Sound.play(Sound.Tone.of(1800, 120, Sound.Wave.SAWTOOTH, 0.05).to(300));
+            }
+            case "dart" -&gt; {
+                shots.add(new Shot("dart", t.x, t.y, b, 0, 0, 7, stats.damage(), 0));
+                Sound.play(Sound.Tone.of(900, 50, Sound.Wave.TRIANGLE, 0.04).to(600));
+            }
+            default -&gt; {
+                // Aim a shell where the blob will be when it lands.
+                double flight = Math.hypot(b.x - t.x, b.y - t.y) / 4;
+                Point ahead = pointAt(Math.min(pathLength, b.d + b.speed * b.slow * flight));
+                shots.add(new Shot("shell", t.x, t.y, null, ahead.x(), ahead.y(), 4, stats.damage(), stats.splash()));
+                Sound.play(Sound.Tone.of(140, 250, Sound.Wave.SINE, 0.08).to(50));
+            }
+        }
+    }
+
+    private void moveShots() {
+        for (Shot s : shots) {
+            double tx = s.target != null ? s.target.x : s.tx;
+            double ty = s.target != null ? s.target.y : s.ty;
+            double distance = Math.hypot(tx - s.x, ty - s.y);
+            if (distance &lt;= s.speed) {
+                s.done = true;
+                if (s.kind.equals("dart")) {
+                    hurt(s.target, s.damage, false);
+                } else {
+                    for (Blob b : blobs) if (Math.hypot(b.x - tx, b.y - ty) &lt;= s.splash) hurt(b, s.damage, false);
+                    effects.add(new Effect("bang", tx, ty, s.splash, 0, 0, "", 14));
+                    Sound.play(Sound.Tone.of(140, 250, Sound.Wave.SINE, 0.2).to(50));
+                }
+                continue;
+            }
+            s.x += (tx - s.x) / distance * s.speed;
+            s.y += (ty - s.y) / distance * s.speed;
+            if (s.kind.equals("dart") &amp;&amp; s.target.hp &lt;= 0) s.done = true;  // its blob is gone
+        }
+        shots.removeIf(s -&gt; s.done);
+    }
+
+    // --- Building --------------------------------------------------------------------------
+
+    private Tower towerAt(int c, int r) {
+        for (Tower t : towers) if (t.c == c &amp;&amp; t.r == r) return t;
+        return null;
+    }
+
+    private boolean canBuild(int c, int r) {
+        return c &gt;= 0 &amp;&amp; c &lt; COLS &amp;&amp; r &gt;= 0 &amp;&amp; r &lt; ROWS &amp;&amp; !pathSquares.contains(c * 100 + r) &amp;&amp; towerAt(c, r) == null;
+    }
+
+    private boolean build(String type, int c, int r) {
+        int cost = TOWERS.get(type).levels().get(0).cost();
+        if (!canBuild(c, r) || gold &lt; cost) return false;
+        gold -= cost;
+        Point p = center(c, r);
+        towers.add(new Tower(type, c, r, p.x(), p.y(), cost));
+        Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(200));
+        return true;
+    }
+
+    private void upgrade(Tower t) {
+        List&lt;Level&gt; levels = TOWERS.get(t.type).levels();
+        if (t.level + 1 &gt;= levels.size()) return;
+        Level next = levels.get(t.level + 1);
+        if (gold &lt; next.cost()) return;
+        gold -= next.cost();
+        t.spent += next.cost();
+        t.level++;
+        Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(200));
+        refresh();
+    }
+
+    private void sell(Tower t) {
+        gold += (int) Math.floor(t.spent * SELL_BACK);
+        towers.remove(t);
+        chosen = null;
+        refresh();
+    }
+
+    private void newGame() {
+        setUpPath(map);
+        towers.clear();
+        blobs.clear();
+        shots.clear();
+        effects.clear();
+        queue.clear();
+        gold = START_GOLD;
+        lives = START_LIVES;
+        wave = 0;
+        phase = "build";
+        placing = null;
+        chosen = null;
+        paused = false;
+        started = true;
+        status = "Build some towers by the path, then start the first wave.";
+    }
+
+    private int bestWave() {
+        return prefs.getInt("best-" + map, 0);
+    }
+
+    private void saveBest() {
+        int reached = phase.equals("won") ? WAVES : wave - 1;
+        if (reached &gt; bestWave()) prefs.putInt("best-" + map, reached);
+    }
+
+    private void tapSquare(int c, int r) {
+        Tower t = towerAt(c, r);
+        String type = placing;
+        if (type != null) {
+            if (build(type, c, r)) {
+                status = "Built. " + (phase.equals("build") ? "Start the wave when you're ready." : "");
+                placing = null;
+            } else if (t != null) {
+                placing = null;
+                chosen = t;
+            } else {
+                status = canBuild(c, r) ? "Not enough gold." : "You can't build there: pick a grass square.";
+            }
+        } else {
+            chosen = t;
+        }
+        refresh();
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private int shownGold = -1;
+
+    private void refresh() {
+        if (field == null) return;
+        waveButton.setEnabled(phase.equals("build"));
+        waveButton.setText(wave == 0 ? "Start" : "Next wave");
+        speedButton.setText("Speed ×" + speed);
+        for (var entry : shopButtons.entrySet()) {
+            String type = entry.getKey();
+            Ui.Button button = entry.getValue();
+            boolean can = gold &gt;= TOWERS.get(type).levels().get(0).cost() &amp;&amp; !phase.equals("over") &amp;&amp; !phase.equals("won");
+            button.setEnabled(can);
+            if (type.equals(placing)) button.colors(new Color(0xfff2c4), Ui.INK).edge(Ui.GOLD, 2);
+            else button.colors(new Color(0xf2f2f2), Ui.INK).edge(null, 0);
+        }
+        Tower t = chosen;
+        if (t == null) {
+            panel.setVisible(false);
+        } else {
+            TowerKind kind = TOWERS.get(t.type);
+            Level next = t.level + 1 &lt; kind.levels().size() ? kind.levels().get(t.level + 1) : null;
+            panel.setVisible(true);
+            panelName.setText(kind.name() + ", level " + (t.level + 1));
+            upgradeButton.setText(next != null ? "Upgrade: " + next.cost() + " gold" : "Top level");
+            upgradeButton.setEnabled(next != null &amp;&amp; gold &gt;= next.cost());
+            sellButton.setText("Sell: +" + (int) Math.floor(t.spent * SELL_BACK));
+        }
+        statusText.setText(status);
+        shownGold = gold;
+        field.repaint();
+    }
+
+    final class FieldView extends CanvasView {
+        private double leftover = 0;
+
+        FieldView() {
+            super(FIELD_W, FIELD_H);
+        }
+
+        @Override protected void update(double dt) {
+            if (paused) return;
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                for (int i = 0; i &lt; speed; i++) Wardens.this.update();
+                leftover -= STEP;
+            }
+            // Gold changes as blobs pop: keep the shop and panel up to date.
+            if (gold != shownGold) refresh();
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != DOWN) return;
+            tapSquare((int) Math.floor(x / TILE), (int) Math.floor((y - HUD) / TILE));
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            drawField(ctx);
+            for (Tower t : towers) drawTower(ctx, t);
+            for (Blob b : blobs) drawBlob(ctx, b);
+            drawShots(ctx);
+            drawEffects(ctx);
+            drawHud(ctx);
+            if (phase.equals("over") || phase.equals("won")) {
+                ctx.fillStyle("rgba(0, 0, 0, 0.45)");
+                ctx.fillRect(0, HUD, FIELD_W, FIELD_H - HUD);
+                ctx.fillStyle(phase.equals("won") ? "#fcd34d" : "#ffffff");
+                ctx.font("bold 34px Arial");
+                ctx.textAlign("center");
+                ctx.fillText(phase.equals("won") ? "You win!" : "Game over", FIELD_W / 2, FIELD_H / 2);
+                ctx.font("16px Arial");
+                ctx.fillText("Best on this map: wave " + bestWave(), FIELD_W / 2, FIELD_H / 2 + 30);
+            }
+        }
+
+        private void drawField(Ctx ctx) {
+            for (int r = 0; r &lt; ROWS; r++) for (int c = 0; c &lt; COLS; c++) {
+                ctx.fillStyle(pathSquares.contains(c * 100 + r) ? "#e3c98f" : (c + r) % 2 == 0 ? "#7cc46a" : "#72bb60");
+                ctx.fillRect(c * TILE, HUD + r * TILE, TILE, TILE);
+            }
+            ctx.strokeStyle("rgba(120, 90, 40, 0.35)");
+            ctx.lineWidth(TILE - 6);
+            ctx.lineJoin("round");
+            ctx.lineCap("round");
+            ctx.beginPath();
+            for (int k = 0; k &lt; path.size(); k++) {
+                Point p = path.get(k);
+                if (k == 0) ctx.moveTo(p.x(), p.y());
+                else ctx.lineTo(p.x(), p.y());
+            }
+            ctx.stroke();
+            ctx.strokeStyle("#ecd6a2");
+            ctx.lineWidth(TILE - 14);
+            ctx.stroke();
+        }
+
+        private void drawRange(Ctx ctx, double x, double y, double range, String fill) {
+            ctx.fillStyle(fill);
+            ctx.strokeStyle("rgba(255, 255, 255, 0.7)");
+            ctx.lineWidth(1.5);
+            ctx.beginPath();
+            ctx.arc(x, y, range, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        private void drawTower(Ctx ctx, Tower t) {
+            TowerKind kind = TOWERS.get(t.type);
+            ctx.fillStyle("rgba(0, 0, 0, 0.25)");
+            ctx.beginPath();
+            ctx.arc(t.x + 2, t.y + 3, 16, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle("#d6d3cc");
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, 16, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle(kind.color());
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, 11, 0, Math.PI * 2);
+            ctx.fill();
+            if (t.type.equals("frost")) {
+                ctx.strokeStyle("#ffffff");
+                ctx.lineWidth(2);
+                for (int k = 0; k &lt; 3; k++) {
+                    double a = k * Math.PI / 3;
+                    ctx.beginPath();
+                    ctx.moveTo(t.x - Math.cos(a) * 8, t.y - Math.sin(a) * 8);
+                    ctx.lineTo(t.x + Math.cos(a) * 8, t.y + Math.sin(a) * 8);
+                    ctx.stroke();
+                }
+            } else {
+                ctx.save();
+                ctx.translate(t.x, t.y);
+                ctx.rotate(t.angle);
+                ctx.fillStyle("#2b2b30");
+                double length = switch (t.type) {
+                    case "sniper" -&gt; 20;
+                    case "cannon" -&gt; 14;
+                    default -&gt; 15;
+                };
+                double width = t.type.equals("cannon") ? 9 : 4;
+                ctx.fillRect(0, -width / 2, length, width);
+                ctx.restore();
+            }
+            ctx.fillStyle("#ffd23f");  // a dot for each level
+            for (int k = 0; k &lt;= t.level; k++) {
+                ctx.beginPath();
+                ctx.arc(t.x - 6 + k * 6, t.y + 13, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            if (t == chosen) drawRange(ctx, t.x, t.y, kind.levels().get(t.level).range(), "rgba(255, 255, 255, 0.18)");
+        }
+
+        private void drawBlob(Ctx ctx, Blob b) {
+            BlobKind kind = BLOBS.get(b.kind);
+            double size = kind.size();
+            Point ahead = pointAt(b.d + 4);
+            double look = Math.atan2(ahead.y() - b.y, ahead.x() - b.x);
+            double wobble = Math.sin(b.d * 0.3) * 1.2;
+            ctx.fillStyle("rgba(0, 0, 0, 0.2)");
+            ctx.beginPath();
+            ctx.ellipse(b.x + 2, b.y + size * 0.7, size, size * 0.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle(b.slow &lt; 1 ? "#9adcf5" : kind.color());
+            ctx.beginPath();
+            ctx.ellipse(b.x, b.y, size + wobble, size - wobble, 0, 0, Math.PI * 2);
+            ctx.fill();
+            if (b.armor &gt; 0) {
+                ctx.strokeStyle("rgba(60, 40, 80, 0.6)");
+                ctx.lineWidth(3);
+                ctx.stroke();
+            }
+            for (int side : new int[]{-1, 1}) {
+                double ex = b.x + Math.cos(look) * size * 0.4 - Math.sin(look) * side * size * 0.35;
+                double ey = b.y + Math.sin(look) * size * 0.4 + Math.cos(look) * side * size * 0.35;
+                ctx.fillStyle("#ffffff");
+                ctx.beginPath();
+                ctx.arc(ex, ey, size * 0.25, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("#1a1a1a");
+                ctx.beginPath();
+                ctx.arc(ex + Math.cos(look) * 1.5, ey + Math.sin(look) * 1.5, size * 0.12, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            if (b.hp &lt; b.maxHp) {
+                double w = size * 2;
+                ctx.fillStyle("rgba(0, 0, 0, 0.5)");
+                ctx.fillRect(b.x - w / 2, b.y - size - 8, w, 4);
+                ctx.fillStyle((double) b.hp / b.maxHp &gt; 0.4 ? "#22c55e" : "#ef4444");
+                ctx.fillRect(b.x - w / 2, b.y - size - 8, w * Math.max(0, b.hp) / b.maxHp, 4);
+            }
+        }
+
+        private void drawShots(Ctx ctx) {
+            for (Shot s : shots) {
+                if (s.kind.equals("dart")) {
+                    double a = Math.atan2(s.target.y - s.y, s.target.x - s.x);
+                    ctx.strokeStyle("#1e3a8a");
+                    ctx.lineWidth(2);
+                    ctx.beginPath();
+                    ctx.moveTo(s.x - Math.cos(a) * 6, s.y - Math.sin(a) * 6);
+                    ctx.lineTo(s.x, s.y);
+                    ctx.stroke();
+                } else {
+                    ctx.fillStyle("#26262b");
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        private void drawEffects(Ctx ctx) {
+            for (Effect e : effects) {
+                double t = (double) e.time / e.length;
+                ctx.globalAlpha(1 - t);
+                switch (e.kind) {
+                    case "bang" -&gt; {
+                        ctx.fillStyle("#ffb347");
+                        ctx.beginPath();
+                        ctx.arc(e.x, e.y, e.radius * (0.4 + 0.6 * t), 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    case "ring" -&gt; {
+                        ctx.strokeStyle("#bfefff");
+                        ctx.lineWidth(3);
+                        ctx.beginPath();
+                        ctx.arc(e.x, e.y, Math.max(0.1, e.radius * t), 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                    case "beam" -&gt; {
+                        ctx.strokeStyle("#e9d5ff");
+                        ctx.lineWidth(3);
+                        ctx.beginPath();
+                        ctx.moveTo(e.x, e.y);
+                        ctx.lineTo(e.tx, e.ty);
+                        ctx.stroke();
+                    }
+                    case "pop" -&gt; {
+                        ctx.fillStyle(e.color);
+                        for (int k = 0; k &lt; 6; k++) {
+                            double a = k * Math.PI / 3;
+                            ctx.beginPath();
+                            ctx.arc(e.x + Math.cos(a) * 16 * t, e.y + Math.sin(a) * 16 * t, 3, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                    default -&gt; { }
+                }
+                ctx.globalAlpha(1);
+            }
+        }
+
+        private void drawHud(Ctx ctx) {
+            ctx.fillStyle("#1f2937");
+            ctx.fillRect(0, 0, FIELD_W, HUD);
+            ctx.font("bold 16px Arial");
+            ctx.textBaseline("middle");
+            ctx.textAlign("left");
+            ctx.fillStyle("#fcd34d");
+            ctx.fillText("● " + gold, 12, HUD / 2);
+            ctx.fillStyle("#fb7185");
+            ctx.fillText("♥ " + lives, 110, HUD / 2);
+            ctx.fillStyle("#ffffff");
+            ctx.textAlign("right");
+            ctx.fillText("Wave " + wave + " / " + WAVES, FIELD_W - 12, HUD / 2);
+            ctx.textBaseline("alphabetic");
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Wardens().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Let towers choose their target: first, strongest or closest.</li>
+    <li>Add a third map, with a path that crosses itself.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/wardens/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/wardens/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

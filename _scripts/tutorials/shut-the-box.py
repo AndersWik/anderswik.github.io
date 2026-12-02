@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "shut-the-box", "number": "23", "title": "Shut the Box",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "shut the box", "dice", "bits", "bitmask", "probability",
                  "expected value", "dynamic programming", "memo", "computer player", "hint", "localStorage"],
     "intro": [

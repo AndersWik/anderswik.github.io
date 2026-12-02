@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "novuss", "number": "03", "title": "Novuss",
-    "chapter": "10", "chapter_title": "Table sport",
+    "chapter": "11", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "novuss", "koroona", "couronne", "physics", "collisions",
                  "mass", "momentum", "friction", "pointer events", "drag to shoot", "simulation", "computer player"],
     "intro": [

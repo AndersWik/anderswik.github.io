@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "hangman", "number": "02", "title": "Hangman",
-    "chapter": "11", "chapter_title": "Trivia and puzzle games",
+    "chapter": "12", "chapter_title": "Trivia and puzzle games",
     "keywords": ["javascript", "game", "words", "strings", "split", "join", "includes", "filter", "every", "svg", "keyboard", "createElement"],
     "keep_finished": True,
     "intro": [

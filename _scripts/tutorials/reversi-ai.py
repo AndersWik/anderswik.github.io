@@ -3,7 +3,7 @@
 SPEC = {
     "slug": "reversi-ai", "number": "04", "title": "Reversi vs computer",
     "game": "reversi",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "computer player", "ai", "minimax", "greedy", "weights", "undo", "pass"],
     "keep_finished": True,
     "intro": [

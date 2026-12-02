@@ -1,0 +1,1012 @@
+---
+layout: default
+title: Dominoes
+permalink: /tutorials/web/dominoes/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [javascript, game, canvas, dominoes, draw game, boneyard, layout, computer players, responsive canvas, turns]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Dominoes</h1>
+  <p>Dominoes, the draw game: add dominoes to the ends of a line, matching the dots, and be the first to play all of yours. When you can't play, you draw from the boneyard, the dominoes nobody has, until you can.</p>
+  <p>The rules are simple, so most of this tutorial is about the line: how a domino is turned so its matching half touches the line, and how a line that grows at both ends is laid out on the table, turning onto a new row when it reaches the edge.</p>
+  <p><a href="/assets/tutorials/dominoes.html">Open the finished game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Create <code>dominoes.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The line goes on a canvas, and your dominoes are buttons below it, each with a small canvas of its own:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Dominoes&lt;/h1&gt;
+  &lt;div id="opponents" class="opponents"&gt;&lt;/div&gt;
+  &lt;canvas id="board" width="640" height="360" aria-label="The line of dominoes"&gt;&lt;/canvas&gt;
+  &lt;p class="info"&gt;&lt;span id="boneyard"&gt;&lt;/span&gt; &lt;span id="you"&gt;&lt;/span&gt;&lt;/p&gt;
+  &lt;div id="hand" class="hand" aria-label="Your dominoes"&gt;&lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="players"&gt;Play against:&lt;/label&gt;
+    &lt;select id="players"&gt;
+      &lt;option value="1" selected&gt;1 computer&lt;/option&gt;
+      &lt;option value="2"&gt;2 computers&lt;/option&gt;
+      &lt;option value="3"&gt;3 computers&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Take turns adding a domino to one end of the line. Its touching half must have the same number of dots as that end.&lt;/li&gt;
+      &lt;li&gt;Tap a domino in your hand. If it fits at both ends, the ends light up: tap the one you want.&lt;/li&gt;
+      &lt;li&gt;Can't play? You draw from the boneyard, the dominoes left over, until you can. When the boneyard is empty, you pass.&lt;/li&gt;
+      &lt;li&gt;The player with the highest double starts. The first to play all their dominoes wins the round, and scores the dots left in the other hands. If nobody can play, the player with the fewest dots wins.&lt;/li&gt;
+      &lt;li&gt;The first to 100 points wins the game.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+
+  <h2>Step 2: A set of dominoes</h2>
+  <p>A double-six set has every pair of the numbers 0 to 6 once: 28 dominoes. Two loops make them, the second starting at the first's number, so 2-5 isn't made again as 5-2:</p>
+  <pre><code class="language-javascript">function newSet() {
+    const set = [];
+    for (let a = 0; a &lt;= 6; a++) {
+        for (let b = a; b &lt;= 6; b++) {
+            set.push({ a: a, b: b });
+        }
+    }
+    for (let i = set.length - 1; i &gt; 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [set[i], set[j]] = [set[j], set[i]];
+    }
+    return set;
+}</code></pre>
+
+  <h2>Step 3: The line</h2>
+  <p>The line is a list from its left end to its right, each domino written <code>{ a, b }</code> with <code>a</code> on the left. So the open numbers are the first domino's <code>a</code> and the last one's <code>b</code>. A domino fits at an end if either of its numbers matches it:</p>
+  <pre><code class="language-javascript">function fitsAt(tile) {
+    const e = ends();
+    const result = [];
+    if (tile.a === e.left || tile.b === e.left) {
+        result.push("left");
+    }
+    if (tile.a === e.right || tile.b === e.right) {
+        result.push("right");
+    }
+    return result;
+}</code></pre>
+  <p>When it's put down, it is turned so the matching number touches the line:</p>
+  <pre><code class="language-javascript">function place(tile, end) {
+    const e = ends();
+    if (end === "left") {
+        line.unshift(tile.b === e.left ? { a: tile.a, b: tile.b } : { a: tile.b, b: tile.a });
+        first++;
+    } else {
+        line.push(tile.a === e.right ? { a: tile.a, b: tile.b } : { a: tile.b, b: tile.a });
+    }
+}</code></pre>
+
+  <h2>Step 4: Drawing a domino</h2>
+  <p>A domino is an ivory rectangle with a line across the middle and the dots of each half. The dots come from a small table of places in a square from -1 to 1. Lying down, a six turns, so its two rows of three run along the domino:</p>
+  <pre><code class="language-javascript">function drawDomino(g, x, y, w, h, first, second, glow) {
+    const across = w &gt; h;
+    g.fillStyle = "rgba(0, 0, 0, 0.3)";
+    g.beginPath();
+    g.roundRect(x + 1.5, y + 2.5, w, h, 4);
+    g.fill();
+    const ivory = g.createLinearGradient(x, y, x + w, y + h);
+    ivory.addColorStop(0, "#fffdf5");
+    ivory.addColorStop(1, "#e9e1c8");
+    g.fillStyle = ivory;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 4);
+    g.fill();
+    g.strokeStyle = glow || "rgba(0, 0, 0, 0.25)";
+    g.lineWidth = glow ? 3 : 1;
+    g.stroke();
+    g.strokeStyle = "rgba(0, 0, 0, 0.35)";
+    g.lineWidth = 1;
+    g.beginPath();
+    if (across) {
+        g.moveTo(x + w / 2, y + 3);
+        g.lineTo(x + w / 2, y + h - 3);
+    } else {
+        g.moveTo(x + 3, y + h / 2);
+        g.lineTo(x + w - 3, y + h / 2);
+    }
+    g.stroke();
+    const half = across ? h : w;
+    [[first, 0], [second, 1]].forEach(function ([n, k]) {
+        const cx = across ? x + half / 2 + k * half : x + w / 2;
+        const cy = across ? y + h / 2 : y + half / 2 + k * half;
+        g.fillStyle = "#1c1c1c";
+        PIPS[n].forEach(function ([px, py]) {
+            // The six goes in rows along the domino's length.
+            const dx = across ? py : px;
+            const dy = across ? px : py;
+            g.beginPath();
+            g.arc(cx + dx * half * 0.26, cy + dy * half * 0.26, half * 0.09, 0, Math.PI * 2);
+            g.fill();
+        });
+    });
+}</code></pre>
+
+  <h2>Step 5: Laying out the line</h2>
+  <p>The first domino goes in the middle. The line grows right from it, and left. When a side reaches the edge of the table, it turns onto the next row and comes back, like a snake. Doubles lie across the line:</p>
+  <pre><code class="language-javascript">function layOut() {
+    places = new Array(line.length);
+    const middle = line[first];
+    const mw = middle.a === middle.b ? SHORT : LONG;
+    const mh = middle.a === middle.b ? LONG : SHORT;
+    places[first] = { x: WIDTH / 2 - mw / 2, y: HEIGHT / 2 - mh / 2, w: mw, h: mh, flip: false };
+    [1, -1].forEach(function (side) {
+        // side 1: the right arm, going east on its first row; -1: the left arm.
+        let row = 0;
+        let east = side === 1;
+        let cursor = side === 1 ? WIDTH / 2 + mw / 2 + GAP : WIDTH / 2 - mw / 2 - GAP;
+        for (let i = first + side; i &gt;= 0 &amp;&amp; i &lt; line.length; i += side) {
+            const t = line[i];
+            const double = t.a === t.b;
+            const w = double ? SHORT : LONG;
+            const h = double ? LONG : SHORT;
+            if (east ? cursor + w &gt; WIDTH - MARGIN : cursor - w &lt; MARGIN) {
+                row += side;
+                east = !east;
+                cursor = east ? MARGIN : WIDTH - MARGIN;
+            }
+            const x = east ? cursor : cursor - w;
+            const y = HEIGHT / 2 + row * ROW - h / 2;
+            // Draw the half that touches the line nearest to it.
+            places[i] = { x: x, y: y, w: w, h: h, flip: side === 1 ? !east : east };
+            cursor = east ? cursor + w + GAP : cursor - w - GAP;
+        }
+    });
+}</code></pre>
+  <p><code>flip</code> says whether to draw the domino the other way round: on a row going back, the number that touches the line is on the other side.</p>
+  <p>On a phone, a 640-pixel table shrunk to fit would make the dominoes tiny. So on a narrow screen the canvas is made 400 by 420 instead: the rows are shorter, and there are more of them.</p>
+  <pre><code class="language-javascript">function fitTable() {
+    const narrow = canvas.parentElement.clientWidth &lt; 520;
+    const w = narrow ? 400 : 640;
+    const h = narrow ? 420 : 360;
+    if (canvas.width !== w) {
+        canvas.width = WIDTH = w;
+        canvas.height = HEIGHT = h;
+        if (line.length &gt; 0) {
+            show();
+        }
+    }
+}</code></pre>
+
+  <h2>Step 6: Turns and the boneyard</h2>
+  <p>The player with the highest double starts with it. A player who can't play draws until they can:</p>
+  <pre><code class="language-javascript">function drawUntilPlayable(player) {
+    let count = 0;
+    while (!canPlay(hands[player]) &amp;&amp; boneyard.length &gt; 0) {
+        hands[player].push(boneyard.pop());
+        count++;
+    }
+    return count;
+}</code></pre>
+  <p>When the boneyard is empty, a player who can't play passes. If every player passes in a row, nobody can move, and the player with the fewest dots wins:</p>
+  <pre><code class="language-javascript">function blocked() {
+    let winner = 0;
+    hands.forEach(function (hand, p) {
+        if (handPips(hand) &lt; handPips(hands[winner])) {
+            winner = p;
+        }
+    });
+    endRound(winner, "has the fewest dots, as nobody can play");
+}</code></pre>
+
+  <h2>Step 7: The computer players</h2>
+  <p>The computer tries every domino at every end. It gets rid of dominoes with many dots first, as those count against it at the end, plays doubles a little earlier, and likes to leave an end that it has more dominoes for:</p>
+  <pre><code class="language-javascript">function computerTurn() {
+    const player = current;
+    const drawn = drawUntilPlayable(player);
+    const hand = hands[player];
+    let best = null;
+    hand.forEach(function (tile) {
+        fitsAt(tile).forEach(function (end) {
+            const e = ends();
+            const touching = end === "left" ? e.left : e.right;
+            const open = tile.a === touching ? tile.b : tile.a;
+            const rest = hand.filter(function (t) { return t !== tile; });
+            const value = pips(tile) + (tile.a === tile.b ? 3 : 0) +
+                rest.filter(function (t) { return t.a === open || t.b === open; }).length * 2;
+            if (!best || value &gt; best.value) {
+                best = { tile: tile, end: end, value: value };
+            }
+        });
+    });
+    if (!best) {
+        say(NAMES[player] + (drawn ? " draws " + drawn + " and" : "") + " can't play, and passes.");
+        passTurn();
+        return;
+    }
+    play(player, best.tile, best.end);
+    if (drawn) {
+        sayMore("(" + NAMES[player] + " drew " + drawn + " first.)");
+    }
+}</code></pre>
+  <p>A test played 30 games, with one to three computers: every game ended, all 28 dominoes were always somewhere, and every two dominoes side by side in the line matched.</p>
+
+  <h2>Step 8: Test it</h2>
+  <ul>
+    <li>Play a domino that fits only one end: it should go there at once.</li>
+    <li>Play one that fits both ends: the ends should light up, and go where you tap.</li>
+    <li>Have nothing to play: you should draw from the boneyard until you can.</li>
+    <li>Play long enough for the line to reach the edge: it should turn onto the next row.</li>
+    <li>Open the page on a phone: the table should be narrower and taller.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>dominoes.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Dominoes&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 700px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 16px;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The computer players: a name, how many dominoes, and points. */
+    .opponents {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+    }
+
+    .opponent {
+        padding: 6px 12px;
+        border-radius: 8px;
+        background-color: #f2f2f2;
+        font-size: 14px;
+        font-weight: bold;
+    }
+
+    .opponent.now {
+        background-color: #fff2c4;
+        box-shadow: 0 0 0 2px #e8b455;
+    }
+
+    /* The table, drawn on the canvas: it shrinks to fit a phone. */
+    canvas {
+        display: block;
+        width: 100%;
+        max-width: 640px;
+        height: auto;
+        margin: 0 auto;
+        border-radius: 12px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+        touch-action: manipulation;
+    }
+
+    .info {
+        display: flex;
+        justify-content: space-between;
+        margin: 8px 4px;
+        font-size: 14px;
+        color: #555555;
+    }
+
+    #you.now {
+        color: #a0741f;
+        font-weight: bold;
+    }
+
+    /* Your dominoes: each one a button with a small canvas inside. */
+    .hand {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        min-height: 74px;
+    }
+
+    .hand button {
+        padding: 0;
+        border: none;
+        border-radius: 7px;
+        background: none;
+        cursor: default;
+        transition: transform 0.15s;
+    }
+
+    .hand button canvas {
+        display: block;
+        width: 34px;
+        height: 68px;
+        border-radius: 6px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+    }
+
+    /* A domino that fits: raised, with a gold edge. */
+    .hand button.can {
+        transform: translateY(-6px);
+        cursor: pointer;
+    }
+
+    .hand button.can canvas {
+        box-shadow: 0 0 0 3px #e8b455, 0 4px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    .hand button.picked canvas {
+        box-shadow: 0 0 0 3px #2563eb, 0 4px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    #status {
+        min-height: 3em;
+        margin: 12px 0 8px;
+        font-size: 17px;
+    }
+
+    button#restart {
+        padding: 10px 22px;
+        border: none;
+        border-radius: 6px;
+        background-color: #222222;
+        color: #ffffff;
+        font-size: 16px;
+        cursor: pointer;
+    }
+
+    select {
+        margin-top: 14px;
+        padding: 6px;
+        font-size: 15px;
+    }
+
+    .rules {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        text-align: center;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    .rules ul {
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin: 8px 0;
+        line-height: 1.45;
+    }
+
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            padding: 12px;
+            margin: 8px;
+        }
+
+        .hand {
+            gap: 5px;
+        }
+
+        .hand button canvas {
+            width: 28px;
+            height: 56px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Dominoes&lt;/h1&gt;
+    &lt;div id="opponents" class="opponents"&gt;&lt;/div&gt;
+    &lt;canvas id="board" width="640" height="360" aria-label="The line of dominoes"&gt;&lt;/canvas&gt;
+    &lt;p class="info"&gt;&lt;span id="boneyard"&gt;&lt;/span&gt; &lt;span id="you"&gt;&lt;/span&gt;&lt;/p&gt;
+    &lt;div id="hand" class="hand" aria-label="Your dominoes"&gt;&lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+    &lt;p&gt;
+      &lt;label for="players"&gt;Play against:&lt;/label&gt;
+      &lt;select id="players"&gt;
+        &lt;option value="1" selected&gt;1 computer&lt;/option&gt;
+        &lt;option value="2"&gt;2 computers&lt;/option&gt;
+        &lt;option value="3"&gt;3 computers&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Take turns adding a domino to one end of the line. Its touching half must have the same number of dots as that end.&lt;/li&gt;
+        &lt;li&gt;Tap a domino in your hand. If it fits at both ends, the ends light up: tap the one you want.&lt;/li&gt;
+        &lt;li&gt;Can't play? You draw from the boneyard, the dominoes left over, until you can. When the boneyard is empty, you pass.&lt;/li&gt;
+        &lt;li&gt;The player with the highest double starts. The first to play all their dominoes wins the round, and scores the dots left in the other hands. If nobody can play, the player with the fewest dots wins.&lt;/li&gt;
+        &lt;li&gt;The first to 100 points wins the game.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Dominoes: the draw game, with a double-six set. Add dominoes to the ends
+     * of the line, matching the dots. Can't play? Draw from the boneyard. The
+     * first to play all their dominoes wins the round.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const NAMES = ["You", "Ada", "Bo", "Cleo"];
+    const TARGET = 100;
+    const COMPUTER_PAUSE = 900;
+
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    // The table is wide on a big screen, and narrower but taller on a phone,
+    // so the dominoes stay big enough to see.
+    let WIDTH = canvas.width;
+    let HEIGHT = canvas.height;
+    const LONG = 52;             // a domino on the table, lying along the line
+    const SHORT = 26;
+    const GAP = 3;
+    const ROW = 62;              // from one row of the line to the next
+    const MARGIN = 14;
+
+    const opponentsBox = document.getElementById("opponents");
+    const boneyardText = document.getElementById("boneyard");
+    const youText = document.getElementById("you");
+    const handBox = document.getElementById("hand");
+    const statusText = document.getElementById("status");
+    const restartButton = document.getElementById("restart");
+    const playersSelect = document.getElementById("players");
+
+    // --- State ---------------------------------------------------------------
+
+    let line = [];           // the dominoes on the table, from the left end to the right: { a, b }
+    let first = 0;           // where the first domino is in the line
+    let hands = [];          // hands[0] is yours: each domino { a, b }
+    let boneyard = [];
+    let scores = [];
+    let current = 0;
+    let passes = 0;          // turns in a row that nobody could play
+    let picked = null;       // your domino that fits at both ends: waiting for you to choose one
+    let phase = "play";      // "play", "between", "over"
+    let places = [];         // where each domino of the line is drawn, for clicks
+    let game = 0;            // goes up with every new game, to stop old timers
+
+    // --- Dominoes ---------------------------------------------------------------
+
+    // The 28 dominoes of a double-six set: every pair of 0 to 6, once.
+    function newSet() {
+        const set = [];
+        for (let a = 0; a &lt;= 6; a++) {
+            for (let b = a; b &lt;= 6; b++) {
+                set.push({ a: a, b: b });
+            }
+        }
+        for (let i = set.length - 1; i &gt; 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [set[i], set[j]] = [set[j], set[i]];
+        }
+        return set;
+    }
+
+    function pips(tile) {
+        return tile.a + tile.b;
+    }
+
+    function handPips(hand) {
+        return hand.reduce(function (sum, t) { return sum + pips(t); }, 0);
+    }
+
+    // The number at each open end of the line.
+    function ends() {
+        return { left: line[0].a, right: line[line.length - 1].b };
+    }
+
+    // The ends a domino can go on: "left", "right", both, or none.
+    function fitsAt(tile) {
+        const e = ends();
+        const result = [];
+        if (tile.a === e.left || tile.b === e.left) {
+            result.push("left");
+        }
+        if (tile.a === e.right || tile.b === e.right) {
+            result.push("right");
+        }
+        return result;
+    }
+
+    function canPlay(hand) {
+        return hand.some(function (t) { return fitsAt(t).length &gt; 0; });
+    }
+
+    // Put a domino at an end, turned so its matching half touches the line.
+    function place(tile, end) {
+        const e = ends();
+        if (end === "left") {
+            line.unshift(tile.b === e.left ? { a: tile.a, b: tile.b } : { a: tile.b, b: tile.a });
+            first++;
+        } else {
+            line.push(tile.a === e.right ? { a: tile.a, b: tile.b } : { a: tile.b, b: tile.a });
+        }
+    }
+
+    // --- Turns ------------------------------------------------------------------
+
+    function newGame() {
+        game++;
+        scores = new Array(Number(playersSelect.value) + 1).fill(0);
+        newRound();
+    }
+
+    // Deal: 7 dominoes each for two players, 5 for more. The rest is the
+    // boneyard. The player with the highest double starts with it.
+    function newRound() {
+        const n = scores.length;
+        boneyard = newSet();
+        hands = [];
+        for (let p = 0; p &lt; n; p++) {
+            hands.push(boneyard.splice(0, n === 2 ? 7 : 5));
+        }
+        let starter = 0;
+        let opening = null;
+        hands.forEach(function (hand, p) {
+            hand.forEach(function (t) {
+                const value = (t.a === t.b ? 100 : 0) + pips(t);   // any double beats any other domino
+                if (!opening || value &gt; opening.value) {
+                    opening = { tile: t, player: p, value: value };
+                }
+            });
+        });
+        starter = opening.player;
+        hands[starter].splice(hands[starter].indexOf(opening.tile), 1);
+        line = [opening.tile];
+        first = 0;
+        passes = 0;
+        picked = null;
+        phase = "play";
+        say((starter === 0 ? "You start" : NAMES[starter] + " starts") + " with " + opening.tile.a + "-" + opening.tile.b + ".");
+        current = (starter + 1) % n;
+        clack();
+        startTurn();
+    }
+
+    function say(text) {
+        statusText.textContent = text;
+    }
+
+    function sayMore(text) {
+        statusText.textContent += " " + text;
+    }
+
+    function startTurn() {
+        picked = null;
+        show();
+        const thisGame = game;
+        if (current !== 0) {
+            setTimeout(function () {
+                if (thisGame === game) {
+                    computerTurn();
+                }
+            }, COMPUTER_PAUSE);
+            return;
+        }
+        // Nothing fits: draw until something does, or the boneyard is empty.
+        const drawn = drawUntilPlayable(0);
+        if (!canPlay(hands[0])) {
+            sayMore((drawn ? "You drew " + drawn + " and still" : "You") + " can't play: you pass.");
+            show();
+            setTimeout(function () {
+                if (thisGame === game) {
+                    passTurn();
+                }
+            }, 1400);
+            return;
+        }
+        sayMore(drawn ? "You drew " + drawn + (drawn === 1 ? " domino." : " dominoes.") + " Your turn." : "Your turn.");
+        show();
+    }
+
+    function drawUntilPlayable(player) {
+        let count = 0;
+        while (!canPlay(hands[player]) &amp;&amp; boneyard.length &gt; 0) {
+            hands[player].push(boneyard.pop());
+            count++;
+        }
+        return count;
+    }
+
+    function passTurn() {
+        passes++;
+        if (passes &gt;= hands.length) {
+            blocked();
+            return;
+        }
+        nextPlayer();
+    }
+
+    function nextPlayer() {
+        current = (current + 1) % hands.length;
+        startTurn();
+    }
+
+    // A domino is played: the hand may be empty, and the round won.
+    function play(player, tile, end) {
+        hands[player].splice(hands[player].indexOf(tile), 1);
+        place(tile, end);
+        passes = 0;
+        clack();
+        say((player === 0 ? "You play " : NAMES[player] + " plays ") + tile.a + "-" + tile.b + ".");
+        if (hands[player].length === 0) {
+            endRound(player, "plays the last domino");
+            return;
+        }
+        nextPlayer();
+    }
+
+    // Nobody can play: the player with the fewest dots wins.
+    function blocked() {
+        let winner = 0;
+        hands.forEach(function (hand, p) {
+            if (handPips(hand) &lt; handPips(hands[winner])) {
+                winner = p;
+            }
+        });
+        endRound(winner, "has the fewest dots, as nobody can play");
+    }
+
+    function endRound(winner, why) {
+        let points = 0;
+        hands.forEach(function (hand, p) {
+            if (p !== winner) {
+                points += handPips(hand);
+            }
+        });
+        scores[winner] += points;
+        const who = winner === 0 ? "You win the round: you " + why.replace("has", "have").replace("plays", "play") : NAMES[winner] + " wins the round: " + NAMES[winner] + " " + why;
+        if (scores[winner] &gt;= TARGET) {
+            phase = "over";
+            say(who + ". " + (winner === 0 ? "You win the game with " : NAMES[winner] + " wins the game with ") + scores[winner] + " points!" + (winner === 0 ? " 🎉" : ""));
+            show();
+            return;
+        }
+        phase = "between";
+        say(who + ", and scores " + points + ". Next round soon…");
+        show();
+        const thisGame = game;
+        setTimeout(function () {
+            if (thisGame === game) {
+                newRound();
+            }
+        }, 3500);
+    }
+
+    // --- Your moves ------------------------------------------------------------------
+
+    function clickTile(tile) {
+        if (current !== 0 || phase !== "play") {
+            return;
+        }
+        const where = fitsAt(tile);
+        if (where.length === 0) {
+            return;
+        }
+        // Both ends, with different numbers: you choose. Otherwise it goes at once.
+        const e = ends();
+        if (where.length === 2 &amp;&amp; e.left !== e.right) {
+            picked = tile;
+            say("Tap the end where it should go.");
+            show();
+            return;
+        }
+        play(0, tile, where[where.length - 1]);
+    }
+
+    function clickBoard(x, y) {
+        if (!picked) {
+            return;
+        }
+        // The end you tapped: the first or last domino of the line, or near it.
+        let best = null;
+        let bestDistance = Infinity;
+        [["left", places[0]], ["right", places[places.length - 1]]].forEach(function ([end, p]) {
+            const d = Math.hypot(x - (p.x + p.w / 2), y - (p.y + p.h / 2));
+            if (d &lt; bestDistance) {
+                bestDistance = d;
+                best = end;
+            }
+        });
+        if (bestDistance &lt; 70) {
+            play(0, picked, best);
+        }
+    }
+
+    // --- The computer players ----------------------------------------------------------
+
+    // The computer plays the domino with the most dots first, doubles a little
+    // before others, and likes to leave an end it has more dominoes for.
+    function computerTurn() {
+        const player = current;
+        const drawn = drawUntilPlayable(player);
+        const hand = hands[player];
+        let best = null;
+        hand.forEach(function (tile) {
+            fitsAt(tile).forEach(function (end) {
+                const e = ends();
+                const touching = end === "left" ? e.left : e.right;
+                const open = tile.a === touching ? tile.b : tile.a;
+                const rest = hand.filter(function (t) { return t !== tile; });
+                const value = pips(tile) + (tile.a === tile.b ? 3 : 0) +
+                    rest.filter(function (t) { return t.a === open || t.b === open; }).length * 2;
+                if (!best || value &gt; best.value) {
+                    best = { tile: tile, end: end, value: value };
+                }
+            });
+        });
+        if (!best) {
+            say(NAMES[player] + (drawn ? " draws " + drawn + " and" : "") + " can't play, and passes.");
+            passTurn();
+            return;
+        }
+        play(player, best.tile, best.end);
+        if (drawn) {
+            sayMore("(" + NAMES[player] + " drew " + drawn + " first.)");
+        }
+    }
+
+    // --- Sound -----------------------------------------------------------------------------
+
+    let audio = null;
+
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    // A domino put down on the table: a short wooden click.
+    function clack() {
+        if (!audio) {
+            return;
+        }
+        const now = audio.currentTime;
+        const osc = audio.createOscillator();
+        const volume = audio.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(1300, now);
+        osc.frequency.exponentialRampToValueAtTime(500, now + 0.04);
+        volume.gain.setValueAtTime(0.12, now);
+        volume.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.connect(volume).connect(audio.destination);
+        osc.start(now);
+        osc.stop(now + 0.06);
+    }
+
+    // --- Drawing ---------------------------------------------------------------------------
+
+    // Where the dots of 0 to 6 go on a half, in a square from -1 to 1.
+    const PIPS = {
+        0: [],
+        1: [[0, 0]],
+        2: [[-1, -1], [1, 1]],
+        3: [[-1, -1], [0, 0], [1, 1]],
+        4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
+        5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
+        6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]]
+    };
+
+    // A domino: ivory, with a line across the middle and the dots of each half.
+    // first is the number on the left (or top), second on the right (or bottom).
+    function drawDomino(g, x, y, w, h, first, second, glow) {
+        const across = w &gt; h;
+        g.fillStyle = "rgba(0, 0, 0, 0.3)";
+        g.beginPath();
+        g.roundRect(x + 1.5, y + 2.5, w, h, 4);
+        g.fill();
+        const ivory = g.createLinearGradient(x, y, x + w, y + h);
+        ivory.addColorStop(0, "#fffdf5");
+        ivory.addColorStop(1, "#e9e1c8");
+        g.fillStyle = ivory;
+        g.beginPath();
+        g.roundRect(x, y, w, h, 4);
+        g.fill();
+        g.strokeStyle = glow || "rgba(0, 0, 0, 0.25)";
+        g.lineWidth = glow ? 3 : 1;
+        g.stroke();
+        g.strokeStyle = "rgba(0, 0, 0, 0.35)";
+        g.lineWidth = 1;
+        g.beginPath();
+        if (across) {
+            g.moveTo(x + w / 2, y + 3);
+            g.lineTo(x + w / 2, y + h - 3);
+        } else {
+            g.moveTo(x + 3, y + h / 2);
+            g.lineTo(x + w - 3, y + h / 2);
+        }
+        g.stroke();
+        const half = across ? h : w;
+        [[first, 0], [second, 1]].forEach(function ([n, k]) {
+            const cx = across ? x + half / 2 + k * half : x + w / 2;
+            const cy = across ? y + h / 2 : y + half / 2 + k * half;
+            g.fillStyle = "#1c1c1c";
+            PIPS[n].forEach(function ([px, py]) {
+                // The six goes in rows along the domino's length.
+                const dx = across ? py : px;
+                const dy = across ? px : py;
+                g.beginPath();
+                g.arc(cx + dx * half * 0.26, cy + dy * half * 0.26, half * 0.09, 0, Math.PI * 2);
+                g.fill();
+            });
+        });
+    }
+
+    // Where every domino of the line goes. The first domino is in the middle.
+    // The line grows right from it, then turns onto the row below and comes
+    // back; and left from it, turning onto the row above.
+    function layOut() {
+        places = new Array(line.length);
+        const middle = line[first];
+        const mw = middle.a === middle.b ? SHORT : LONG;
+        const mh = middle.a === middle.b ? LONG : SHORT;
+        places[first] = { x: WIDTH / 2 - mw / 2, y: HEIGHT / 2 - mh / 2, w: mw, h: mh, flip: false };
+        [1, -1].forEach(function (side) {
+            // side 1: the right arm, going east on its first row; -1: the left arm.
+            let row = 0;
+            let east = side === 1;
+            let cursor = side === 1 ? WIDTH / 2 + mw / 2 + GAP : WIDTH / 2 - mw / 2 - GAP;
+            for (let i = first + side; i &gt;= 0 &amp;&amp; i &lt; line.length; i += side) {
+                const t = line[i];
+                const double = t.a === t.b;
+                const w = double ? SHORT : LONG;
+                const h = double ? LONG : SHORT;
+                if (east ? cursor + w &gt; WIDTH - MARGIN : cursor - w &lt; MARGIN) {
+                    row += side;
+                    east = !east;
+                    cursor = east ? MARGIN : WIDTH - MARGIN;
+                }
+                const x = east ? cursor : cursor - w;
+                const y = HEIGHT / 2 + row * ROW - h / 2;
+                // Draw the half that touches the line nearest to it.
+                places[i] = { x: x, y: y, w: w, h: h, flip: side === 1 ? !east : east };
+                cursor = east ? cursor + w + GAP : cursor - w - GAP;
+            }
+        });
+    }
+
+    function drawBoard() {
+        const felt = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, 40, WIDTH / 2, HEIGHT / 2, WIDTH / 1.4);
+        felt.addColorStop(0, "#2f7a52");
+        felt.addColorStop(1, "#1b4c33");
+        ctx.fillStyle = felt;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        layOut();
+        line.forEach(function (t, i) {
+            const p = places[i];
+            const isEnd = picked &amp;&amp; (i === 0 || i === line.length - 1);
+            drawDomino(ctx, p.x, p.y, p.w, p.h, p.flip ? t.b : t.a, p.flip ? t.a : t.b, isEnd ? "#ffd23f" : null);
+        });
+    }
+
+    // Your hand: a button with a small standing domino for each.
+    function showHand() {
+        handBox.innerHTML = "";
+        const yours = current === 0 &amp;&amp; phase === "play";
+        hands[0].forEach(function (tile) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.setAttribute("aria-label", tile.a + " and " + tile.b);
+            if (yours &amp;&amp; fitsAt(tile).length &gt; 0) {
+                button.classList.add("can");
+            }
+            if (tile === picked) {
+                button.classList.add("picked");
+            }
+            const small = document.createElement("canvas");
+            small.width = 68;
+            small.height = 136;
+            const g = small.getContext("2d");
+            g.scale(2, 2);
+            drawDomino(g, 1, 1, 32, 64, tile.a, tile.b, null);
+            button.appendChild(small);
+            button.addEventListener("click", function () {
+                startAudio();
+                clickTile(tile);
+            });
+            handBox.appendChild(button);
+        });
+    }
+
+    function show() {
+        drawBoard();
+        showHand();
+        opponentsBox.innerHTML = "";
+        for (let p = 1; p &lt; hands.length; p++) {
+            const box = document.createElement("div");
+            box.className = "opponent" + (p === current &amp;&amp; phase === "play" ? " now" : "");
+            box.textContent = NAMES[p] + ": " + hands[p].length + (hands[p].length === 1 ? " domino" : " dominoes") + " · " + scores[p] + " pts";
+            opponentsBox.appendChild(box);
+        }
+        boneyardText.textContent = "Boneyard: " + boneyard.length;
+        youText.textContent = "You: " + scores[0] + " pts";
+        youText.className = current === 0 &amp;&amp; phase === "play" ? "now" : "";
+    }
+
+    function fitTable() {
+        const narrow = canvas.parentElement.clientWidth &lt; 520;
+        const w = narrow ? 400 : 640;
+        const h = narrow ? 420 : 360;
+        if (canvas.width !== w) {
+            canvas.width = WIDTH = w;
+            canvas.height = HEIGHT = h;
+            if (line.length &gt; 0) {
+                show();
+            }
+        }
+    }
+
+    window.addEventListener("resize", fitTable);
+
+    canvas.addEventListener("click", function (event) {
+        const box = canvas.getBoundingClientRect();
+        clickBoard((event.clientX - box.left) * WIDTH / box.width, (event.clientY - box.top) * HEIGHT / box.height);
+    });
+    restartButton.addEventListener("click", newGame);
+    playersSelect.addEventListener("change", newGame);
+
+    // --- Start --------------------------------------------------------------------------------
+
+    fitTable();
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add the scoring game All Fives: a point for every time the ends add up to a multiple of five.</li>
+    <li>Play with a double-nine set, 55 dominoes, for more players.</li>
+    <li>Let you drag a domino to the end you want.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>Dominoes is played by tapping, and the table changes shape on a phone, so it works well as an app. See <a href="/pwa/make-pwa/">Many apps at once</a> to install it as a Progressive Web App, and <a href="/firefox-plugins/make-extension/">the same for Firefox</a> to make it a browser extension.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

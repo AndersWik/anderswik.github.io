@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "clock-solitaire", "number": "02", "title": "Clock Solitaire",
-    "chapter": "08", "chapter_title": "Solitaire",
+    "chapter": "09", "chapter_title": "Solitaire",
     "keywords": ["javascript", "game", "cards", "solitaire", "patience", "clock", "circle", "Math.sin", "Math.cos", "angles", "em", "calc", "simulation", "probability", "setInterval", "localStorage"],
     "intro": [
         "Clock is one of the simplest solitaires. The cards are dealt face down in 13 piles of 4: twelve round a clock, one for each hour, with the kings in the middle. Turn over a card from the middle, put it under the pile of its hour, and turn over the next card from that pile. If every card comes up before the fourth king, you win.",

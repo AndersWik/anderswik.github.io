@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "backgammon", "number": "21", "title": "Backgammon",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "canvas", "backgammon", "board game", "dice", "rules", "recursion",
                  "memo", "Map", "Set", "computer player", "evaluation", "probability", "web audio"],
     "intro": [

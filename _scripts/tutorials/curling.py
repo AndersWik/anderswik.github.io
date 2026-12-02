@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "curling", "number": "07", "title": "Curling",
-    "chapter": "10", "chapter_title": "Table sport",
+    "chapter": "11", "chapter_title": "Table sport",
     "keywords": ["javascript", "game", "canvas", "curling", "physics", "friction", "curl", "sweeping",
                  "collisions", "pointer events", "keyboard", "slingshot", "computer player", "simulation", "web audio"],
     "intro": [

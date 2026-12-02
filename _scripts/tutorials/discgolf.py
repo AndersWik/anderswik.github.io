@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "discgolf", "number": "02", "title": "Disc golf score card",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "state", "render", "localStorage", "json", "form", "preventDefault", "table", "createElement", "keyboard", "views"],
     "open": "<a href=\"/assets/tutorials/discgolf.html\">Open the finished page</a>",
     "keep_finished": True,

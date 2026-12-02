@@ -1,0 +1,484 @@
+---
+layout: default
+title: "Echo"
+permalink: /tutorials/java/echo/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "memory game", "sequence", "Simon", "sound", "notes", "frequencies", "timers", "Timer", "Ui.later", "backwards", "Collections.reverse", "Preferences", "paintComponent"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Echo</h1>
+<p>A memory game of bells: the bells play a tune, and you play it back. Every round adds one note and plays it a little faster. Play with four or six bells, or the hard way: play the tune backwards.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/echo/menu.webp" alt="The menu of Echo" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/echo/game.webp" alt="Echo running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>echo</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Echo.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Echo</code></pre>
+
+  <h2>Step 2: The bells</h2>
+<pre><code class="language-java">private final double[] notes = {523.25, 587.33, 659.25, 783.99, 880.0, 1046.5};</code></pre>
+<pre><code class="language-java">// Light a bell and ring it.
+private void ring(int k, int ms) {
+    double note = notes[k];
+    Sound.play(Sound.Tone.of(note, ms + 300, Sound.Wave.SINE, 0.3).attack(10), Sound.Tone.of(note * 3, ms + 300, Sound.Wave.SINE, 0.06).attack(10));
+    Bell b = pads.get(k);
+    b.lit = true;
+    b.repaint();
+    Ui.later(ms, () -&gt; {
+        b.lit = false;
+        b.repaint();
+    });
+}</code></pre>
+  <p>Each bell is a note of the C major scale, as a frequency: C5 is 523.25 Hz. A bell's sound is two sine waves, the note and a quiet one three times as high, which sounds more like a bell than a plain tone. The bell lights up while it rings.</p>
+
+  <h2>Step 3: A round</h2>
+<pre><code class="language-java">private void nextRound() {
+    tune.add(random.nextInt(bellCount()));
+    List&lt;Integer&gt; a = new ArrayList&lt;&gt;(tune);
+    if (mode.equals("back")) Collections.reverse(a);
+    answer = a;
+    step = 0;
+    phase = "listen";
+    status = "Listen…";
+    stopTimer();
+    show();
+    int ms = noteTime();
+    for (int n = 0; n &lt; tune.size(); n++) {
+        int k = tune.get(n);
+        later(600 + n * (ms + GAP), () -&gt; ring(k, ms));
+    }
+    later(600 + tune.size() * (ms + GAP), () -&gt; {
+        phase = "play";
+        status = mode.equals("back") ? "Your turn: play it backwards." : "Your turn: play it back.";
+        show();
+        startTimer();
+    });
+}</code></pre>
+  <p>One random bell is added to the tune. The answer is the tune, or the tune reversed in the backwards game. The notes are played with one <code>later</code> each, at its time, and the last one hands over to you.</p>
+<pre><code class="language-java">private int noteTime() {
+    return Math.max(220, 520 - tune.size() * 18);
+}</code></pre>
+
+  <h2>Step 4: Playing back</h2>
+<pre><code class="language-java">private void press(int k) {
+    if (!phase.equals("play")) return;
+    ring(k, 250);
+    if (k != answer.get(step)) {
+        lose("Wrong bell!", k);
+        return;
+    }
+    step++;
+    if (step == answer.size()) {
+        phase = "listen";
+        stopTimer();
+        status = "Yes! " + (tune.size() == 1 ? "1 note." : tune.size() + " notes.");
+        show();
+        later(900, this::nextRound);
+        return;
+    }
+    startTimer();
+}</code></pre>
+<pre><code class="language-java">private void startTimer() {
+    stopTimer();
+    deadline = System.currentTimeMillis() + ANSWER_TIME;
+    tick = Ui.every(30, () -&gt; {
+        double left = Math.max(0, deadline - System.currentTimeMillis()) / (double) ANSWER_TIME;
+        timerBar.left = left;
+        timerBar.repaint();
+        if (left &lt;= 0) lose("Too slow!", -1);
+    });
+}</code></pre>
+  <p>You have four seconds for each note: a timer runs a bar down, and if it reaches the end, the game is over.</p>
+<pre><code class="language-java">private void lose(String why, int wrongBell) {
+    phase = "over";
+    stopTimer();
+    game++;
+    int score = tune.size() - 1;  // the last tune you played back in full
+    int best = best();
+    if (score &gt; best) prefs.putInt("best-" + mode, score);
+    Sound.play(Sound.Tone.of(140, 500, Sound.Wave.SAWTOOTH, 0.15).to(90));
+    if (wrongBell &gt;= 0) {
+        pads.get(wrongBell).wrong = true;
+        pads.get(wrongBell).repaint();
+    }
+    int right = answer.get(step);
+    later(500, () -&gt; ring(right, 600));
+    status = why + " You played back " + score + (score == 1 ? " note." : " notes.") + (score &gt; best &amp;&amp; score &gt; 0 ? " A new best!" : "");
+    show();
+}</code></pre>
+  <p>The bell you should have pressed rings, so you hear what it was. The best score for each mode is saved.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Press Start, listen, and press the bell that rang (or its number key).</li>
+    <li>Get to 8 notes: listen how much faster they come.</li>
+    <li>Press a wrong bell: it turns red, and the right one rings.</li>
+    <li>Try the backwards game.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Echo.java</strong></p>
+<pre><code class="language-java">// Echo: the bells play a tune, and you play it back.
+//
+// Every round adds one random note to the end of the tune, and plays it a
+// little faster. You have ANSWER_TIME for each note. In the backwards game
+// the answer is the tune reversed.
+
+import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Echo extends Game {
+    static final int ANSWER_TIME = 4000;  // ms to play each note back
+    static final int GAP = 140;           // ms of silence between the notes of the tune
+
+    private final Color[] bellColors = {new Color(0x14b8a6), new Color(0xfb7185), new Color(0xa78bfa), new Color(0xfbbf24),
+        new Color(0xa3e635), new Color(0x38bdf8)};
+    private final double[] notes = {523.25, 587.33, 659.25, 783.99, 880.0, 1046.5};
+    private final List&lt;String&gt; modes = List.of("4", "6", "back");
+    private final Random random = new Random();
+
+    private String mode = "4";
+    private final List&lt;Integer&gt; tune = new ArrayList&lt;&gt;();
+    private List&lt;Integer&gt; answer = List.of();
+    private int step = 0, game = 0;
+    private String phase = "idle";  // "idle", "listen", "play", "over"
+    private long deadline = 0;
+    private String status = "Press Start, listen, and play the tune back.";
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+    private Timer tick;
+
+    private JLabel roundText, bestText;
+    private final List&lt;Bell&gt; pads = new ArrayList&lt;&gt;();
+    private TimerBar timerBar;
+    private Ui.Text statusText;
+    private Ui.Button startButton;
+
+    public Echo() {
+        super("Echo");
+    }
+
+    @Override protected boolean canContinue() { return false; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "4");
+        menu.add(choice("Play", List.of("Four bells", "Six bells", "Backwards"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+            mode = modes.get(i);
+            prefs.put("mode", mode);
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        game++;
+        phase = "idle";
+        tune.clear();
+        status = "Press Start, listen, and play the tune back.";
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+        stopTimer();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    private int bellCount() {
+        return mode.equals("6") ? 6 : 4;
+    }
+
+    private int noteTime() {
+        return Math.max(220, 520 - tune.size() * 18);
+    }
+
+    private int best() {
+        return prefs.getInt("best-" + mode, 0);
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Echo"));
+        roundText = Ui.label("", 17, Ui.TEXT, false);
+        bestText = Ui.label("", 17, Ui.TEXT, false);
+        card.add(Ui.inline(28, roundText, bestText));
+        card.add(Ui.gap(16));
+
+        int cols = bellCount() == 6 ? 3 : 2;
+        int bellH = cols == 3 ? 96 : 130;
+        JPanel grid = new JPanel(new GridLayout(0, cols, 16, 16)) {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = Ui.smooth(g0.create());
+                g.setPaint(new RadialGradientPaint(new Point2D.Double(getWidth() / 2.0, getHeight() * 0.2), 300, new float[]{0, 1},
+                    new Color[]{new Color(0x2b3566), new Color(0x141a33)}));
+                g.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 40, 40));
+                g.dispose();
+            }
+        };
+        grid.setOpaque(false);
+        grid.setBorder(new EmptyBorder(20, 20, 20, 20));
+        pads.clear();
+        for (int k = 0; k &lt; bellCount(); k++) {
+            Bell b = new Bell(k);
+            b.setPreferredSize(new Dimension(100, bellH));
+            pads.add(b);
+            grid.add(b);
+        }
+        card.add(grid);
+        timerBar = new TimerBar();
+        card.add(Ui.gap(14));
+        card.add(timerBar);
+        statusText = Ui.text(status, 17, Ui.TEXT);
+        card.add(Ui.gap(14));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        startButton = Ui.button("Start", Ui.Style.GOLD, 17, this::start).compact();
+        startButton.setFont(Ui.font(17, true));
+        card.add(startButton);
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "The bells play a tune. Play it back, in the same order, by clicking them or pressing their numbers.",
+            "Every round the tune gets one note longer, and a little faster.",
+            "You have a few seconds for each note: the bar under the bells shows how long is left.",
+            "One wrong note, or too slow, and the game is over. Your score is the longest tune you played back.",
+            "In the backwards game, play the tune from its last note to its first.")));
+        for (int k = 0; k &lt; bellCount(); k++) {
+            int bell = k;
+            card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_1 + k, 0), "bell" + k);
+            card.getActionMap().put("bell" + k, new AbstractAction() {
+                @Override public void actionPerformed(ActionEvent e) { press(bell); }
+            });
+        }
+        show();
+        return page.root();
+    }
+
+    private void show() {
+        roundText.setText("Round " + tune.size());
+        bestText.setText("Best " + best());
+        statusText.setText(status);
+        Ui.enabled(startButton, phase.equals("idle") || phase.equals("over"));
+        startButton.setText(phase.equals("over") ? "Play again" : "Start");
+    }
+
+    // Light a bell and ring it.
+    private void ring(int k, int ms) {
+        double note = notes[k];
+        Sound.play(Sound.Tone.of(note, ms + 300, Sound.Wave.SINE, 0.3).attack(10), Sound.Tone.of(note * 3, ms + 300, Sound.Wave.SINE, 0.06).attack(10));
+        Bell b = pads.get(k);
+        b.lit = true;
+        b.repaint();
+        Ui.later(ms, () -&gt; {
+            b.lit = false;
+            b.repaint();
+        });
+    }
+
+    private void start() {
+        stopTimers();
+        game++;
+        tune.clear();
+        for (Bell b : pads) {
+            b.wrong = false;
+            b.repaint();
+        }
+        nextRound();
+    }
+
+    private void nextRound() {
+        tune.add(random.nextInt(bellCount()));
+        List&lt;Integer&gt; a = new ArrayList&lt;&gt;(tune);
+        if (mode.equals("back")) Collections.reverse(a);
+        answer = a;
+        step = 0;
+        phase = "listen";
+        status = "Listen…";
+        stopTimer();
+        show();
+        int ms = noteTime();
+        for (int n = 0; n &lt; tune.size(); n++) {
+            int k = tune.get(n);
+            later(600 + n * (ms + GAP), () -&gt; ring(k, ms));
+        }
+        later(600 + tune.size() * (ms + GAP), () -&gt; {
+            phase = "play";
+            status = mode.equals("back") ? "Your turn: play it backwards." : "Your turn: play it back.";
+            show();
+            startTimer();
+        });
+    }
+
+    private void press(int k) {
+        if (!phase.equals("play")) return;
+        ring(k, 250);
+        if (k != answer.get(step)) {
+            lose("Wrong bell!", k);
+            return;
+        }
+        step++;
+        if (step == answer.size()) {
+            phase = "listen";
+            stopTimer();
+            status = "Yes! " + (tune.size() == 1 ? "1 note." : tune.size() + " notes.");
+            show();
+            later(900, this::nextRound);
+            return;
+        }
+        startTimer();
+    }
+
+    private void lose(String why, int wrongBell) {
+        phase = "over";
+        stopTimer();
+        game++;
+        int score = tune.size() - 1;  // the last tune you played back in full
+        int best = best();
+        if (score &gt; best) prefs.putInt("best-" + mode, score);
+        Sound.play(Sound.Tone.of(140, 500, Sound.Wave.SAWTOOTH, 0.15).to(90));
+        if (wrongBell &gt;= 0) {
+            pads.get(wrongBell).wrong = true;
+            pads.get(wrongBell).repaint();
+        }
+        int right = answer.get(step);
+        later(500, () -&gt; ring(right, 600));
+        status = why + " You played back " + score + (score == 1 ? " note." : " notes.") + (score &gt; best &amp;&amp; score &gt; 0 ? " A new best!" : "");
+        show();
+    }
+
+    private void startTimer() {
+        stopTimer();
+        deadline = System.currentTimeMillis() + ANSWER_TIME;
+        tick = Ui.every(30, () -&gt; {
+            double left = Math.max(0, deadline - System.currentTimeMillis()) / (double) ANSWER_TIME;
+            timerBar.left = left;
+            timerBar.repaint();
+            if (left &lt;= 0) lose("Too slow!", -1);
+        });
+    }
+
+    private void stopTimer() {
+        if (tick != null) tick.stop();
+        if (timerBar != null) {
+            timerBar.left = 0;
+            timerBar.repaint();
+        }
+    }
+
+    /** The bar under the bells: how long is left to play the next note. */
+    static final class TimerBar extends JComponent {
+        double left = 0;
+
+        TimerBar() {
+            setPreferredSize(new Dimension(300, 8));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            g.setColor(new Color(0xe6e6e6));
+            g.fill(new RoundRectangle2D.Double(0, 0, getWidth(), 8, 8, 8));
+            g.setColor(left &lt; 0.3 ? new Color(0xe74c3c) : Ui.GOLD);
+            g.fill(new RoundRectangle2D.Double(0, 0, getWidth() * left, 8, 8, 8));
+            g.dispose();
+        }
+    }
+
+    /** A bell: round at the top, glowing when it rings. */
+    final class Bell extends JComponent {
+        final int k;
+        boolean lit = false, wrong = false;
+
+        Bell(int k) {
+            this.k = k;
+            setToolTipText("Bell " + (k + 1));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { press(k); }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            Color color = bellColors[k];
+            double s = lit ? 1.04 : 0.98, w = getWidth() * s * 0.92, h = getHeight() * s * 0.92;
+            double left = (getWidth() - w) / 2, top = (getHeight() - h) / 2;
+            // Rounded all the way at the top, a little at the bottom.
+            double rx = w / 2, ry = h / 2, b = Math.min(w, h) * 0.18;
+            Path2D path = new Path2D.Double();
+            path.moveTo(left, top + ry);
+            path.quadTo(left, top, left + rx, top);
+            path.quadTo(left + w, top, left + w, top + ry);
+            path.lineTo(left + w, top + h - b);
+            path.quadTo(left + w, top + h, left + w - b, top + h);
+            path.lineTo(left + b, top + h);
+            path.quadTo(left, top + h, left, top + h - b);
+            path.closePath();
+            if (lit) {
+                for (int i = 4; i &gt;= 1; i--) {
+                    g.setColor(Ui.alpha(color, 0.12));
+                    g.setStroke(new BasicStroke(i * 6, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g.draw(path);
+                }
+            }
+            Graphics2D bell = (Graphics2D) g.create();
+            if (!lit) bell.setComposite(AlphaComposite.SrcOver.derive(140 / 255f));
+            bell.setPaint(new RadialGradientPaint(new Point2D.Double(left + w / 2, top + h * 0.6), (float) (w * 0.7), new float[]{0, 1},
+                new Color[]{color, Ui.shade(color, -0.55)}));
+            bell.fill(path);
+            bell.setPaint(new RadialGradientPaint(new Point2D.Double(left + w * 0.34, top + h * 0.26), (float) (w * 0.18), new float[]{0, 1},
+                new Color[]{new Color(255, 255, 255, 0x99), new Color(255, 255, 255, 0)}));
+            bell.fill(path);
+            bell.dispose();
+            g.setColor(new Color(255, 255, 255, 0xb3));
+            g.setFont(Ui.font(14, true));
+            String label = String.valueOf(k + 1);
+            g.drawString(label, (float) (left + w - 10 - g.getFontMetrics().stringWidth(label)), (float) (top + h - 8));
+            if (wrong) {
+                g.setStroke(new BasicStroke(4));
+                g.setColor(Color.RED);
+                g.draw(path);
+            }
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Echo().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show how many notes are left to play back.</li>
+    <li>Let the tune be a real melody, with the notes of a song, one more each round.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/echo/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/echo/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "pop-and-bump", "number": "10", "title": "Pop and Bump",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "dice", "computer player", "ai", "circle", "sin", "cos", "angles", "position absolute", "percent", "css animation", "animationend", "reflow", "container query units"],
     "keep_finished": True,
     "intro": [

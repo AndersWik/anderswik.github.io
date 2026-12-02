@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "sea-battle", "number": "19", "title": "Sea Battle",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "sea battle", "battleship", "grid", "neighbors",
                  "random placement", "hunt and target", "probability", "computer player", "CSS grid", "localStorage"],
     "intro": [

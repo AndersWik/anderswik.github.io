@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "kvarn", "number": "06", "title": "Kvarn",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "\"nine men's morris\"", "canvas", "computer player", "ai", "minimax", "undo", "rules", "click on canvas"],
     "keep_finished": True,
     "intro": [

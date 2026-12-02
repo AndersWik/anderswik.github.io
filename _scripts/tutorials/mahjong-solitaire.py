@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "mahjong-solitaire", "number": "03", "title": "Mahjong Solitaire",
-    "chapter": "08", "chapter_title": "Solitaire",
+    "chapter": "09", "chapter_title": "Solitaire",
     "keywords": ["javascript", "game", "canvas", "mahjong", "mahjong solitaire", "tiles", "layers",
                  "solvable deal", "shuffle", "hint", "undo", "localStorage"],
     "intro": [

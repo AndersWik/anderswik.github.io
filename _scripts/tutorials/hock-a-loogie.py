@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "hock-a-loogie", "number": "11", "title": "Hock-A-Loogie",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "game loop", "images", "animation", "sprites", "mouse", "mousedown", "mouseup", "shiftKey", "timer", "levels"],
     "open": "<a href=\"/assets/hock-a-loogie/standalone.html\">Open the finished game</a>",
     "finished": "assets/hock-a-loogie/standalone.html",

@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "8-ball", "number": "03", "title": "Magic 8 ball",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "game", "random", "Math.random", "css animation", "keyframes", "form", "setTimeout"],
     "keep_finished": True,
     "intro": [

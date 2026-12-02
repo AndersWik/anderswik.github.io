@@ -1,0 +1,603 @@
+---
+layout: default
+title: "Fia"
+permalink: /tutorials/java/fia/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "Fia", "Swedish board game", "race game", "board", "rotation", "symmetry", "dice", "DieView", "computer player", "heuristic"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Fia</h1>
+<p>Fia (Fia med knuff), the Swedish race game on a cross-shaped board: two to four players race their four pieces round the track and into their home circles, and knock others back to their bases. It is built just like <a href="/tutorials/java/ludo/">Ludo</a>, on a board of 11 × 11, so this tutorial is short, and about the differences.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/fia/menu.webp" alt="The menu of Fia" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/fia/game.webp" alt="Fia running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>fia</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Fia.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>Dice.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>DieView.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Fia</code></pre>
+
+  <h2>Step 2: The board</h2>
+<pre><code class="language-java">static final int[][] RED_TRACK = {
+    {4, 0}, {4, 1}, {4, 2}, {4, 3}, {4, 4},  // in along the left arm
+    {3, 4}, {2, 4}, {1, 4}, {0, 4},          // up the top arm
+    {0, 5}};                                 // across its end</code></pre>
+{% raw %}<pre><code class="language-java">static final int[][] RED_HOME = {{5, 1}, {5, 2}, {5, 3}, {5, 4}};</code></pre>{% endraw %}
+<pre><code class="language-java">// Turn a square a quarter clockwise around the middle, `times` times.
+static int[] turn(int[] square, int times) {
+    int row = square[0], col = square[1];
+    for (int i = 0; i &lt; times; i++) {
+        int r = row;
+        row = col;
+        col = SIZE - 1 - r;
+    }
+    return new int[]{row, col};
+}</code></pre>
+  <p>The track is 40 circles, ten for each color. Again only red's quarter is written down, and turned round the middle for the others: on an 11 × 11 board, <code>(row, col)</code> becomes <code>(col, 10 - row)</code>.</p>
+
+  <h2>Step 3: The rules</h2>
+<pre><code class="language-java">private boolean canMove(int color, int index, int number) {
+    if (pieces[color][index] == BASE &amp;&amp; number != 6) return false;
+    int to = stepsAfter(color, index, number);
+    if (to &gt; LAST) return false;  // past the last home circle
+    for (int s : pieces[color]) if (s == to) return false;  // never onto your own piece
+    return true;
+}</code></pre>
+<pre><code class="language-java">private void move(int index) {
+    int color = current();
+    Integer d = dice;
+    if (d == null || winner != null || !canMove(color, index, d)) return;
+    int to = stepsAfter(color, index, d);
+    pieces[color][index] = to;
+    message = "";
+    Sound.play(Sound.Tone.of(600, 60, Sound.Wave.TRIANGLE, 0.12).attack(1));
+    if (to &lt;= LAST_ON_TRACK) {
+        for (int[] hit : piecesOn(trackIndex(color, to), color)) {
+            pieces[hit[0]][hit[1]] = BASE;
+            message = NAMES.get(color) + " knocks " + NAMES.get(hit[0]) + " back to base!";
+            Sound.play(Sound.Tone.of(400, 250, Sound.Wave.SAWTOOTH, 0.1).to(120));
+        }
+    }
+    boolean allHome = true;
+    for (int s : pieces[color]) allHome &amp;= isHome(s);
+    if (allHome) {
+        winner = color;
+        dice = null;
+        Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        update();
+    } else if (d == 6) {
+        message = (message + " " + NAMES.get(color) + " rolled a 6 and goes again.").trim();
+        startTurn(true);
+    } else {
+        nextPlayer();
+    }
+}</code></pre>
+  <p>A piece goes 39 steps round the track and then into its four home circles, steps 40 to 43. It needs the exact number to get to the last circle, and can't land on its own pieces. As in Ludo, a 6 brings a piece out and gives another roll, and with every piece in base you get three tries.</p>
+<pre><code class="language-java">private int scoreMove(int color, int index, int d) {
+    int from = pieces[color][index];
+    int to = stepsAfter(color, index, d);
+    if (isHome(from)) return 1;                                       // moving up inside home can wait
+    int score = to;                                                   // further along is better
+    if (from == BASE) score += 40;                                    // a new piece out
+    if (isHome(to)) {
+        score += 50;                                                  // home, nobody can hit it there
+    } else {
+        score += 60 * piecesOn(trackIndex(color, to), color).size();  // knock out
+        if (canBeHit(color, to)) score -= 40;                         // don't stop where you can be hit
+    }
+    if (from != BASE &amp;&amp; canBeHit(color, from)) score += 20;           // run away
+    return score;
+}</code></pre>
+  <p>The hard computer scores moves with the same rules of thumb as in Ludo.</p>
+
+  <h2>Step 4: Test it</h2>
+  <ul>
+    <li>Play two computers and watch: the hard one wins much more often.</li>
+    <li>Get a piece to the last home circle with the exact number.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Fia.java</strong></p>
+{% raw %}<pre><code class="language-java">// Fia: the Swedish race game. Roll the die and move your four pieces
+// around the cross-shaped track and into your home circles.
+//
+// The board is 11 x 11 squares, and only some of them have circles. Only
+// red's quarter is written down (its part of the track, its home circles
+// and its base); the other colors get the same circles turned around the
+// middle. A piece's place is the number of steps it has gone: BASE before
+// it is out, 0 to 39 on the track, then 40 to 43 in its home circles.
+
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+
+public class Fia extends Game {
+    static final int SIZE = 11;            // the board is 11 by 11 squares
+    static final int TRACK = 40;           // circles in the track
+    static final int LAST_ON_TRACK = 39;   // a piece goes 39 steps around the track,
+    static final int LAST = 43;            // then into its home circles: steps 40 to 43
+    static final int BASE = -1;            // a piece that hasn't come out yet
+    static final int COMPUTER_DELAY = 600;
+    static final double BOARD = 440, PAD = BOARD * 0.022, STEP = (BOARD - 2 * PAD) / SIZE;
+
+    static final List&lt;String&gt; NAMES = List.of("Red", "Blue", "Green", "Yellow");  // in turn order
+    static final Color[] STRONG = {new Color(0xd93a3a), new Color(0x2f6fd6), new Color(0x2e9e4f), new Color(0xe8b923)};
+
+    static final int[][] RED_TRACK = {
+        {4, 0}, {4, 1}, {4, 2}, {4, 3}, {4, 4},  // in along the left arm
+        {3, 4}, {2, 4}, {1, 4}, {0, 4},          // up the top arm
+        {0, 5}};                                 // across its end
+    static final int[][] RED_HOME = {{5, 1}, {5, 2}, {5, 3}, {5, 4}};
+    static final int[][] RED_BASE = {{0, 0}, {0, 1}, {1, 0}, {1, 1}};
+
+    // Turn a square a quarter clockwise around the middle, `times` times.
+    static int[] turn(int[] square, int times) {
+        int row = square[0], col = square[1];
+        for (int i = 0; i &lt; times; i++) {
+            int r = row;
+            row = col;
+            col = SIZE - 1 - r;
+        }
+        return new int[]{row, col};
+    }
+
+    static final List&lt;int[]&gt; TRACK_SQUARES = new ArrayList&lt;&gt;();
+    static {
+        for (int q = 0; q &lt; 4; q++) for (int[] s : RED_TRACK) TRACK_SQUARES.add(turn(s, q));
+    }
+
+    private final List&lt;String&gt; modeKeys = List.of("easy", "hard", "pvp", "pvp4");
+    private final Random random = new Random();
+    private String mode = "easy";
+
+    private List&lt;Integer&gt; players = new ArrayList&lt;&gt;();  // the colors in this game (0-3)
+    private int[][] pieces = new int[4][4];
+    private int turnIndex = 0;
+    private Integer dice = null;  // the number to move, or null when it's time to roll
+    private int lastRoll = 6, triesLeft = 0, game = 0;
+    private Integer winner = null;
+    private String message = "";
+    private boolean started = false;
+    private Timer computer;
+
+    private BoardView boardView;
+    private DieView die;
+    private Ui.Button rollButton;
+    private Ui.Text statusText, messageText;
+
+    public Fia() {
+        super("Fia");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; winner == null; }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "easy");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play against", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        List&lt;String&gt; names = List.of("Three computers (easy)", "Three computers (hard)", "A friend", "Three friends");
+        List&lt;Ui.Button&gt; buttons = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; names.size(); i++) {
+            int index = i;
+            Ui.Button b = Ui.button(names.get(i), modeKeys.get(i).equals(mode) ? Ui.Style.DARK : Ui.Style.OUTLINE, 14, null);
+            b.addActionListener(e -&gt; {
+                mode = modeKeys.get(index);
+                prefs.put("mode", mode);
+                for (int j = 0; j &lt; buttons.size(); j++) buttons.get(j).style(j == index ? Ui.Style.DARK : Ui.Style.OUTLINE);
+            });
+            buttons.add(b);
+            menu.add(b);
+            menu.add(Ui.gap(4));
+        }
+    }
+
+    private String kind(int color) {
+        return switch (mode) {
+            case "easy" -&gt; color == 0 ? "human" : "easy";
+            case "hard" -&gt; color == 0 ? "human" : "hard";
+            case "pvp" -&gt; color == 0 || color == 2 ? "human" : null;
+            default -&gt; "human";
+        };
+    }
+
+    @Override protected void onNewGame() {
+        if (computer != null) computer.stop();
+        game++;
+        players = new ArrayList&lt;&gt;();
+        for (int c = 0; c &lt; 4; c++) if (kind(c) != null) players.add(c);
+        pieces = new int[4][4];
+        for (int[] p : pieces) java.util.Arrays.fill(p, BASE);
+        turnIndex = 0;
+        winner = null;
+        message = "";
+        lastRoll = 6;
+        started = true;
+        startTurn(false);
+    }
+
+    @Override protected void onLeaveGame() {
+        if (computer != null) computer.stop();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        if (!started) onNewGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Fia"));
+        boardView = new BoardView();
+        card.add(boardView);
+        die = new DieView(6, lastRoll, 64);
+        rollButton = Ui.button("Roll", Ui.Style.BLACK, 18, this::roll).compact();
+        rollButton.setFont(Ui.font(18, true));
+        rollButton.setBorder(new EmptyBorder(10, 34, 10, 34));
+        card.add(Ui.gap(14));
+        card.add(Ui.inline(16, die, rollButton));
+        statusText = Ui.text("", 18, Ui.TEXT);
+        card.add(Ui.gap(12));
+        card.add(statusText);
+        messageText = Ui.text(" ", 15, new Color(0xc25e00));
+        card.add(messageText);
+        card.add(Ui.gap(6));
+        card.add(Ui.button("New game", Ui.Style.BLACK, 16, () -&gt; {
+            onNewGame();
+            show();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Each player has four pieces in their base, in their corner. Red starts, and the turn goes clockwise.",
+            "Coming out: roll a 6 to move a piece out to your start circle, the circle in your color at the end of the arm by your base. With no pieces out, you get three tries to roll a 6.",
+            "Moving: click one of your blinking pieces to move it as many circles as the die shows, clockwise around the board. If no piece can move, the turn goes on to the next player.",
+            "Rolling a 6 gives you another roll. The space bar rolls too.",
+            "One piece per circle: you can never land on your own piece.",
+            "Knocking out: land on another player's piece, and it goes back to its base.",
+            "Going home: after one lap, your pieces go in along the middle of the arm where they started, on the four home circles in your color. You can't go past the last one.",
+            "Winning: the first player with all four pieces in the home circles wins.")));
+        card.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_SPACE, 0), "roll");
+        card.getActionMap().put("roll", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (!isComputersTurn()) roll();
+            }
+        });
+        show();
+        boardView.startLoop();
+        if (isComputersTurn()) computerSoon();
+        return page.root();
+    }
+
+    // --- The board -------------------------------------------------------------------------
+
+    private int current() {
+        return players.get(turnIndex);
+    }
+
+    private static int trackIndex(int color, int steps) {
+        return (color * RED_TRACK.length + steps) % TRACK;
+    }
+
+    private int[] squareOf(int color, int index) {
+        int steps = pieces[color][index];
+        if (steps == BASE) return turn(RED_BASE[index], color);
+        if (steps &lt;= LAST_ON_TRACK) return TRACK_SQUARES.get(trackIndex(color, steps));
+        return turn(RED_HOME[steps - LAST_ON_TRACK - 1], color);
+    }
+
+    private static boolean isHome(int steps) {
+        return steps &gt; LAST_ON_TRACK;
+    }
+
+    private int stepsAfter(int color, int index, int number) {
+        int steps = pieces[color][index];
+        return steps == BASE ? 0 : steps + number;
+    }
+
+    private boolean canMove(int color, int index, int number) {
+        if (pieces[color][index] == BASE &amp;&amp; number != 6) return false;
+        int to = stepsAfter(color, index, number);
+        if (to &gt; LAST) return false;  // past the last home circle
+        for (int s : pieces[color]) if (s == to) return false;  // never onto your own piece
+        return true;
+    }
+
+    private List&lt;Integer&gt; movablePieces(int color, int number) {
+        List&lt;Integer&gt; list = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 4; i++) if (canMove(color, i, number)) list.add(i);
+        return list;
+    }
+
+    // The other players' pieces on track square `where`, as {color, index}.
+    private List&lt;int[]&gt; piecesOn(int where, int color) {
+        List&lt;int[]&gt; found = new ArrayList&lt;&gt;();
+        for (int other : players) {
+            if (other == color) continue;
+            for (int index = 0; index &lt; 4; index++) {
+                int steps = pieces[other][index];
+                if (steps != BASE &amp;&amp; steps &lt;= LAST_ON_TRACK &amp;&amp; trackIndex(other, steps) == where) found.add(new int[]{other, index});
+            }
+        }
+        return found;
+    }
+
+    private boolean onlyInBase(int color) {
+        for (int s : pieces[color]) if (s != BASE &amp;&amp; !isHome(s)) return false;
+        return true;
+    }
+
+    // --- Turns -----------------------------------------------------------------------------
+
+    private void startTurn(boolean update) {
+        dice = null;
+        triesLeft = onlyInBase(current()) ? 3 : 1;
+        if (update) update();
+    }
+
+    private void nextPlayer() {
+        turnIndex = (turnIndex + 1) % players.size();
+        startTurn(true);
+    }
+
+    private void roll() {
+        if (winner != null || dice != null) return;
+        int color = current();
+        int number = random.nextInt(6) + 1;
+        lastRoll = number;
+        die.value = number;
+        die.tilt = random.nextDouble() * 20 - 10;
+        die.repaint();
+        Sound.play(Sound.Tone.of(300, 60, Sound.Wave.SQUARE, 0.08).to(500));
+        triesLeft--;
+        message = "";
+        if (!movablePieces(color, number).isEmpty()) {
+            dice = number;
+            update();
+        } else if (triesLeft &gt; 0) {
+            message = NAMES.get(color) + " rolled " + number + ". Try again!";
+            update();
+        } else {
+            message = NAMES.get(color) + " rolled " + number + " and can't move.";
+            nextPlayer();
+        }
+    }
+
+    private void move(int index) {
+        int color = current();
+        Integer d = dice;
+        if (d == null || winner != null || !canMove(color, index, d)) return;
+        int to = stepsAfter(color, index, d);
+        pieces[color][index] = to;
+        message = "";
+        Sound.play(Sound.Tone.of(600, 60, Sound.Wave.TRIANGLE, 0.12).attack(1));
+        if (to &lt;= LAST_ON_TRACK) {
+            for (int[] hit : piecesOn(trackIndex(color, to), color)) {
+                pieces[hit[0]][hit[1]] = BASE;
+                message = NAMES.get(color) + " knocks " + NAMES.get(hit[0]) + " back to base!";
+                Sound.play(Sound.Tone.of(400, 250, Sound.Wave.SAWTOOTH, 0.1).to(120));
+            }
+        }
+        boolean allHome = true;
+        for (int s : pieces[color]) allHome &amp;= isHome(s);
+        if (allHome) {
+            winner = color;
+            dice = null;
+            Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+            update();
+        } else if (d == 6) {
+            message = (message + " " + NAMES.get(color) + " rolled a 6 and goes again.").trim();
+            startTurn(true);
+        } else {
+            nextPlayer();
+        }
+    }
+
+    private boolean isComputersTurn() {
+        return winner == null &amp;&amp; !players.isEmpty() &amp;&amp; !"human".equals(kind(current()));
+    }
+
+    private void update() {
+        show();
+        if (isComputersTurn()) computerSoon();
+    }
+
+    private void computerSoon() {
+        int thisGame = game;
+        computer = Ui.later(COMPUTER_DELAY, () -&gt; {
+            if (thisGame == game &amp;&amp; isComputersTurn()) computerStep();
+        });
+    }
+
+    private void computerStep() {
+        Integer d = dice;
+        if (d == null) {
+            roll();
+            return;
+        }
+        int color = current();
+        List&lt;Integer&gt; choices = movablePieces(color, d);
+        int best = choices.get(random.nextInt(choices.size()));
+        if ("hard".equals(kind(color))) {
+            int bestScore = Integer.MIN_VALUE;
+            for (int c : choices) {
+                int s = scoreMove(color, c, d);
+                if (s &gt; bestScore) {
+                    bestScore = s;
+                    best = c;
+                }
+            }
+        }
+        move(best);
+    }
+
+    private int scoreMove(int color, int index, int d) {
+        int from = pieces[color][index];
+        int to = stepsAfter(color, index, d);
+        if (isHome(from)) return 1;                                       // moving up inside home can wait
+        int score = to;                                                   // further along is better
+        if (from == BASE) score += 40;                                    // a new piece out
+        if (isHome(to)) {
+            score += 50;                                                  // home, nobody can hit it there
+        } else {
+            score += 60 * piecesOn(trackIndex(color, to), color).size();  // knock out
+            if (canBeHit(color, to)) score -= 40;                         // don't stop where you can be hit
+        }
+        if (from != BASE &amp;&amp; canBeHit(color, from)) score += 20;           // run away
+        return score;
+    }
+
+    private boolean canBeHit(int color, int steps) {
+        int where = trackIndex(color, steps);
+        for (int other : players) {
+            if (other == color) continue;
+            for (int otherSteps : pieces[other]) {
+                if (otherSteps == BASE) {
+                    if (trackIndex(other, 0) == where) return true;  // comes out on a 6
+                } else if (!isHome(otherSteps)) {
+                    int distance = (where - trackIndex(other, otherSteps) + TRACK) % TRACK;
+                    if (distance &gt;= 1 &amp;&amp; distance &lt;= 6 &amp;&amp; otherSteps + distance &lt;= LAST_ON_TRACK) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void clickSquare(int row, int col) {
+        if (dice == null || isComputersTurn()) return;
+        int color = current();
+        for (int index : movablePieces(color, dice)) {
+            int[] s = squareOf(color, index);
+            if (s[0] == row &amp;&amp; s[1] == col) {
+                move(index);
+                return;
+            }
+        }
+    }
+
+    // --- Showing it ------------------------------------------------------------------------
+
+    private void show() {
+        if (boardView == null) return;
+        int color = current();
+        die.value = lastRoll;
+        die.pipColor = STRONG[color];
+        die.repaint();
+        rollButton.colors(color == 3 ? new Color(0xc99a0e) : STRONG[color], Color.WHITE).edge(null, 0).radius(12);
+        Ui.enabled(rollButton, winner == null &amp;&amp; !isComputersTurn() &amp;&amp; dice == null);
+        if (winner != null) statusText.setText(NAMES.get(winner) + " wins!");
+        else if (isComputersTurn()) statusText.setText(NAMES.get(color) + " is playing...");
+        else if (dice == null) statusText.setText(NAMES.get(color) + "'s turn: roll the die.");
+        else statusText.setText(NAMES.get(color) + " rolled " + dice + ": click a piece to move.");
+        messageText.setText(message.isEmpty() ? " " : message);
+        boardView.repaint();
+    }
+
+    final class BoardView extends CanvasView {
+        private final Color[][] circles = new Color[SIZE][SIZE];  // the color of each circle, or null for no circle
+
+        BoardView() {
+            super(BOARD, BOARD);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            for (int q = 0; q &lt; 4; q++) {
+                for (int[] t : RED_TRACK) {
+                    int[] s = turn(t, q);
+                    circles[s[0]][s[1]] = Color.WHITE;
+                }
+                for (int[] h : RED_HOME) {
+                    int[] s = turn(h, q);
+                    circles[s[0]][s[1]] = STRONG[q];
+                }
+                for (int[] b : RED_BASE) {
+                    int[] s = turn(b, q);
+                    circles[s[0]][s[1]] = STRONG[q];
+                }
+                int[] start = turn(RED_TRACK[0], q);
+                circles[start[0]][start[1]] = STRONG[q];
+            }
+            circles[5][5] = new Color(0x222222);
+        }
+
+        // Only the blinking needs drawing again and again.
+        @Override protected void update(double dt) {}
+
+        private double cx(int c) {
+            return PAD + (c + 0.5) * STEP;
+        }
+
+        private double cy(int r) {
+            return PAD + (r + 0.5) * STEP;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action != UP) return;
+            int c = (int) ((x - PAD) / STEP), r = (int) ((y - PAD) / STEP);
+            if (r &gt;= 0 &amp;&amp; r &lt; SIZE &amp;&amp; c &gt;= 0 &amp;&amp; c &lt; SIZE) clickSquare(r, c);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Graphics2D g = ctx.graphics();
+            double s = STEP;
+            g.setColor(new Color(0xf3dfa8));
+            g.fill(new java.awt.geom.RoundRectangle2D.Double(0, 0, BOARD, BOARD, 24, 24));
+            double radius = s * 0.45;
+            for (int r = 0; r &lt; SIZE; r++) {
+                for (int c = 0; c &lt; SIZE; c++) {
+                    if (circles[r][c] == null) continue;
+                    dot(g, cx(c), cy(r), radius, circles[r][c]);
+                    g.setStroke(new BasicStroke(2));
+                    g.setColor(new Color(0x5a4a2a));
+                    g.draw(new Ellipse2D.Double(cx(c) - radius + 1, cy(r) - radius + 1, 2 * radius - 2, 2 * radius - 2));
+                }
+            }
+            if (players.isEmpty()) return;
+            // The pieces: balls with a light spot.
+            int color = current();
+            Integer d = dice;
+            boolean humanMoves = !isComputersTurn() &amp;&amp; d != null;
+            double t = (System.currentTimeMillis() % 1600) / 1600.0;
+            double phase = t &lt; 0.5 ? t * 2 : 2 - t * 2;
+            double ball = s * 0.34;
+            for (int who : players) {
+                for (int i = 0; i &lt; 4; i++) {
+                    int[] sq = squareOf(who, i);
+                    double x = cx(sq[1]), y = cy(sq[0]);
+                    if (humanMoves &amp;&amp; who == color &amp;&amp; canMove(who, i, d)) dot(g, x, y, ball + s * (0.04 + 0.08 * (1 - phase)), new Color(0x222222));
+                    dot(g, x, y + 1, ball, new Color(0, 0, 0, 0x60));
+                    dot(g, x, y, ball, Color.WHITE);
+                    dot(g, x, y, ball - 2, STRONG[who]);
+                    g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Double(x - ball * 0.3, y - ball * 0.3), (float) (ball * 0.9),
+                        new float[]{0, 1}, new Color[]{new Color(255, 255, 255, 0x99), new Color(255, 255, 255, 0)}));
+                    g.fill(new Ellipse2D.Double(x - ball + 2, y - ball + 2, 2 * ball - 4, 2 * ball - 4));
+                }
+            }
+        }
+
+        private void dot(Graphics2D g, double cx, double cy, double r, Color color) {
+            g.setColor(color);
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Fia().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Put the three games, Ludo, Fia and Pop and Bump, on one shared class for the rules, with only the boards different.</li>
+    <li>Add a rule from your family's way of playing.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/fia/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/fia/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

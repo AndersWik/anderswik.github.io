@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "space-fighter", "number": "04", "title": "Space fighter",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "circles", "collision", "enemy types", "power-ups", "stars", "sin", "cos", "health bar", "levels", "shadowBlur", "vector graphics", "particles", "Web Audio"],
     "intro": [
         "Fly your ship through five levels of enemies. Shoot them, dodge them and their bullets, and catch power-ups. Each level brings a new kind of enemy or power-up, and the stars rush past between levels. If your health runs out, the game is over. It looks and sounds like an old arcade game, the same as <a href=\"/tutorials/web/rock-blaster/\">Rock Blaster</a>: thin glowing lines, sparks, and blips and booms.",

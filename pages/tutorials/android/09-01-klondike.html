@@ -1,0 +1,754 @@
+---
+layout: default
+title: "Klondike"
+permalink: /tutorials/android/klondike/
+chapter: "09"
+chapter_title: "Solitaire"
+keywords: [kotlin, android, klondike, solitaire, patience, cards, drag and drop, onTouchEvent, MotionEvent, ACTION_MOVE, undo, JSON, SharedPreferences, Runnable, timer, RectF]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Klondike</h1>
+<p>Klondike, the solitaire most people just call Solitaire: build the four foundations from ace to king by suit, moving cards between seven columns in falling order and alternate colors. Turn one or three cards at a time from the stock. Drag the cards, or tap one to send it where it fits best. With undo, a clock, and a Finish button that sends everything home when the game is as good as won.</p>
+  <p>It is the first game in these tutorials where you <strong>drag</strong> things with your finger.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/klondike/menu.webp" alt="The menu of Klondike" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/klondike/game.webp" alt="Klondike running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.klondike</code> and the app name <strong>Klondike</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.klondike</code>.</p>
+
+  <h2>Step 2: Piles with names</h2>
+<pre><code class="language-kotlin">private class Card(val card: PlayingCard, var up: Boolean = false) {
+    val rank get() = card.rank
+    val suit get() = card.suit
+    val red get() = card.red
+}</code></pre>
+<pre><code class="language-kotlin">private val names = listOf("stock", "waste", "f0", "f1", "f2", "f3", "t0", "t1", "t2", "t3", "t4", "t5", "t6")</code></pre>
+  <p>Every pile has a name: <code>stock</code>, <code>waste</code>, <code>f0</code> to <code>f3</code> for the foundations and <code>t0</code> to <code>t6</code> for the columns. The piles are a map from name to a list of cards, with the top card last. A card from <code>Cards.kt</code> is wrapped in our own <code>Card</code>, which also knows whether it is face up.</p>
+<pre><code class="language-kotlin">private fun newGame() {
+    finishing = false
+    handler.removeCallbacks(finishStep)
+    val deck = Cards.deck().map { Card(it) }.toMutableList()
+    piles = HashMap()
+    names.forEach { piles[it] = mutableListOf() }
+    for (i in 0 until 7) {
+        piles["t$i"] = MutableList(i + 1) { deck.removeAt(0) }
+        pile("t$i").last().up = true
+    }
+    piles["stock"] = deck // the 24 cards that are left
+    moves = 0; seconds = 0; started = false; won = false
+    history.clear()
+    status = "Drag the cards, or tap a card to move it."
+    save()
+}</code></pre>
+
+  <h2>Step 3: The rules</h2>
+<pre><code class="language-kotlin">private fun canPlace(cards: List&lt;Card&gt;, name: String): Boolean {
+    val p = pile(name)
+    val first = cards[0]
+    if (name[0] == 'f') {
+        if (cards.size != 1) return false
+        val t = p.lastOrNull() ?: return first.rank == 1
+        return first.suit == t.suit &amp;&amp; first.rank == t.rank + 1
+    }
+    if (name[0] == 't') {
+        val under = p.lastOrNull() ?: return first.rank == 13
+        return under.up &amp;&amp; under.red != first.red &amp;&amp; under.rank == first.rank + 1
+    }
+    return false // nothing can be put on the stock or the waste
+}</code></pre>
+<pre><code class="language-kotlin">private fun canPickUp(name: String, index: Int): Boolean {
+    val p = pile(name)
+    if (index &lt; 0 || index &gt;= p.size || !p[index].up) return false
+    if (name == "waste" || name[0] == 'f') return index == p.size - 1
+    return name[0] == 't'
+}</code></pre>
+  <p>On a foundation, one card at a time: an ace on an empty one, or the next card of the same suit. On a column, a run of cards whose first card is one lower than the column's top card and the other color, or a king on an empty column. From a column, any face-up card can be picked up, with the cards on top of it.</p>
+<pre><code class="language-kotlin">private fun moveCards(from: String, index: Int, to: String) {
+    remember()
+    val moving = pile(from).subList(index, pile(from).size).toList()
+    repeat(moving.size) { pile(from).removeAt(index) }
+    pile(to).addAll(moving)
+    if (from[0] == 't') top(from)?.up = true
+    afterMove()
+}</code></pre>
+<pre><code class="language-kotlin">private fun dealFromStock() {
+    if (pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty()) return
+    remember()
+    if (pile("stock").isEmpty()) {
+        // Turn the waste over to make a new stock.
+        piles["stock"] = pile("waste").reversed().onEach { it.up = false }.toMutableList()
+        piles["waste"] = mutableListOf()
+    } else {
+        repeat(draw) {
+            if (pile("stock").isNotEmpty()) {
+                val c = pile("stock").removeAt(pile("stock").size - 1)
+                c.up = true
+                pile("waste").add(c)
+            }
+        }
+    }
+    afterMove()
+}</code></pre>
+
+  <h2>Step 4: Undo</h2>
+<pre><code class="language-kotlin">private fun stateJson(): JSONObject {
+    val p = JSONObject()
+    piles.forEach { (name, cards) -&gt;
+        p.put(name, JSONArray().apply { cards.forEach { put(JSONObject().put("r", it.rank).put("s", it.suit).put("u", it.up)) } })
+    }
+    return JSONObject().put("piles", p).put("moves", moves)
+}</code></pre>
+<pre><code class="language-kotlin">private fun remember() {
+    history.add(stateJson().toString())
+    if (history.size &gt; MAX_UNDO) history.removeAt(0)
+}</code></pre>
+<pre><code class="language-kotlin">private fun undo() {
+    if (history.isEmpty() || won) return
+    finishing = false
+    handler.removeCallbacks(finishStep)
+    readState(JSONObject(history.removeAt(history.size - 1)))
+    save()
+    render()
+}</code></pre>
+  <p>Before every move, the whole game is written as JSON and kept in <code>history</code>. Undo reads the last one back. It is simple, and with a deck of cards small enough. The same JSON is saved in the preferences after every move, so a game can be continued later.</p>
+
+  <h2>Step 5: Tapping and dragging</h2>
+<pre><code class="language-kotlin">override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (won || finishing) return true
+    when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            val at = hit(event.x, event.y) ?: return true
+            if (at.first == "stock") {
+                dealFromStock()
+                return true
+            }
+            if (!canPickUp(at.first, at.second)) return true
+            pressFrom = at.first
+            pressIndex = at.second
+            pressX = event.x; pressY = event.y
+            grabDx = event.x - at.third.left
+            grabDy = event.y - at.third.top
+            dragging = false
+            parent.requestDisallowInterceptTouchEvent(true)
+        }
+        MotionEvent.ACTION_MOVE -&gt; {
+            if (pressFrom == null) return true
+            if (!dragging &amp;&amp; hypot(event.x - pressX, event.y - pressY) &lt; DRAG_START * resources.displayMetrics.density) return true
+            dragging = true
+            dragX = event.x; dragY = event.y
+            invalidate()
+        }
+        MotionEvent.ACTION_UP -&gt; {
+            val from = pressFrom ?: return true
+            pressFrom = null
+            parent.requestDisallowInterceptTouchEvent(false)
+            performClick()
+            if (!dragging) {
+                if (!smartMove(from, pressIndex)) shake()
+                return true
+            }
+            dragging = false
+            val to = dropTarget(from, event.x - grabDx, event.y - grabDy)
+            if (to != null) moveCards(from, pressIndex, to) else invalidate()
+        }
+        MotionEvent.ACTION_CANCEL -&gt; {
+            pressFrom = null
+            dragging = false
+            invalidate()
+        }
+    }
+    return true
+}</code></pre>
+  <p>A touch on a card remembers where it was, and where on the card the finger is. If the finger moves more than a few dp, it is a drag: the card and the ones on it follow the finger, drawn at <code>dragX</code>, <code>dragY</code>. If it lifts without moving, it is a tap. <code>requestDisallowInterceptTouchEvent</code> keeps the page from scrolling during a drag.</p>
+<pre><code class="language-kotlin">// The pile the dragged card overlaps most, among those it may go on.
+private fun dropTarget(from: String, left: Float, top: Float): String? {
+    val em = em()
+    val held = RectF(left, top, left + 4.6f * em, top + 6.6f * em)
+    val moving = pile(from).subList(pressIndex, pile(from).size).toList()
+    var best: String? = null
+    var bestArea = 0f
+    for (name in names) {
+        if (name == from || !canPlace(moving, name)) continue
+        val last = cardRects.lastOrNull { it.first == name }?.third ?: pileRect(name)
+        val w = min(held.right, last.right) - max(held.left, last.left)
+        val h = min(held.bottom, last.bottom) - max(held.top, last.top)
+        val area = if (w &gt; 0 &amp;&amp; h &gt; 0) w * h else 0f
+        if (area &gt; bestArea) { best = name; bestArea = area }
+    }
+    return best
+}</code></pre>
+  <p>When a card is dropped, it goes to the pile it overlaps most, among the piles it may go on. If none, it goes back.</p>
+<pre><code class="language-kotlin">// Where a tapped card goes: home first, then a column with cards, then an empty one.
+private fun smartMove(from: String, index: Int): Boolean {
+    val moving = pile(from).subList(index, pile(from).size).toList()
+    val targets = mutableListOf&lt;String&gt;()
+    if (moving.size == 1 &amp;&amp; from[0] != 'f') targets += foundations
+    val others = columns.filter { it != from }
+    targets += others.filter { pile(it).isNotEmpty() }
+    // A king that is already at the bottom of a column stays there.
+    if (!(from[0] == 't' &amp;&amp; index == 0)) targets += others.filter { pile(it).isEmpty() }
+    val to = targets.find { canPlace(moving, it) } ?: return false
+    moveCards(from, index, to)
+    return true
+}</code></pre>
+  <p>A tap sends a card home if it can, else to a column with cards, else to an empty column. If it can't go anywhere, the board gives a small shake.</p>
+
+  <h2>Step 6: Finishing</h2>
+<pre><code class="language-kotlin">// Finish is offered when every card is face up and the stock is empty.
+private fun canFinish() = !won &amp;&amp; pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty() &amp;&amp;
+    columns.all { c -&gt; pile(c).all { it.up } }</code></pre>
+<pre><code class="language-kotlin">private val finishStep = object : Runnable {
+    override fun run() {
+        if (!finishing) return
+        // Send home the lowest card that can go.
+        var best: String? = null
+        for (c in columns) {
+            val card = top(c) ?: continue
+            if ((best == null || card.rank &lt; top(best)!!.rank) &amp;&amp; foundations.any { canPlace(listOf(card), it) }) best = c
+        }
+        if (best == null) { finishing = false; return }
+        smartMove(best, pile(best).size - 1)
+        handler.postDelayed(this, 90)
+    }
+}</code></pre>
+  <p>When the stock is empty and every card is face up, the game is won: all that is left is moving cards home. Finish does that for you, the lowest card first, one every 90 milliseconds.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Drag a card onto a column where it doesn't fit: it goes back.</li>
+    <li>Tap an ace: it flies home.</li>
+    <li>Make a few moves and undo them all.</li>
+    <li>Close the game and open it again: it is where you left it, clock and all.</li>
+    <li>Choose "Draw 3" on the menu: three cards turn at a time.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/klondike/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.klondike
+
+// Klondike solitaire.
+//
+// The piles have names: "stock" (face down, top left), "waste" (the cards
+// turned over from it), "f0"-"f3" (the four foundations, ace to king by
+// suit) and "t0"-"t6" (the seven columns). Each pile is a list of cards,
+// with the top card last.
+//
+// A tap sends a card to where it fits best: home to a foundation if it
+// can, otherwise onto another column. A drag puts it where it is dropped.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+class MainActivity : GameActivity() {
+
+    private class Card(val card: PlayingCard, var up: Boolean = false) {
+        val rank get() = card.rank
+        val suit get() = card.suit
+        val red get() = card.red
+    }
+
+    private val names = listOf("stock", "waste", "f0", "f1", "f2", "f3", "t0", "t1", "t2", "t3", "t4", "t5", "t6")
+    private val columns = (0 until 7).map { "t$it" }
+    private val foundations = (0 until 4).map { "f$it" }
+
+    private var piles = HashMap&lt;String, MutableList&lt;Card&gt;&gt;()
+    private var draw = 1
+    private var moves = 0
+    private var seconds = 0
+    private var started = false
+    private var won = false
+    private var history = mutableListOf&lt;String&gt;() // the game before each move, for Undo
+    private var finishing = false
+    private var status = "Drag the cards, or tap a card to move it."
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var board: BoardView
+    private lateinit var countsText: TextView
+    private lateinit var statusText: TextView
+    private lateinit var undoButton: Button
+    private lateinit var finishButton: Button
+
+    override val canContinue get() = load(peek = true)
+
+    override fun menuOptions(menu: LinearLayout) {
+        draw = prefs.getInt("draw", 1)
+        menu.addView(choice("Draw", listOf("1 card", "3 cards"), if (draw == 3) 1 else 0) {
+            draw = if (it == 1) 3 else 1
+            prefs.edit().putInt("draw", draw).apply()
+        })
+    }
+
+    override fun onNewGame() = newGame()
+
+    override fun onLeaveGame() {
+        handler.removeCallbacksAndMessages(null)
+        finishing = false
+        save()
+    }
+
+    override fun buildGame(): View {
+        if (piles.isEmpty() &amp;&amp; !load()) newGame()
+        val (page, card) = page()
+        card.addView(title("Klondike"))
+        val bar = row(Gravity.CENTER_VERTICAL)
+        countsText = text("", 18f, C.TEXT, gravity = Gravity.START).apply { fontFeatureSettings = "tnum" }
+        bar.addView(countsText, LinearLayout.LayoutParams(0, WRAP, 1f))
+        undoButton = button("Undo", Style.BLACK, 15f) { undo() }
+        bar.addView(undoButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        bar.addView(button("New game", Style.BLACK, 15f) { newGame(); render() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) })
+        card.addView(bar, lp().apply { bottomMargin = dp(10) })
+        board = BoardView(this)
+        card.addView(board, LinearLayout.LayoutParams(MATCH, WRAP))
+        statusText = text(status, 16f, C.TEXT).margins(0, 10, 0, 0)
+        card.addView(statusText)
+        finishButton = mainButton("Finish: send all cards home") { finishGame() }
+        card.addView(finishButton, lp().apply { topMargin = dp(8) })
+        card.addView(rules(listOf(
+            "Move all 52 cards to the four piles at the top right, one pile for each suit, from the ace up to the king.",
+            "In the seven columns, put a card on one that is one higher and the other color: a red 9 on a black 10. You can move a whole run of cards at once.",
+            "Only a king, or a run that starts with a king, can go in an empty column.",
+            "When a column's face-up cards are moved away, the card under them turns over.",
+            "Tap the pile at the top left to turn over 1 or 3 new cards. When it is empty, tap it again to start it over.",
+            "Tap a card to send it where it fits best: home to its pile if it can, otherwise to a column. Or drag it where you want it.",
+            "Your game is saved, so you can come back to it later.",
+        )))
+        render()
+        handler.post(clock)
+        return page
+    }
+
+    // The clock starts with the first move.
+    private val clock = object : Runnable {
+        override fun run() {
+            if (started &amp;&amp; !won) {
+                seconds++
+                if (::countsText.isInitialized) countsText.text = "Moves $moves · ${timeString(seconds)}"
+                if (seconds % 10 == 0) save()
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    // --- The game ----------------------------------------------------------------------
+
+    private fun pile(name: String) = piles.getValue(name)
+    private fun top(name: String) = pile(name).lastOrNull()
+
+    private fun newGame() {
+        finishing = false
+        handler.removeCallbacks(finishStep)
+        val deck = Cards.deck().map { Card(it) }.toMutableList()
+        piles = HashMap()
+        names.forEach { piles[it] = mutableListOf() }
+        for (i in 0 until 7) {
+            piles["t$i"] = MutableList(i + 1) { deck.removeAt(0) }
+            pile("t$i").last().up = true
+        }
+        piles["stock"] = deck // the 24 cards that are left
+        moves = 0; seconds = 0; started = false; won = false
+        history.clear()
+        status = "Drag the cards, or tap a card to move it."
+        save()
+    }
+
+    private fun canPlace(cards: List&lt;Card&gt;, name: String): Boolean {
+        val p = pile(name)
+        val first = cards[0]
+        if (name[0] == 'f') {
+            if (cards.size != 1) return false
+            val t = p.lastOrNull() ?: return first.rank == 1
+            return first.suit == t.suit &amp;&amp; first.rank == t.rank + 1
+        }
+        if (name[0] == 't') {
+            val under = p.lastOrNull() ?: return first.rank == 13
+            return under.up &amp;&amp; under.red != first.red &amp;&amp; under.rank == first.rank + 1
+        }
+        return false // nothing can be put on the stock or the waste
+    }
+
+    private fun canPickUp(name: String, index: Int): Boolean {
+        val p = pile(name)
+        if (index &lt; 0 || index &gt;= p.size || !p[index].up) return false
+        if (name == "waste" || name[0] == 'f') return index == p.size - 1
+        return name[0] == 't'
+    }
+
+    private fun remember() {
+        history.add(stateJson().toString())
+        if (history.size &gt; MAX_UNDO) history.removeAt(0)
+    }
+
+    private fun moveCards(from: String, index: Int, to: String) {
+        remember()
+        val moving = pile(from).subList(index, pile(from).size).toList()
+        repeat(moving.size) { pile(from).removeAt(index) }
+        pile(to).addAll(moving)
+        if (from[0] == 't') top(from)?.up = true
+        afterMove()
+    }
+
+    private fun dealFromStock() {
+        if (pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty()) return
+        remember()
+        if (pile("stock").isEmpty()) {
+            // Turn the waste over to make a new stock.
+            piles["stock"] = pile("waste").reversed().onEach { it.up = false }.toMutableList()
+            piles["waste"] = mutableListOf()
+        } else {
+            repeat(draw) {
+                if (pile("stock").isNotEmpty()) {
+                    val c = pile("stock").removeAt(pile("stock").size - 1)
+                    c.up = true
+                    pile("waste").add(c)
+                }
+            }
+        }
+        afterMove()
+    }
+
+    private fun afterMove() {
+        moves++
+        started = true
+        if (foundations.all { pile(it).size == 13 }) {
+            won = true
+            finishing = false
+            status = "You won in $moves moves and ${timeString(seconds)}! Press New game to play again."
+            prefs.edit().putInt("wins", prefs.getInt("wins", 0) + 1).apply()
+        }
+        save()
+        render()
+    }
+
+    private fun undo() {
+        if (history.isEmpty() || won) return
+        finishing = false
+        handler.removeCallbacks(finishStep)
+        readState(JSONObject(history.removeAt(history.size - 1)))
+        save()
+        render()
+    }
+
+    // Where a tapped card goes: home first, then a column with cards, then an empty one.
+    private fun smartMove(from: String, index: Int): Boolean {
+        val moving = pile(from).subList(index, pile(from).size).toList()
+        val targets = mutableListOf&lt;String&gt;()
+        if (moving.size == 1 &amp;&amp; from[0] != 'f') targets += foundations
+        val others = columns.filter { it != from }
+        targets += others.filter { pile(it).isNotEmpty() }
+        // A king that is already at the bottom of a column stays there.
+        if (!(from[0] == 't' &amp;&amp; index == 0)) targets += others.filter { pile(it).isEmpty() }
+        val to = targets.find { canPlace(moving, it) } ?: return false
+        moveCards(from, index, to)
+        return true
+    }
+
+    // Finish is offered when every card is face up and the stock is empty.
+    private fun canFinish() = !won &amp;&amp; pile("stock").isEmpty() &amp;&amp; pile("waste").isEmpty() &amp;&amp;
+        columns.all { c -&gt; pile(c).all { it.up } }
+
+    private val finishStep = object : Runnable {
+        override fun run() {
+            if (!finishing) return
+            // Send home the lowest card that can go.
+            var best: String? = null
+            for (c in columns) {
+                val card = top(c) ?: continue
+                if ((best == null || card.rank &lt; top(best)!!.rank) &amp;&amp; foundations.any { canPlace(listOf(card), it) }) best = c
+            }
+            if (best == null) { finishing = false; return }
+            smartMove(best, pile(best).size - 1)
+            handler.postDelayed(this, 90)
+        }
+    }
+
+    private fun finishGame() {
+        if (finishing) return
+        finishing = true
+        handler.post(finishStep)
+    }
+
+    private fun timeString(s: Int) = "${s / 60}:%02d".format(s % 60)
+
+    private fun render() {
+        if (!::board.isInitialized) return
+        countsText.text = "Moves $moves · ${timeString(seconds)}"
+        statusText.text = status
+        undoButton.enabled(history.isNotEmpty() &amp;&amp; !won, 0.35f)
+        finishButton.visibility = if (canFinish()) View.VISIBLE else View.GONE
+        board.requestLayout()
+        board.invalidate()
+    }
+
+    // --- Saving --------------------------------------------------------------------------
+
+    private fun stateJson(): JSONObject {
+        val p = JSONObject()
+        piles.forEach { (name, cards) -&gt;
+            p.put(name, JSONArray().apply { cards.forEach { put(JSONObject().put("r", it.rank).put("s", it.suit).put("u", it.up)) } })
+        }
+        return JSONObject().put("piles", p).put("moves", moves)
+    }
+
+    private fun readState(o: JSONObject) {
+        val p = o.getJSONObject("piles")
+        piles = HashMap()
+        names.forEach { name -&gt;
+            val a = p.getJSONArray(name)
+            piles[name] = MutableList(a.length()) { i -&gt;
+                val c = a.getJSONObject(i)
+                Card(PlayingCard(c.getInt("r"), c.getString("s")), c.getBoolean("u"))
+            }
+        }
+        moves = o.getInt("moves")
+    }
+
+    private fun save() {
+        if (piles.isEmpty()) return
+        prefs.edit().putString("game", stateJson().put("draw", draw).put("seconds", seconds).put("won", won).toString()).apply()
+    }
+
+    private fun load(peek: Boolean = false): Boolean = try {
+        val o = JSONObject(prefs.getString("game", null)!!)
+        if (o.getBoolean("won")) false else {
+            if (!peek) {
+                readState(o)
+                draw = o.getInt("draw")
+                seconds = o.getInt("seconds")
+                started = moves &gt; 0
+                won = false
+                history.clear()
+            }
+            true
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The table: the stock, waste and foundations in a row, and the seven columns under them. */
+    inner class BoardView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rects = HashMap&lt;String, RectF&gt;()      // where each pile's first card is
+        private val cardRects = mutableListOf&lt;Triple&lt;String, Int, RectF&gt;&gt;() // every card drawn, for taps
+
+        // A press, and the cards being dragged.
+        private var pressFrom: String? = null
+        private var pressIndex = 0
+        private var pressX = 0f
+        private var pressY = 0f
+        private var dragging = false
+        private var dragX = 0f
+        private var dragY = 0f
+        private var grabDx = 0f
+        private var grabDy = 0f
+
+        init { contentDescription = "The solitaire table" }
+
+        private fun em() = (width - 2 * pad()) / (7 * 4.6f + 6 * 0.6f + 1.6f)
+        private fun pad() = 8 * resources.displayMetrics.density
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val em = (w - 2 * pad()) / (7 * 4.6f + 6 * 0.6f + 1.6f)
+            // As tall as the longest column needs, and at least room for a 13-card run.
+            var longest = 6.6f + 12 * UP_GAP
+            if (piles.isNotEmpty()) for (c in columns) {
+                var h = 6.6f
+                pile(c).dropLast(1).forEach { h += if (it.up) UP_GAP else DOWN_GAP }
+                longest = max(longest, h)
+            }
+            val h = (0.8f * 2 + 6.6f + 1f + longest) * em + 2 * pad()
+            setMeasuredDimension(w, h.toInt())
+        }
+
+        private fun pileRect(name: String): RectF {
+            val em = em()
+            val x0 = pad() + 0.8f * em
+            val y0 = pad() + 0.8f * em
+            val col = when (name) {
+                "stock" -&gt; 0; "waste" -&gt; 1
+                else -&gt; if (name[0] == 'f') 3 + (name[1] - '0') else name[1] - '0'
+            }
+            val y = if (name[0] == 't') y0 + 7.6f * em else y0
+            val x = x0 + col * 5.2f * em
+            return RectF(x, y, x + 4.6f * em, y + 6.6f * em)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val em = em()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff6b4423.toInt()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 24 * d, 24 * d, paint)
+            paint.shader = RadialGradient(width / 2f, height * 0.4f, max(width, height) * 0.7f, 0xff2f8a5b.toInt(), 0xff1b5a3a.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(pad(), pad(), width - pad(), height - pad(), 16 * d, 16 * d, paint)
+            paint.shader = null
+            if (piles.isEmpty()) return
+            cardRects.clear()
+            for (name in names) {
+                val r = pileRect(name)
+                rects[name] = r
+                val p = pile(name)
+                if (p.isEmpty()) {
+                    // An empty pile: a dashed outline, ↻ on the stock and A on the foundations.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2 * d
+                    paint.color = 0x59ffffff
+                    paint.pathEffect = DashPathEffect(floatArrayOf(6 * d, 4 * d), 0f)
+                    canvas.drawRoundRect(r, 6 * d, 6 * d, paint)
+                    paint.pathEffect = null
+                    paint.style = Paint.Style.FILL
+                    paint.textAlign = Paint.Align.CENTER
+                    if (name == "stock" || name[0] == 'f') {
+                        paint.color = if (name == "stock") 0x80ffffff.toInt() else 0x59ffffff
+                        paint.typeface = if (name == "stock") Fonts.regular else Typeface.SERIF
+                        paint.textSize = (if (name == "stock") 2.4f else 1.8f) * em
+                        canvas.drawText(if (name == "stock") "↻" else "A", r.centerX(), r.centerY() + paint.textSize * 0.35f, paint)
+                    }
+                    if (name == "stock") cardRects += Triple(name, -1, r)
+                    continue
+                }
+                val shown: List&lt;Int&gt; = when {
+                    name == "stock" || name[0] == 'f' -&gt; listOf(p.size - 1)
+                    name == "waste" -&gt; (max(0, p.size - min(draw, 3)) until p.size).toList()
+                    else -&gt; p.indices.toList()
+                }
+                var offset = 0f
+                shown.forEachIndexed { n, i -&gt;
+                    val c = p[i]
+                    val cr = if (name == "waste") RectF(r.left + n * WASTE_GAP * em, r.top, r.right + n * WASTE_GAP * em, r.bottom)
+                    else RectF(r.left, r.top + offset * em, r.right, r.bottom + offset * em)
+                    if (name[0] == 't') offset += if (c.up) UP_GAP else DOWN_GAP
+                    cardRects += Triple(name, i, cr)
+                    // Cards being dragged are drawn later, under the finger.
+                    if (dragging &amp;&amp; name == pressFrom &amp;&amp; i &gt;= pressIndex) return@forEachIndexed
+                    Cards.draw(canvas, cr, c.card, c.up)
+                }
+            }
+            // The dragged cards, under the finger.
+            if (dragging) {
+                val from = pressFrom ?: return
+                val p = pile(from)
+                for (i in pressIndex until p.size) {
+                    val y = dragY - grabDy + (i - pressIndex) * UP_GAP * em
+                    val x = dragX - grabDx
+                    Cards.draw(canvas, RectF(x, y, x + 4.6f * em, y + 6.6f * em), p[i].card, true)
+                }
+            }
+        }
+
+        // The top-most card under a point.
+        private fun hit(x: Float, y: Float) = cardRects.lastOrNull { it.third.contains(x, y) }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (won || finishing) return true
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    val at = hit(event.x, event.y) ?: return true
+                    if (at.first == "stock") {
+                        dealFromStock()
+                        return true
+                    }
+                    if (!canPickUp(at.first, at.second)) return true
+                    pressFrom = at.first
+                    pressIndex = at.second
+                    pressX = event.x; pressY = event.y
+                    grabDx = event.x - at.third.left
+                    grabDy = event.y - at.third.top
+                    dragging = false
+                    parent.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -&gt; {
+                    if (pressFrom == null) return true
+                    if (!dragging &amp;&amp; hypot(event.x - pressX, event.y - pressY) &lt; DRAG_START * resources.displayMetrics.density) return true
+                    dragging = true
+                    dragX = event.x; dragY = event.y
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP -&gt; {
+                    val from = pressFrom ?: return true
+                    pressFrom = null
+                    parent.requestDisallowInterceptTouchEvent(false)
+                    performClick()
+                    if (!dragging) {
+                        if (!smartMove(from, pressIndex)) shake()
+                        return true
+                    }
+                    dragging = false
+                    val to = dropTarget(from, event.x - grabDx, event.y - grabDy)
+                    if (to != null) moveCards(from, pressIndex, to) else invalidate()
+                }
+                MotionEvent.ACTION_CANCEL -&gt; {
+                    pressFrom = null
+                    dragging = false
+                    invalidate()
+                }
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+
+        // The pile the dragged card overlaps most, among those it may go on.
+        private fun dropTarget(from: String, left: Float, top: Float): String? {
+            val em = em()
+            val held = RectF(left, top, left + 4.6f * em, top + 6.6f * em)
+            val moving = pile(from).subList(pressIndex, pile(from).size).toList()
+            var best: String? = null
+            var bestArea = 0f
+            for (name in names) {
+                if (name == from || !canPlace(moving, name)) continue
+                val last = cardRects.lastOrNull { it.first == name }?.third ?: pileRect(name)
+                val w = min(held.right, last.right) - max(held.left, last.left)
+                val h = min(held.bottom, last.bottom) - max(held.top, last.top)
+                val area = if (w &gt; 0 &amp;&amp; h &gt; 0) w * h else 0f
+                if (area &gt; bestArea) { best = name; bestArea = area }
+            }
+            return best
+        }
+
+        private fun shake() {
+            animate().translationX(dpf(4)).setDuration(50).withEndAction {
+                animate().translationX(-dpf(4)).setDuration(80).withEndAction { animate().translationX(0f).setDuration(50).start() }.start()
+            }.start()
+        }
+    }
+
+    companion object {
+        const val DOWN_GAP = 0.6f   // em between face-down cards in a column
+        const val UP_GAP = 2.2f     // em between face-up cards: enough to see the corner
+        const val WASTE_GAP = 1.4f  // em between the fanned cards on the waste (draw 3)
+        const val DRAG_START = 6    // dp the finger must move before a tap becomes a drag
+        const val MAX_UNDO = 200
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Count the score the way Windows did: 5 for each card turned face up, 10 for each card home.</li>
+    <li>Animate a card sliding from one pile to another when it is tapped.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/klondike/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,574 @@
+---
+layout: default
+title: "Shut the Box"
+permalink: /tutorials/java/shut-the-box/
+chapter: "08"
+chapter_title: "Board games"
+keywords: ["java", "swing", "shut the box", "dice", "bit mask", "bitwise operators", "subsets", "expected value", "probability", "dynamic programming", "memoization", "recursion", "reduce", "Integer.bitCount"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Shut the Box</h1>
+<p>The pub dice game: roll the dice and shut wooden tiles, 1 to 9, that add up to the roll, until no tiles fit. Your score is what is left open, and lower is better. The hard computer and the hints know the best move in every position, worked out with a little probability.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/shut-the-box/menu.webp" alt="The menu of Shut the Box" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/shut-the-box/game.webp" alt="Shut the Box running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>shut-the-box</code> with a <code>src</code> folder in it, the way <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ShutTheBox.java</code>, and it uses the shared files of the kit, copied into <code>src</code> next to it: <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>Dice.java</code></a>, <a href="/tutorials/java/sic-bo/"><code>DieView.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ShutTheBox</code></pre>
+
+  <h2>Step 2: Tiles as bits</h2>
+<pre><code class="language-java">static final int ALL = (1 &lt;&lt; TILES) - 1;</code></pre>
+<pre><code class="language-java">private static boolean isOpen(int mask, int tile) {
+    return (mask &amp; (1 &lt;&lt; (tile - 1))) != 0;
+}</code></pre>
+  <p>The open tiles are kept as the bits of one <code>int</code>: bit 0 is tile 1, bit 8 is tile 9, so all open is <code>(1 &lt;&lt; 9) - 1</code>, nine 1s. Shutting tiles is <code>open &amp; ~mask</code>: keep the bits that are not in the mask. The sum of every set of tiles is worked out once, for all 512, when the game is made.</p>
+<pre><code class="language-java">// Every set of open tiles that adds up to the total.
+private List&lt;Integer&gt; choices(int mask, int total) {
+    List&lt;Integer&gt; result = new ArrayList&lt;&gt;();
+    for (int c = mask; c &gt; 0; c = (c - 1) &amp; mask) if (sums[c] == total) result.add(c);
+    return result;
+}</code></pre>
+  <p>All the ways to make a roll are the sets inside the open tiles that add up to it. <code>c = (c - 1) &amp; mask</code> is a famous trick: it runs through every subset of the mask's bits, from the biggest down.</p>
+
+  <h2>Step 3: The expected score</h2>
+<pre><code class="language-java">// The average final score from a position, playing the best moves.
+private double expected(int mask) {
+    if (mask == 0) return 0;
+    Double known = memo.get(mask);
+    if (known != null) return known;
+    double best = rollValue(mask, twoDice);
+    if (oneDieAllowed(mask)) best = Math.min(best, rollValue(mask, oneDie));
+    memo.put(mask, best);
+    return best;
+}</code></pre>
+<pre><code class="language-java">private double rollValue(int mask, double[] chances) {
+    double value = 0;
+    for (int total = 0; total &lt; chances.length; total++) {
+        if (chances[total] == 0) continue;
+        List&lt;Integer&gt; options = choices(mask, total);
+        double score = sums[mask];
+        if (!options.isEmpty()) {
+            score = Double.MAX_VALUE;
+            for (int o : options) score = Math.min(score, expected(mask &amp; ~o));
+        }
+        value += chances[total] * score;
+    }
+    return value;
+}</code></pre>
+  <p>From a position, what score do you end with on average, if you always play your best? For each roll, take the chance of that roll, times the best of: the expected score after each way to make it, or, if none, the tiles left. That calls <code>expected</code> for positions with fewer tiles, which call it for fewer still: recursion that ends at no tiles open. Each answer is remembered in a map, so all 512 positions are worked out once: <strong>dynamic programming</strong>. With only 1 to 6 open, you may roll one die, if that is better.</p>
+<pre><code class="language-java">private int bestChoice(int mask, int total) {
+    int best = 0;
+    double bestValue = Double.MAX_VALUE;
+    for (int o : choices(mask, total)) {
+        double v = expected(mask &amp; ~o);
+        if (v &lt; bestValue) {
+            bestValue = v;
+            best = o;
+        }
+    }
+    return best;
+}</code></pre>
+
+  <h2>Step 4: The other levels</h2>
+<pre><code class="language-java">private int computerChoice(int mask, int total, String level) {
+    List&lt;Integer&gt; options = choices(mask, total);
+    return switch (level) {
+        case "hard" -&gt; bestChoice(mask, total);
+        // Medium: shut the highest tile it can, with as few tiles as it can.
+        case "medium" -&gt; options.stream().reduce((a, b) -&gt; highest(b) &gt; highest(a)
+            || (highest(b) == highest(a) &amp;&amp; Integer.bitCount(b) &lt; Integer.bitCount(a)) ? b : a).orElse(0);
+        default -&gt; options.get(random.nextInt(options.size()));
+    };
+}</code></pre>
+  <p>Medium shuts the highest tile it can, with as few tiles as it can: a good human rule. <code>reduce</code> goes through the options keeping the better of two each time. <code>Integer.bitCount</code> counts the 1 bits: how many tiles.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Roll 9: you can shut the 9, or 8 and 1, or 5 and 4, and more.</li>
+    <li>Press Hint: the best choice glows.</li>
+    <li>Shut the 7, 8 and 9: the one-die button turns on.</li>
+    <li>Play against Hard many times: it scores better than Medium.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ShutTheBox.java</strong></p>
+<pre><code class="language-java">// Shut the Box.
+//
+// The open tiles are kept as bits: bit 0 is the 1, bit 8 is the 9. A set of
+// tiles to shut is a "mask" of bits too, so all the ways to make a roll are
+// the masks inside the open tiles that add up to it.
+//
+// The hard computer and the hints know the expected score of every position:
+// the average score you end with if you always play the best move from there.
+// It is worked out once for every position, and remembered.
+
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class ShutTheBox extends Game {
+    static final int TILES = 9;
+    static final int STEP_PAUSE = 800;  // ms between the computer's moves
+    static final int ALL = (1 &lt;&lt; TILES) - 1;
+    static final int HIGH = (1 &lt;&lt; 6) | (1 &lt;&lt; 7) | (1 &lt;&lt; 8);  // the 7, 8 and 9
+
+    private static final class Player {
+        final String name, computer;
+        Integer score = null;
+
+        Player(String name, String computer) {
+            this.name = name;
+            this.computer = computer;
+        }
+    }
+
+    private final int[] sums = new int[ALL + 1];
+    private final double[] twoDice = new double[13];
+    private final double[] oneDie = {0, 1 / 6.0, 1 / 6.0, 1 / 6.0, 1 / 6.0, 1 / 6.0, 1 / 6.0};
+    private final Map&lt;Integer, Double&gt; memo = new HashMap&lt;&gt;();
+    private final List&lt;String&gt; modes = List.of("solo", "easy", "medium", "hard", "pvp");
+    private final Random random = new Random();
+    {
+        for (int mask = 0; mask &lt;= ALL; mask++) for (int t = 1; t &lt;= TILES; t++) if (isOpen(mask, t)) sums[mask] += t;
+        for (int a = 1; a &lt;= 6; a++) for (int b = 1; b &lt;= 6; b++) twoDice[a + b] += 1.0 / 36;
+    }
+
+    private String mode = "solo";
+    private int open = ALL, picked = 0, roll = 0, current = 0, hint = 0, game = 0;
+    private int[] dice = {};
+    private String phase = "roll";  // "roll", "pick", "between", "over"
+    private List&lt;Player&gt; players = new ArrayList&lt;&gt;();
+    private String status = "";
+    private final List&lt;Timer&gt; timers = new ArrayList&lt;&gt;();
+
+    private JLabel scoreLine;
+    private BoxView box;
+    private Ui.Text statusText;
+    private Ui.Button roll2Button, roll1Button, hintButton;
+
+    public ShutTheBox() {
+        super("Shut the Box");
+    }
+
+    @Override protected boolean canContinue() { return !players.isEmpty() &amp;&amp; !phase.equals("over"); }
+
+    @Override protected void menuOptions(JPanel menu) {
+        mode = prefs.get("mode", "solo");
+        menu.add(Ui.gap(12));
+        menu.add(Ui.label("Play", 14, Ui.MUTED, true));
+        menu.add(Ui.gap(4));
+        menu.add(Ui.select(List.of("On your own", "Against the computer (easy)", "Against the computer (medium)",
+            "Against the computer (hard)", "Two players, taking turns"), Math.max(0, modes.indexOf(mode)), i -&gt; {
+                mode = modes.get(i);
+                prefs.put("mode", mode);
+            }));
+    }
+
+    private void stopTimers() {
+        for (Timer t : timers) t.stop();
+        timers.clear();
+    }
+
+    private void later(int ms, Runnable r) {
+        int thisGame = game;
+        timers.add(Ui.later(ms, () -&gt; {
+            if (thisGame == game) r.run();
+        }));
+    }
+
+    @Override protected void onNewGame() {
+        stopTimers();
+        game++;
+        players = switch (mode) {
+            case "solo" -&gt; List.of(new Player("You", null));
+            case "pvp" -&gt; List.of(new Player("Player 1", null), new Player("Player 2", null));
+            default -&gt; List.of(new Player("You", null), new Player("Computer", mode));
+        };
+        current = 0;
+        startTurn(false);
+    }
+
+    @Override protected void onLeaveGame() {
+        stopTimers();
+        game++;
+    }
+
+    @Override protected JComponent buildGame() {
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Shut the Box"));
+        scoreLine = Ui.label("", 16, Ui.INK, true);
+        scoreLine.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(scoreLine);
+        card.add(Ui.gap(12));
+        box = new BoxView();
+        card.add(box);
+        statusText = Ui.text(" ", 17, Ui.TEXT);
+        card.add(Ui.gap(14));
+        card.add(statusText);
+        card.add(Ui.gap(10));
+        roll2Button = Ui.button("Roll two dice", Ui.Style.DARK, 15, () -&gt; rollDice(2)).compact();
+        roll1Button = Ui.button("Roll one die", Ui.Style.DARK, 15, () -&gt; rollDice(1)).compact();
+        hintButton = Ui.button("Hint", Ui.Style.DARK, 15, this::showHint).compact();
+        card.add(Ui.flow(8, true, roll2Button, roll1Button, hintButton));
+        card.add(Ui.gap(12));
+        card.add(Ui.button("New game", Ui.Style.DARK, 15, () -&gt; {
+            onNewGame();
+            showGame();
+        }).compact());
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Roll the dice, then shut tiles that add up to the roll: for a 9, shut the 9, or 8 and 1, or 2, 3 and 4, or any other tiles that make 9.",
+            "Click the tiles to shut them. When the ones you picked add up to the roll, they flip down.",
+            "Once the 7, 8 and 9 are shut, you may roll just one die.",
+            "When no open tiles add up to your roll, your turn is over. Your score is the open tiles added up: lower is better, and shutting every tile, 0, is shutting the box.",
+            "Against the computer or a friend, you each play a turn, and the lower score wins. Hint shows the tiles that give the best chance of a low score.")));
+        show(false);
+        statusText.setText(status);
+        if (player().computer != null &amp;&amp; phase.equals("roll")) computerStep();
+        if (phase.equals("between")) later(1500, () -&gt; startTurn(true));
+        return page.root();
+    }
+
+    // --- The maths -----------------------------------------------------------------------
+
+    private static boolean isOpen(int mask, int tile) {
+        return (mask &amp; (1 &lt;&lt; (tile - 1))) != 0;
+    }
+
+    // Every set of open tiles that adds up to the total.
+    private List&lt;Integer&gt; choices(int mask, int total) {
+        List&lt;Integer&gt; result = new ArrayList&lt;&gt;();
+        for (int c = mask; c &gt; 0; c = (c - 1) &amp; mask) if (sums[c] == total) result.add(c);
+        return result;
+    }
+
+    private static boolean oneDieAllowed(int mask) {
+        return (mask &amp; HIGH) == 0;
+    }
+
+    // The average final score from a position, playing the best moves.
+    private double expected(int mask) {
+        if (mask == 0) return 0;
+        Double known = memo.get(mask);
+        if (known != null) return known;
+        double best = rollValue(mask, twoDice);
+        if (oneDieAllowed(mask)) best = Math.min(best, rollValue(mask, oneDie));
+        memo.put(mask, best);
+        return best;
+    }
+
+    private double rollValue(int mask, double[] chances) {
+        double value = 0;
+        for (int total = 0; total &lt; chances.length; total++) {
+            if (chances[total] == 0) continue;
+            List&lt;Integer&gt; options = choices(mask, total);
+            double score = sums[mask];
+            if (!options.isEmpty()) {
+                score = Double.MAX_VALUE;
+                for (int o : options) score = Math.min(score, expected(mask &amp; ~o));
+            }
+            value += chances[total] * score;
+        }
+        return value;
+    }
+
+    private int bestChoice(int mask, int total) {
+        int best = 0;
+        double bestValue = Double.MAX_VALUE;
+        for (int o : choices(mask, total)) {
+            double v = expected(mask &amp; ~o);
+            if (v &lt; bestValue) {
+                bestValue = v;
+                best = o;
+            }
+        }
+        return best;
+    }
+
+    private int bestDice(int mask) {
+        return oneDieAllowed(mask) &amp;&amp; rollValue(mask, oneDie) &lt; rollValue(mask, twoDice) ? 1 : 2;
+    }
+
+    private static int highest(int mask) {
+        return 31 - Integer.numberOfLeadingZeros(mask);
+    }
+
+    private int computerChoice(int mask, int total, String level) {
+        List&lt;Integer&gt; options = choices(mask, total);
+        return switch (level) {
+            case "hard" -&gt; bestChoice(mask, total);
+            // Medium: shut the highest tile it can, with as few tiles as it can.
+            case "medium" -&gt; options.stream().reduce((a, b) -&gt; highest(b) &gt; highest(a)
+                || (highest(b) == highest(a) &amp;&amp; Integer.bitCount(b) &lt; Integer.bitCount(a)) ? b : a).orElse(0);
+            default -&gt; options.get(random.nextInt(options.size()));
+        };
+    }
+
+    private int computerDice(int mask, String level) {
+        return level.equals("hard") ? bestDice(mask) : oneDieAllowed(mask) &amp;&amp; sums[mask] &lt;= 6 ? 1 : 2;
+    }
+
+    // --- Turns ---------------------------------------------------------------------------
+
+    private Player player() {
+        return players.get(current);
+    }
+
+    private void startTurn(boolean computerGo) {
+        open = ALL;
+        picked = 0;
+        roll = 0;
+        dice = new int[0];
+        hint = 0;
+        phase = "roll";
+        Player p = player();
+        say(p.computer != null ? "The computer's turn." : (p.name.equals("You") ? "Your" : p.name + "'s") + " turn: roll the dice.");
+        show(false);
+        if (p.computer != null &amp;&amp; computerGo) computerStep();
+    }
+
+    private void say(String text) {
+        status = text;
+        if (statusText != null) statusText.setText(text);
+    }
+
+    private void rollDice(int n) {
+        if (!phase.equals("roll")) return;
+        dice = new int[n];
+        roll = 0;
+        for (int i = 0; i &lt; n; i++) {
+            dice[i] = 1 + random.nextInt(6);
+            roll += dice[i];
+        }
+        picked = 0;
+        hint = 0;
+        Sound.Tone[] tones = new Sound.Tone[5];
+        for (int k = 0; k &lt; 5; k++) tones[k] = Sound.Tone.of(700 + random.nextDouble() * 600, 30, Sound.Wave.SQUARE, 0.05).to(300).delay(k * 50).attack(1);
+        Sound.play(tones);
+        if (choices(open, roll).isEmpty()) {
+            endTurn();
+            return;
+        }
+        phase = "pick";
+        if (player().computer == null) say("You rolled " + roll + ". Shut tiles that add up to " + roll + ".");
+        show(true);
+    }
+
+    private void shut(int mask) {
+        open &amp;= ~mask;
+        picked = 0;
+        hint = 0;
+        roll = 0;
+        Sound.play(Sound.Tone.of(600, 80, Sound.Wave.TRIANGLE, 0.25).to(250).attack(1));
+        if (open == 0) {
+            endTurn();
+            return;
+        }
+        phase = "roll";
+        if (player().computer == null) say("Roll again" + (oneDieAllowed(open) ? ": with one die or two." : "."));
+        show(false);
+    }
+
+    private void endTurn() {
+        Player p = player();
+        p.score = sums[open];
+        String text = open == 0 ? p.name + " shut the box! Score 0."
+            : (roll &gt; 0 ? "No tiles add up to " + roll + ". " : "") + p.name + " scored " + p.score + ".";
+        if (players.size() == 1) {
+            int best = prefs.getInt("best", -1);
+            if (best &lt; 0 || p.score &lt; best) {
+                prefs.putInt("best", p.score);
+                if (best &gt;= 0) text += " A new best!";
+            } else {
+                text += " Your best is " + best + ".";
+            }
+        }
+        phase = "between";
+        show(true);
+        current++;
+        if (current &lt; players.size()) {
+            say(text + " Next: " + player().name + ".");
+            later(2200, () -&gt; startTurn(true));
+            return;
+        }
+        phase = "over";
+        current = players.size() - 1;
+        if (players.size() &gt; 1) {
+            Player a = players.get(0), b = players.get(1);
+            Player winner = a.score &lt; b.score ? a : b;
+            text += " " + (a.score.equals(b.score) ? "A tie!" : winner.name.equals("You") ? "You win!" : winner.name + " wins!");
+        }
+        if (open == 0 || text.endsWith("You win!")) Sound.melody(new double[]{523, 659, 784, 1046}, 110, Sound.Wave.TRIANGLE, 0.12);
+        say(text);
+        show(false);
+    }
+
+    // The computer rolls, shows which tiles it picks, and shuts them, one step at a time.
+    private void computerStep() {
+        String level = player().computer;
+        if (level == null) return;
+        later(STEP_PAUSE, () -&gt; {
+            if (!phase.equals("roll")) return;
+            int n = computerDice(open, level);
+            rollDice(n);
+            if (!phase.equals("pick")) return;  // the roll ended its turn
+            say("The computer rolled " + roll + (n == 1 ? " with one die." : "."));
+            int choice = computerChoice(open, roll, level);
+            later(STEP_PAUSE, () -&gt; {
+                picked = choice;
+                show(false);
+                later(STEP_PAUSE, () -&gt; {
+                    shut(choice);
+                    if (phase.equals("roll")) computerStep();
+                });
+            });
+        });
+    }
+
+    private boolean yourTurn() {
+        return player().computer == null &amp;&amp; (phase.equals("roll") || phase.equals("pick"));
+    }
+
+    private void clickTile(int tile) {
+        if (!phase.equals("pick") || !yourTurn() || !isOpen(open, tile)) return;
+        picked ^= 1 &lt;&lt; (tile - 1);
+        int sum = sums[picked];
+        if (sum == roll) {
+            shut(picked);
+            return;
+        }
+        say(sum &gt; roll ? "That's " + sum + ": too much for " + roll + ". Click a tile to put it back."
+            : "You rolled " + roll + ". Picked " + sum + " so far.");
+        show(false);
+    }
+
+    private void showHint() {
+        if (!yourTurn()) return;
+        if (phase.equals("roll")) {
+            say(bestDice(open) == 1 ? "Roll one die: it gives the better chance here." : "Roll two dice.");
+            return;
+        }
+        hint = bestChoice(open, roll);
+        picked = 0;
+        say("Shut the glowing tiles: they leave the best chance of a low score.");
+        show(false);
+    }
+
+    // --- Drawing -------------------------------------------------------------------------
+
+    private void show(boolean rolled) {
+        if (box == null) return;
+        if (rolled) {
+            Ui.animate(400, t -&gt; {
+                box.diceTurn = 1 - t;
+                box.repaint();
+            }, null);
+        }
+        box.repaint();
+        boolean mine = yourTurn() &amp;&amp; phase.equals("roll");
+        Ui.enabled(roll2Button, mine);
+        Ui.enabled(roll1Button, mine &amp;&amp; oneDieAllowed(open));
+        Ui.enabled(hintButton, yourTurn());
+        int best = prefs.getInt("best", -1);
+        if (players.size() == 1) {
+            scoreLine.setText(best &lt; 0 ? "Shut all nine tiles for a perfect 0." : "Your best: " + best);
+        } else {
+            List&lt;String&gt; parts = new ArrayList&lt;&gt;();
+            for (int n = 0; n &lt; players.size(); n++) {
+                Player p = players.get(n);
+                parts.add(p.name + ": " + (p.score != null ? String.valueOf(p.score) : n == current &amp;&amp; !phase.equals("over") ? "playing" : "–"));
+            }
+            scoreLine.setText(String.join("   ·   ", parts));
+        }
+    }
+
+    /** The wooden box with its nine tiles, and the dice on the felt under them. */
+    final class BoxView extends JComponent {
+        static final int H = 184;
+        double diceTurn = 0;  // 1 just thrown, 0 landed
+
+        BoxView() {
+            setPreferredSize(new Dimension(300, H));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, H));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    double tw = (getWidth() - 36.0) / TILES;
+                    int tile = (int) ((e.getX() - 18) / tw) + 1;
+                    if (e.getY() &gt;= 22 &amp;&amp; e.getY() &lt;= 22 + 64 &amp;&amp; tile &gt;= 1 &amp;&amp; tile &lt;= TILES) clickTile(tile);
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0.create());
+            int w = getWidth(), h = getHeight();
+            g.setColor(new Color(0x4e2d12));
+            g.fill(new RoundRectangle2D.Double(0, 0, w, h, 24, 24));
+            g.setColor(new Color(0x7a4a22));
+            g.fill(new RoundRectangle2D.Double(2, 2, w - 4, h - 4, 22, 22));
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(w / 2.0, h * 0.7), 260, new float[]{0, 1},
+                new Color[]{new Color(0x3a8060), new Color(0x24563f)}));
+            g.fill(new RoundRectangle2D.Double(12, 12, w - 24, h - 24, 12, 12));
+            double tw = (w - 36.0) / TILES;
+            for (int tile = 1; tile &lt;= TILES; tile++) {
+                boolean isShut = !isOpen(open, tile), isPicked = isOpen(picked, tile);
+                double x = 18 + (tile - 1) * tw + 2, tileW = tw - 4, y = 22 + (isPicked ? -4 : 0), tileH = 64;
+                // A shut tile has flipped down: it looks short and flat.
+                if (isShut) {
+                    y += tileH * 0.7;
+                    tileH *= 0.3;
+                }
+                if (isOpen(hint, tile)) {
+                    g.setColor(new Color(0x7cf0a8));
+                    g.fill(new RoundRectangle2D.Double(x - 3, y - 3, tileW + 6, tileH + 6, 12, 12));
+                }
+                g.setColor(new Color(0xb8935a));
+                g.fill(new RoundRectangle2D.Double(x, y, tileW, tileH, 8, 8));
+                Color[] face = isShut ? new Color[]{new Color(0xa57a46), new Color(0x7a5226)}
+                    : isPicked ? new Color[]{new Color(0xfff2b8), new Color(0xffd23f)} : new Color[]{new Color(0xfbf1d8), new Color(0xe6cf9c)};
+                g.setPaint(new GradientPaint(0, (float) y, face[0], 0, (float) (y + tileH - 3), face[1]));
+                g.fill(new RoundRectangle2D.Double(x, y, tileW, tileH - 3, 8, 8));
+                if (!isShut) {
+                    g.setColor(new Color(0x4a2c10));
+                    g.setFont(Ui.font(20, true));
+                    Ui.centerText(g, String.valueOf(tile), x + tileW / 2, y + (tileH - 3) / 2);
+                }
+            }
+            // The dice, spinning in when just thrown.
+            double size = 58 * 0.86, scale = 1 - 0.4 * diceTurn;
+            for (int i = 0; i &lt; dice.length; i++) {
+                double cx = w / 2.0 + (i - (dice.length - 1) / 2.0) * 72, cy = 22 + 64 + 18 + 29;
+                double s = size * scale;
+                Dice.draw(g, 6, dice[i], cx - s / 2, cy - s / 2, s, -200 * diceTurn, true, new Color(0x222222), null, null);
+            }
+            g.dispose();
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ShutTheBox().showMenu());
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in every app.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Show the expected score of the position as you play.</li>
+    <li>Play with tiles 1 to 12, and two rolls of two dice.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/shut-the-box/">the web tutorial</a>, and the Android version in <a href="/tutorials/android/shut-the-box/">the Android tutorial</a>: the rules and the computer players are the same, so they are good places to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "moon-lander", "number": "06", "title": "Moon Lander",
-    "chapter": "13", "chapter_title": "Mobile games",
+    "chapter": "14", "chapter_title": "Mobile games",
     "keywords": ["javascript", "game", "phone", "deviceorientation", "tilt", "touch", "pointer events",
                  "physics", "gravity", "thrust", "sin and cos", "rotation", "random terrain", "canvas", "Web Audio"],
     "intro": [

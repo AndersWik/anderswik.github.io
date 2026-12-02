@@ -1,0 +1,448 @@
+---
+layout: default
+title: "Spin Counter"
+permalink: /tutorials/android/spin-counter/
+chapter: "14"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, spin counter, gyroscope, accelerometer, dot product, gravity vector, integration, timestamp, smoothing, RPM, sensor fusion, vibration, CanvasView]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Spin Counter</h1>
+<p>Spin Counter: how many full turns can you spin in ten seconds? Hold the phone tight and spin round on the spot, or spin it flat on a table. Every turn buzzes. It counts the same whichever way you hold the phone, using two sensors together.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/spin-counter/menu.webp" alt="The menu of Spin Counter" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/spin-counter/game.webp" alt="Spin Counter running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.spincounter</code> and the app name <strong>Spin Counter</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.spincounter</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>: to buzz the phone.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" /&gt;</code>: the app uses this hardware, but can be installed without it.</li>
+</ul>
+
+  <h2>Step 2: Which way is down</h2>
+<pre><code class="language-kotlin">if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+    // Which way is down: only while not spinning, and only from calm readings.
+    if (screen != "spinning") {
+        val size = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if (size &gt; 7 &amp;&amp; size &lt; 13) {
+            val nx = axis[0] + (v[0] / size - axis[0]) * 0.1f
+            val ny = axis[1] + (v[1] / size - axis[1]) * 0.1f
+            val nz = axis[2] + (v[2] / size - axis[2]) * 0.1f
+            val n = sqrt(nx * nx + ny * ny + nz * nz).takeIf { it &gt; 0 } ?: 1f
+            axis = floatArrayOf(nx / n, ny / n, nz / n)
+        }
+    }
+    return</code></pre>
+  <p>Spinning on the spot turns the phone round the up-down line, but which of the phone's axes that is depends on how you hold it. So during the countdown, while you hold still, the accelerometer finds which way is down, as seen from the phone. Only calm readings count, near 9.8, and each one moves <code>axis</code> a tenth of the way, so it is smooth. It is kept at length 1.</p>
+
+  <h2>Step 3: Adding up the turning</h2>
+<pre><code class="language-kotlin">gyroscope = true
+if (lastMotion != 0L) {
+    val seconds = min(0.1f, (event.timestamp - lastMotion) / 1e9f)
+    if (seconds &gt; 0) {
+        // The turning speed round the up-down line, in degrees a second.
+        val round = (v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2]) * 180 / PI.toFloat()
+        runOnUiThread { turnBy(round * seconds) }
+    }
+}
+lastMotion = event.timestamp</code></pre>
+  <p>The gyroscope gives the turning speed round the phone's three axes. The <strong>dot product</strong> with <code>axis</code> gives the part of it round the up-down line, whatever way the phone is held. Times the time since the last reading, from the readings' own nanosecond <code>timestamp</code>s, that is how many degrees the phone turned. Adding those up is called <strong>integrating</strong>.</p>
+<pre><code class="language-kotlin">private fun turnBy(degrees: Float) {
+    heading += degrees
+    stepDegrees += degrees
+    if (screen != "spinning") return
+    val before = floor(abs(spun) / 360)
+    spun += degrees
+    if (floor(abs(spun) / 360) &gt; before) {
+        flash = 1f
+        vibrate(20)
+        Sound.play(Tone(880.0, 80, Wave.TRIANGLE, 0.15))
+    }
+}</code></pre>
+  <p>A full turn is every time the total passes another 360 degrees. Turning back takes degrees off again, so only turns the same way count.</p>
+
+  <h2>Step 4: A round</h2>
+<pre><code class="language-kotlin">private fun startRound() {
+    screen = "countdown"
+    clock = 0f
+    spun = 0f
+    topSpeed = 0f
+    message = "Hold still..."
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun update() {
+    speed += (stepDegrees / STEP - speed) * SMOOTHING
+    stepDegrees = 0f
+    flash = max(0f, flash - 0.04f)
+    if (screen == "countdown") {
+        clock += STEP * 1000
+        if (clock &gt;= COUNTDOWN) {
+            screen = "spinning"
+            clock = 0f
+            spun = 0f
+            message = "Spin!"
+            vibrate(150)
+            Sound.play(Tone(660.0, 200, Wave.SQUARE, 0.1))
+            show()
+        }
+    } else if (screen == "spinning") {
+        clock += STEP * 1000
+        topSpeed = max(topSpeed, abs(speed))
+        if (!gyroscope &amp;&amp; clock &gt; NO_SENSOR_TIME &amp;&amp; message == "Spin!") { message = "No gyroscope readings: this phone can't count turns."; show() }
+        if (clock &gt;= SPIN_TIME) finishRound()
+    }
+}</code></pre>
+  <p>The speed on the dial is smoothed: every step it moves a tenth of the way to the real speed, so the needle doesn't jitter.</p>
+<pre><code class="language-kotlin">private fun rpm(degreesPerSecond: Float) = (abs(degreesPerSecond) / 6).roundToInt()</code></pre>
+<pre><code class="language-kotlin">private fun finishRound() {
+    screen = "done"
+    val turns = floor(abs(spun) / 360).toInt()
+    val newBest = turns &gt; 0 &amp;&amp; turns &gt; best()
+    if (newBest) prefs.edit().putInt("best", turns).apply()
+    Sound.melody(listOf(523.0, 659.0, 784.0), 110, Wave.TRIANGLE, 0.12)
+    message = "$turns" + (if (turns == 1) " turn" else " turns") + " in 10 seconds, top speed ${rpm(topSpeed)} RPM." + if (newBest) " A new best!" else ""
+    show()
+}</code></pre>
+  <p>A speed in degrees a second divided by 6 is turns a minute, RPM: 360 degrees a turn, 60 seconds a minute.</p>
+
+  <h2>Step 5: Test it</h2>
+  <ul>
+    <li>Lay the phone on a table and spin it with your hand: it counts.</li>
+    <li>Hold it upright in front of you and turn round: it counts the same.</li>
+    <li>Turn back and forth: the turns don't add up.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/spincounter/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.spincounter
+
+// Spin Counter: how many full turns can you spin in ten seconds?
+//
+// During the countdown the accelerometer finds which way is down, as seen
+// from the phone. While you spin, the gyroscope's turning speed round that
+// up-down line is added up, so it counts the same whether you hold the
+// phone upright in front of you or spin it flat on a table.
+//
+// The dial is drawn on a canvas of 360 x 460, like the web version.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private var screen = "menu"        // "menu", "countdown", "spinning", "done"
+    private var clock = 0f             // ms into the countdown or the spin
+    private var heading = 0f           // where the needle points, in degrees
+    private var spun = 0f              // degrees spun this round: + one way, - the other
+    private var stepDegrees = 0f       // degrees turned since the last update
+    private var speed = 0f             // degrees a second, smoothed
+    private var topSpeed = 0f
+    private var flash = 0f             // the ring glows for a moment after every full turn
+    private var axis = floatArrayOf(0f, 0f, 1f) // the line from up to down, seen from the phone
+    private var lastMotion = 0L        // the time of the last gyroscope reading, in ns
+    private var gyroscope = false
+    private var message = "Hold your phone tight, and tap Start."
+
+    private lateinit var sensors: SensorManager
+    private lateinit var dial: DialView
+    private lateinit var messageText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = screen == "done"
+
+    override fun onNewGame() {
+        screen = "menu"
+        spun = 0f
+        topSpeed = 0f
+        message = "Hold your phone tight, and tap Start."
+    }
+
+    override fun onLeaveGame() {
+        if (screen == "countdown" || screen == "spinning") { screen = "menu"; message = "Tap Start to spin again." }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onResume() {
+        super.onResume()
+        for (type in listOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_ACCELEROMETER)) {
+            sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        }
+        lastMotion = 0L
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(this)
+        onLeaveGame()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val v = event.values
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            // Which way is down: only while not spinning, and only from calm readings.
+            if (screen != "spinning") {
+                val size = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+                if (size &gt; 7 &amp;&amp; size &lt; 13) {
+                    val nx = axis[0] + (v[0] / size - axis[0]) * 0.1f
+                    val ny = axis[1] + (v[1] / size - axis[1]) * 0.1f
+                    val nz = axis[2] + (v[2] / size - axis[2]) * 0.1f
+                    val n = sqrt(nx * nx + ny * ny + nz * nz).takeIf { it &gt; 0 } ?: 1f
+                    axis = floatArrayOf(nx / n, ny / n, nz / n)
+                }
+            }
+            return
+        }
+        gyroscope = true
+        if (lastMotion != 0L) {
+            val seconds = min(0.1f, (event.timestamp - lastMotion) / 1e9f)
+            if (seconds &gt; 0) {
+                // The turning speed round the up-down line, in degrees a second.
+                val round = (v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2]) * 180 / PI.toFloat()
+                runOnUiThread { turnBy(round * seconds) }
+            }
+        }
+        lastMotion = event.timestamp
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("Spin Counter"))
+        dial = DialView(this)
+        card.addView(dial, lp())
+        messageText = text("", 16f, C.TEXT).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        startButton = button("Start", Style.GOLD, 17f) { startRound() }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Tap Start and hold the phone still for the countdown, so it can find out which way is down.",
+            "Then spin round on the spot, holding the phone tight in both hands. Or lay it flat on a smooth table and spin it.",
+            "Spin as many full turns as you can in 10 seconds. Every turn buzzes. Turning back and forth doesn't count, only turns the same way.",
+            "Your best is saved.",
+            "Make room first, watch out for people and things around you, and stop if you get dizzy.",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) == null) message = "This phone has no gyroscope, so it can't count turns."
+        show()
+        dial.startLoop()
+        return page
+    }
+
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun turnBy(degrees: Float) {
+        heading += degrees
+        stepDegrees += degrees
+        if (screen != "spinning") return
+        val before = floor(abs(spun) / 360)
+        spun += degrees
+        if (floor(abs(spun) / 360) &gt; before) {
+            flash = 1f
+            vibrate(20)
+            Sound.play(Tone(880.0, 80, Wave.TRIANGLE, 0.15))
+        }
+    }
+
+    private fun vibrate(ms: Long) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)) else @Suppress("DEPRECATION") v.vibrate(ms)
+    }
+
+    private fun startRound() {
+        screen = "countdown"
+        clock = 0f
+        spun = 0f
+        topSpeed = 0f
+        message = "Hold still..."
+        show()
+    }
+
+    private fun update() {
+        speed += (stepDegrees / STEP - speed) * SMOOTHING
+        stepDegrees = 0f
+        flash = max(0f, flash - 0.04f)
+        if (screen == "countdown") {
+            clock += STEP * 1000
+            if (clock &gt;= COUNTDOWN) {
+                screen = "spinning"
+                clock = 0f
+                spun = 0f
+                message = "Spin!"
+                vibrate(150)
+                Sound.play(Tone(660.0, 200, Wave.SQUARE, 0.1))
+                show()
+            }
+        } else if (screen == "spinning") {
+            clock += STEP * 1000
+            topSpeed = max(topSpeed, abs(speed))
+            if (!gyroscope &amp;&amp; clock &gt; NO_SENSOR_TIME &amp;&amp; message == "Spin!") { message = "No gyroscope readings: this phone can't count turns."; show() }
+            if (clock &gt;= SPIN_TIME) finishRound()
+        }
+    }
+
+    private fun finishRound() {
+        screen = "done"
+        val turns = floor(abs(spun) / 360).toInt()
+        val newBest = turns &gt; 0 &amp;&amp; turns &gt; best()
+        if (newBest) prefs.edit().putInt("best", turns).apply()
+        Sound.melody(listOf(523.0, 659.0, 784.0), 110, Wave.TRIANGLE, 0.12)
+        message = "$turns" + (if (turns == 1) " turn" else " turns") + " in 10 seconds, top speed ${rpm(topSpeed)} RPM." + if (newBest) " A new best!" else ""
+        show()
+    }
+
+    private fun rpm(degreesPerSecond: Float) = (abs(degreesPerSecond) / 6).roundToInt()
+
+    private fun show() {
+        if (!::dial.isInitialized) return
+        messageText.text = message
+        startButton.text = if (screen == "done") "Spin again" else "Start"
+        startButton.enabled(screen != "countdown" &amp;&amp; screen != "spinning")
+    }
+
+    inner class DialView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init { contentDescription = "The dial" }
+
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) { this@MainActivity.update(); leftover -= STEP }
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "#1b1d21"
+            ctx.beginPath()
+            ctx.roundRect(0, 0, WIDTH, HEIGHT, 12)
+            ctx.fill()
+            ctx.lineWidth = 18
+            ctx.strokeStyle = "#33373e"
+            ctx.beginPath()
+            ctx.arc(DIAL_X, DIAL_Y, DIAL_R, 0, PI * 2)
+            ctx.stroke()
+            // The ring fills up through each turn.
+            val part = (abs(spun) % 360) / 360
+            if (part &gt; 0) {
+                val top = -PI / 2
+                ctx.strokeStyle = "#e8b455"
+                ctx.beginPath()
+                ctx.arc(DIAL_X, DIAL_Y, DIAL_R, top, top + sign(spun) * part * PI * 2, spun &lt; 0)
+                ctx.stroke()
+            }
+            if (flash &gt; 0) {
+                ctx.strokeStyle = "rgba(232, 180, 85, $flash)"
+                ctx.lineWidth = 6
+                ctx.beginPath()
+                ctx.arc(DIAL_X, DIAL_Y, DIAL_R + 16 + (1 - flash) * 12, 0, PI * 2)
+                ctx.stroke()
+            }
+            ctx.strokeStyle = "#5c616b"
+            ctx.lineWidth = 3
+            for (i in 0 until 12) {
+                val a = i * PI / 6
+                ctx.beginPath()
+                ctx.moveTo(DIAL_X + cos(a) * (DIAL_R - 22), DIAL_Y + sin(a) * (DIAL_R - 22))
+                ctx.lineTo(DIAL_X + cos(a) * (DIAL_R - 32), DIAL_Y + sin(a) * (DIAL_R - 32))
+                ctx.stroke()
+            }
+            // The needle.
+            ctx.save()
+            ctx.translate(DIAL_X, DIAL_Y)
+            ctx.rotate(heading * PI / 180)
+            ctx.fillStyle = "#e05a47"
+            ctx.beginPath()
+            ctx.moveTo(0, -(DIAL_R - 38))
+            ctx.lineTo(9, -50)
+            ctx.lineTo(-9, -50)
+            ctx.closePath()
+            ctx.fill()
+            ctx.restore()
+            ctx.fillStyle = "#2a2e35"
+            ctx.beginPath()
+            ctx.arc(DIAL_X, DIAL_Y, 52, 0, PI * 2)
+            ctx.fill()
+            ctx.textAlign = "center"
+            ctx.textBaseline = "middle"
+            if (screen == "countdown") {
+                ctx.fillStyle = "#e8b455"
+                ctx.font = "bold 48px Arial"
+                ctx.fillText("${ceil((COUNTDOWN - clock) / 1000).toInt()}", DIAL_X, DIAL_Y)
+            } else {
+                val turns = floor(abs(spun) / 360).toInt()
+                ctx.fillStyle = "#ffffff"
+                ctx.font = "bold 44px Arial"
+                ctx.fillText("$turns", DIAL_X, DIAL_Y - 6)
+                ctx.font = "13px Arial"
+                ctx.fillStyle = "#9aa0a8"
+                ctx.fillText(if (turns == 1) "turn" else "turns", DIAL_X, DIAL_Y + 26)
+            }
+            ctx.fillStyle = "#ffffff"
+            ctx.font = "bold 22px Arial"
+            ctx.fillText("${rpm(speed)} RPM", DIAL_X, DIAL_Y + DIAL_R + 42)
+            val left = when (screen) { "spinning" -&gt; 1 - clock / SPIN_TIME; "done" -&gt; 0f; else -&gt; 1f }
+            ctx.fillStyle = "#33373e"
+            ctx.fillRect(30, HEIGHT - 34, WIDTH - 60, 12)
+            ctx.fillStyle = "#e8b455"
+            ctx.fillRect(30, HEIGHT - 34, (WIDTH - 60) * left, 12)
+            ctx.textBaseline = "alphabetic"
+            ctx.fillStyle = "#9aa0a8"
+            ctx.font = "bold 16px Arial"
+            ctx.textAlign = "left"
+            ctx.fillText(if (screen == "spinning") String.format("%.1f s", (SPIN_TIME - clock) / 1000) else "", 14, 28)
+            ctx.textAlign = "right"
+            val b = best()
+            ctx.fillText(if (b &gt; 0) "Best: $b" + (if (b == 1) " turn" else " turns") else "", WIDTH - 14, 28)
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val SPIN_TIME = 10000f      // ms to spin
+        const val COUNTDOWN = 3000f       // ms of "3, 2, 1" to hold still first
+        const val SMOOTHING = 0.1f        // how fast the speed shown follows the real speed
+        const val NO_SENSOR_TIME = 1500f  // ms without a gyroscope reading before we say there is none
+        const val WIDTH = 360f
+        const val HEIGHT = 460f
+        const val DIAL_X = WIDTH / 2
+        const val DIAL_Y = 225f
+        const val DIAL_R = 130f
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Count turns the other way as a separate score.</li>
+    <li>Make a "slowest steady spin" game: one turn in exactly ten seconds.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/spin-counter/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

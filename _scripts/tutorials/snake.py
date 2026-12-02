@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "snake", "number": "13", "title": "Snake",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "snake", "grid", "queue", "unshift", "pop", "shift", "slice", "keyboard", "swipe", "pointer events", "touch", "localStorage", "pixel font", "shadowBlur"],
     "intro": [
         "The classic: steer a snake to the food. Every piece of food makes it one square longer and a little faster. If it hits a wall or itself, the game is over. It works with the keyboard, and with swipes on a phone.",

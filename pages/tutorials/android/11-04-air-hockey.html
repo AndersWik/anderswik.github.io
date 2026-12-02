@@ -1,0 +1,734 @@
+---
+layout: default
+title: "Air Hockey"
+permalink: /tutorials/android/air-hockey/
+chapter: "11"
+chapter_title: "Table sport"
+keywords: [kotlin, android, air hockey, multi-touch, pointer id, HashMap, physics, moving collision, sub-steps, reflection, computer player, prediction, CanvasView, fixed time step]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Air Hockey</h1>
+<p>Air Hockey: slide your mallet with your finger and hit the puck into the other goal. First to 7 wins. Play the computer at three levels, or a friend on the same phone: each of you plays one half with one finger, at the same time. That needs <strong>multi-touch</strong>, which is new here.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/air-hockey/menu.webp" alt="The menu of Air Hockey" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/air-hockey/game.webp" alt="Air Hockey running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project the way <a href="/tutorials/android/first-app/">Your first Android app</a> shows, with the package <code>io.github.anderswik.airhockey</code> and the app name <strong>Air Hockey</strong>. Copy the shared files next to <code>MainActivity.kt</code>: <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.airhockey</code>.</p>
+
+  <h2>Step 2: Mallets follow fingers</h2>
+<pre><code class="language-kotlin">private class Mallet(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f, var target: Point)</code></pre>
+<pre><code class="language-kotlin">private fun keepInHalf(isTop: Boolean, p: Point): Point {
+    val minY = if (isTop) RIM + MALLET_RADIUS else HEIGHT / 2 + MALLET_RADIUS
+    val maxY = if (isTop) HEIGHT / 2 - MALLET_RADIUS else HEIGHT - RIM - MALLET_RADIUS
+    return Point(max(RIM + MALLET_RADIUS, min(WIDTH - RIM - MALLET_RADIUS, p.x)), max(minY, min(maxY, p.y)))
+}</code></pre>
+<pre><code class="language-kotlin">private fun moveMallet(m: Mallet, most: Float) {
+    var dx = m.target.x - m.x
+    var dy = m.target.y - m.y
+    val distance = hypot(dx, dy)
+    if (distance &gt; most) { dx = dx / distance * most; dy = dy / distance * most }
+    m.vx = dx
+    m.vy = dy
+    m.x += dx
+    m.y += dy
+}</code></pre>
+  <p>A mallet doesn't jump to your finger: it moves towards its target, at most <code>most</code> pixels a step. That keeps it from going through the puck, and its speed is how far it moved, which matters when it hits the puck.</p>
+
+  <h2>Step 3: Two fingers at once</h2>
+<pre><code class="language-kotlin">private val fingers = HashMap&lt;Int, String?&gt;() // which mallet each finger moves</code></pre>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            paused = false
+            // A finger moves the mallet of the half it first touches.
+            val half = if (y &lt; HEIGHT / 2) "top" else "bottom"
+            fingers[id] = if (half == "top" &amp;&amp; computerPlays()) (if (fingers.isEmpty()) "bottom" else null) else half
+            moveTo(id, x, y)
+        }
+        MotionEvent.ACTION_MOVE -&gt; moveTo(id, x, y)
+        MotionEvent.ACTION_CANCEL -&gt; fingers.clear()
+        else -&gt; fingers.remove(id)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">private fun moveTo(id: Int, x: Float, y: Float) {
+    when (fingers[id]) {
+        "top" -&gt; this@MainActivity.top.target = keepInHalf(true, Point(x, y))
+        "bottom" -&gt; this@MainActivity.bottom.target = keepInHalf(false, Point(x, y))
+    }
+}</code></pre>
+  <p>Every finger on the screen has an <strong>id</strong>, which stays the same while the finger is down. <code>CanvasView</code> passes it to <code>onPointer</code>. The map <code>fingers</code> remembers which mallet each finger moves: the one in the half it first touched. So two players can each play with a finger, and a finger that slides over the middle line keeps moving its own mallet.</p>
+
+  <h2>Step 4: Hitting the puck</h2>
+<pre><code class="language-kotlin">// Bounce the puck off a round thing moving at (vx, vy): how hard it hit, or 0.
+private fun hitRound(x: Float, y: Float, radius: Float, vx: Float, vy: Float): Float {
+    val dx = puck.x - x
+    val dy = puck.y - y
+    val distance = hypot(dx, dy)
+    val touch = radius + PUCK_RADIUS
+    if (distance &gt;= touch || distance == 0f) return 0f
+    val nx = dx / distance
+    val ny = dy / distance
+    puck.x = x + nx * touch
+    puck.y = y + ny * touch
+    val closing = (puck.vx - vx) * nx + (puck.vy - vy) * ny
+    if (closing &lt; 0) {
+        puck.vx -= (1 + BOUNCE) * closing * nx
+        puck.vy -= (1 + BOUNCE) * closing * ny
+        return -closing
+    }
+    return 0f
+}</code></pre>
+  <p>The same bounce as in <a href="/tutorials/android/mini-golf/">Mini Golf</a>, but off a round thing that moves. The closing speed is the puck's speed compared with the mallet's, so a mallet swung hard into the puck sends it flying, and a still mallet just blocks it.</p>
+<pre><code class="language-kotlin">private fun rails() {
+    val left = RIM + PUCK_RADIUS
+    val right = WIDTH - RIM - PUCK_RADIUS
+    val topY = RIM + PUCK_RADIUS
+    val bottomY = HEIGHT - RIM - PUCK_RADIUS
+    if ((puck.x &lt; left &amp;&amp; puck.vx &lt; 0) || (puck.x &gt; right &amp;&amp; puck.vx &gt; 0)) { puck.vx = -puck.vx * BOUNCE; knock(abs(puck.vx)) }
+    puck.x = max(left, min(right, puck.x))
+    if (puck.x &gt; GOAL_LEFT &amp;&amp; puck.x &lt; GOAL_RIGHT) return // in front of a goal: no rail
+    if ((puck.y &lt; topY &amp;&amp; puck.vy &lt; 0) || (puck.y &gt; bottomY &amp;&amp; puck.vy &gt; 0)) { puck.vy = -puck.vy * BOUNCE; knock(abs(puck.vy)) }
+    puck.y = max(topY, min(bottomY, puck.y))
+}</code></pre>
+  <p>The rails at the ends have a gap in front of each goal, and the goal posts are round things of radius 0, so a puck can bounce off a post.</p>
+
+  <h2>Step 5: One step</h2>
+<pre><code class="language-kotlin">private fun update() {
+    steps++
+    if (phase == "goal") {
+        if (--pause &lt;= 0) { phase = "playing"; status = ""; runOnUiThread { show() } }
+        return
+    }
+    if (phase != "playing") return
+    if (backOff &gt; 0) backOff--
+    if (computerPlays() &amp;&amp; (backOff &gt; 0 || steps % level().think == 0)) top.target = keepInHalf(true, computerTarget())
+    val beforeTop = Point(top.x, top.y)
+    val beforeBottom = Point(bottom.x, bottom.y)
+    moveMallet(top, if (computerPlays()) level().speed else MALLET_SPEED)
+    moveMallet(bottom, MALLET_SPEED)
+    for (s in 1..SUBSTEPS) {
+        val t = s.toFloat() / SUBSTEPS
+        val now = listOf(
+            Mallet(beforeTop.x + (top.x - beforeTop.x) * t, beforeTop.y + (top.y - beforeTop.y) * t, top.vx, top.vy, top.target),
+            Mallet(beforeBottom.x + (bottom.x - beforeBottom.x) * t, beforeBottom.y + (bottom.y - beforeBottom.y) * t, bottom.vx, bottom.vy, bottom.target),
+        )
+        movePuck(1f / SUBSTEPS, now)
+    }
+    // A mallet can't stand on the puck: push it back out.
+    for ((m, isTop) in listOf(top to true, bottom to false)) {
+        val dx = m.x - puck.x
+        val dy = m.y - puck.y
+        val distance = hypot(dx, dy)
+        val touch = MALLET_RADIUS + PUCK_RADIUS
+        if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+            val out = keepInHalf(isTop, Point(puck.x + dx / distance * touch, puck.y + dy / distance * touch))
+            m.x = out.x
+            m.y = out.y
+        }
+    }
+    puck.vx *= FRICTION
+    puck.vy *= FRICTION
+    trail.addLast(Point(puck.x, puck.y))
+    if (trail.size &gt; 6) trail.removeFirst()
+    if (puck.y &lt; -PUCK_RADIUS) goal(false) else if (puck.y &gt; HEIGHT + PUCK_RADIUS) goal(true)
+}</code></pre>
+  <p>The mallets move first. Then the puck moves in 4 small steps, and in each, the mallets are where they were that part of the way through their move. A mallet swung fast moves 26 pixels in a step, almost a puck's width, and without the small steps it could pass right through the puck.</p>
+
+  <h2>Step 6: The computer</h2>
+<pre><code class="language-kotlin">private val LEVELS = mapOf("easy" to Level(5f, 12, 70f), "medium" to Level(9f, 5, 35f), "hard" to Level(14f, 1, 0f))</code></pre>
+<pre><code class="language-kotlin">// Where to stand to block the puck coming at the goal, following its bounces off the rails.
+private fun guardPoint(): Point {
+    val y = RIM + 60
+    var x = WIDTH / 2
+    if (puck.vy &lt; 0) {
+        x = puck.x + puck.vx * (y - puck.y) / puck.vy
+        val left = RIM + PUCK_RADIUS
+        val span = WIDTH - 2 * left
+        val fold = ((x - left) % (2 * span) + 2 * span) % (2 * span)
+        x = left + if (fold &gt; span) 2 * span - fold else fold
+    }
+    return Point(max(GOAL_LEFT - 10, min(GOAL_RIGHT + 10, x)), y)
+}</code></pre>
+  <p>When the puck comes at its goal, the computer works out where the puck will cross its guarding line, with the bounces off the side rails: a bounce is a reflection, so it folds the line back and forth across the table, like folding paper.</p>
+<pre><code class="language-kotlin">private fun pickAim(): Point {
+    val away = if (bottom.x &lt; WIDTH / 2) 1 else -1 // shoot away from your mallet
+    val goalX = WIDTH / 2 + away * GOAL_WIDTH / 4
+    val left = RIM + PUCK_RADIUS
+    val right = WIDTH - RIM - PUCK_RADIUS
+    val shots = listOf(goalX, 2 * left - goalX, 2 * right - goalX) // straight, or off the left or right rail
+    return Point(shots.random() + (Random.nextFloat() * 2 - 1) * level().miss, HEIGHT)
+}</code></pre>
+  <p>To attack, it picks a point to shoot at: the goal, or the goal reflected in the left or the right rail, for a bank shot.</p>
+<pre><code class="language-kotlin">private fun computerTarget(): Point {
+    val m = top
+    if (backOff &gt; 0) return aside!!
+    if (puck.y &gt; HEIGHT / 2 + 20) {
+        aim = null
+        return if (puck.vy &lt; -2) guardPoint() else Point(WIDTH / 2 + (puck.x - WIDTH / 2) * 0.6f, RIM + 70)
+    }
+    if (puck.vy &lt; -6 &amp;&amp; puck.y &gt; m.y + 60) return guardPoint()
+    if (puck.y &lt; RIM + MALLET_RADIUS + 8) {
+        // The puck is stuck by the back rail: get it out from the side.
+        val close = hypot(puck.x - m.x, puck.y - m.y) &lt; MALLET_RADIUS + PUCK_RADIUS + 14
+        if (puck.x &gt; GOAL_LEFT - PUCK_RADIUS &amp;&amp; puck.x &lt; GOAL_RIGHT + PUCK_RADIUS) {
+            val post = if (puck.x &lt; WIDTH / 2) -1 else 1
+            return if (close) Point(puck.x - post * 30, puck.y + 20) else Point(puck.x + post * 48, RIM + MALLET_RADIUS)
+        }
+        return Point(puck.x, if (close) puck.y - 30 else puck.y + MALLET_RADIUS + PUCK_RADIUS + 6)
+    }
+    if (puck.y &lt; m.y - 4) {
+        // Behind the mallet: go round it.
+        return Point(puck.x + if (puck.x &lt; WIDTH / 2) 50 else -50, puck.y - MALLET_RADIUS - PUCK_RADIUS - 6)
+    }
+    val a = aim ?: pickAim().also { aim = it }
+    val gx = a.x - puck.x
+    val gy = a.y - puck.y
+    val length = hypot(gx, gy)
+    val close = hypot(puck.x - m.x, puck.y - m.y) &lt; MALLET_RADIUS + PUCK_RADIUS + 14
+    val reach = if (close) -30f else MALLET_RADIUS + PUCK_RADIUS - 4 // go behind the puck, then through it
+    return Point(puck.x - gx / length * reach, puck.y - gy / length * reach)
+}</code></pre>
+  <p>Then it goes behind the puck, on the line from the aim through the puck, and moves through it. Easy thinks only every 12 steps, moves slowly and misses by up to 70 pixels; hard thinks every step and doesn't miss.</p>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Swing your mallet fast into the puck: a hard shot. Hold it still: the puck bounces off.</li>
+    <li>Play a friend: put a finger in each half at the same time.</li>
+    <li>Shoot off a rail at the hard computer: it still gets in the way.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/airhockey/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.airhockey
+
+// Air Hockey against the computer, or a friend on the same phone.
+//
+// The table is a canvas of 420 x 660, like the web version. The game runs in
+// fixed steps of 1/60 second, and the puck moves in 4 small steps in each,
+// so a fast puck can't jump through a mallet.
+//
+// A mallet follows its target (your finger) but no faster than a top speed,
+// and the puck bounces off it with the mallet's own speed added, so a
+// quick swing makes a hard shot.
+//
+// The computer guards its goal when the puck comes, and when the puck is
+// in its half, it picks a place to aim (straight at the goal, or off a
+// rail) and goes behind the puck to hit it there.
+
+import android.content.Context
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Point(val x: Float, val y: Float)
+    private class Mallet(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f, var target: Point)
+    private class Puck(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f)
+    private class Level(val speed: Float, val think: Int, val miss: Float)
+
+    private val modeKeys = listOf("easy", "medium", "hard", "pvp")
+    private var mode = "medium"
+
+    private var puck = Puck(WIDTH / 2, HEIGHT / 2)
+    private val top = Mallet(WIDTH / 2, 90f, target = Point(WIDTH / 2, 90f))
+    private val bottom = Mallet(WIDTH / 2, HEIGHT - 90, target = Point(WIDTH / 2, HEIGHT - 90))
+    private var scoreTop = 0
+    private var scoreBottom = 0
+    private var phase = "playing"     // "playing", "goal" (a short pause), "over"
+    private var pause = 0
+    private var steps = 0
+    private val fingers = HashMap&lt;Int, String?&gt;() // which mallet each finger moves
+    private val trail = ArrayDeque&lt;Point&gt;()       // where the puck was, for a streak when it is fast
+    private var status = ""
+    private var started = false
+    private var paused = false
+    private var aim: Point? = null
+    private var backOff = 0
+    private var aside: Point? = null
+
+    private lateinit var table: TableView
+    private lateinit var scoreText: TextView
+    private lateinit var statusText: TextView
+
+    override val canContinue get() = started &amp;&amp; phase != "over"
+
+    override fun menuOptions(menu: LinearLayout) {
+        mode = prefs.getString("mode", "medium")!!
+        val box = column(Gravity.CENTER_HORIZONTAL)
+        box.addView(label("Play against").margins(0, 12, 0, 4))
+        val names = listOf("The computer (easy)", "The computer (medium)", "The computer (hard)", "A friend, on the same phone")
+        val buttons = mutableListOf&lt;Button&gt;()
+        names.forEachIndexed { i, name -&gt;
+            val b = button(name, if (modeKeys[i] == mode) Style.DARK else Style.OUTLINE, 14f)
+            b.setOnClickListener {
+                mode = modeKeys[i]; prefs.edit().putString("mode", mode).apply()
+                buttons.forEachIndexed { j, bb -&gt; bb.style(if (j == i) Style.DARK else Style.OUTLINE) }
+            }
+            buttons += b
+            box.addView(b, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+        }
+        menu.addView(box, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    override fun onNewGame() = newGame()
+    override fun onLeaveGame() { paused = true }
+
+    override fun onPause() {
+        super.onPause()
+        paused = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (inGame) paused = false
+    }
+
+    override fun buildGame(): View {
+        paused = false
+        val (page, card) = page()
+        card.addView(title("Air Hockey"))
+        scoreText = text("", 20f, C.INK, bold = true).margins(0, 0, 0, 8)
+        card.addView(scoreText)
+        table = TableView(this)
+        card.addView(table, lp())
+        statusText = text("", 16f, C.TEXT).margins(0, 10, 0, 10)
+        statusText.minLines = 2
+        card.addView(statusText)
+        card.addView(button("New game", Style.BLACK, 16f) { newGame(); show() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Your mallet is the red one, at the bottom. It follows your finger, anywhere in your half of the table.",
+            "Hit the puck into the goal at the top. The faster your mallet moves when it hits the puck, the harder the shot.",
+            "Guard your own goal at the bottom. The first to 7 goals wins.",
+            "With a friend: one of you plays the blue mallet at the top, with a finger in the top half. Two fingers work at the same time.",
+        )))
+        show()
+        table.startLoop()
+        return page
+    }
+
+    private fun computerPlays() = mode != "pvp"
+    private fun level() = LEVELS.getValue(if (mode == "pvp") "hard" else mode)
+    private fun nameTop() = if (computerPlays()) "Computer" else "Blue"
+    private fun nameBottom() = if (computerPlays()) "You" else "Red"
+
+    private fun keepInHalf(isTop: Boolean, p: Point): Point {
+        val minY = if (isTop) RIM + MALLET_RADIUS else HEIGHT / 2 + MALLET_RADIUS
+        val maxY = if (isTop) HEIGHT / 2 - MALLET_RADIUS else HEIGHT - RIM - MALLET_RADIUS
+        return Point(max(RIM + MALLET_RADIUS, min(WIDTH - RIM - MALLET_RADIUS, p.x)), max(minY, min(maxY, p.y)))
+    }
+
+    private fun moveMallet(m: Mallet, most: Float) {
+        var dx = m.target.x - m.x
+        var dy = m.target.y - m.y
+        val distance = hypot(dx, dy)
+        if (distance &gt; most) { dx = dx / distance * most; dy = dy / distance * most }
+        m.vx = dx
+        m.vy = dy
+        m.x += dx
+        m.y += dy
+    }
+
+    // --- The computer ----------------------------------------------------------------------
+
+    private fun pickAim(): Point {
+        val away = if (bottom.x &lt; WIDTH / 2) 1 else -1 // shoot away from your mallet
+        val goalX = WIDTH / 2 + away * GOAL_WIDTH / 4
+        val left = RIM + PUCK_RADIUS
+        val right = WIDTH - RIM - PUCK_RADIUS
+        val shots = listOf(goalX, 2 * left - goalX, 2 * right - goalX) // straight, or off the left or right rail
+        return Point(shots.random() + (Random.nextFloat() * 2 - 1) * level().miss, HEIGHT)
+    }
+
+    // Where to stand to block the puck coming at the goal, following its bounces off the rails.
+    private fun guardPoint(): Point {
+        val y = RIM + 60
+        var x = WIDTH / 2
+        if (puck.vy &lt; 0) {
+            x = puck.x + puck.vx * (y - puck.y) / puck.vy
+            val left = RIM + PUCK_RADIUS
+            val span = WIDTH - 2 * left
+            val fold = ((x - left) % (2 * span) + 2 * span) % (2 * span)
+            x = left + if (fold &gt; span) 2 * span - fold else fold
+        }
+        return Point(max(GOAL_LEFT - 10, min(GOAL_RIGHT + 10, x)), y)
+    }
+
+    private fun computerTarget(): Point {
+        val m = top
+        if (backOff &gt; 0) return aside!!
+        if (puck.y &gt; HEIGHT / 2 + 20) {
+            aim = null
+            return if (puck.vy &lt; -2) guardPoint() else Point(WIDTH / 2 + (puck.x - WIDTH / 2) * 0.6f, RIM + 70)
+        }
+        if (puck.vy &lt; -6 &amp;&amp; puck.y &gt; m.y + 60) return guardPoint()
+        if (puck.y &lt; RIM + MALLET_RADIUS + 8) {
+            // The puck is stuck by the back rail: get it out from the side.
+            val close = hypot(puck.x - m.x, puck.y - m.y) &lt; MALLET_RADIUS + PUCK_RADIUS + 14
+            if (puck.x &gt; GOAL_LEFT - PUCK_RADIUS &amp;&amp; puck.x &lt; GOAL_RIGHT + PUCK_RADIUS) {
+                val post = if (puck.x &lt; WIDTH / 2) -1 else 1
+                return if (close) Point(puck.x - post * 30, puck.y + 20) else Point(puck.x + post * 48, RIM + MALLET_RADIUS)
+            }
+            return Point(puck.x, if (close) puck.y - 30 else puck.y + MALLET_RADIUS + PUCK_RADIUS + 6)
+        }
+        if (puck.y &lt; m.y - 4) {
+            // Behind the mallet: go round it.
+            return Point(puck.x + if (puck.x &lt; WIDTH / 2) 50 else -50, puck.y - MALLET_RADIUS - PUCK_RADIUS - 6)
+        }
+        val a = aim ?: pickAim().also { aim = it }
+        val gx = a.x - puck.x
+        val gy = a.y - puck.y
+        val length = hypot(gx, gy)
+        val close = hypot(puck.x - m.x, puck.y - m.y) &lt; MALLET_RADIUS + PUCK_RADIUS + 14
+        val reach = if (close) -30f else MALLET_RADIUS + PUCK_RADIUS - 4 // go behind the puck, then through it
+        return Point(puck.x - gx / length * reach, puck.y - gy / length * reach)
+    }
+
+    // --- The puck --------------------------------------------------------------------------
+
+    // Bounce the puck off a round thing moving at (vx, vy): how hard it hit, or 0.
+    private fun hitRound(x: Float, y: Float, radius: Float, vx: Float, vy: Float): Float {
+        val dx = puck.x - x
+        val dy = puck.y - y
+        val distance = hypot(dx, dy)
+        val touch = radius + PUCK_RADIUS
+        if (distance &gt;= touch || distance == 0f) return 0f
+        val nx = dx / distance
+        val ny = dy / distance
+        puck.x = x + nx * touch
+        puck.y = y + ny * touch
+        val closing = (puck.vx - vx) * nx + (puck.vy - vy) * ny
+        if (closing &lt; 0) {
+            puck.vx -= (1 + BOUNCE) * closing * nx
+            puck.vy -= (1 + BOUNCE) * closing * ny
+            return -closing
+        }
+        return 0f
+    }
+
+    private fun rails() {
+        val left = RIM + PUCK_RADIUS
+        val right = WIDTH - RIM - PUCK_RADIUS
+        val topY = RIM + PUCK_RADIUS
+        val bottomY = HEIGHT - RIM - PUCK_RADIUS
+        if ((puck.x &lt; left &amp;&amp; puck.vx &lt; 0) || (puck.x &gt; right &amp;&amp; puck.vx &gt; 0)) { puck.vx = -puck.vx * BOUNCE; knock(abs(puck.vx)) }
+        puck.x = max(left, min(right, puck.x))
+        if (puck.x &gt; GOAL_LEFT &amp;&amp; puck.x &lt; GOAL_RIGHT) return // in front of a goal: no rail
+        if ((puck.y &lt; topY &amp;&amp; puck.vy &lt; 0) || (puck.y &gt; bottomY &amp;&amp; puck.vy &gt; 0)) { puck.vy = -puck.vy * BOUNCE; knock(abs(puck.vy)) }
+        puck.y = max(topY, min(bottomY, puck.y))
+    }
+
+    private fun movePuck(fraction: Float, now: List&lt;Mallet&gt;) {
+        puck.x += puck.vx * fraction
+        puck.y += puck.vy * fraction
+        rails()
+        for ((x, y) in listOf(GOAL_LEFT to RIM, GOAL_RIGHT to RIM, GOAL_LEFT to HEIGHT - RIM, GOAL_RIGHT to HEIGHT - RIM)) {
+            val hit = hitRound(x, y, 0f, 0f, 0f) // the goal posts
+            if (hit &gt; 0) knock(hit)
+        }
+        now.forEachIndexed { i, m -&gt;
+            val hit = hitRound(m.x, m.y, MALLET_RADIUS, m.vx, m.vy)
+            if (hit &gt; 0) {
+                clack(hit)
+                if (i == 0) {
+                    // The computer has hit: step aside for a moment.
+                    aim = null
+                    backOff = 15
+                    aside = Point(m.x + if (puck.x &gt; m.x) -60 else 60, m.y - 20)
+                }
+            }
+        }
+        rails()
+        val speed = hypot(puck.vx, puck.vy)
+        if (speed &gt; MAX_PUCK_SPEED) { puck.vx *= MAX_PUCK_SPEED / speed; puck.vy *= MAX_PUCK_SPEED / speed }
+    }
+
+    private fun update() {
+        steps++
+        if (phase == "goal") {
+            if (--pause &lt;= 0) { phase = "playing"; status = ""; runOnUiThread { show() } }
+            return
+        }
+        if (phase != "playing") return
+        if (backOff &gt; 0) backOff--
+        if (computerPlays() &amp;&amp; (backOff &gt; 0 || steps % level().think == 0)) top.target = keepInHalf(true, computerTarget())
+        val beforeTop = Point(top.x, top.y)
+        val beforeBottom = Point(bottom.x, bottom.y)
+        moveMallet(top, if (computerPlays()) level().speed else MALLET_SPEED)
+        moveMallet(bottom, MALLET_SPEED)
+        for (s in 1..SUBSTEPS) {
+            val t = s.toFloat() / SUBSTEPS
+            val now = listOf(
+                Mallet(beforeTop.x + (top.x - beforeTop.x) * t, beforeTop.y + (top.y - beforeTop.y) * t, top.vx, top.vy, top.target),
+                Mallet(beforeBottom.x + (bottom.x - beforeBottom.x) * t, beforeBottom.y + (bottom.y - beforeBottom.y) * t, bottom.vx, bottom.vy, bottom.target),
+            )
+            movePuck(1f / SUBSTEPS, now)
+        }
+        // A mallet can't stand on the puck: push it back out.
+        for ((m, isTop) in listOf(top to true, bottom to false)) {
+            val dx = m.x - puck.x
+            val dy = m.y - puck.y
+            val distance = hypot(dx, dy)
+            val touch = MALLET_RADIUS + PUCK_RADIUS
+            if (distance &lt; touch &amp;&amp; distance &gt; 0) {
+                val out = keepInHalf(isTop, Point(puck.x + dx / distance * touch, puck.y + dy / distance * touch))
+                m.x = out.x
+                m.y = out.y
+            }
+        }
+        puck.vx *= FRICTION
+        puck.vy *= FRICTION
+        trail.addLast(Point(puck.x, puck.y))
+        if (trail.size &gt; 6) trail.removeFirst()
+        if (puck.y &lt; -PUCK_RADIUS) goal(false) else if (puck.y &gt; HEIGHT + PUCK_RADIUS) goal(true)
+    }
+
+    private fun goal(forTop: Boolean) {
+        if (forTop) scoreTop++ else scoreBottom++
+        Sound.play(Tone(220.0, 500, Wave.SAWTOOTH, 0.15, toFreq = 200.0))
+        val who = if (forTop) nameTop() else nameBottom()
+        val score = if (forTop) scoreTop else scoreBottom
+        if (score == WIN) {
+            phase = "over"
+            status = if (who == "You") "You win, $scoreBottom to $scoreTop! 🎉"
+                else "$who wins, ${max(scoreTop, scoreBottom)} to ${min(scoreTop, scoreBottom)}."
+            if (who == "You" || !computerPlays()) Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        } else {
+            phase = "goal"
+            pause = GOAL_PAUSE
+            status = if (who == "You") "Goal! You scored." else "Goal for ${who.lowercase()}!"
+            serve(!forTop)
+        }
+        runOnUiThread { show() }
+    }
+
+    // Put the puck in the half of the player who serves.
+    private fun serve(toTop: Boolean) {
+        puck = Puck(WIDTH / 2, if (toTop) HEIGHT / 2 - 110 else HEIGHT / 2 + 110)
+        trail.clear()
+        aim = null
+        backOff = 0
+        if (computerPlays()) {
+            top.x = WIDTH / 2; top.y = 90f; top.target = Point(WIDTH / 2, 90f)
+            bottom.x = WIDTH / 2; bottom.y = HEIGHT - 90
+        }
+    }
+
+    private fun newGame() {
+        scoreTop = 0
+        scoreBottom = 0
+        phase = "playing"
+        fingers.clear()
+        serve(Random.nextBoolean())
+        for ((m, y) in listOf(top to 90f, bottom to HEIGHT - 90)) { m.x = WIDTH / 2; m.y = y; m.target = Point(WIDTH / 2, y) }
+        status = if (computerPlays()) "Move your finger to play. First to 7!" else "Red plays the bottom half, blue the top half. First to 7!"
+        started = true
+    }
+
+    private fun clack(speed: Float) { if (speed * 0.03f &gt;= 0.01f) Sound.play(Tone(1400.0, 50, Wave.TRIANGLE, min(0.35f, speed * 0.03f).toDouble(), toFreq = 900.0)) }
+    private fun knock(speed: Float) { if (speed * 0.025f &gt;= 0.01f) Sound.play(Tone(300.0, 80, Wave.SINE, min(0.35f, speed * 0.025f).toDouble(), toFreq = 160.0)) }
+
+    private fun show() {
+        if (!::table.isInitialized) return
+        scoreText.text = "${nameTop()}  $scoreTop – $scoreBottom  ${nameBottom()}"
+        statusText.text = status
+    }
+
+    inner class TableView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init {
+            contentDescription = "The air hockey table"
+            grabTouch = true
+        }
+
+        override fun update(dt: Float) {
+            if (paused) return
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) { this@MainActivity.update(); leftover -= STEP }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    paused = false
+                    // A finger moves the mallet of the half it first touches.
+                    val half = if (y &lt; HEIGHT / 2) "top" else "bottom"
+                    fingers[id] = if (half == "top" &amp;&amp; computerPlays()) (if (fingers.isEmpty()) "bottom" else null) else half
+                    moveTo(id, x, y)
+                }
+                MotionEvent.ACTION_MOVE -&gt; moveTo(id, x, y)
+                MotionEvent.ACTION_CANCEL -&gt; fingers.clear()
+                else -&gt; fingers.remove(id)
+            }
+        }
+
+        private fun moveTo(id: Int, x: Float, y: Float) {
+            when (fingers[id]) {
+                "top" -&gt; this@MainActivity.top.target = keepInHalf(true, Point(x, y))
+                "bottom" -&gt; this@MainActivity.bottom.target = keepInHalf(false, Point(x, y))
+            }
+        }
+
+        override fun draw(ctx: Ctx) {
+            drawTable(ctx)
+            drawPuck(ctx)
+            drawMallet(ctx, this@MainActivity.top, "#6aa8ff", "#1f4fb0")
+            drawMallet(ctx, this@MainActivity.bottom, "#ff7a8a", "#b01f35")
+            if (phase == "goal" &amp;&amp; pause &gt; GOAL_PAUSE - 45) {
+                ctx.fillStyle = "#ffd23f"
+                ctx.strokeStyle = "#1d2333"
+                ctx.lineWidth = 6
+                ctx.font = "bold 64px Arial"
+                ctx.textAlign = "center"
+                ctx.strokeText("GOAL!", WIDTH / 2, HEIGHT / 2 + 22)
+                ctx.fillText("GOAL!", WIDTH / 2, HEIGHT / 2 + 22)
+            }
+        }
+
+        private fun drawTable(ctx: Ctx) {
+            ctx.fillStyle = "#1d2333"
+            ctx.beginPath()
+            ctx.roundRect(0, 0, WIDTH, HEIGHT, 24)
+            ctx.fill()
+            val ice = ctx.createLinearGradient(0, 0, 0, HEIGHT)
+            ice.addColorStop(0, "#eaf4ff")
+            ice.addColorStop(0.5, "#f7fbff")
+            ice.addColorStop(1, "#eaf4ff")
+            ctx.fillStyle = ice
+            ctx.beginPath()
+            ctx.roundRect(RIM, RIM, WIDTH - RIM * 2, HEIGHT - RIM * 2, 16)
+            ctx.fill()
+            // The air holes.
+            ctx.fillStyle = "rgba(30, 50, 90, 0.12)"
+            var y = RIM + 12
+            while (y &lt; HEIGHT - RIM) {
+                var x = RIM + 12 + if ((y.toInt() % 36) == 0) 9 else 0
+                while (x &lt; WIDTH - RIM) { ctx.fillRect(x, y, 1.5, 1.5); x += 18 }
+                y += 18
+            }
+            ctx.lineWidth = 4
+            ctx.strokeStyle = "rgba(255, 61, 85, 0.7)"
+            ctx.beginPath()
+            ctx.moveTo(RIM, HEIGHT / 2)
+            ctx.lineTo(WIDTH - RIM, HEIGHT / 2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(WIDTH / 2, HEIGHT / 2, 60, 0, PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 3
+            ctx.strokeStyle = "rgba(61, 139, 255, 0.6)"
+            ctx.beginPath()
+            ctx.arc(WIDTH / 2, RIM, 90, 0, PI)
+            ctx.stroke()
+            ctx.strokeStyle = "rgba(255, 61, 85, 0.6)"
+            ctx.beginPath()
+            ctx.arc(WIDTH / 2, HEIGHT - RIM, 90, PI, PI * 2)
+            ctx.stroke()
+            for ((gy, color) in listOf(0f to "#3d8bff", HEIGHT - RIM - 2 to "#ff3d55")) {
+                ctx.save()
+                ctx.shadowColor = color
+                ctx.shadowBlur = 14
+                ctx.fillStyle = "#05070d"
+                ctx.fillRect(GOAL_LEFT, gy, GOAL_WIDTH, RIM + 2)
+                ctx.restore()
+                ctx.fillStyle = color
+                ctx.fillRect(GOAL_LEFT - 6, gy + if (gy == 0f) RIM - 3 else 0f, 6, 3)
+                ctx.fillRect(GOAL_RIGHT, gy + if (gy == 0f) RIM - 3 else 0f, 6, 3)
+            }
+        }
+
+        private fun drawMallet(ctx: Ctx, m: Mallet, color: String, dark: String) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.2)"
+            ctx.beginPath()
+            ctx.arc(m.x + 4, m.y + 6, MALLET_RADIUS, 0, PI * 2)
+            ctx.fill()
+            val disc = ctx.createRadialGradient(m.x - 8, m.y - 10, 4, m.x, m.y, MALLET_RADIUS)
+            disc.addColorStop(0, color)
+            disc.addColorStop(1, dark)
+            ctx.fillStyle = disc
+            ctx.beginPath()
+            ctx.arc(m.x, m.y, MALLET_RADIUS, 0, PI * 2)
+            ctx.fill()
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)"
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(m.x, m.y, MALLET_RADIUS - 7, 0, PI * 2)
+            ctx.stroke()
+            val knob = ctx.createRadialGradient(m.x - 4, m.y - 5, 1, m.x, m.y, 13)
+            knob.addColorStop(0, "#ffffff")
+            knob.addColorStop(0.3, color)
+            knob.addColorStop(1, dark)
+            ctx.fillStyle = knob
+            ctx.beginPath()
+            ctx.arc(m.x, m.y, 12, 0, PI * 2)
+            ctx.fill()
+        }
+
+        private fun drawPuck(ctx: Ctx) {
+            val speed = hypot(puck.vx, puck.vy)
+            if (speed &gt; 8) {
+                trail.forEachIndexed { i, p -&gt;
+                    ctx.fillStyle = "rgba(255, 210, 60, ${i.toFloat() / trail.size * 0.25f})"
+                    ctx.beginPath()
+                    ctx.arc(p.x, p.y, PUCK_RADIUS * (0.5f + i.toFloat() / trail.size / 2), 0, PI * 2)
+                    ctx.fill()
+                }
+            }
+            ctx.fillStyle = "rgba(0, 0, 0, 0.2)"
+            ctx.beginPath()
+            ctx.arc(puck.x + 3, puck.y + 4, PUCK_RADIUS, 0, PI * 2)
+            ctx.fill()
+            ctx.fillStyle = "#1d2333"
+            ctx.beginPath()
+            ctx.arc(puck.x, puck.y, PUCK_RADIUS, 0, PI * 2)
+            ctx.fill()
+            ctx.strokeStyle = "#ffd23f"
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(puck.x, puck.y, PUCK_RADIUS - 2, 0, PI * 2)
+            ctx.stroke()
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val SUBSTEPS = 4          // the puck moves in 4 small steps per update
+        const val RIM = 14f             // the rail round the table
+        const val GOAL_WIDTH = 130f
+        const val PUCK_RADIUS = 16f
+        const val MALLET_RADIUS = 28f
+        const val MAX_PUCK_SPEED = 22f  // pixels an update
+        const val MALLET_SPEED = 26f    // the most a player's mallet moves in an update
+        const val FRICTION = 0.996f     // speed the puck keeps every update: air is slippery
+        const val BOUNCE = 0.9f         // speed kept when the puck hits a rail or a mallet
+        const val WIN = 7
+        const val GOAL_PAUSE = 70       // updates to wait after a goal
+        const val WIDTH = 420f
+        const val HEIGHT = 660f
+        const val GOAL_LEFT = WIDTH / 2 - GOAL_WIDTH / 2
+        const val GOAL_RIGHT = WIDTH / 2 + GOAL_WIDTH / 2
+        private val LEVELS = mapOf("easy" to Level(5f, 12, 70f), "medium" to Level(9f, 5, 35f), "hard" to Level(14f, 1, 0f))
+    }
+}</code></pre>
+<p>The other files are the same in every app: the shared files from Step 1, and the Gradle files, manifest and resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>Try this</h2>
+  <ul>
+    <li>Add a power-up that makes your goal smaller for ten seconds.</li>
+    <li>Add a second puck.</li>
+  </ul>
+  <p class="mt-4">The web version of this app is built in <a href="/tutorials/web/air-hockey/">the web tutorial</a>: the rules and the computer players are the same, so it is a good place to read more about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

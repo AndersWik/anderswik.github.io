@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "four-in-a-row", "number": "07", "title": "Four in a Row",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "two players", "grid", "2d array", "css grid", "aspect-ratio", "four in a row", "directions"],
     "keep_finished": True,
     "intro": [

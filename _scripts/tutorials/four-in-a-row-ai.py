@@ -3,7 +3,7 @@
 SPEC = {
     "slug": "four-in-a-row-ai", "number": "08", "title": "Four in a Row vs computer",
     "game": "four-in-a-row",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "computer player", "ai", "minimax", "recursion", "look ahead", "setTimeout", "clearTimeout", "select"],
     "keep_finished": True,
     "intro": [

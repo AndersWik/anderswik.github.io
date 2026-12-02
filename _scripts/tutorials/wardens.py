@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "wardens", "number": "15", "title": "Wardens",
-    "chapter": "09", "chapter_title": "Classic arcade",
+    "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "tower defence", "tower defense", "grid", "path", "waves",
                  "targeting", "projectiles", "splash damage", "upgrades", "game balance", "Set", "localStorage"],
     "intro": [

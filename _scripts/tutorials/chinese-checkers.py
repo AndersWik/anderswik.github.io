@@ -2,7 +2,7 @@
 
 SPEC = {
     "slug": "chinese-checkers", "number": "14", "title": "Chinese Checkers",
-    "chapter": "07", "chapter_title": "Board games",
+    "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "chinese checkers", "hexagonal grid", "cube coordinates", "svg", "breadth-first search", "queue", "Map", "Set", "greedy", "computer player", "animation"],
     "intro": [
         "Chinese checkers is played on a star with 121 holes, by 2, 3 or 6 players. Each player has ten pieces in one point of the star, and races them to the point on the other side. A piece steps to an empty hole next to it, or jumps over a piece next to it, and may go on jumping as long as it can. Nothing is taken: the pieces of the others are just something to jump over.",

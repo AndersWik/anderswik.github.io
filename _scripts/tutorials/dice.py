@@ -3,7 +3,7 @@
 SPEC = {
     "slug": "dice", "number": "05", "title": "Dice roller",
     "game": "choose-dice",
-    "chapter": "12", "chapter_title": "Novelty games",
+    "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "game", "random", "dice", "select", "css classes", "background-image", "animation"],
     "open": "<a href=\"/assets/choose-dice/standalone.html\">Open the finished game</a>",
     "finished": "assets/choose-dice/standalone.html",
