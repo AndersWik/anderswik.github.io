@@ -5,15 +5,16 @@ SPEC = {
     "page": "pages/tools/qr-reader.html",
     "chapter": "05", "chapter_title": "Phone sensors",
     "keywords": ["javascript", "camera", "getUserMedia", "video", "facingMode", "playsinline", "QR code", "BarcodeDetector", "jsQR", "library", "feature detection", "canvas", "getImageData", "pixels", "regular expression", "URL", "clipboard", "createImageBitmap", "file input", "textContent", "localStorage"],
-    "open": "<a href=\"/assets/tutorials/qr-reader.html\">Open the finished reader</a> (it needs a camera, and a page on https)",
+    "open": "<a href=\"/assets/tutorials/qr-reader.html\">Open the complete reader</a> (it must have a camera, and a page on https)",
     "keep_finished": True,
     "intro": [
-        "Point the camera at a QR code, and the page reads it: a link, a Wi-Fi network with its password, or just text. It can also read a QR code from a picture, and it remembers the last ten codes.",
-        "Read the <a href=\"/tutorials/web/guitar-tuner/\">Guitar tuner</a> first: the camera is asked for in the same way as the microphone. The new ideas are using a feature the browser may or may not have, with a <strong>library</strong> to fall back on, and handling text from strangers safely.",
+        "Point the camera at a QR code, and the page reads it. The code can be a link, a Wi-Fi network with its password, or only text. The page can also read a QR code from a picture, and it keeps the last ten codes.",
+        "Read the <a href=\"/tutorials/web/guitar-tuner/\">Guitar tuner</a> tutorial first. The code asks for the camera in the same way as for the microphone. The new subjects are:",
+        "<ul><li>A function that some browsers have and some do not have, with a <strong>library</strong> for the other browsers.</li><li>Safe use of text from unknown persons.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>qr-reader.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The camera picture is a <code>&lt;video&gt;</code> in a square box, with a frame on top to aim with. Under it are the result, the Start button, a file input for pictures, and the codes read before:</p>
+            <p>Make <code>qr-reader.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The camera picture is a <code>&lt;video&gt;</code> in a square box, with a frame on top to aim. Below it are the result, the Start button, a file input for pictures, and the codes that you read before. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;QR Reader&lt;/h1&gt;
             &lt;p id="message"&gt;Press Start and point the camera at a QR code.&lt;/p&gt;
 
@@ -41,9 +42,11 @@ SPEC = {
               &lt;button type="button" id="clear-history"&gt;Clear the list&lt;/button&gt;
             &lt;/div&gt;
             &lt;p id="engine"&gt;&amp;nbsp;&lt;/p&gt;</code></pre>
-            <p><code>hidden</code> hides an element until we show it. The CSS makes the box square with <code>aspect-ratio: 1 / 1</code>, and <code>object-fit: cover</code> fills it with the camera picture, cutting off the sides. The frame darkens everything outside it with a trick: a huge <code>box-shadow</code> spreads 999 pixels out from the frame, and the box's <code>overflow: hidden</code> cuts it off at the edges. It is all in the complete page below.</p>
+            <p><code>hidden</code> hides an element until the code shows it. The CSS makes the box square with <code>aspect-ratio: 1 / 1</code>. <code>object-fit: cover</code> fills the box with the camera picture, and cuts the sides.</p>
+            <p>The frame makes all the area outside it darker with a special method. A very large <code>box-shadow</code> goes 999 pixels out from the frame. The <code>overflow: hidden</code> of the box cuts it at the edges. All the CSS is in the complete page below.</p>
         """),
         ("Step 2: The camera", """
+            <p>This function starts the camera:</p>
             <pre><code class="language-javascript">async function start() {
                 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                     message.textContent = "This browser can't use a camera here. It needs a page on https.";
@@ -71,12 +74,12 @@ SPEC = {
                 requestAnimationFrame(scan);
             }</code></pre>
             <ul>
-                <li><code>getUserMedia</code> asks for the camera with <code>video</code>, the way the Guitar tuner asks for the microphone with <code>audio</code>. It only works on <code>https://</code> pages.</li>
-                <li><code>facingMode: "environment"</code> asks for the camera on the back, the one facing the world. A computer only has one camera, and gets that.</li>
-                <li>The camera goes into the video with <code>video.srcObject = stream</code>, and <code>play()</code> starts it.</li>
-                <li>On an iPhone, a video jumps to full screen when it plays, unless it has <code>playsinline</code>. That is why the <code>&lt;video&gt;</code> tag has it. <code>muted</code> lets it play without a tap.</li>
+                <li><code>getUserMedia</code> asks for the camera with <code>video</code>, as the Guitar tuner asks for the microphone with <code>audio</code>. It works only on <code>https://</code> pages.</li>
+                <li><code>facingMode: "environment"</code> asks for the camera on the back of the phone. A computer has only one camera, and uses it.</li>
+                <li><code>video.srcObject = stream</code> puts the camera picture into the video, and <code>play()</code> starts it.</li>
+                <li>On an iPhone, a video goes to full screen when it plays, if it does not have <code>playsinline</code>. For this reason, the <code>&lt;video&gt;</code> tag has it. With <code>muted</code>, the video can play without a touch.</li>
               </ul>
-            <p>Stopping turns the camera off, and its light with it. It is also called when you switch to another app, through the <code>visibilitychange</code> event, so the camera never stays on in the background:</p>
+            <p>Stop turns off the camera and its light. When you change to a different app, the <code>visibilitychange</code> event also runs this function. For this reason, the camera never stays on in the background:</p>
             <pre><code class="language-javascript">function stop(text) {
                 scanning = false;
                 if (stream !== null) {
@@ -89,9 +92,10 @@ SPEC = {
                 message.textContent = text;
             }</code></pre>
         """),
-        ("Step 3: Two ways to read a code", """
-            <p>Reading a QR code is hard. The reader must find the three squares in the corners, straighten the picture if the code is held at an angle, read the black and white squares as bits, and fix the bits that were misread. Some browsers have all of that built in: the <strong>BarcodeDetector</strong>. But only some: Chrome and Edge on Android and Mac have it, Safari on iPhone and Firefox don't.</p>
-            <p>So we first check if the browser has one that reads QR codes. Checking for a feature, instead of for a browser name, is called <strong>feature detection</strong>:</p>
+        ("Step 3: Two methods to read a code", """
+            <p>It is difficult to read a QR code. The reader must find the three squares in the corners. If the code is at an angle, it must make the picture straight. It must read the black and white squares as bits, and correct the bits that have errors.</p>
+            <p>Some browsers can do all of this with the <strong>BarcodeDetector</strong>. Chrome and Edge on Android and Mac have it. Safari on iPhone and Firefox do not.</p>
+            <p>For this reason, the code first looks for a BarcodeDetector that reads QR codes. The code looks for a function, not for the name of a browser. The name of this method is <strong>feature detection</strong>:</p>
             <pre><code class="language-javascript">async function makeDetector() {
                 if (!("BarcodeDetector" in window)) {
                     return null;
@@ -106,12 +110,12 @@ SPEC = {
                 }
                 return null;
             }</code></pre>
-            <p>For all other browsers we use <strong>jsQR</strong>, a library: someone else's code, in a file of its own, that we load before our own script. Pin the version, here 1.4.0, so it can't change under you, and add <code>integrity</code>, a fingerprint of the file. If the file on the other site is ever changed, the fingerprint doesn't match and the browser won't run it:</p>
+            <p>For all other browsers, the code uses <strong>jsQR</strong>. jsQR is a library, which is code from a different person, in its own file. The page loads it before its own script. Set a fixed version, here 1.4.0, so that the library cannot change. Also add <code>integrity</code>, which is a fingerprint of the file. If a person changes the file on the other site, the fingerprint is different, and the browser does not run the file:</p>
             <pre><code class="language-html">&lt;script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"
                     integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx"
                     crossorigin="anonymous"&gt;&lt;/script&gt;</code></pre>
-            <p>The QR Reader on this site keeps its own copy of the file instead, next to its other files, so it also works offline when it is installed as an app.</p>
-            <p>Then one function reads a code either way:</p>
+            <p>The QR Reader on this site keeps its own copy of the file, next to its other files. For this reason, it also works offline when you install it as an app.</p>
+            <p>Then one function reads a code with the two methods:</p>
             <pre><code class="language-javascript">async function readCode(picture, width, height, thorough) {
                 if (detector !== null) {
                     try {
@@ -132,13 +136,14 @@ SPEC = {
                 return code ? code.data : null;
             }</code></pre>
             <ul>
-                <li>The BarcodeDetector takes the video or picture as it is, and gives a list of the codes it found.</li>
-                <li>jsQR needs the <strong>pixels</strong>. We draw the picture on a canvas that is never shown, and <code>getImageData</code> gives its pixels as a long list of numbers: red, green, blue and alpha, for every pixel.</li>
-                <li>A camera picture can be 1920 pixels wide, and jsQR is slow on that many pixels. Shrunk to at most 640, it is much faster, and still sharp enough for a code that fills the frame.</li>
-                <li>Most codes are dark on light. <code>inversionAttempts: "dontInvert"</code> only looks for those, which is twice as fast. For a picture, where speed doesn't matter, <code>"attemptBoth"</code> also finds light codes on a dark background.</li>
+                <li>The BarcodeDetector accepts the video or the picture without a change. It gives a list of the codes that it found.</li>
+                <li>jsQR must have the <strong>pixels</strong>. The code draws the picture on a canvas that it never shows. <code>getImageData</code> gives its pixels as a long list of numbers. For each pixel, the numbers give red, green, blue and alpha.</li>
+                <li>A camera picture can have a width of 1920 pixels, and jsQR is slow with that many pixels. With a maximum width of 640, it is much faster. The picture is also sufficiently sharp for a code that fills the frame.</li>
+                <li>Most codes are dark on light. <code>inversionAttempts: "dontInvert"</code> looks only for these codes, which is two times faster. For a picture, the speed is not important. Then <code>"attemptBoth"</code> also finds light codes on a dark background.</li>
               </ul>
         """),
-        ("Step 4: Looking a few times a second", """
+        ("Step 4: Look some times each second", """
+            <p>This function runs for each frame:</p>
             <pre><code class="language-javascript">function scan(now) {
                 if (!scanning) {
                     return;
@@ -162,10 +167,10 @@ SPEC = {
                     }
                 });
             }</code></pre>
-            <p>This runs every frame, about 60 times a second, but only looks for a code every 150 milliseconds: that is plenty, and leaves the phone time for everything else. <code>readCode</code> takes a little while, so <code>busy</code> makes sure we never start a new look before the last one is done. When a code is found, the frame turns green, the phone buzzes, and the camera stops.</p>
+            <p>This function runs for each frame, approximately 60 times each second. But it looks for a code only each 150 milliseconds. That is sufficient, and gives the phone time for its other work. <code>readCode</code> takes a short time. For this reason, <code>busy</code> makes sure that a new search never starts before the last search ends. When the code finds a QR code, the frame becomes green, the phone vibrates, and the camera stops.</p>
         """),
-        ("Step 5: What is in the code?", """
-            <p>A QR code just holds text. Some text follows a pattern: a link starts with <code>https://</code>, and a Wi-Fi network looks like <code>WIFI:T:WPA;S:MyNetwork;P:secret;;</code>, where <code>S</code> is the network's name and <code>P</code> the password.</p>
+        ("Step 5: The content of the code", """
+            <p>A QR code holds only text. Some text has a pattern. A link starts with <code>https://</code>. A Wi-Fi network looks like <code>WIFI:T:WPA;S:MyNetwork;P:secret;;</code>. In it, <code>S</code> is the name of the network, and <code>P</code> is the password. This function describes the content:</p>
             <pre><code class="language-javascript">function describe(text) {
                 if (/^https?:\\/\\//i.test(text)) {
                     let host = "";
@@ -196,12 +201,12 @@ SPEC = {
                 return { type: "Text", text: text, copy: text };
             }</code></pre>
             <ul>
-                <li><code>new URL(text)</code> takes a link apart. Its <code>hostname</code> is the site it goes to, like <code>www.anderswik.se</code>.</li>
-                <li>In the Wi-Fi pattern, a <code>;</code> ends each field. A name or password that has a <code>;</code> in it writes <code>\\;</code> instead. The <strong>regular expression</strong> <code>((?:\\\\.|[^;])*)</code> reads "any number of: a backslash and any letter, or any letter but <code>;</code>". Then <code>replace(/\\\\(.)/g, "$1")</code> takes the backslashes away.</li>
+                <li><code>new URL(text)</code> divides a link into its parts. Its <code>hostname</code> is the site of the link, for example <code>www.anderswik.se</code>.</li>
+                <li>In the Wi-Fi pattern, a <code>;</code> ends each field. In a name or a password, a <code>;</code> becomes <code>\\;</code>. The <strong>regular expression</strong> <code>((?:\\\\.|[^;])*)</code> finds a series of characters. Each character is a backslash and a letter, or a letter that is not <code>;</code>. Then <code>replace(/\\\\(.)/g, "$1")</code> removes the backslashes.</li>
               </ul>
         """),
-        ("Step 6: Showing it safely", """
-            <p>A QR code on a poster could have been put there by anyone. It may hold a link to a fake bank, or text made to look like HTML. Three rules keep the reader safe:</p>
+        ("Step 6: Show the content safely", """
+            <p>All persons can put a QR code on a poster. It can hold a link to a false bank, or text that looks like HTML. Three rules keep the reader safe:</p>
             <pre><code class="language-javascript">function show(text) {
                 current = describe(text);
                 resultType.textContent = current.type;
@@ -214,11 +219,11 @@ SPEC = {
                 resultBox.hidden = false;
             }</code></pre>
             <ul>
-                <li><strong>Text, never HTML.</strong> <code>textContent</code> shows the code as letters. If we used <code>innerHTML</code>, a code with <code>&lt;img src=x onerror=...&gt;</code> in it would run its own script on our page.</li>
-                <li><strong>Never open a link by itself.</strong> You see the whole address, and the site it goes to, and decide. A code for <code>https://www.anderswik.se.bad-site.com</code> shows "Goes to www.anderswik.se.bad-site.com".</li>
-                <li><strong>Only web links get a button.</strong> Only <code>http</code> and <code>https</code> links can be opened. A link like <code>javascript:...</code> is shown as text. The link opens in a new tab with <code>rel="noopener"</code>, so the new page can't reach back to ours.</li>
+                <li><strong>Text, never HTML.</strong> <code>textContent</code> shows the code as letters. With <code>innerHTML</code>, a code with <code>&lt;img src=x onerror=...&gt;</code> in it runs its own script on the page.</li>
+                <li><strong>Never open a link automatically.</strong> You see the full address and its site, and you decide. A code for <code>https://www.anderswik.se.bad-site.com</code> shows "Goes to www.anderswik.se.bad-site.com".</li>
+                <li><strong>Only web links have a button.</strong> You can open only <code>http</code> and <code>https</code> links. The page shows a link such as <code>javascript:...</code> as text. The link opens in a new tab with <code>rel="noopener"</code>, so the new page cannot have access to the reader.</li>
               </ul>
-            <p>Copy uses the clipboard, which also only works on <code>https</code> pages:</p>
+            <p>Copy uses the clipboard, which also works only on <code>https</code> pages:</p>
             <pre><code class="language-javascript">copyButton.addEventListener("click", async function () {
                 if (current === null) {
                     return;
@@ -233,8 +238,8 @@ SPEC = {
                 setTimeout(function () { copyButton.textContent = label; }, 1500);
             });</code></pre>
         """),
-        ("Step 7: Pictures, and codes read before", """
-            <p>A computer may have no camera, and a QR code may be in a screenshot. The file input lets you pick a picture. <code>createImageBitmap</code> turns the file into a picture that both readers can take:</p>
+        ("Step 7: Pictures, and old codes", """
+            <p>A computer can have no camera, and a QR code can be in a screenshot. With the file input, you can select a picture. <code>createImageBitmap</code> changes the file into a picture that the two readers accept:</p>
             <pre><code class="language-javascript">fileInput.addEventListener("change", async function () {
                 const file = fileInput.files[0];
                 if (!file) {
@@ -261,7 +266,7 @@ SPEC = {
                 startButton.textContent = "Start";
                 message.textContent = "Read a QR code from the picture.";
             });</code></pre>
-            <p>Every code read is saved in <code>localStorage</code>, newest first, at most ten. A code read again moves to the top, instead of being in the list twice:</p>
+            <p>The code saves each QR code in <code>localStorage</code>, the newest first, with a maximum of ten. When you read a code again, it moves to the top. It is not two times in the list:</p>
             <pre><code class="language-javascript">function remember(text) {
                 history = [text].concat(history.filter(function (old) { return old !== text; })).slice(0, HISTORY_LENGTH);
                 try {
@@ -271,27 +276,27 @@ SPEC = {
                 }
                 drawHistory();
             }</code></pre>
-            <p>The list is made with <code>createElement</code> and <code>textContent</code>, for the same reason as in step 6.</p>
+            <p>The code makes the list with <code>createElement</code> and <code>textContent</code>, for the same reason as in step 6.</p>
         """),
     ],
     "test": [
-        "Read a QR code from a phone screen, a poster, or a package. The frame should turn green.",
-        "Read a Wi-Fi code, like the one on many routers. Copy password should copy just the password.",
-        "Read the same code twice. It should only be in the list once.",
-        "Switch to another app while it scans. The camera light should go off.",
-        "The line at the bottom tells which reader the browser uses. Try a phone with Chrome and one with Safari.",
+        "Read a QR code from a phone screen, a poster, or a package. Make sure that the frame becomes green.",
+        "Read a Wi-Fi code, as on many routers. Make sure that Copy password copies only the password.",
+        "Read the same code two times. Make sure that it is in the list only one time.",
+        "While the reader scans, change to a different app. Make sure that the camera light goes off.",
+        "The line at the bottom shows the reader that the browser uses. Do a test on a phone with Chrome, and on a phone with Safari.",
     ],
     "test_intro": """
-            <p>To test reading without holding up a phone, make a few QR codes as pictures, for example with Python's <code>qrcode</code> package, and give them to <code>readCode</code>. Tested like that in Firefox, which has no BarcodeDetector and so uses jsQR:</p>
+            <p>You can test the reader without a phone. Make some QR codes as pictures, for example with the <code>qrcode</code> package of Python. Give them to <code>readCode</code>. These are the results of this test in Firefox, which has no BarcodeDetector and uses jsQR:</p>
             <ul>
-                <li>A link, a line of text, and a Wi-Fi code with a <code>\\;</code> in both the name and the password were all read right, and <code>describe</code> gave the right name and password.</li>
-                <li>A light code on a dark background was only found with <code>"attemptBoth"</code>, as expected: so pictures find it, and the camera, which is quicker, doesn't.</li>
+                <li>The reader correctly read a link and a line of text. It also read a Wi-Fi code with a <code>\\;</code> in the name and in the password. <code>describe</code> gave the correct name and password.</li>
+                <li>The reader found a light code on a dark background only with <code>"attemptBoth"</code>. This is correct. Pictures find this code, but the camera, which is faster, does not.</li>
               </ul>
-            <p>Then test with the camera:</p>
+            <p>Then do a test with the camera:</p>
         """,
     "try": [
-        "Make QR codes too: type a text, and draw its code on a canvas. That is a lot more work without a library.",
-        "Read other codes: the BarcodeDetector also knows the barcodes on food, <code>\"ean_13\"</code>.",
-        "Draw an outline round the code that was found. Both readers tell where its corners are.",
+        "Also make QR codes. Type a text, and draw its code on a canvas. Without a library, this is much more work.",
+        "Read other codes. The BarcodeDetector can also read the barcodes on food, <code>\"ean_13\"</code>.",
+        "Draw an outline round the code that the reader found. The two readers give the positions of its corners.",
     ],
 }

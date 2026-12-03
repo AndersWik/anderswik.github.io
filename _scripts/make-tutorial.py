@@ -186,7 +186,7 @@ def build(spec):
            f'chapter: "{chapter}"', f'chapter_title: "{chapter_title}"',
            "keywords: [" + ", ".join(spec["keywords"]) + "]", "---", "",
            '<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">', f"  <h1>{title}</h1>"]
-    link = "  <p>" + spec.get("open", f'<a href="/assets/tutorials/{slug}.html">Open the finished game</a>') + "</p>"
+    link = "  <p>" + spec.get("open", f'<a href="/assets/tutorials/{slug}.html">Open the complete game</a>') + "</p>"
     intro = spec["intro"] if "{{open}}" in spec["intro"] else spec["intro"] + ["{{open}}"]
     out += [link if p == "{{open}}" else f"  {p}" if p.startswith(("<pre", "<ol", "<ul")) else f"  <p>{p}</p>" for p in intro]
 
@@ -225,13 +225,13 @@ def build(spec):
     for item in tail:
         if item == "try":
             if spec.get("try"):
-                out += ["", "  <h2>Try this</h2>", "  <ul>"] + [f"    <li>{t}</li>" for t in spec["try"]] + ["  </ul>"]
+                out += ["", "  <h2>More tasks</h2>", "  <ul>"] + [f"    <li>{t}</li>" for t in spec["try"]] + ["  </ul>"]
         else:
             out += section(item)
     if "app" in spec:
         out += ["", "  <h2>Make it an app</h2>",
-                f"  <p>{spec['app']} See <a href=\"/pwa/make-pwa/\">Many apps at once</a> to install it as a Progressive Web App, "
-                "and <a href=\"/firefox-plugins/make-extension/\">the same for Firefox</a> to make it a browser extension."
+                f"  <p>{spec['app']} To install it as a Progressive Web App, see <a href=\"/pwa/make-pwa/\">Many apps at once</a>. "
+                "To make it a browser extension, see <a href=\"/firefox-plugins/make-extension/\">Many apps at once</a> in the Firefox notes."
                 + (" " + spec["app_more"] if "app_more" in spec else "") + "</p>"]
     out += ["  {% include chapter.html %}", "  <h2>Keywords</h2>", "  <p>{{ page.keywords | join: \", \" }}</p>",
             "  {% include trail.html %}", "</div>", ""]

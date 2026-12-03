@@ -6,22 +6,25 @@ SPEC = {
     "keywords": ["javascript", "game", "cards", "card counting", "hi-lo", "blackjack", "setTimeout", "form", "submit", "preventDefault", "input number", "splice", "reduce", "em", "hidden"],
     "keep_finished": True,
     "intro": [
-        "Practice counting cards, the way blackjack players do. Cards are shown one at a time, and you keep a count in your head. When the cards stop, you say what the count is. Each round has 5 to 10 cards, and after each guess you see every card with its value, so you can find where you went wrong. At the end you see how often you were right.",
-        "The cards are the ones from <a href=\"/tutorials/web/blackjack/\">Blackjack</a>, with the same front, back and turning animation. The new parts are showing cards one by one with a timer, a number input with big + and - buttons, and adding up the results.",
+        "Practice to count cards, as blackjack players do. The game shows one card at a time, and you keep a count in your head. When the cards stop, you give the count. Each round has 5 to 10 cards. After each guess, you see each card with its value.",
+        "For this reason, you can find your error. At the end, you see the number of correct guesses.",
+        "The cards are the same as in <a href=\"/tutorials/web/blackjack/\">Blackjack</a>, with the same front, back and animation. The new parts are:",
+        "<ul><li>Cards that a timer shows one at a time.</li><li>A number input with large + and - buttons.</li><li>The sum of the results.</li></ul>",
     ],
     "steps": [
         ("The Hi-Lo count", """
-            <p>Low cards are good for the dealer and high cards are good for the player. So a card counter adds 1 for every low card that has been played, and takes away 1 for every high card:</p>
+            <p>Low cards are good for the dealer, and high cards are good for the player. For this reason, a card counter adds 1 for each low card that the dealer played, and subtracts 1 for each high card:</p>
             <table class="table table-sm w-auto">
                 <tr><th>Cards</th><th>Count</th></tr>
                 <tr><td>2, 3, 4, 5, 6</td><td>+1</td></tr>
                 <tr><td>7, 8, 9</td><td>0</td></tr>
                 <tr><td>10, J, Q, K, A</td><td>-1</td></tr>
               </table>
-            <p>A whole deck has 20 low cards and 20 high cards, so it adds up to 0. When the count is high, more high cards are left in the deck, and the player has a better chance.</p>
-            <p>The game has two modes. In <strong>easy</strong> mode every round starts at 0, with a new deck. In <strong>hard</strong> mode the count keeps running from round to round, like at a real table, and you say the total so far.</p>
+            <p>A full deck has 20 low cards and 20 high cards, so its sum is 0. When the count is high, more high cards are in the deck, and the player has a better chance.</p>
+            <p>The game has two modes. In <strong>easy</strong> mode, each round starts at 0, with a new deck. In <strong>hard</strong> mode, the count continues from round to round, as at a real table. Then you give the total until now.</p>
         """),
         ("Step 1: The page", """
+            <p>This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Hi-Lo Counter&lt;/h1&gt;
 
             &lt;form id="setup" class="setup"&gt;
@@ -78,13 +81,14 @@ SPEC = {
               &lt;table id="rounds-table" class="rounds-table"&gt;&lt;/table&gt;
               &lt;button type="button" id="again"&gt;Play again&lt;/button&gt;
             &lt;/div&gt;</code></pre>
-            <p>The page has four parts, and only one or two are shown at a time: the settings, the table with the cards, the guess and the review on the table, and the end. The others have <code>hidden</code>. The settings and the guess are each a <code>&lt;form&gt;</code>, so pressing Enter works as well as clicking the button.</p>
+            <p>The page has four parts, and it shows only one or two at a time. The parts are the settings, the table with the cards, the guess and the review on the table, and the end. The other parts have <code>hidden</code>. The settings and the guess are each a <code>&lt;form&gt;</code>. For this reason, Enter works as a click on the button does. This is the CSS:</p>
             <pre><code class="language-css">[hidden] {
                 display: none !important;
             }</code></pre>
-            <p>A box with <code>display: flex</code> or <code>display: grid</code> in the CSS would still show when it has <code>hidden</code>, because the CSS wins over the browser's own rule. This one rule puts <code>hidden</code> back in charge everywhere.</p>
+            <p>A box with <code>display: flex</code> or <code>display: grid</code> in the CSS shows also when it has <code>hidden</code>. The CSS is stronger than the rule of the browser. This one rule makes <code>hidden</code> work at all locations.</p>
         """),
         ("Step 2: The value of a card", """
+            <p>These functions give the value of a card, and write a count:</p>
             <pre><code class="language-javascript">// The Hi-Lo value of a card: low cards +1, middle cards 0, high cards -1.
             function hiLo(card) {
                 if (["2", "3", "4", "5", "6"].includes(card.value)) {
@@ -103,9 +107,10 @@ SPEC = {
                 }
                 return n &lt; 0 ? "−" + Math.abs(n) : "0";
             }</code></pre>
-            <p><code>includes</code> asks if the card's value is in the list. A count is shown with its sign, like +2 or −1, because that is how counters say it. <code>Math.abs</code> takes away the minus sign, and a real minus sign (−) is put in its place, which is a little longer than the hyphen on the keyboard.</p>
+            <p><code>includes</code> asks if the value of the card is in the list. The game shows a count with its sign, for example +2 or −1, because counters say it in this way. <code>Math.abs</code> removes the minus sign. Then the code adds a real minus sign (−), which is a little longer than the hyphen on the keyboard.</p>
         """),
         ("Step 3: A shuffled deck", """
+            <p>This function makes a deck:</p>
             <pre><code class="language-javascript">// A shuffled deck, made of "decks" full decks (the Fisher-Yates shuffle).
             function newDeck(decks) {
                 const list = [];
@@ -122,9 +127,10 @@ SPEC = {
                 }
                 return list;
             }</code></pre>
-            <p>This is the deck and the Fisher-Yates shuffle from Blackjack, with one change: it can make more than one deck. Easy mode takes a new deck of 52 every round. Hard mode takes two decks, 104 cards, at the start of the game, and never shuffles them again. 10 rounds of at most 10 cards need 100, so the cards never run out.</p>
+            <p>This is the deck and the Fisher-Yates shuffle from Blackjack, with one change. It can make more than one deck. Easy mode uses a new deck of 52 cards in each round. Hard mode uses two decks, 104 cards, from the start of the game, and never shuffles them again. 10 rounds of a maximum of 10 cards use 100 cards. For this reason, there are always cards in the deck.</p>
         """),
         ("Step 4: A round", """
+            <p>This function starts a round:</p>
             <pre><code class="language-javascript">function nextRound() {
                 round++;
                 if (mode === "easy") {
@@ -150,9 +156,10 @@ SPEC = {
                 dealBox.innerHTML = "";
                 showCard(0);
             }</code></pre>
-            <p>The number of cards is random: <code>Math.random()</code> times 6, rounded down, is 0 to 5, so <code>amount</code> is 5 to 10. <code>splice(0, amount)</code> takes the cards off the top of the deck, so in hard mode the next round goes on with the cards that are left. The right count is worked out at once, before any card is shown. <code>countBefore</code> remembers where the round started, for the review.</p>
+            <p>The number of cards is random. <code>Math.random()</code> times 6, rounded down, is 0 to 5, so <code>amount</code> is 5 to 10. <code>splice(0, amount)</code> removes the cards from the top of the deck. For this reason, in hard mode, the next round uses the other cards. The code calculates the correct count immediately, before it shows a card. <code>countBefore</code> keeps the count at the start of the round, for the review.</p>
         """),
         ("Step 5: One card at a time", """
+            <p>This function shows the cards:</p>
             <pre><code class="language-javascript">// Show card number "index", and the next one after "speed" seconds. Each
             // card takes the place of the one before, so you can't count them again.
             function showCard(index) {
@@ -173,9 +180,9 @@ SPEC = {
                     showCard(index + 1);
                 }, speed * 1000);
             }</code></pre>
-            <p><code>showCard</code> shows one card, and asks <code>setTimeout</code> to call it again with the next number after <code>speed</code> seconds. When the number reaches the end of the list, the cards are done, and it is time to guess. Each new card takes the place of the one before, so you can't go back and count them again.</p>
-            <p>The card comes in and turns over just like in Blackjack. At 0.5 seconds a card, Blackjack's animation would be too slow, so the times are set for each card: never more than 40% of the time the card is shown.</p>
-            <p>The same card is shown big when it is dealt, and small in the review. Everything on it is measured in <code>em</code>, which means "times the font size", so the font size alone sets the size of the whole card:</p>
+            <p><code>showCard</code> shows one card. Then it asks <code>setTimeout</code> to run it again with the next number after <code>speed</code> seconds. When the number is at the end of the list, there are no more cards, and you must guess. Each new card replaces the card before it. For this reason, you cannot go back and count the cards again.</p>
+            <p>The card comes in and turns over, as in Blackjack. At 0.5 seconds for each card, the animation of Blackjack is too slow. For this reason, the code sets the times for each card. The animation is never more than 40% of the time that the card shows.</p>
+            <p>The card is large in the deal, and small in the review. All its parts are in <code>em</code>, which is "times the font size". For this reason, the font size sets the size of the full card:</p>
             <pre><code class="language-css">.slot.big {
                 font-size: 24px;
             }
@@ -192,6 +199,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 6: The guess", """
+            <p>These functions change the guess:</p>
             <pre><code class="language-javascript">function askForCount() {
                 statusText.textContent = "";
                 dealBox.hidden = true;
@@ -205,18 +213,20 @@ SPEC = {
             function changeGuess(step) {
                 guessInput.value = (Number(guessInput.value) || 0) + step;
             }</code></pre>
-            <p>The number is an <code>&lt;input type="number"&gt;</code>, so you can type it, but on a phone it is much quicker to press the big − and + buttons. <code>Number(guessInput.value) || 0</code> turns the text in the box into a number, and gives 0 if the box is empty. In hard mode the box starts at the count before the round, so you only have to step it up or down with the new cards.</p>
+            <p>The number is an <code>&lt;input type="number"&gt;</code>, so you can type it. But on a phone, the large − and + buttons are much faster.</p>
+            <p> <code>Number(guessInput.value) || 0</code> changes the text in the box into a number. If the box is empty, it gives 0. In hard mode, the box starts at the count before the round. Then you only change it up or down for the new cards. This function examines the guess:</p>
             <pre><code class="language-javascript">function checkGuess(event) {
                 event.preventDefault();
                 const guess = Math.round(Number(guessInput.value) || 0);
                 const right = guess === count;
                 ...</code></pre>
-            <p>A form is sent when you press Enter or click its submit button, and normally the browser then loads a new page. <code>event.preventDefault()</code> stops that, so we can check the guess ourselves. <code>Math.round</code> makes sure a guess like 2.5 counts as a whole number.</p>
-            <p>The forms are connected like this:</p>
+            <p>When you push Enter or click its submit button, the browser sends the form. Usually, the browser then loads a new page. <code>event.preventDefault()</code> stops that, so the code can examine the guess. <code>Math.round</code> makes sure that a guess such as 2.5 is an integer.</p>
+            <p>This code connects the forms:</p>
             <pre><code class="language-javascript">setupForm.addEventListener("submit", startGame);
             guessForm.addEventListener("submit", checkGuess);</code></pre>
         """),
         ("Step 7: The review", """
+            <p>This function shows the review:</p>
             <pre><code class="language-javascript">    // The round's cards, small, with the value of each under it.
                 reviewCards.innerHTML = "";
                 cards.forEach(function (card) {
@@ -229,10 +239,10 @@ SPEC = {
                     item.appendChild(value);
                     reviewCards.appendChild(item);
                 });</code></pre>
-            <p>After each guess, all the cards of the round are shown small, with their value under each one. When you were wrong, it is easy to see which card you missed. In hard mode the review also says what the count was before the round.</p>
+            <p>After each guess, the game shows all the cards of the round as small cards, with the value below each card. When your guess is incorrect, it is easy to see the card that you missed. In hard mode, the review also shows the count before the round.</p>
         """),
-        ("Step 8: How did you do?", """
-            <p>Every guess is saved in <code>history</code>, with the right count. At the end, the results come from that list. The percent is the number of right guesses divided by the number of rounds, times 100. Two more:</p>
+        ("Step 8: Your result", """
+            <p>The code saves each guess in <code>history</code>, with the correct count. At the end, the results come from that list. The percent is the number of correct guesses divided by the number of rounds, times 100. This code calculates two more results:</p>
             <pre><code class="language-javascript">    // How far off the guesses were, and the longest run of right answers.
                 const totalMiss = history.reduce(function (sum, h) {
                     return sum + Math.abs(h.guess - h.count);
@@ -243,21 +253,21 @@ SPEC = {
                     streak = h.right ? streak + 1 : 0;
                     bestStreak = Math.max(bestStreak, streak);
                 });</code></pre>
-            <p><code>reduce</code> goes through the list and adds up how far off each guess was. <code>Math.abs</code> makes a miss of -2 count as 2, so misses in both directions add up. The streak counts up for each right guess and starts again at 0 for a wrong one, and <code>bestStreak</code> remembers the highest it got.</p>
-            <p>Last, a table with one row per round: the number of cards, your guess, the right count, and ✓ or ✗.</p>
+            <p><code>reduce</code> goes through the list, and adds the error of each guess. <code>Math.abs</code> makes an error of -2 count as 2. For this reason, errors in the two directions add. The streak increases for each correct guess, and starts again at 0 for an incorrect guess. <code>bestStreak</code> keeps the highest streak.</p>
+            <p>At the end, there is a table with one row for each round. It shows the number of cards, your guess, the correct count, and ✓ or ✗.</p>
         """),
     ],
     "test": [
-        "Count a round right and a round wrong. The review should show each card's value, and they should add up to the count.",
-        "Play hard mode. The count should go on from round to round, and the guess box should start at the count before the round.",
-        "Type a number and press Enter, instead of clicking Check.",
-        "Try every speed. At 0.5 seconds the cards should still turn over before the next one comes.",
-        "Play 10 rounds and check the percent, the average miss and the best streak by hand.",
+        "Count one round correctly and one round incorrectly. Make sure that the review shows the value of each card, and that the sum is the count.",
+        "Play hard mode. Make sure that the count continues from round to round. Make sure that the guess box starts at the count before the round.",
+        "Type a number and push Enter. Do not click Check.",
+        "Use each speed. Make sure that, at 0.5 seconds, the cards turn over before the next card comes.",
+        "Play 10 rounds. Calculate the percent, the average error and the best streak, and compare them with the game.",
     ],
     "try": [
-        "Show the cards two or three at a time, like a real deal.",
-        "Add a \"true count\": the running count divided by the number of decks that are left. That is what counters really use to decide how much to bet.",
+        "Show the cards two or three at a time, as in a real deal.",
+        "Add a \"true count\", which is the count divided by the number of decks in the shoe. Counters use the true count to select the size of the bet.",
         "Save the best result for each speed in <code>localStorage</code>.",
     ],
-    "app": "The Hi-Lo Counter needs no keyboard, so it works well on a phone.",
+    "app": "The Hi-Lo Counter does not use a keyboard, so it works well on a phone.",
 }

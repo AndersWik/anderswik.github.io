@@ -5,39 +5,41 @@ SPEC = {
     "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "board game", "canvas", "dice", "Bezier curve", "animation", "requestAnimationFrame", "setTimeout", "turns", "computer players", "data"],
     "intro": [
-        "Snakes and Ladders is an old race game from India. Roll the die and move along the squares from 1 to 100. Stop at the bottom of a ladder, and you climb up it. Stop on the head of a snake, and you slide down to its tail. The first player on 100 wins, but you must land on it exactly.",
-        "There is nothing to choose in this game: the die decides everything. That makes the rules short, so this tutorial is about the board and the moving: numbers that snake up the board, curvy snakes drawn on a canvas, and pieces that hop from square to square, climb and slide. Taking turns and the drop-down list for computers and friends are as in <a href=\"/tutorials/web/fia/\">Fia</a>.",
+        "Snakes and Ladders is an old race game from India. Roll the die and move along the squares from 1 to 100. If you stop at the bottom of a ladder, you climb up it. If you stop on the head of a snake, you slide down to its tail. The first player on 100 wins, but you must land on it exactly.",
+        "In this game, there are no decisions. The die decides all the moves. For this reason, the rules are short, and this tutorial is about the board and the movement. The new parts are:",
+        "<ul><li>Numbers that go up the board in a zigzag.</li><li>Curved snakes on a canvas.</li><li>Pieces that hop from square to square, climb and slide.</li></ul>",
+        "The turns, and the drop-down list for computers and friends, are the same as in <a href=\"/tutorials/web/fia/\">Fia</a>.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>snakes-and-ladders.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The whole board is one canvas, 500 pixels wide: ten squares of 50 pixels, and a row under them where the pieces start:</p>
+            <p>Make <code>snakes-and-ladders.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. All the board is one canvas, 500 pixels wide. It has ten squares of 50 pixels, and a row below them where the pieces start. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p>The die is made like the dice in <a href="/tutorials/web/sic-bo/">Sic Bo</a>: a 3 x 3 grid with pips in some of the places. When it is rolled, it tumbles:</p>
+            <p>The die is the same as the dice in <a href="/tutorials/web/sic-bo/">Sic Bo</a>. It is a 3 x 3 grid with pips in some of the places. When you roll it, it turns over many times:</p>
             <pre><code class="language-css">{{css:.die}}
 
             {{css:.die.rolling}}</code></pre>
         """),
-        ("Step 2: Numbers that snake up the board", """
-            <p>The squares are numbered from the bottom left: 1 to 10 go right along the bottom row, 11 to 20 go left along the next row, and so on, up to 100 in the top left. One function turns a number into the middle of its square on the canvas:</p>
+        ("Step 2: Numbers in a zigzag up the board", """
+            <p>The numbers of the squares start at the bottom left. 1 to 10 go right along the bottom row, and 11 to 20 go left along the next row. This continues up to 100 at the top left. One function changes a number into the middle of its square on the canvas:</p>
             <pre><code class="language-javascript">{{fn:squareCenter}}</code></pre>
-            <p><code>(n - 1) / 10</code>, rounded down, is the row: 1 to 10 are row 0, 11 to 20 row 1. <code>(n - 1) % 10</code> is the place in the row. On every other row, the place is counted from the right instead: <code>9 - col</code>. The canvas counts y from the top, so row 0 is at the bottom: <code>9 - row</code>.</p>
-            <p>Everything else uses this function: drawing the numbers, the ladders, the snakes, and moving the pieces.</p>
+            <p><code>(n - 1) / 10</code>, rounded down, is the row. 1 to 10 are row 0, and 11 to 20 are row 1. <code>(n - 1) % 10</code> is the place in the row. On alternate rows, the place counts from the right, <code>9 - col</code>. The canvas counts y from the top. For this reason, row 0 is at the bottom, <code>9 - row</code>.</p>
+            <p>All the other code uses this function, for the numbers, the ladders, the snakes, and the movement of the pieces.</p>
         """),
         ("Step 3: Ladders and snakes as data", """
             <pre><code class="language-javascript">{{js:const LADDERS|=const SNAKES = { 16: 6, 47: 26, 49: 11, 56: 53, 62: 19, 64: 60, 87: 24, 93: 73, 95: 75, 98: 78 };}}</code></pre>
-            <p>Each one goes from the square you stop on to the square you end up on. These are the places on the classic board. To make your own board, just change the numbers: the drawing and the moving follow.</p>
-            <p>To know if you stopped on a ladder, look it up: <code>LADDERS[square]</code> is where it goes, or <code>undefined</code> if there is no ladder there.</p>
+            <p>Each one goes from the square where you stop to the square where you end. These are the places on the classic board. To make your own board, only change the numbers. The drawing and the movement change with them.</p>
+            <p>To find if you stopped on a ladder, look in the object. <code>LADDERS[square]</code> is the end of the ladder, or <code>undefined</code> if there is no ladder there.</p>
         """),
         ("Step 4: Drawing a ladder", """
-            <p>A ladder goes from the middle of one square to the middle of another, at any angle. Its two rails are 10 pixels to each side of that line:</p>
+            <p>A ladder goes from the middle of one square to the middle of a different square, at any angle. Its two rails are 10 pixels to each side of that line:</p>
             <pre><code class="language-javascript">{{fn:drawLadder}}</code></pre>
-            <p>(<code>dx</code>, <code>dy</code>) is the line along the ladder. Turned a quarter round, (<code>-dy</code>, <code>dx</code>), it goes across the ladder. Divided by the length and times 10, it is 10 pixels long. The rungs are placed every 16 pixels along the ladder, from one rail to the other.</p>
+            <p>(<code>dx</code>, <code>dy</code>) is the line along the ladder. With a quarter turn, (<code>-dy</code>, <code>dx</code>) goes across the ladder. Divide it by the length and multiply by 10. Then it is 10 pixels long. The rungs are at each 16 pixels along the ladder, from one rail to the other.</p>
         """),
-        ("Step 5: A curvy snake", """
-            <p>A snake goes from its head to its tail, bending one way and then the other, like an S. That is a <strong>Bezier curve</strong>: a curve that starts at one point, ends at another, and is pulled towards two control points on the way. The control points are a third and two thirds of the way along, pushed out to opposite sides:</p>
+        ("Step 5: A curved snake", """
+            <p>A snake goes from its head to its tail. It bends one way and then the other way, as an S. That is a <strong>Bezier curve</strong>. A Bezier curve starts at one point and ends at a different point. Two control points pull it toward them. The control points are at a third and at two thirds of the distance, moved out to opposite sides:</p>
             <pre><code class="language-javascript">{{fn:snakePath}}</code></pre>
-            <p>The canvas can draw a Bezier curve with <code>bezierCurveTo</code>. But we need the points on the curve too, to slide a piece down the snake. So we work out 41 points on the curve with the formula behind <code>bezierCurveTo</code>, and use the same points for drawing and for sliding.</p>
-            <p>The body is drawn as short lines between the points, thick at the head and thin at the tail, three times over: a dark outline, the color, and stripes on some of the pieces:</p>
+            <p>The canvas can draw a Bezier curve with <code>bezierCurveTo</code>. But the code must also have the points on the curve, to slide a piece down the snake. For this reason, the code calculates 41 points on the curve with the formula of <code>bezierCurveTo</code>. It uses the same points for the drawing and for the slide.</p>
+            <p>The body is short lines between the points, thick at the head and thin at the tail. The code draws them three times. First comes a dark outline, then the color, and then stripes on some of the pieces:</p>
             <pre><code class="language-javascript">// Three times along the body: a dark outline, the color, and stripes.
             for (let pass = 0; pass &lt; 3; pass++) {
                 for (let i = 0; i &lt; last; i++) {
@@ -53,41 +55,43 @@ SPEC = {
                     ctx.stroke();
                 }
             }</code></pre>
-            <p>The head is an oval turned to point away from the body, with eyes and a forked tongue. <code>Math.atan2</code> gives the angle of a line from its <code>dy</code> and <code>dx</code>.</p>
+            <p>The head is an oval that points away from the body, with eyes and a forked tongue. <code>Math.atan2</code> gives the angle of a line from its <code>dy</code> and <code>dx</code>.</p>
         """),
-        ("Step 6: Rolling", """
+        ("Step 6: Roll", """
+            <p>This function rolls the die:</p>
             <pre><code class="language-javascript">{{fn:roll}}</code></pre>
-            <p>The move is worked out at once, as a list of <strong>legs</strong>: one hop to each square, then a climb up a ladder, or a slide along the snake's points. If the roll goes past 100, the piece turns round at 100 and goes back by the rest.</p>
-            <p><code>busy</code> stops a second roll while the die and the piece are still moving. <code>setTimeout</code> waits for the die to land before the piece starts.</p>
+            <p>The code calculates the move immediately, as a list of <strong>legs</strong>. There is one hop to each square, then a climb up a ladder, or a slide along the points of the snake. If the roll goes past 100, the piece turns at 100, and goes back by the other steps.</p>
+            <p><code>busy</code> stops a second roll while the die and the piece move. <code>setTimeout</code> waits until the die lands. Then the piece starts:</p>
         """),
-        ("Step 7: Moving along the legs", """
-            <p>A loop runs before every screen refresh. It moves the piece a little along its leg, and draws everything again:</p>
+        ("Step 7: Move along the legs", """
+            <p>A loop runs before each refresh of the screen. It moves the piece a little along its leg, and draws all the board again:</p>
             <pre><code class="language-javascript">{{fn:startMove}}
 
             {{fn:stepMove}}
 
             {{fn:frame}}</code></pre>
-            <p><code>t</code> goes from 0 to 1 during a leg. The piece is at the start plus <code>t</code> of the way to the end. A hop adds a jump: <code>Math.sin(Math.PI * t)</code> goes from 0 up to 1 and back to 0, so the piece rises and lands. When a leg is done, the next one starts from where it ended, and after the last leg, <code>done</code> is called to finish the turn.</p>
+            <p><code>t</code> goes from 0 to 1 during a leg. The piece is at the start, plus the part <code>t</code> of the distance to the end. A hop adds a jump. <code>Math.sin(Math.PI * t)</code> goes from 0 up to 1 and back to 0. For this reason, the piece goes up and lands.</p>
+            <p>When a leg is complete, the next leg starts from its end. After the last leg, the code uses <code>done</code> to end the turn.</p>
         """),
-        ("Step 8: Taking turns", """
-            <p>As in Fia, the drop-down list says who plays each color:</p>
+        ("Step 8: Turns", """
+            <p>As in Fia, the drop-down list sets the player of each color:</p>
             <pre><code class="language-javascript">{{js:const MODES |=};}}</code></pre>
-            <p>After every move, <code>update</code> shows whose turn it is. If it is a computer, it rolls by itself after a moment:</p>
+            <p>After each move, <code>update</code> shows whose turn it is. If it is a computer, the computer rolls automatically after a short time:</p>
             <pre><code class="language-javascript">{{fn:update}}</code></pre>
-            <p>When one person plays against computers, the game says "You" instead of "Red".</p>
+            <p>When one person plays against computers, the game shows "You", not "Red".</p>
         """),
     ],
     "test": [
-        "Play a game against one computer. Your piece should hop square by square, climb the ladders and slide down the snakes.",
-        "Click Roll many times quickly. Only one roll should happen at a time.",
-        "Get close to 100 and roll too much. The piece should go to 100 and back.",
-        "Press New game while a piece is moving. The new game should start clean.",
-        "Play many games without the animation: in the console, make <code>startMove</code> call <code>done</code> at once, and roll until someone wins, over and over. No piece should ever stop at the bottom of a ladder or on a snake's head, or go past 100, and every game should have a winner. This game was checked with 300 games for four players: about 20 rolls each per game.",
+        "Play a game against one computer. Make sure that your piece hops from square to square, climbs the ladders, and slides down the snakes.",
+        "Click Roll many times fast. Make sure that only one roll occurs at a time.",
+        "Move near 100, and roll too much. Make sure that the piece goes to 100, and back.",
+        "While a piece moves, push New game. Make sure that the new game starts correctly.",
+        "Play many games without the animation. In the console, make <code>startMove</code> use <code>done</code> immediately. Roll until a player wins, again and again. No piece must stop at the bottom of a ladder or on the head of a snake. No piece must go past 100. Make sure that each game has a winner. This game had a test of 300 games for four players, approximately 20 rolls each in a game.",
     ],
     "try": [
-        "Make your own board: move the ladders and snakes, or add more.",
-        "Add the rule that a 6 gives you another roll.",
-        "Let each square show a short message when you land on it, like \"Rain: wait one turn\".",
+        "Make your own board. Move the ladders and snakes, or add more.",
+        "Add the rule that a 6 gives you one more roll.",
+        "When you land on a square, show a short message, for example \"Rain: wait one turn\".",
     ],
-    "app": "Snakes and Ladders needs no keyboard, so it works well on a phone.",
+    "app": "Snakes and Ladders does not use a keyboard, so it works well on a phone.",
 }

@@ -5,12 +5,13 @@ SPEC = {
     "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "keys held", "wrap around", "collision", "circles", "rotate", "translate", "power-ups", "levels", "shadowBlur", "particles", "globalAlpha", "Web Audio", "noise", "BiquadFilter", "exponentialRampToValueAtTime"],
     "intro": [
-        "Fly a small ship in space and shoot the rocks. Big rocks break into two medium ones, and medium ones into two small ones. Glowing rings are power-ups: fly into them for more bullets, speed or health. It looks and sounds like the arcade game from 1979: thin glowing lines, sparks when a rock breaks, and a booming explosion.",
-        "The new ideas are keys that are <strong>held down</strong>, things that <strong>wrap around</strong> the screen, and <strong>collisions between circles</strong>. It uses the same game loop, screens and game time as the <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>.",
+        "Fly a small ship in space and shoot the rocks. Large rocks break into two medium rocks, and medium rocks into two small rocks. Rings that glow are power-ups. Fly into them for more bullets, speed or health.",
+        "The game looks and sounds like the arcade game from 1979. It has thin lines that glow, sparks when a rock breaks, and a loud explosion.",
+        "The new subjects are keys that you <strong>hold down</strong>, items that <strong>wrap around</strong> the screen, and <strong>collisions between circles</strong>. It uses the same game loop, screens and game time as the <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>rock-blaster.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Again it is just a canvas, in the same TV frame as <a href="/tutorials/web/paddle/">Paddle</a>, with the keys under it:</p>
+            <p>Make <code>rock-blaster.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Again, it is only a canvas, in the same TV frame as <a href="/tutorials/web/paddle/">Paddle</a>, with the keys below it. This is the HTML and the CSS:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <pre><code class="language-css">{{css:body}}
 
@@ -24,19 +25,19 @@ SPEC = {
             {{css:.screen::after}}
 
             {{css:.keys}}</code></pre>
-            <p>The faint lines across the screen are a <code>::after</code> box over the canvas, as explained in Paddle.</p>
+            <p>The pale lines across the screen are a <code>::after</code> box over the canvas, as in Paddle.</p>
         """),
-        ("Step 2: Everything is a moving circle", """
-            <p>The ship, the bullets, the rocks and the power-ups all have the same parts: <code>x</code> and <code>y</code> for the position, <code>dx</code> and <code>dy</code> for the speed per step, and a <code>radius</code>. Because they are alike, one function can move them all:</p>
+        ("Step 2: All the items are circles that move", """
+            <p>The ship, the bullets, the rocks and the power-ups all have the same parts. These are <code>x</code> and <code>y</code> for the position, <code>dx</code> and <code>dy</code> for the speed in each step, and a <code>radius</code>. Because they are the same, one function can move all of them:</p>
             <pre><code class="language-javascript">{{fn:move}}
 
             {{js:move(ship);|powerUps.forEach(move);}}</code></pre>
-            <p><code>%</code> gives what is left after dividing, and it makes things <strong>wrap around</strong>. With a width of 800, x = 805 becomes 5, so something leaving on the right comes back on the left. Adding <code>WIDTH</code> first handles the other side: x = -3 becomes 797.</p>
-            <p>And one function checks if two of them touch. Two circles touch when the distance between their centers is less than their two radii together. <code>Math.hypot(a, b)</code> is Pythagoras, √(a² + b²):</p>
+            <p><code>%</code> gives the remainder of a division, and it makes items <strong>wrap around</strong>. With a width of 800, x = 805 becomes 5. For this reason, an item that goes off on the right shows again on the left. The code first adds <code>WIDTH</code> for the other side. Then x = -3 becomes 797.</p>
+            <p>One function finds if two of them touch. Two circles touch when the distance between their centers is less than the sum of their two radii. <code>Math.hypot(a, b)</code> is Pythagoras, √(a² + b²):</p>
             <pre><code class="language-javascript">{{fn:touching}}</code></pre>
         """),
-        ("Step 3: Keys that are held down", """
-            <p>In the earlier games, every key press did one thing. Here you hold the arrow up to fly, and you can turn and shoot at the same time. A <code>keydown</code> event only says that a key went down, so we remember which keys are down right now:</p>
+        ("Step 3: Keys that you hold down", """
+            <p>In the earlier games, each key push did one thing. Here, you hold the arrow up to fly, and you can turn and shoot at the same time. A <code>keydown</code> event only shows that a key went down. For this reason, the code records the keys that are down now:</p>
             <pre><code class="language-javascript">const keys = {};
 
             document.addEventListener("keydown", function (event) {
@@ -53,9 +54,10 @@ SPEC = {
                     keys[key] = false;
                 }
             });</code></pre>
-            <p><code>update()</code> then asks <code>keys.ArrowUp</code> every step. The <code>blur</code> part matters. If you switch to another window while holding a key, the page never gets the <code>keyup</code>, and the ship would fly on forever.</p>
+            <p>Then <code>update()</code> asks <code>keys.ArrowUp</code> at each step. The <code>blur</code> part is important. If you go to a different window while you hold a key, the page never receives the <code>keyup</code>. Then the ship continues to fly with no end.</p>
         """),
-        ("Step 4: Flying", """
+        ("Step 4: Fly", """
+            <p>This code moves the ship:</p>
             <pre><code class="language-javascript">function steerShip() {
                 if (keys.ArrowLeft) {
                     ship.angle -= TURN_SPEED;
@@ -82,13 +84,13 @@ SPEC = {
                 }
             }</code></pre>
             <ul>
-                <li>Thrust pushes in the direction the ship points: cos and sin of the angle, like the shot in <a href="/tutorials/web/artillery/">Artillery</a>.</li>
-                <li>Thrust <strong>adds</strong> to the speed, so the ship drifts on when you let go, like in space. Friction takes away 1% each step, so it slowly stops. Real space has no friction, but the game is easier to play with it.</li>
-                <li>To limit the speed, we work out the total speed with Pythagoras. If it is too high, we scale both parts down by the same amount, so the direction stays the same.</li>
+                <li>Thrust pushes in the direction of the ship. It uses the cosine and the sine of the angle, as the shot in <a href="/tutorials/web/artillery/">Artillery</a>.</li>
+                <li>Thrust <strong>adds</strong> to the speed. For this reason, the ship continues to move when you release the key, as in space. Friction removes 1% each step, so it slowly stops. Real space has no friction, but the game is easier with it.</li>
+                <li>To limit the speed, the code calculates the total speed with Pythagoras. If it is too high, the code makes the two parts smaller by the same quantity. For this reason, the direction stays the same.</li>
               </ul>
         """),
-        ("Step 5: Shooting", """
-            <p>Holding Space shoots a bullet every 200 ms. With a power-up, extra bullets fly out at small angles:</p>
+        ("Step 5: Shoot", """
+            <p>When you hold Space, the ship shoots a bullet each 200 ms. With a power-up, more bullets fly out at small angles:</p>
             <pre><code class="language-javascript">let angles = [0];
             if (gameTime &lt; ship.shotUntil &amp;&amp; ship.shotType === "triple") {
                 angles = [-0.15, 0, 0.15];
@@ -107,10 +109,10 @@ SPEC = {
                     hideTime: gameTime + BULLET_TIME
                 });
             });</code></pre>
-            <p>Bullets start 20 pixels in front of the ship, at its nose. Power-ups work with game time, like everything else: <code>shotUntil</code> is when the power-up ends. A pause doesn't use it up.</p>
+            <p>Bullets start 20 pixels in front of the ship, at its nose. Power-ups use game time, as all the other parts do. <code>shotUntil</code> is the time when the power-up ends. A pause does not use its time.</p>
         """),
-        ("Step 6: Breaking rocks", """
-            <p>Each bullet is checked against the rocks. A bullet that hits is removed, and so is the rock, which breaks into two smaller rocks:</p>
+        ("Step 6: Break rocks", """
+            <p>The code examines each bullet against the rocks. It removes a bullet that hits. It also removes the rock, which breaks into two smaller rocks:</p>
             <pre><code class="language-javascript">bullets = bullets.filter(function (bullet) {
                 if (gameTime &gt; bullet.hideTime) {
                     return false;
@@ -124,12 +126,12 @@ SPEC = {
                 ...
                 return true;
             });</code></pre>
-            <p><code>find</code> gives the first rock the bullet touches, or <code>undefined</code>. We remove the rock from the list <strong>right away</strong>. If we only marked it as broken, a second bullet in the same step could hit the same rock again and break it twice.</p>
-            <p>What a rock breaks into is looked up in a table, so no <code>if</code> chain is needed:</p>
+            <p><code>find</code> gives the first rock that the bullet touches, or <code>undefined</code>. The code removes the rock from the list <strong>immediately</strong>. If the code only marks it as broken, a second bullet in the same step can hit the same rock and break it two times.</p>
+            <p>A table gives the result when a rock breaks. For this reason, an <code>if</code> chain is not necessary:</p>
             <pre><code class="language-javascript">{{js:const ROCK_S|=const SPLITS_INTO = { large: "medium", medium: "small", small: null };}}</code></pre>
-            <p>A rock that comes in from the edge and a rock that breaks off another are made by the same function. Every rock gets its own shape: ten corners, each at a random distance from the middle, between 70% and 110% of its radius. It also gets a random way to turn, so some turn left and some right:</p>
+            <p>The same function makes a rock that comes in from the edge, and a rock that breaks off a different rock. Each rock has its own shape. It has ten corners, each at a random distance from the middle, between 70% and 110% of its radius. It also has a random direction to turn, so some turn left and some turn right:</p>
             <pre><code class="language-javascript">{{fn:drawRock}}</code></pre>
-            <p>To draw it, we go round the rock: corner number <code>i</code> is at the angle <code>i / 10</code> of a full turn, plus how far the rock has turned. <code>Math.cos</code> and <code>Math.sin</code> give the place at that angle and distance:</p>
+            <p>To draw it, the code goes round the rock. Corner number <code>i</code> is at the angle <code>i / 10</code> of a full turn, plus the angle of the rock. <code>Math.cos</code> and <code>Math.sin</code> give the position at that angle and distance:</p>
             <pre><code class="language-javascript">function drawRock(rock) {
                 ctx.beginPath();
                 rock.corners.forEach(function (distance, i) {
@@ -147,22 +149,24 @@ SPEC = {
                 ctx.lineWidth = 2;
                 ctx.stroke();
             }</code></pre>
-            <p>The rock is drawn in light grey with a glow round its lines, made by <code>glow</code> (step 10).</p>
-            <p>Hits are still tested with a circle of the rock's radius, as in step 2. The rock's edge goes a little in and out of that circle, which is close enough, and much simpler than testing a bumpy shape.</p>
+            <p>The rock is light gray, with a glow round its lines from <code>glow</code> (step 10).</p>
+            <p>The test for hits uses a circle with the radius of the rock, as in step 2. The edge of the rock goes a little in and out of that circle. That is sufficiently accurate, and much simpler than a test of an irregular shape.</p>
         """),
-        ("Step 7: Bumping into rocks", """
-            <p>When the ship touches a rock, they bounce apart and the ship takes damage:</p>
+        ("Step 7: Hit rocks", """
+            <p>When the ship touches a rock, they bounce apart, and the ship receives damage:</p>
             <pre><code class="language-javascript">{{fn:crash}}</code></pre>
-            <p><code>(nx, ny)</code> points from the ship to the rock, with length 1. Pushing the ship the opposite way and the rock this way makes them bounce apart. The <code>if</code> checks whether they are already moving apart. They stay touching for a few steps after a bounce, and without the check the ship would take damage every one of those steps. <code>|| 1</code> avoids dividing by zero if the centers are exactly on top of each other. The last lines make the edges of the screen glow red for a quarter of a second, and play a low thud (step 11).</p>
+            <p><code>(nx, ny)</code> points from the ship to the rock, with length 1. The code pushes the ship in the opposite direction, and the rock in this direction. For this reason, they bounce apart. The <code>if</code> finds if they move apart at that time. They touch for some steps after a bounce. Without the test, the ship receives damage at each of those steps.</p>
+            <p><code>|| 1</code> prevents a division by zero if the centers are exactly on top of each other. The last lines make the edges of the screen glow red for a quarter of a second, and play a low thud (step 11).</p>
         """),
         ("Step 8: Levels and power-ups", """
-            <p>Each level sends <code>5 + level</code> large rocks, one at a time from a random edge, a bit faster on each level. The level is done when all of them have come and been destroyed. A new kind of power-up is added on each level: <code>POWER_UPS.slice(0, level)</code> is the list of the ones you can get so far.</p>
-            <p>Every level starts its clock, <code>gameTime</code>, at 0 again. Everything that remembers a time must start again too:</p>
+            <p>Each level sends <code>5 + level</code> large rocks, one at a time from a random edge, a little faster on each level. The level is complete when all of them came, and you destroyed them. Each level adds a new type of power-up. <code>POWER_UPS.slice(0, level)</code> is the list of the power-ups that you can receive now.</p>
+            <p>Each level starts its clock, <code>gameTime</code>, at 0 again. All the values that record a time must also start again:</p>
             <pre><code class="language-javascript">{{fn:startLevel}}</code></pre>
-            <p>The first version of this game forgot that, and after level 1 you couldn't shoot. Say the last shot in level 1 was at 40 000 ms. In level 2 the clock starts at 0, so <code>gameTime - ship.lastShot</code> is about -40 000, never more than <code>FIRE_DELAY</code>, and <code>shoot()</code> said no for 40 seconds. A power-up taken just before the end of a level would also have lasted far into the next one. <code>lastShot</code> starts at <code>-FIRE_DELAY</code>, so the first shot can come at once.</p>
+            <p>The first version of this game did not do that, and after level 1 you cannot shoot. For example, the last shot in level 1 was at 40 000 ms. In level 2, the clock starts at 0. For this reason, <code>gameTime - ship.lastShot</code> is approximately -40 000, never more than <code>FIRE_DELAY</code>. Then <code>shoot()</code> refused for 40 seconds.</p>
+            <p>A power-up that you took immediately before the end of a level also continued far into the next level. <code>lastShot</code> starts at <code>-FIRE_DELAY</code>, so the first shot can come immediately.</p>
         """),
-        ("Step 9: Drawing the ship", """
-            <p>The ship is a triangle pointing in its direction. Working out the turned corners with sin and cos is possible, but the canvas can do it for us. We move the canvas to the ship and turn the canvas. Then we draw a triangle pointing right, and it comes out turned:</p>
+        ("Step 9: Draw the ship", """
+            <p>The ship is a triangle that points in its direction. You can calculate the turned corners with sin and cos, but the canvas can do it. The code moves the canvas to the ship, and turns the canvas. Then it draws a triangle that points right, and the result points in the direction of the ship:</p>
             <pre><code class="language-javascript">ctx.save();
             ctx.translate(ship.x, ship.y);
             ctx.rotate(ship.angle);
@@ -173,32 +177,32 @@ SPEC = {
             ctx.closePath();
             ctx.stroke();
             ctx.restore();</code></pre>
-            <p><code>save()</code> and <code>restore()</code> put the canvas back afterwards, so everything drawn after the ship isn't turned too. While the arrow up is held, an orange flame is drawn behind the ship, a different length every frame, so it flickers.</p>
+            <p><code>save()</code> and <code>restore()</code> put back the canvas after this. For this reason, the drawings after the ship are not turned. While you hold the arrow up, the code draws an orange flame behind the ship. It has a different length in each frame, so it flickers.</p>
         """),
         ("Step 10: The vector look", """
-            <p>The arcade games of 1979 had a special screen: instead of pixels, it drew lines, and they glowed. The canvas can make a line glow with a shadow that has no offset, only blur, in the same color as the line:</p>
+            <p>The arcade games of 1979 had a special screen. It drew lines, not pixels, and the lines glowed. The canvas can make a line glow with a shadow that has no offset, only blur, in the same color as the line:</p>
             <pre><code class="language-javascript">{{fn:glow}}</code></pre>
-            <p>Everything drawn after <code>glow</code> gets a soft light round it, until <code>ctx.shadowBlur</code> is set back to 0. The ship, the rocks, the bullets and the power-ups all glow. The text is in capitals, in the plain typewriter font from Paddle, and only white text glows.</p>
-            <p>When a rock breaks, <strong>sparks</strong> fly out: a few small squares, more for a big rock, each in a random direction, that fade as they fly. Many small things that each live a short while are called <strong>particles</strong>:</p>
+            <p>All the drawings after <code>glow</code> have a soft light round them, until the code sets <code>ctx.shadowBlur</code> back to 0. The ship, the rocks, the bullets and the power-ups all glow. The text is in capitals, in the plain typewriter font from Paddle, and only white text glows.</p>
+            <p>When a rock breaks, <strong>sparks</strong> fly out. They are some small squares, more for a large rock, each in a random direction. They fade while they fly. The name of many small items that each exist for a short time is <strong>particles</strong>:</p>
             <pre><code class="language-javascript">{{fn:breakRock}}</code></pre>
-            <p>Every step, each spark moves and its <code>life</code> goes down from 1 towards 0. Sparks at 0 are taken out of the list, so it never grows for ever:</p>
+            <p>At each step, each spark moves, and its <code>life</code> decreases from 1 toward 0. The code removes sparks at 0 from the list. For this reason, the list never grows without an end:</p>
             <pre><code class="language-javascript">{{js:sparks.forEa|sparks = sparks.filter(function (spark) { return spark.life > 0; });}}</code></pre>
             <pre><code class="language-javascript">{{fn:drawSparks}}</code></pre>
-            <p><code>life</code> is also how see-through a spark is, so it fades out as it dies.</p>
-            <p>Power-ups are rings in their color, with a letter inside: + for health, 3 and 5 for more bullets, S for speed. The letter is kept in the list with the rest:</p>
+            <p><code>life</code> also sets the transparency of a spark, so it fades out at its end.</p>
+            <p>Power-ups are rings in their color, with a letter in them. The + is for health, 3 and 5 are for more bullets, and S is for speed. The list keeps the letter with the other data:</p>
             <pre><code class="language-javascript">{{js:const POWER_UPS|=];}}</code></pre>
             <pre><code class="language-javascript">{{fn:drawPowerUp}}</code></pre>
-            <p><code>ctx.globalAlpha</code> makes everything drawn after it see-through. A sine of the time goes slowly up and down between -1 and 1, so <code>pulse</code> goes between 0.3 and 1, and the ring breathes.</p>
-            <p>When a rock hits the ship, a radial gradient makes the edges of the screen red, see-through in the middle:</p>
+            <p><code>ctx.globalAlpha</code> makes all the drawings after it transparent. A sine of the time goes slowly up and down between -1 and 1. For this reason, <code>pulse</code> goes between 0.3 and 1, and the ring becomes brighter and darker.</p>
+            <p>When a rock hits the ship, a radial gradient makes the edges of the screen red, and the middle transparent:</p>
             <pre><code class="language-javascript">{{fn:drawHurt}}</code></pre>
         """),
         ("Step 11: Sounds", """
-            <p>Shots, power-ups and bumps are <strong>tones that slide</strong>: an oscillator, as in the <a href="/tutorials/web/egg-clock/">Egg clock</a>, whose pitch moves from one frequency to another while the sound fades out. Down fast is a "pew", up is a happy pick-up sound, and very low is a thud:</p>
+            <p>Shots, power-ups and hits are <strong>tones that slide</strong>. An oscillator, as in the <a href="/tutorials/web/egg-clock/">Egg clock</a>, moves its pitch from one frequency to a different frequency while the sound fades out. Fast down is a "pew", up is a happy sound for a power-up, and very low is a thud:</p>
             <pre><code class="language-javascript">{{fn:tone}}</code></pre>
-            <p><code>exponentialRampToValueAtTime</code> changes a value smoothly until a time. It can't go to exactly 0, so the volume goes to 0.001, which you can't hear.</p>
-            <p>An explosion is not a tone at all, it is <strong>noise</strong>: random numbers, played as sound. We make half a second of it once, and play it through a <strong>filter</strong> that takes away the high sounds. Taking away more makes it deeper, so big rocks boom and small ones crack:</p>
+            <p><code>exponentialRampToValueAtTime</code> changes a value smoothly until a time. It cannot go to exactly 0. For this reason, the volume goes to 0.001, which you cannot hear.</p>
+            <p>An explosion is not a tone. It is <strong>noise</strong>, which is random numbers that play as sound. The code makes half a second of noise one time. It plays it through a <strong>filter</strong> that removes the high sounds. When the filter removes more, the sound is deeper. For this reason, large rocks boom, and small rocks crack:</p>
             <pre><code class="language-javascript">{{fn:bang}}</code></pre>
-            <p>As in Paddle, the <code>AudioContext</code> is made at the first key press, because browsers don't allow sound before that, and <strong>M</strong> turns the sound off and on:</p>
+            <p>As in Paddle, the code makes the <code>AudioContext</code> at the first key push, because browsers do not permit sound before that. <strong>M</strong> turns the sound off and on:</p>
             <pre><code class="language-javascript">// Browsers only allow sound after the player has pressed something.
             if (audio === null &amp;&amp; window.AudioContext) {
                 audio = new AudioContext();
@@ -209,20 +213,20 @@ SPEC = {
         """),
     ],
     "test": [
-        "Hold the arrow up. The ship speeds up to a top speed and drifts to a stop when you let go. Fly off an edge and come back on the other side.",
+        "Hold the arrow up. Make sure that the ship increases speed to a maximum, and stops slowly when you release the key. Fly off an edge, and make sure that the ship shows again on the other side.",
         "Turn and shoot at the same time.",
-        "Shoot a big rock: it breaks into two, then four small ones, with sparks and a boom each time. Each hit gives 10 points.",
-        "Fly into a rock. The edges should glow red, with a thud.",
-        "Pause in the middle of a power-up and wait. The time left shouldn't go down.",
-        "Lose all health, press Enter, and check that the score and level start over.",
-        "Open the Power-ups screen from the menu. Press M, and the menu should say the sound is off.",
+        "Shoot a large rock. Make sure that it breaks into two rocks, then four small rocks, with sparks and a boom each time. Each hit gives 10 points.",
+        "Fly into a rock. Make sure that the edges glow red, with a thud.",
+        "Pause in the middle of a power-up, and wait. Make sure that the time of the power-up does not decrease.",
+        "Lose all health, and push Enter. Make sure that the score and the level start again.",
+        "From the menu, open the Power-ups screen. Push M. Make sure that the menu shows that the sound is off.",
     ],
     "test_more": """
-            <p>A test with an autopilot, which turned to the nearest rock and kept shooting, played for eight minutes: it got through ten levels, broke 769 rocks with one explosion each, and never had more than 77 sparks at once.</p>
+            <p>A test with an autopilot played for eight minutes. The autopilot turned to the nearest rock, and shot continuously. It completed ten levels, and broke 769 rocks with one explosion each. There were never more than 77 sparks at the same time.</p>
         """,
     "try": [
-        "Let a large rock take two hits before it breaks, and draw it a little brighter after the first.",
-        "Add a high score saved in <code>localStorage</code>.",
-        "Bring back the enemy ships from the classic game: a ship that flies across the screen and shoots at you.",
+        "Make a large rock break only after two hits. Draw it a little brighter after the first hit.",
+        "Add a high score, and save it in <code>localStorage</code>.",
+        "Add the enemy ships from the classic game. An enemy ship flies across the screen and shoots at you.",
     ],
 }

@@ -5,66 +5,68 @@ SPEC = {
     "chapter": "06", "chapter_title": "Casino games",
     "keywords": ["javascript", "game", "cards", "casino war", "indexOf", "Fisher-Yates", "splice", "pop", "hidden", "animation-delay", "localStorage"],
     "intro": [
-        "Casino War is the simplest card game there is. You and the dealer get one card each, and the higher card wins. If the cards are the same, you choose: <strong>go to war</strong>, betting the same again for one more card each, or <strong>surrender</strong> and get half your bet back.",
-        "The cards are the ones from <a href=\"/tutorials/web/blackjack/\">Blackjack</a> and <a href=\"/tutorials/web/video-poker/\">Video Poker</a>. The whole game is comparing two numbers, so it is a good first card game. The new part is a round with a choice in the middle of it.",
+        "Casino War is the simplest card game. You and the dealer receive one card each, and the higher card wins. If the cards are the same, you select one of two actions. You can <strong>go to war</strong>, and bet the same again for one more card each. Or you can <strong>surrender</strong>, and receive half of your bet back.",
+        "The cards are the same as in <a href=\"/tutorials/web/blackjack/\">Blackjack</a> and <a href=\"/tutorials/web/video-poker/\">Video Poker</a>. All the game is a comparison of two numbers, so it is a good first card game. The new part is a round with a decision in the middle.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>casino-war.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The cards are made by JavaScript, so the HTML only has an empty box for the dealer's cards and one for yours:</p>
+            <p>Make <code>casino-war.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. JavaScript makes the cards. For this reason, the HTML has only an empty box for the cards of the dealer, and one for your cards. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p>The two buttons for a tie are in a box with <code>hidden</code>: the JavaScript shows them when there is a tie, and hides the Deal button.</p>
-            <p>The CSS is mostly the same as in Video Poker: the white card, the felt, the round + and - buttons, and the cards with their turning animation. It is all in the complete page below. One rule is new:</p>
+            <p>The two buttons for a tie are in a box with <code>hidden</code>. When there is a tie, the JavaScript shows them, and hides the Deal button.</p>
+            <p>The CSS is mostly the same as in Video Poker. It has the white card, the felt, the round + and - buttons, and the cards with their animation. All the CSS is in the complete page below. One rule is new:</p>
             <pre><code class="language-css">{{css:[hidden]}}</code></pre>
-            <p>The browser gives an element with <code>hidden</code> <code>display: none</code>. But the box for the two buttons has <code>display: flex</code> in our CSS, and that would win, so the buttons would always show. <code>!important</code> makes hidden things stay hidden.</p>
+            <p>The browser gives <code>display: none</code> to an element with <code>hidden</code>. But the box for the two buttons has <code>display: flex</code> in the CSS, which is stronger. Then the buttons always show. With <code>!important</code>, hidden elements stay hidden.</p>
         """),
         ("Step 2: Which card is higher?", """
-            <p>The deck is shuffled with the Fisher-Yates shuffle, as in Video Poker:</p>
+            <p>The code shuffles the deck with the Fisher-Yates shuffle, as in Video Poker:</p>
             <pre><code class="language-javascript">{{fn:newDeck}}</code></pre>
-            <p>To compare two cards, we need them as numbers. <code>VALUES</code> is in order, from 2 to the ace, so a card's place in the list is how high it is:</p>
+            <p>To compare two cards, the code must have them as numbers. <code>VALUES</code> is in sequence, from 2 to the ace. For this reason, the position of a card in the list shows how high it is:</p>
             <pre><code class="language-javascript">{{js:const VALUES|}}
 
             {{fn:rank}}</code></pre>
-            <p><code>indexOf</code> gives the place of an item in a list: 0 for a 2, 12 for an ace. Now a higher card simply has a higher number.</p>
+            <p><code>indexOf</code> gives the position of an item in a list, 0 for a 2 and 12 for an ace. Now a higher card has a higher number.</p>
         """),
         ("Step 3: A card on the table", """
-            <p>A new card slides in and turns over, with the same animation as in Video Poker. <code>delay</code> starts it a little later, so the dealer's card comes just after yours, and <code>winner</code> makes the winning card glow:</p>
+            <p>A new card slides in and turns over, with the same animation as in Video Poker. <code>delay</code> starts it a little later. For this reason, the card of the dealer comes immediately after your card. <code>winner</code> makes the card that wins glow:</p>
             <pre><code class="language-javascript">{{fn:addCard}}</code></pre>
-            <p><code>classList.toggle("winner", winner)</code> adds the class if <code>winner</code> is true, and leaves it off if it is false.</p>
+            <p><code>classList.toggle("winner", winner)</code> adds the class if <code>winner</code> is true. If it is false, the card does not have the class.</p>
         """),
-        ("Step 4: Dealing", """
+        ("Step 4: The deal", """
+            <p>This function deals the cards:</p>
             <pre><code class="language-javascript">{{fn:deal}}</code></pre>
-            <p>Your bet is taken first. If you win, you get it back and as much again: <code>bet * 2</code>. If the cards are the same, <code>phase</code> becomes <code>"tie"</code>, and the round waits for your choice.</p>
+            <p>First, the game takes your bet. If you win, you receive it back, and the same quantity again, <code>bet * 2</code>. If the cards are the same, <code>phase</code> becomes <code>"tie"</code>, and the round waits for your decision.</p>
         """),
         ("Step 5: War or surrender", """
+            <p>These functions are for war and surrender:</p>
             <pre><code class="language-javascript">{{fn:goToWar}}
 
             {{fn:surrender}}</code></pre>
-            <p>Before the war cards, a dealer puts three cards aside, face down: they "burn" them. <code>deck.splice(0, 3)</code> does the same: it takes three cards out of the deck. In a war, a tie counts as a win for you. You get both bets back, and as much as the second one: <code>bet * 3</code>.</p>
+            <p>Before the war cards, a dealer puts three cards to the side, face down. The dealer "burns" them. <code>deck.splice(0, 3)</code> does the same, and removes three cards from the deck. In a war, a tie counts as a win for you. You receive the two bets back, and the same quantity as the second bet, <code>bet * 3</code>.</p>
         """),
-        ("Step 6: The right buttons at the right time", """
-            <p><code>phase</code> decides which buttons you can use. All of that is in one function, called after every change:</p>
+        ("Step 6: The correct buttons at the correct time", """
+            <p><code>phase</code> sets the buttons that you can use. All of this is in one function, which the code uses after each change:</p>
             <pre><code class="language-javascript">{{fn:showNumbers}}</code></pre>
-            <p>You can only go to war if you have as many coins as your bet. If you don't, the button is greyed out, and you can only surrender.</p>
+            <p>You can go to war only if you have as many coins as your bet. If not, the button is gray, and you can only surrender.</p>
         """),
         ("Step 7: Saving the coins", """
-            <p>The coins and the bet are saved in <code>localStorage</code>, so they are still there when you come back:</p>
+            <p>The code saves the coins and the bet in <code>localStorage</code>. For this reason, they are there when you open the game again:</p>
             <pre><code class="language-javascript">{{fn:load}}
 
             {{fn:save}}</code></pre>
-            <p><code>try</code> and <code>catch</code> keep the game working if the browser doesn't allow saving, as in a private window.</p>
+            <p>With <code>try</code> and <code>catch</code>, the game continues to work if the browser does not permit the code to save, as in a private window.</p>
         """),
     ],
     "test": [
-        "Deal a few times. The higher card should win, and the coins change by the bet.",
-        "Deal until you get a tie, and go to war. Then get another tie and surrender: you should get half the bet back.",
-        "Test a tie without waiting. In the console, make every deck all nines: <code>newDeck = function () { return Array(20).fill({ suit: \"♣\", value: \"9\" }); }</code>. Every deal is now a tie, and every war a win. Reload the page to get the real deck back.",
-        "Bet more than half your coins and get a tie. Go to war should be greyed out.",
-        "Lose all your coins. Deal should become Start over. Reload the page: the coins should still be there.",
+        "Deal some times. Make sure that the higher card wins, and that the coins change by the bet.",
+        "Deal until there is a tie, and go to war. When there is a different tie, surrender. Make sure that you receive half of the bet back.",
+        "Test a tie immediately. In the console, make each deck only nines with <code>newDeck = function () { return Array(20).fill({ suit: \"♣\", value: \"9\" }); }</code>. Now each deal is a tie, and each war is a win. To use the real deck again, load the page again.",
+        "Bet more than half of your coins, until there is a tie. Make sure that Go to war is gray.",
+        "Lose all your coins. Make sure that Deal becomes Start over. Load the page again. Make sure that the coins are there.",
     ],
     "try": [
-        "Add a tie bet: a side bet that the cards will be the same, which pays 10 times the bet.",
-        "Use six decks instead of one, as casinos do: put six decks in one list before shuffling.",
-        "Keep score of how many rounds you and the dealer have won.",
+        "Add a tie bet. This is a side bet that the cards are the same. It pays 10 times the bet.",
+        "Use six decks, not one, as casinos do. Put six decks in one list before the shuffle.",
+        "Count the rounds that you and the dealer win.",
     ],
-    "app": "Casino War needs no keyboard, so it works well on a phone.",
+    "app": "Casino War does not use a keyboard, so it works well on a phone.",
 }

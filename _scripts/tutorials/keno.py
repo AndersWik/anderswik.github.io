@@ -5,65 +5,68 @@ SPEC = {
     "chapter": "06", "chapter_title": "Casino games",
     "keywords": ["javascript", "game", "keno", "lottery", "random numbers without repeats", "Fisher-Yates", "slice", "includes", "filter", "setInterval", "tables", "odds", "localStorage"],
     "intro": [
-        "Keno is a lottery game. You pick 1 to 10 of the numbers 1 to 80, and the game draws 20 of them. Every number you picked that is drawn is a hit, and what you win depends on how many numbers you picked and how many hits you got.",
-        "It is built from simple parts: a board of 80 buttons, a list of picks, and a pay table as data. The new ideas are drawing random numbers that never repeat, and showing them one at a time.",
+        "Keno is a lottery game. You select 1 to 10 of the numbers 1 to 80, and the game draws 20 of them. Each number that you selected and that the game draws is a hit. Your win comes from the number of numbers that you selected, and the number of hits.",
+        "The game has simple parts. These are a board of 80 buttons, a list of selected numbers, and a pay table as data. The new subjects are random numbers that never repeat, and numbers that show one at a time.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>keno.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+            <p>Make <code>keno.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p>The board is a grid of 10 columns. <code>aspect-ratio: 1</code> makes every button square, however wide the screen is:</p>
+            <p>The board is a grid of 10 columns. <code>aspect-ratio: 1</code> makes each button square, for all widths of the screen:</p>
             <pre><code class="language-css">{{css:.board}}
 
             {{css:.board button}}</code></pre>
-            <p>A number you picked is gold, a number that was drawn is a white ball, and a hit, picked and drawn, is a red ball with a gold ring:</p>
+            <p>A number that you selected is gold, and a number that the game drew is a white ball. A hit, which you selected and the game drew, is a red ball with a gold ring:</p>
             <pre><code class="language-css">{{css:.board button.drawn.picked}}</code></pre>
         """),
         ("Step 2: The pay table as data", """
             <pre><code class="language-javascript">{{js:const PAYTAB|=};}}</code></pre>
-            <p>For each number of picks, a list of how many hits pay what, for a bet of 1. <code>PAYTABLE[8][6]</code> is what 6 hits pay when you picked 8 numbers: 100.</p>
-            <p>How were these numbers chosen? For every number of picks, we can work out how likely each number of hits is, and from that how much the table pays back on average. Real keno pays back only 70 to 85 percent. This table pays back about 90 percent for 2 to 10 picks, so the game is more fun but still loses in the long run. One pick pays 3 for a hit, which gives back 75 percent: a hit comes 1 time in 4.</p>
+            <p>For each number of selected numbers, there is a list of the payments for the numbers of hits, for a bet of 1. <code>PAYTABLE[8][6]</code> is the payment for 6 hits when you selected 8 numbers, which is 100.</p>
+            <p>How did these numbers come? For each number of selected numbers, you can calculate the probability of each number of hits. From that, you can calculate the average payment of the table. Real keno pays back only 70 to 85 percent.</p>
+            <p>This table pays back approximately 90 percent for 2 to 10 selected numbers. For this reason, the game is more fun, but you lose over a long time. One selected number pays 3 for a hit, which gives back 75 percent. A hit comes 1 time in 4.</p>
         """),
-        ("Step 3: Picking numbers", """
+        ("Step 3: Select numbers", """
+            <p>This function selects a number:</p>
             <pre><code class="language-javascript">{{fn:togglePick}}</code></pre>
-            <p><code>picks.includes(n)</code> tells if a number is picked. To take a number away, <code>filter</code> makes a new list with every pick except that one.</p>
+            <p><code>picks.includes(n)</code> shows if you selected a number. To remove a number, <code>filter</code> makes a new list with all the selected numbers but that one.</p>
         """),
         ("Step 4: Twenty different numbers", """
-            <p>The game must draw 20 different numbers. Picking random numbers one at a time could give the same number twice. Instead, we shuffle all 80 numbers, like a deck of cards, and take the first 20:</p>
+            <p>The game must draw 20 different numbers. If the code selects random numbers one at a time, it can select the same number two times. For this reason, the code shuffles all 80 numbers, as a deck of cards, and takes the first 20:</p>
             <pre><code class="language-javascript">{{fn:randomNumbers}}</code></pre>
-            <p><code>slice(0, count)</code> gives the first <code>count</code> items of a list. Quick pick uses the same function to pick 10 numbers for you.</p>
+            <p><code>slice(0, count)</code> gives the first <code>count</code> items of a list. The "Quick pick" button uses the same function to select 10 numbers for you.</p>
         """),
-        ("Step 5: Drawing one at a time", """
-            <p>All 20 numbers are drawn at once, but shown one at a time, so you can follow them:</p>
+        ("Step 5: One number at a time", """
+            <p>The code draws all 20 numbers immediately, but shows them one at a time. For this reason, you can follow them:</p>
             <pre><code class="language-javascript">// Draw the numbers one at a time, so you can follow them.
             {{js:const result|}, DRAW_TIME);}}</code></pre>
-            <p>Every 120 milliseconds, the next number moves from <code>result</code> to <code>drawn</code>, and the board is drawn again. When all 20 are out, <code>clearInterval</code> stops the timer.</p>
+            <p>Each 120 milliseconds, the next number moves from <code>result</code> to <code>drawn</code>, and the code draws the board again. When all 20 numbers show, <code>clearInterval</code> stops the timer.</p>
         """),
-        ("Step 6: Hits and pay", """
+        ("Step 6: Hits and payment", """
+            <p>This code counts the hits and pays:</p>
             <pre><code class="language-javascript">{{fn:hits}}
 
             {{fn:pays}}
 
             {{fn:finish}}</code></pre>
-            <p>A hit is a pick that is in <code>drawn</code>, so <code>filter</code> and <code>length</code> count them.</p>
+            <p>A hit is a selected number that is in <code>drawn</code>. For this reason, <code>filter</code> and <code>length</code> count the hits.</p>
         """),
         ("Step 7: The pay table on the page", """
-            <p>The pay table under the board changes with the number of picks, most hits first. The row that just paid lights up:</p>
+            <p>The pay table below the board changes with the number of selected numbers, with the most hits first. The row that paid lights:</p>
             <pre><code class="language-javascript">{{fn:showPaytable}}</code></pre>
-            <p><code>Object.keys</code> gives the keys of an object as text, so <code>map(Number)</code> turns them into numbers before sorting them.</p>
+            <p><code>Object.keys</code> gives the keys of an object as text. For this reason, <code>map(Number)</code> changes them into numbers before the sort.</p>
         """),
     ],
     "test": [
-        "Pick 11 numbers. The 11th should not be picked.",
-        "Press Quick pick, then Play. 20 different numbers should be drawn, one at a time.",
-        "Count your hits on the board, and check the status text and the pay table.",
-        "Check that a draw never has the same number twice: in the console, draw 10,000 times with <code>randomNumbers(20)</code> and check that <code>new Set(result).size</code> is always 20.",
-        "Reload the page. Your picks and coins should still be there.",
+        "Select 11 numbers. Make sure that the game does not accept the 11th number.",
+        "Push \"Quick pick\", and then Play. Make sure that the game draws 20 different numbers, one at a time.",
+        "Count your hits on the board. Compare them with the status text and the pay table.",
+        "Make sure that a draw never has the same number two times. In the console, draw 10,000 times with <code>randomNumbers(20)</code>. Make sure that <code>new Set(result).size</code> is always 20.",
+        "Load the page again. Make sure that your numbers and coins are there.",
     ],
     "try": [
-        "Show how likely each row of the pay table is, as a percentage. It takes a little maths: look up the hypergeometric distribution.",
-        "Add a \"Play 10\" button that plays ten games in a row with the same numbers.",
-        "Draw the numbers as balls rolling out of a machine, on a canvas.",
+        "Show the probability of each row of the pay table, as a percentage. This is a little mathematics. Find information about the hypergeometric distribution.",
+        "Add a \"Play 10\" button that plays ten games, one after the other, with the same numbers.",
+        "On a canvas, draw the numbers as balls that roll out of a machine.",
     ],
-    "app": "Keno needs no keyboard, so it works well on a phone.",
+    "app": "Keno does not use a keyboard, so it works well on a phone.",
 }

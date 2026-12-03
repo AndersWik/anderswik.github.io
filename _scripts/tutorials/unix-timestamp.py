@@ -6,28 +6,28 @@ SPEC = {
     "page": "pages/tools/unix-timestamp-convertor.html",
     "chapter": "02", "chapter_title": "Developer tools",
     "keywords": ["javascript", "date", "unix timestamp", "epoch", "iso 8601", "utc", "time zone", "regex", "Intl", "RelativeTimeFormat", "setInterval"],
-    "open": "<a href=\"/assets/tutorials/unix-timestamp.html\">Open the finished timestamp converter</a>",
+    "open": "<a href=\"/assets/tutorials/unix-timestamp.html\">Open the complete timestamp converter</a>",
     "keep_finished": True,
     "intro": [
-        "We build a Unix timestamp converter. It converts between seconds, milliseconds, a date and time, and ISO 8601, in local time or UTC. It also shows a friendly description like \"in 3 hours\" and a clock with the current timestamp.",
-        "It uses the same two-box idea as the <a href=\"/tutorials/web/data-conversion/\">Data size converter</a>, so read that one first.",
+        "This tutorial makes a Unix timestamp converter. It converts between seconds, milliseconds, a date and time, and ISO 8601, in local time or UTC. It also shows a simple description, for example \"in 3 hours\", and a clock with the current timestamp.",
+        "It uses the same two boxes as the <a href=\"/tutorials/web/data-conversion/\">Data size converter</a>. Read that tutorial first.",
     ],
     "steps": [
-        ("What a Unix timestamp is", """
-            <p>A Unix timestamp is the number of seconds since 1970-01-01 00:00:00 UTC, which is called "the epoch". It is the same number everywhere in the world, so it is a good way to store a moment in time. Time zones only matter when you show it to a person.</p>
+        ("Unix timestamps", """
+            <p>A Unix timestamp is the number of seconds after 1970-01-01 00:00:00 UTC. The name of this time is "the epoch". The timestamp is the same number at all locations in the world, so it is a good method to keep a time. Time zones are important only when you show the time to a person. Some examples:</p>
             <pre><code class="language-plaintext">0            1970-01-01 00:00:00 UTC
             1700000000   2023-11-14 22:13:20 UTC</code></pre>
-            <p>JavaScript's <code>Date</code> uses <strong>milliseconds</strong> since the epoch. <code>Date.now()</code> gives the current time in milliseconds.</p>
+            <p>The JavaScript <code>Date</code> uses <strong>milliseconds</strong> after the epoch. <code>Date.now()</code> gives the current time in milliseconds.</p>
         """),
-        ("The idea: go through milliseconds", """
-            <p>Just like the data converter goes through bits, this one turns every input into milliseconds, and then turns the milliseconds into the format we want:</p>
+        ("The method: go through milliseconds", """
+            <p>The data converter goes through bits. In the same way, this converter changes each input into milliseconds. Then it changes the milliseconds into the necessary format:</p>
             <pre><code class="language-plaintext">seconds        ms = seconds x 1000
             milliseconds   ms = milliseconds
             date/time      ms = read "2026-11-01 12:00:00" in the chosen time zone
             ISO 8601       ms = Date.parse("2026-11-01T11:00:00.000Z")</code></pre>
         """),
         ("Step 1: The page", """
-            <p>Create <code>unix-timestamp.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>.</p>
+            <p>Make <code>unix-timestamp.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Unix timestamp converter&lt;/h1&gt;
 
             &lt;p&gt;
@@ -77,7 +77,7 @@ SPEC = {
                 &lt;tr&gt;&lt;td&gt;1 year (365.24 days)&lt;/td&gt;&lt;td&gt;31556926&lt;/td&gt;&lt;/tr&gt;
               &lt;/table&gt;
             &lt;/details&gt;</code></pre>
-            <p>The table at the bottom is inside <code>&lt;details&gt;</code>. The browser shows only the <code>&lt;summary&gt;</code> until you click it, so you get a box that opens and closes without any JavaScript.</p>
+            <p>The table at the bottom is in <code>&lt;details&gt;</code>. The browser shows only the <code>&lt;summary&gt;</code> until you click it. This gives a box that opens and closes without JavaScript. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -125,7 +125,8 @@ SPEC = {
                 padding: 4px 8px;
             }</code></pre>
         """),
-        ("Step 2: Elements and a few small helpers", """
+        ("Step 2: Elements and some small helpers", """
+            <p>This code finds the elements, and has some small helpers:</p>
             <pre><code class="language-javascript">const leftFormat = document.getElementById("input-select");
             const leftValue = document.getElementById("input-field");
             const rightFormat = document.getElementById("output-select");
@@ -146,20 +147,20 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 3: Read a date and time", """
-            <p>We read the text with a regular expression. Each pair of brackets <code>( )</code> captures a part, <code>\\d{4}</code> is four digits, and <code>(?: )?</code> makes a group optional. This one accepts <code>2026-11-01</code>, <code>2026-11-01 12:00</code> and <code>2026-11-01 12:00:30</code>:</p>
+            <p>The code reads the text with a regular expression. Each pair of brackets <code>( )</code> captures a part. <code>\\d{4}</code> is four digits, and <code>(?: )?</code> makes a group optional. This regular expression accepts <code>2026-11-01</code>, <code>2026-11-01 12:00</code> and <code>2026-11-01 12:00:30</code>:</p>
             <pre><code class="language-javascript">const match = text.match(
                 /^(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T](\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?$/
             );</code></pre>
-            <p><code>match</code> is <code>null</code> if the text doesn't fit. Otherwise <code>match[1]</code> to <code>match[6]</code> are the parts, and <code>undefined</code> for parts that are missing. We turn them into numbers, and missing ones become 0:</p>
+            <p>If the text does not agree with the regular expression, <code>match</code> is <code>null</code>. If it agrees, <code>match[1]</code> to <code>match[6]</code> are the parts. A part that is not there is <code>undefined</code>. This code changes the parts into numbers, and a part that is not there becomes 0:</p>
             <pre><code class="language-javascript">const [year, month, day, hour, minute, second] = match
                 .slice(1)
                 .map((part) =&gt; Number(part || 0));</code></pre>
-            <p>Now we build the date. <strong>Months in JavaScript start at 0</strong>, so January is 0. That is why we write <code>month - 1</code>. <code>Date.UTC()</code> reads the numbers as UTC, and <code>new Date(...)</code> reads them as local time:</p>
+            <p>Now the code makes the date. <strong>In JavaScript, the months start at 0</strong>, so January is 0. For this reason, the code has <code>month - 1</code>. <code>Date.UTC()</code> reads the numbers as UTC, and <code>new Date(...)</code> reads them as local time:</p>
             <pre><code class="language-javascript">const date = useUtc()
                 ? new Date(Date.UTC(year, month - 1, day, hour, minute, second))
                 : new Date(year, month - 1, day, hour, minute, second);</code></pre>
-            <h3>Catching impossible dates</h3>
-            <p><code>Date</code> doesn't complain about impossible dates. It quietly moves them forward: <code>2026-02-31</code> becomes March 3, and <code>24:00</code> becomes the next day. To catch that, we read the parts back from the date and check that they match what was typed:</p>
+            <h3>Dates that are not possible</h3>
+            <p><code>Date</code> gives no error for a date that is not possible. It moves the date forward and shows no message. <code>2026-02-31</code> becomes March 3, and <code>24:00</code> becomes the next day. To find this problem, the code reads the parts from the date again. Then it compares them with the text that you typed:</p>
             <pre><code class="language-javascript">const parts = useUtc()
                 ? [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()]
                 : [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()];
@@ -168,10 +169,10 @@ SPEC = {
                 return NaN;
             }
             return date.getTime();</code></pre>
-            <p><code>join()</code> turns an array into a string like <code>"2026,2,31,0,0,0"</code>, which is an easy way to compare two arrays. The check also catches local times that don't exist because the clocks jump forward an hour for summer time.</p>
+            <p><code>join()</code> changes an array into a string, for example <code>"2026,2,31,0,0,0"</code>. This is an easy method to compare two arrays. The comparison also finds local times that do not exist, because the clocks go forward one hour for summer time.</p>
         """),
-        ("Step 4: Any format to milliseconds, and back", """
-            <p>A <code>switch</code> picks the code for a format. <code>return</code> leaves the function, so no <code>break</code> is needed:</p>
+        ("Step 4: All formats to milliseconds, and back", """
+            <p>A <code>switch</code> selects the code for a format. <code>return</code> stops the function, so <code>break</code> is not necessary. This function changes all formats into milliseconds:</p>
             <pre><code class="language-javascript">function toMilliseconds(text, format) {
                 switch (format) {
                     case "seconds":
@@ -184,10 +185,10 @@ SPEC = {
                         return Date.parse(text);
                 }
             }</code></pre>
-            <p>Going back, <code>fromMilliseconds()</code> builds the date text from <code>getFullYear()</code>, <code>getMonth() + 1</code> and so on, or the <code>getUTC...</code> versions for UTC. It uses <code>pad()</code> so 7 becomes <code>07</code>. <code>toISOString()</code> gives ISO 8601, which is always in UTC and ends with <code>Z</code>. The whole function is in the complete script below.</p>
+            <p>To change the milliseconds back, <code>fromMilliseconds()</code> makes the date text from <code>getFullYear()</code>, <code>getMonth() + 1</code> and the other functions. For UTC, it uses the <code>getUTC...</code> functions. It uses <code>pad()</code>, so 7 becomes <code>07</code>. <code>toISOString()</code> gives ISO 8601, which is always in UTC and ends with <code>Z</code>. The full function is in the complete script below.</p>
         """),
         ("Step 5: \"in 3 hours\"", """
-            <p><code>Intl.RelativeTimeFormat</code> writes text like "3 hours ago" or "tomorrow" in any language. We only have to pick the biggest unit that fits:</p>
+            <p><code>Intl.RelativeTimeFormat</code> writes text such as "3 hours ago" or "tomorrow" in all languages. The code only selects the largest unit that is correct. This function writes the text:</p>
             <pre><code class="language-javascript">function relativeTime(ms) {
                 const units = [
                     ["year", 31556926],
@@ -207,10 +208,10 @@ SPEC = {
                     }
                 }
             }</code></pre>
-            <p><code>toLocaleString()</code> with <code>dateStyle: "full"</code> writes the full date. With <code>timeZone: "UTC"</code> it shows UTC, and with <code>undefined</code> it uses the browser's own time zone.</p>
+            <p><code>toLocaleString()</code> with <code>dateStyle: "full"</code> writes the full date. With <code>timeZone: "UTC"</code>, it shows UTC. With <code>undefined</code>, it uses the time zone of the browser.</p>
         """),
         ("Step 6: Update, and the clock", """
-            <p><code>update()</code> works like in the data converter. It also checks the date, because <code>new Date()</code> can only handle about 275 000 years around 1970:</p>
+            <p><code>update()</code> works as in the data converter. It also examines the date, because <code>new Date()</code> can use only approximately 275 000 years before and after 1970:</p>
             <pre><code class="language-javascript">function update(fromValue, fromFormat, toValue, toFormat) {
                 const text = fromValue.value.trim();
                 const ms = toMilliseconds(text, fromFormat.value);
@@ -224,28 +225,28 @@ SPEC = {
                 toValue.value = fromMilliseconds(ms, toFormat.value);
                 details.textContent = describe(ms);
             }</code></pre>
-            <p>The clock uses <code>setInterval</code>, which runs a function again and again with a pause between, here 1000 milliseconds:</p>
+            <p>The clock uses <code>setInterval</code>, which runs a function many times, with a pause between the runs. Here the pause is 1000 milliseconds:</p>
             <pre><code class="language-javascript">function tick() {
                 nowSeconds.textContent = Math.floor(Date.now() / 1000);
             }
 
             tick();
             setInterval(tick, 1000);</code></pre>
-            <p>We call <code>tick()</code> once ourselves too, so the clock shows right away instead of after the first second.</p>
+            <p>The code also runs <code>tick()</code> one time at the start. For this reason, the clock shows immediately, not after the first second.</p>
         """),
     ],
     "test": [
-        "Seconds <code>0</code> to ISO 8601: <code>1970-01-01T00:00:00.000Z</code>.",
-        "Date/time <code>2024-02-29</code> to seconds: <code>1709164800</code> (2024 is a leap year).",
-        "<code>2026-02-31</code> and <code>2026-01-01 24:00</code>: \"Can't read that value\".",
-        "Seconds <code>2147483647</code> to date/time: <code>2038-01-19 03:14:07</code>, the last second a signed 32-bit number can hold.",
-        "Press <strong>Use now</strong>, then switch between Local and UTC.",
+        "Convert seconds <code>0</code> to ISO 8601. The result is <code>1970-01-01T00:00:00.000Z</code>.",
+        "Convert date/time <code>2024-02-29</code> to seconds. The result is <code>1709164800</code>. 2024 is a leap year.",
+        "Type <code>2026-02-31</code>, and then <code>2026-01-01 24:00</code>. Make sure that the tool shows \"Can't read that value\".",
+        "Convert seconds <code>2147483647</code> to date/time. The result is <code>2038-01-19 03:14:07</code>. This is the last second that a signed 32-bit number can hold.",
+        "Push <strong>Use now</strong>. Then change between Local and UTC.",
     ],
     "test_intro": """
-            <p>Choose UTC, so the answers are the same for everyone:</p>
+            <p>Select UTC, so that the results are the same for all persons:</p>
         """,
     "try": [
         "Add a \"Copy\" button next to the right box.",
-        "Add a time zone select with names like <code>Europe/Stockholm</code>, and pass it as <code>timeZone</code> to <code>toLocaleString</code>.",
+        "Add a time zone select with names such as <code>Europe/Stockholm</code>. Give the selected name to <code>toLocaleString</code> as <code>timeZone</code>.",
     ],
 }

@@ -4,21 +4,21 @@ SPEC = {
     "slug": "rock-paper-scissors", "number": "01", "title": "Rock Paper Scissors",
     "chapter": "08", "chapter_title": "Board games",
     "keywords": ["javascript", "game", "random", "objects", "lookup table", "data attributes", "images", "querySelectorAll"],
-    "open": "<a href=\"/assets/rock-paper-scissors/standalone.html\">Open the finished game</a>",
+    "open": "<a href=\"/assets/rock-paper-scissors/standalone.html\">Open the complete game</a>",
     "finished": "assets/rock-paper-scissors/standalone.html",
     "keep_finished": True,
     "intro": [
-        "Choose rock, paper or scissors. The computer chooses at random. Rock beats scissors, scissors beat paper, and paper beats rock. The page keeps score.",
-        "A short game to start the chapter. The new part is writing the rules of a game as data, in an object, instead of as a long <code>if</code>.",
+        "Select rock, paper or scissors. The computer selects at random. Rock beats scissors, scissors beat paper, and paper beats rock. The page counts the score.",
+        "This is a short game to start the chapter. The new part is the rules of a game as data in an object, not as a long <code>if</code>.",
     ],
     "steps": [
         ("The pictures", """
-            <p>Make a folder for the game, with the page and a folder called <code>images</code>. Download these into <code>images</code> (right-click a link and save it):</p>
+            <p>Make a folder for the game, with the page and a folder with the name <code>images</code>. Download these files into <code>images</code>. Right-click a link, and save the file:</p>
             <p><a href="/assets/rock-paper-scissors/images/Rock.svg">Rock.svg</a>, <a href="/assets/rock-paper-scissors/images/Paper.svg">Paper.svg</a>, <a href="/assets/rock-paper-scissors/images/Scissors.svg">Scissors.svg</a></p>
-            <p>The names start with a capital letter, the same as the choices in the code, so the code can make the file name from the choice.</p>
+            <p>The names start with a capital letter, the same as the choices in the code. For this reason, the code can make the file name from the choice.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>rock-paper-scissors.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+            <p>Make <code>rock-paper-scissors.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Rock Paper Scissors&lt;/h1&gt;
             &lt;div class="score"&gt;
               &lt;div id="player"&gt;
@@ -40,7 +40,7 @@ SPEC = {
               &lt;button type="button" data-choice="Paper"&gt;Paper&lt;/button&gt;
               &lt;button type="button" data-choice="Scissors"&gt;Scissors&lt;/button&gt;
             &lt;/div&gt;</code></pre>
-            <p>Each button has a <code>data-choice</code> attribute. Attributes that start with <code>data-</code> are for your own use: the browser ignores them, and the code reads them with <code>button.dataset.choice</code>.</p>
+            <p>Each button has a <code>data-choice</code> attribute. Attributes that start with <code>data-</code> are for your own use. The browser ignores them, and the code reads them with <code>button.dataset.choice</code>. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -78,13 +78,14 @@ SPEC = {
                 padding: 12px 20px;
                 font-size: 18px;
             }</code></pre>
-            <p>The pictures are hands pointing right. <code>transform: scaleX(-1)</code> flips the computer's hand, so the two hands face each other.</p>
+            <p>The pictures are hands that point right. <code>transform: scaleX(-1)</code> turns over the hand of the computer, so that the two hands point at each other.</p>
         """),
         ("Step 2: The rules as data", """
+            <p>This is the data:</p>
             <pre><code class="language-javascript">const CHOICES = ["Rock", "Paper", "Scissors"];
 
             const BEATS = { Rock: "Scissors", Paper: "Rock", Scissors: "Paper" };</code></pre>
-            <p><code>BEATS</code> says what each choice beats: <code>BEATS["Rock"]</code> is <code>"Scissors"</code>. Now "does the player win?" is one question: is the computer's choice the one the player's choice beats?</p>
+            <p><code>BEATS</code> shows the choice that each choice beats. <code>BEATS["Rock"]</code> is <code>"Scissors"</code>. Now the question "does the player win?" is simple. Does the choice of the player beat the choice of the computer? This function plays a round:</p>
             <pre><code class="language-javascript">if (playerChoice === computerChoice) {
                 resultText.textContent = "It's a draw!";
             } else if (BEATS[playerChoice] === computerChoice) {
@@ -94,9 +95,10 @@ SPEC = {
                 computerScore++;
                 resultText.textContent = computerChoice + " beats " + playerChoice + ". The computer wins!";
             }</code></pre>
-            <p>If it isn't a draw and the player didn't win, the computer did. The first version wrote out all three winning pairs in one long <code>if</code> with <code>||</code>. Both work, but the object is easier to read and to change. To play Rock Paper Scissors Lizard Spock, each choice would beat two others, and <code>BEATS</code> could hold a list for each.</p>
+            <p>If it is not a draw, and the player did not win, the computer won. The first version had all three pairs that win in one long <code>if</code> with <code>||</code>. The two methods work, but the object is easier to read and to change. In Rock Paper Scissors Lizard Spock, each choice beats two other choices. Then <code>BEATS</code> can hold a list for each choice.</p>
         """),
-        ("Step 3: Showing a choice", """
+        ("Step 3: Show a choice", """
+            <p>This function shows a choice:</p>
             <pre><code class="language-javascript">const IMAGE_FOLDER = "images/";
 
             function showChoice(choice, image, text) {
@@ -104,24 +106,25 @@ SPEC = {
                 image.alt = choice;
                 text.textContent = choice;
             }</code></pre>
-            <p>The same function shows the player's and the computer's choice. We just pass it different elements. <code>"images/" + "Paper" + ".svg"</code> is <code>"images/Paper.svg"</code>. That is why the file names match the choices exactly.</p>
+            <p>The same function shows the choice of the player and the choice of the computer. It only receives different elements. <code>"images/" + "Paper" + ".svg"</code> is <code>"images/Paper.svg"</code>. For this reason, the file names are exactly the same as the choices.</p>
         """),
-        ("Step 4: Connecting the buttons", """
+        ("Step 4: Connect the buttons", """
+            <p>This code connects the buttons:</p>
             <pre><code class="language-javascript">document.querySelectorAll("[data-choice]").forEach(function (button) {
                 button.addEventListener("click", function () {
                     play(button.dataset.choice);
                 });
             });</code></pre>
-            <p><code>[data-choice]</code> finds every element that has that attribute. One loop connects all three buttons, and each button tells <code>play</code> its own choice. The first version had a variable and a listener for each button. To add a choice now, you only add a button.</p>
+            <p><code>[data-choice]</code> finds all the elements that have that attribute. One loop connects all three buttons, and each button gives its own choice to <code>play</code>. The first version had a variable and a listener for each button. Now, to add a choice, you only add a button.</p>
         """),
     ],
     "test": [
-        "Play until you have seen a win, a loss and a draw with each choice.",
-        "Check that the right score goes up, and that a draw changes nothing.",
+        "Play until you see a win, a loss and a draw with each choice.",
+        "Make sure that the correct score increases, and that a draw changes nothing.",
     ],
     "try": [
-        "Play best of five: stop when someone has three wins, and show a New game button.",
-        "Make the computer a little smarter: remember what the player picks most often, and pick what beats it.",
-        "Add Lizard and Spock. (Rock crushes lizard, lizard poisons Spock, Spock smashes scissors, scissors decapitate lizard, lizard eats paper, paper disproves Spock, Spock vaporizes rock.)",
+        "Play best of five. Stop when a player has three wins, and show a New game button.",
+        "Make the computer a little smarter. Record the most frequent choice of the player, and select the choice that beats it.",
+        "Add Lizard and Spock. Rock beats lizard, lizard beats Spock, and Spock beats scissors. Scissors beat lizard, lizard beats paper, paper beats Spock, and Spock beats rock.",
     ],
 }

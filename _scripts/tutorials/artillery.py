@@ -6,12 +6,12 @@ SPEC = {
     "chapter": "10", "chapter_title": "Classic arcade",
     "keywords": ["javascript", "game", "canvas", "physics", "gravity", "wind", "trigonometry", "sin", "cos", "angle", "turns", "gradients", "strokeText", "particles", "screen shake", "Web Audio"],
     "intro": [
-        "Two tanks take turns shooting at each other over a landscape. Set the angle and the power, think about the wind, and fire. Four hits and the other tank is out.",
-        "The new idea is <strong>physics</strong>: making a shell fly in a curve with a few lines of code. It uses the same game loop and screens as the <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>, so read that one first.",
+        "Two tanks, in turn, shoot at each other over a landscape. Set the angle and the power, look at the wind, and fire. After four hits, the other tank is out of the game.",
+        "The new subject is <strong>physics</strong>. Some lines of code make a shell fly in a curve. The game uses the same game loop and screens as the <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>. For this reason, read that tutorial first.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>artillery.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The canvas sits in a glossy blue window, like the web games of around the year 2000, the same as in <a href="/tutorials/web/volleyball/">Volleyball</a>. Below the canvas there are sliders and a button, so the game can be played with the mouse too:</p>
+            <p>Make <code>artillery.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The canvas is in a shiny blue window, as in <a href="/tutorials/web/volleyball/">Volleyball</a>. Below the canvas, there are sliders and a button. For this reason, you can also play the game with the mouse. This is the HTML and the CSS:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <pre><code class="language-css">/*
              * The game sits in a glossy window, like the web games of around the year
@@ -144,35 +144,37 @@ SPEC = {
                 transform: translateY(3px);
                 box-shadow: none;
             }</code></pre>
-            <p><code>accent-color</code> colors the sliders orange, without having to rebuild them. The numbers next to them look like a small display: green on dark, with an <code>inset</code> shadow that makes them look sunk into the panel. The Fire button has the same glassy two-stop gradient as the title bar, and moves down 3 pixels while it is pressed.</p>
+            <p><code>accent-color</code> makes the sliders orange, and you do not have to make new sliders. The numbers next to them look like a small display. They are green on dark, with an <code>inset</code> shadow that makes them look lower than the panel. The Fire button has the same gradient of glass with two stops as the title bar. It moves down 3 pixels while you push it.</p>
         """),
         ("Step 2: The tanks", """
-            <p>Each tank remembers its own angle and power, so when your turn comes back, the sliders are where you left them:</p>
+            <p>Each tank records its own angle and power. For this reason, at your next turn, the sliders have the same values as at the end of your last turn:</p>
             <pre><code class="language-javascript">{{js:tanks = [|];}}</code></pre>
-            <p><code>direction</code> is 1 for the tank on the left, which shoots to the right, and -1 for the tank on the right. Multiplying by it mirrors the shot, so both tanks can use the same code. <code>dark</code> is a darker shade of the tank's color, for the shading of its body.</p>
-            <p>The sliders and the tank must always agree. All changes go through <code>setAngle()</code> and <code>setPower()</code>, which also update the sliders and the text next to them:</p>
+            <p><code>direction</code> is 1 for the tank on the left, which shoots to the right, and -1 for the tank on the right. When the code multiplies by it, the shot changes direction. For this reason, the two tanks can use the same code. <code>dark</code> is a darker color of the tank, for the shade of its body.</p>
+            <p>The sliders and the tank must always agree. All changes go through <code>setAngle()</code> and <code>setPower()</code>, which also change the sliders and the text next to them:</p>
             <pre><code class="language-javascript">{{fn:setAngle}}</code></pre>
         """),
         ("Step 3: From angle and power to speed", """
-            <p>A shell needs a speed sideways (<code>dx</code>) and a speed up or down (<code>dy</code>). We have an angle and a power. Trigonometry turns one into the other. For an arrow of length <code>speed</code> at an angle:</p>
+            <p>A shell must have a speed to the side (<code>dx</code>), and a speed up or down (<code>dy</code>). The code has an angle and a power. Trigonometry changes one into the other. For an arrow of length <code>speed</code> at an angle:</p>
             <ul>
-                <li><code>Math.cos(angle) * speed</code> is how far it goes sideways.</li>
-                <li><code>Math.sin(angle) * speed</code> is how far it goes up.</li>
+                <li><code>Math.cos(angle) * speed</code> is the distance to the side.</li>
+                <li><code>Math.sin(angle) * speed</code> is the distance up.</li>
               </ul>
+            <p>This function fires a shell:</p>
             <pre><code class="language-javascript">{{fn:fire}}</code></pre>
             <ul>
-                <li>JavaScript's <code>sin</code> and <code>cos</code> use <strong>radians</strong>, not degrees. A full turn is 2π radians, so degrees × π / 180 converts.</li>
+                <li><code>sin</code> and <code>cos</code> in JavaScript use <strong>radians</strong>, not degrees. A full turn is 2π radians. For this reason, degrees × π / 180 gives radians.</li>
                 <li><code>dy</code> is negative, because up is minus on a canvas.</li>
-                <li>At 45° sin and cos are equal, so the shell starts as fast sideways as upwards. At 90° it goes straight up.</li>
+                <li>At 45°, sin and cos are equal. For this reason, the shell starts as fast to the side as up. At 90°, it goes straight up.</li>
               </ul>
-            <p>The first line makes sure you can only fire while playing and when no shell is in the air. The last two lines are the sound of the shot and of the shell whistling through the air (step 9).</p>
+            <p>The first line makes sure that you can fire only during the game, and when no shell is in the air. The last two lines make the sound of the shot, and the whistle of the shell in the air (step 9).</p>
         """),
         ("Step 4: Gravity and wind", """
-            <p>Every step, gravity pulls the shell down a little more and the wind pushes it a little sideways. Then the shell moves by its speed:</p>
+            <p>At each step, gravity pulls the shell down a little more, and the wind pushes it a little to the side. Then the shell moves by its speed:</p>
             <pre><code class="language-javascript">{{js:shell.dy += |shell.y += shell.dy;}}</code></pre>
-            <p>That is all the physics. The shell starts going up (negative <code>dy</code>). Gravity adds 0.5 every step, so it slows down, stops at the top and falls faster and faster. That gives the curve by itself. Change <code>GRAVITY</code> to 0.2 and you have a game on the moon.</p>
+            <p>That is all the physics. At the start, the shell goes up (negative <code>dy</code>). Gravity adds 0.5 at each step. For this reason, it becomes slower, stops at the top, and falls faster and faster. That gives the curve automatically. Change <code>GRAVITY</code> to 0.2, and you have a game on the moon.</p>
         """),
         ("Step 5: Hit or miss", """
+            <p>This code finds a hit or a miss:</p>
             <pre><code class="language-javascript">const landed = shell.y &gt;= GROUND_Y;
             const landedOnTank = landed &amp;&amp; Math.abs(shell.x - shell.target.x) &lt; 16;
 
@@ -196,12 +198,13 @@ SPEC = {
                 }
                 endTurn(); // missed
             }</code></pre>
-            <p>A fast shell can move 30 pixels in one step. The tank is only about 24 pixels wide, so the shell could be above the tank in one step and under the ground in the next, without ever being inside it. This problem is called <strong>tunneling</strong>. Here it is easy to fix: a shell that lands right next to the tank counts as a hit.</p>
-            <p>Going off the top of the screen is fine, because gravity brings the shell back down.</p>
-            <p><code>endTurn()</code> removes the shell, gives the turn to the other player, and changes the wind every second shot, so both players get the same wind once.</p>
+            <p>A fast shell can move 30 pixels in one step. The tank is only approximately 24 pixels wide. For this reason, the shell can be above the tank in one step, and below the ground in the next step. It is never in the tank.</p>
+            <p>The name of this problem is <strong>tunneling</strong>. Here, it is easy to solve. A shell that lands directly next to the tank counts as a hit.</p>
+            <p>The shell can go off the top of the screen, because gravity brings it back down.</p>
+            <p><code>endTurn()</code> removes the shell and gives the turn to the other player. It changes the wind after each second shot. For this reason, the two players have the same wind one time.</p>
         """),
         ("Step 6: Hold Space for power", """
-            <p>Holding Space makes the power go up and down between 10 and 100, and letting go fires. Pressing sets a flag, <code>update()</code> moves the power while it is set, and <code>keyup</code> fires:</p>
+            <p>While you hold Space, the power goes up and down between 10 and 100. When you release it, the tank fires. A push sets a flag. <code>update()</code> moves the power while the flag is true, and <code>keyup</code> fires:</p>
             <pre><code class="language-javascript">// in update()
             if (chargingPower &amp;&amp; shell === null) {
                 const power = tanks[player].power;
@@ -219,34 +222,34 @@ SPEC = {
                     fire();
                 }
             });</code></pre>
-            <p><code>chargingPower</code> is only set by a Space press while playing. So letting go of Space in the menu doesn't fire.</p>
-            <p>The keyboard listener ignores keys while a slider has focus (<code>event.target.tagName === "INPUT"</code>). A focused slider already moves with the arrow keys, and we don't want the angle to change twice.</p>
+            <p>Only a push on Space during the game sets <code>chargingPower</code>. For this reason, if you release Space in the menu, the tank does not fire.</p>
+            <p>The keyboard listener ignores keys while a slider has the focus (<code>event.target.tagName === "INPUT"</code>). A slider with the focus moves with the arrow keys. Without this rule, the angle changes two times.</p>
         """),
-        ("Step 7: Drawing the landscape", """
-            <p>Each hill layer is a list of random points, and a shape goes through them and down to the bottom corners:</p>
+        ("Step 7: Draw the landscape", """
+            <p>Each layer of hills is a list of random points. A shape goes through them, and down to the bottom corners:</p>
             <pre><code class="language-javascript">{{fn:makeHills}}</code></pre>
-            <p>The points are made once per game, not every frame. Otherwise the hills would jump around 60 times a second. Each layer gets a thin light line along its top, as if the light comes from above.</p>
-            <p>Every game picks one of three landscapes: a night with a moon and twinkling stars, a sunset, or a sunny day with clouds. A landscape is just data, the colors and what is in the sky:</p>
+            <p>The code makes the points one time for each game, not for each frame. If not, the hills jump around 60 times each second. Each layer has a thin light line along its top, as if the light comes from above.</p>
+            <p>Each game selects one of three landscapes. These are a night with a moon and stars that twinkle, a sunset, or a day with sun and clouds. A landscape is only data, which is the colors and the items in the sky:</p>
             <pre><code class="language-javascript">// Each landscape: the sky from top to bottom, what is in it, three layers
             // of hills from far to near, and the grass and earth of the ground.
             {{js:const LANDSC|=];}}</code></pre>
-            <p>The sun and the moon are a disc with a radial gradient round it, which fades into the sky. Each star twinkles with a sine of the time, plus its own number, so they don't all twinkle together.</p>
+            <p>The sun and the moon are a disc with a radial gradient round it, which fades into the sky. Each star twinkles with a sine of the time, plus its own number. For this reason, they do not all twinkle together.</p>
         """),
-        ("Step 8: Cartoon tanks and big bangs", """
-            <p>A tank is a few simple shapes on top of each other: the barrel first, so the turret covers its end, then a dome, a body that is wider at the top, and treads with three wheels. A gradient from white through the tank's color to its dark shade makes it look round. The tank whose turn it is gets a yellow arrow that bobs up and down with a sine:</p>
+        ("Step 8: Cartoon tanks and large explosions", """
+            <p>A tank is some simple shapes on top of each other. The barrel is first, so that the turret covers its end. Then come a dome, a body that is wider at the top, and treads with three wheels. A gradient from white through the color of the tank to its dark color makes it look round. The tank of the current turn has a yellow arrow that moves up and down with a sine:</p>
             <pre><code class="language-javascript">{{fn:drawTank}}</code></pre>
-            <p>When a shell lands, it explodes: a fireball, bits of earth thrown up, and smoke. A hit on a tank also shakes the screen, and "-25!" floats up from it:</p>
+            <p>When a shell lands, it explodes. There is a fireball, small pieces of earth that fly up, and smoke. A hit on a tank also shakes the screen, and "-25!" moves up from it:</p>
             <pre><code class="language-javascript">{{fn:explode}}</code></pre>
-            <p>The fireball is a radial gradient, white in the middle, then orange, then see-through red, that grows for half a second and fades. The bits of earth fall back with gravity, and the smoke rises slowly and drifts with the wind. The shell leaves a trail of smoke too:</p>
+            <p>The fireball is a radial gradient, white in the middle, then orange, then transparent red. It grows for half a second, and fades. The small pieces of earth fall back with gravity. The smoke goes up slowly, and moves with the wind. The shell also leaves a trail of smoke:</p>
             <pre><code class="language-javascript">// A small puff of smoke behind the shell every other step: its trail.
             {{js:if (steps % |}}}</code></pre>
-            <p>The screen shake moves the whole picture a few pixels in a random direction every frame, less and less as <code>shake</code> counts down. <code>save</code> and <code>restore</code> put the canvas back afterwards:</p>
+            <p>The screen shake moves all the picture some pixels in a random direction at each frame. The movement decreases while <code>shake</code> counts down. <code>save</code> and <code>restore</code> put back the canvas after that:</p>
             <pre><code class="language-javascript">{{js:ctx.save();|}}}</code></pre>
-            <p>The text, the title and the glossy panels are the ones from Volleyball: chunky slanted letters with an outline and a drop shadow.</p>
+            <p>The text, the title and the shiny panels are the same as in Volleyball. They have thick slanted letters with an outline and a drop shadow.</p>
         """),
         ("Step 9: Sounds", """
-            <p>The shot is a deep boom: noise with only the low sounds let through, like the explosions in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>. While the shell flies, a soft tone slides down from high to low, the classic whistle of a falling bomb. A landing is another boom, deeper and longer for a hit, with a metallic clang. The winner gets a fanfare.</p>
-            <p>Browsers only allow sound after a key press or a click. Here you can play with the mouse only, so the Fire button starts the sound too:</p>
+            <p>The shot is a deep boom. It is noise with only the low sounds, as the explosions in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>. While the shell flies, a soft tone slides down from high to low, which is the classic whistle of a bomb that falls. When the shell lands, there is one more boom, deeper and longer for a hit, with a metal clang. The winner receives a fanfare.</p>
+            <p>Browsers permit sound only after a key push or a click. Here you can play with only the mouse. For this reason, the Fire button also starts the sound:</p>
             <pre><code class="language-javascript">// in the keydown listener
             {{js:startAudio()|}}}
 
@@ -254,18 +257,18 @@ SPEC = {
         """),
     ],
     "test": [
-        "Press Enter to start. Change the angle with the arrow keys and the power with the slider. The numbers next to the sliders should follow.",
-        "Fire with 45° and power 50. When the turn passes, the sliders should show the other tank's settings, and the arrow and the yellow outline should move to the other player.",
-        "Try to fire from the menu, the pause screen and the game-over screen. Nothing should happen.",
-        "Hit the other tank four times. Each hit should shake the screen. The game says who won, and Enter starts a new game with a new landscape.",
-        "Play with the mouse only, and press M on the menu.",
+        "Push Enter to start. Change the angle with the arrow keys, and the power with the slider. Make sure that the numbers next to the sliders change with them.",
+        "Fire with 45° and power 50. At the next turn, make sure that the sliders show the settings of the other tank. Make sure that the arrow and the yellow outline move to the other player.",
+        "Fire from the menu, the pause screen and the game-over screen. Make sure that nothing occurs.",
+        "Hit the other tank four times. Make sure that each hit shakes the screen. Make sure that the game shows the winner, and that Enter starts a new game with a new landscape.",
+        "Play with only the mouse, and push M on the menu.",
     ],
     "test_more": """
-            <p>A test let both tanks fire at random until one won: after 198 shots and 7 hits, every shot had its boom and whistle, every hit its clang, and the fanfare played once.</p>
+            <p>In a test, the two tanks fired at random until one tank won. After 198 shots and 7 hits, each shot had its boom and whistle, and each hit its clang. The fanfare played one time.</p>
         """,
     "try": [
-        "Draw a dotted line showing where the last shot went.",
-        "Let the shell make a crater: cut a circle out of the ground where it lands.",
-        "Play against the computer: try random angles and powers, and keep the best one.",
+        "Draw a dotted line that shows the path of the last shot.",
+        "Make the shell make a crater. Cut a circle out of the ground where it lands.",
+        "Play against the computer. Use random angles and powers, and keep the best result.",
     ],
 }

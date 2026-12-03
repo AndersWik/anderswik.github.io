@@ -5,15 +5,17 @@ SPEC = {
     "page": "pages/tools/speedometer.html",
     "chapter": "05", "chapter_title": "Phone sensors",
     "keywords": ["javascript", "geolocation", "gps", "watchPosition", "clearWatch", "coords.speed", "accuracy", "haversine", "distance", "latitude", "longitude", "wake lock", "visibilitychange", "async", "await", "localStorage"],
-    "open": "<a href=\"/assets/tutorials/speedometer.html\">Open the finished page</a> (on a phone, outdoors: a computer has no GPS)",
+    "open": "<a href=\"/assets/tutorials/speedometer.html\">Open the complete page</a> (on a phone, outdoors, because a computer has no GPS)",
     "keep_finished": True,
     "intro": [
-        "A speedometer for your phone: how fast you go, from the GPS, with the highest speed, the distance and the average speed of the trip. The new ideas are following the phone's position with the Geolocation API, working out a distance on the round Earth, and keeping the screen on.",
+        "This tutorial makes a speedometer for your phone. It shows your speed from the GPS. It also shows the highest speed, the distance and the average speed of the trip. The new subjects are:",
+        "<ul><li>The position of the phone from the Geolocation API.</li><li>A distance on the round Earth.</li><li>A screen that stays on.</li></ul>",
         "{{open}}",
-        "Read the <a href=\"/tutorials/web/compass/\">Compass</a> first. It explains reading a sensor and asking for permission.",
+        "Read the <a href=\"/tutorials/web/compass/\">Compass</a> tutorial first. It explains how to read a sensor and ask for permission.",
     ],
     "steps": [
         ("The state", """
+            <p>This is the state:</p>
             <pre><code class="language-javascript">let watchId = null;
             let wakeLock = null;
             let last = null;
@@ -24,10 +26,10 @@ SPEC = {
             let movingTime = 0;
             let lastFixTime = 0;
             let unit = loadUnit();</code></pre>
-            <p>All speeds are kept in meters a second, the unit the GPS uses, and all distances in meters. They are only turned into km/h or mph when they are shown. Then switching units can never mix them up.</p>
+            <p>The code keeps all speeds in meters each second, which is the unit of the GPS. It keeps all distances in meters. It changes them into km/h or mph only when it shows them. Then a change of units can never mix them.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>speedometer.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+            <p>Make <code>speedometer.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML and the CSS:</p>
             <pre><code class="language-html">&lt;h1&gt;Speedometer&lt;/h1&gt;
             &lt;p id="message"&gt;Press Start and allow the page to use your location.&lt;/p&gt;
 
@@ -117,10 +119,10 @@ SPEC = {
                 height: 60px;
                 font-size: 18px;
             }</code></pre>
-            <p><code>h1::after</code> adds a short gold line under the heading without any extra HTML. A <code>::after</code> element needs <code>content</code>, even an empty one, to show up.</p>
+            <p><code>h1::after</code> adds a short gold line under the heading, without more HTML. A <code>::after</code> element must have <code>content</code> to show, also if the content is empty.</p>
         """),
         ("Step 2: Follow the position", """
-            <p><code>navigator.geolocation.watchPosition()</code> asks the browser to call a function every time the phone has a new position, about once a second. The first time, the browser asks the user for permission.</p>
+            <p><code>navigator.geolocation.watchPosition()</code> asks the browser to run a function each time that the phone has a new position. This occurs approximately one time each second. The first time, the browser asks the user for permission. This function starts the speedometer:</p>
             <pre><code class="language-javascript">function start() {
                 if (!("geolocation" in navigator)) {
                     message.textContent = "This browser can't tell your location.";
@@ -143,12 +145,12 @@ SPEC = {
                 message.textContent = "Waiting for the first position.";
             }</code></pre>
             <ul>
-                <li><code>enableHighAccuracy: true</code> asks for the GPS. Without it, the phone may only use Wi-Fi and phone masts, which can be hundreds of meters off and has no speed.</li>
-                <li><code>maximumAge: 0</code> means a new position every time, never one the phone saved earlier.</li>
-                <li><code>watchPosition</code> returns an id, like <code>setInterval</code>. <code>clearWatch(watchId)</code> stops it again, in <code>stop()</code>.</li>
-                <li>The Geolocation API only works on pages served over <code>https://</code> (or <code>localhost</code>).</li>
+                <li><code>enableHighAccuracy: true</code> asks for the GPS. Without it, the phone can use only Wi-Fi and phone masts. Their position can have an error of hundreds of meters, and they give no speed.</li>
+                <li><code>maximumAge: 0</code> asks for a new position each time, never a position that the phone saved before.</li>
+                <li><code>watchPosition</code> gives an id, as <code>setInterval</code> does. <code>clearWatch(watchId)</code> in <code>stop()</code> stops it.</li>
+                <li>The Geolocation API works only on pages from <code>https://</code> (or <code>localhost</code>).</li>
               </ul>
-            <p>If something goes wrong, the browser calls <code>onError</code> instead. The worst case is that the user said no: then we can only tell them how to change it.</p>
+            <p>If an error occurs, the browser runs <code>onError</code>. The worst problem is when the user refused. Then the page can only show the user how to change the permission:</p>
             <pre><code class="language-javascript">function onError(error) {
                 if (error.code === error.PERMISSION_DENIED) {
                     message.textContent = "The page may not use your location. Allow it in the browser's settings.";
@@ -160,7 +162,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 3: The speed", """
-            <p>Each position has <code>coords.latitude</code> and <code>coords.longitude</code>, and on most phones also <code>coords.speed</code> in meters a second. The GPS measures the speed very well, from the tiny change in pitch of the signals from the satellites (the Doppler effect, the same thing you hear when an ambulance drives past). It is often more exact than the car's own speedometer, which shows a few percent too much on purpose.</p>
+            <p>Each position has <code>coords.latitude</code> and <code>coords.longitude</code>. On most phones, it also has <code>coords.speed</code> in meters each second. The GPS measures the speed very accurately, from the very small change in the frequency of the signals from the satellites. This is the Doppler effect, which you also hear when an ambulance goes past. The GPS is frequently more accurate than the speedometer of a car, which intentionally shows some percent too much. This function receives each position:</p>
             <pre><code class="language-javascript">function onPosition(position) {
                 const coords = position.coords;
                 const time = position.timestamp;
@@ -217,14 +219,15 @@ SPEC = {
                 showNumbers();
             }</code></pre>
             <ul>
-                <li>If the phone gives no speed, <code>coords.speed</code> is <code>null</code>, and we work it out: how far from the oldest of the positions of the last 4 seconds, divided by the time. Measuring over a few seconds matters. A GPS position wobbles a meter or two back and forth even when you stand still. Over one second, that looks like walking speed; over four seconds, it hardly counts.</li>
-                <li><code>recent.shift()</code> removes the first position in the list. The loop keeps the oldest one until the one after it is also 4 seconds old, so there is always about 4 seconds of positions.</li>
-                <li>Anything slower than <code>STILL_SPEED</code>, about 3 km/h, is shown as 0, so the speedometer doesn't show 2 km/h at a red light.</li>
-                <li>Distance and max speed only count when we are moving, and when <code>coords.accuracy</code> is good enough. Otherwise the wobble adds up to meters while you stand still, and one bad position could set a max speed of 200 km/h.</li>
+                <li>If the phone gives no speed, <code>coords.speed</code> is <code>null</code>. Then the code calculates the speed. It divides the distance from the oldest position of the last 4 seconds by the time.</li>
+                <li>A time of some seconds is important. A GPS position moves one or two meters back and forth, also when you stand still. In one second, that looks like the speed of a walk. In four seconds, it is almost nothing.</li>
+                <li><code>recent.shift()</code> removes the first position in the list. The loop keeps the oldest position until the next position is also 4 seconds old. For this reason, the list always has approximately 4 seconds of positions.</li>
+                <li>The page shows 0 for all speeds below <code>STILL_SPEED</code>, which is approximately 3 km/h. For this reason, the speedometer does not show 2 km/h at a red light.</li>
+                <li>The code adds to the distance and the maximum speed only when you move, and when <code>coords.accuracy</code> is sufficiently good. If not, the small movements make meters of distance while you stand still. Also, one bad position can set a maximum speed of 200 km/h.</li>
               </ul>
         """),
         ("Step 4: Distance on a round Earth", """
-            <p>Latitude and longitude are angles, not meters, and the lines of longitude get closer together towards the poles. So Pythagoras on the numbers doesn't work. The <strong>haversine formula</strong> gives the distance along the Earth's surface between two points:</p>
+            <p>Latitude and longitude are angles, not meters. Near the poles, the lines of longitude are closer together. For this reason, Pythagoras with these numbers does not work. The <strong>haversine formula</strong> gives the distance between two points along the surface of the Earth:</p>
             <pre><code class="language-javascript">function toRadians(degrees) {
                 return degrees * Math.PI / 180;
             }
@@ -236,10 +239,11 @@ SPEC = {
                     Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLon / 2) ** 2;
                 return 2 * EARTH_RADIUS * Math.asin(Math.sqrt(a));
             }</code></pre>
-            <p>You don't need to follow the math to use it. It works out the angle between the two points as seen from the middle of the Earth, and multiplies by the Earth's radius, 6371 km. <code>x ** 2</code> is <code>x</code> squared, the same as <code>x * x</code>.</p>
-            <p>Between two positions a second apart, the Earth is almost flat, so a simpler formula would do. But the haversine formula is correct for any distance, also from Stockholm to New York.</p>
+            <p>You can use the formula without the mathematics. It calculates the angle between the two points from the middle of the Earth. Then it multiplies the angle by the radius of the Earth, 6371 km. <code>x ** 2</code> is <code>x</code> squared, the same as <code>x * x</code>.</p>
+            <p>Between two positions with one second between them, the Earth is almost flat. A simpler formula is also good there. But the haversine formula is correct for all distances, also from Stockholm to New York.</p>
         """),
-        ("Step 5: Show it, in km/h or mph", """
+        ("Step 5: Show the speed, in km/h or mph", """
+            <p>This code shows the numbers:</p>
             <pre><code class="language-javascript">// meters a second -&gt; the unit on the screen, and meters -&gt; km or miles
             const UNITS = {
                 kmh: { speed: 3.6, speedName: "km/h", distance: 1 / 1000, distanceName: "km", other: "Show mph" },
@@ -258,11 +262,11 @@ SPEC = {
                 averageText.textContent = Math.round(average * u.speed);
                 unitButton.textContent = u.other;
             }</code></pre>
-            <p>Each unit is an object with everything that changes: how to convert a speed (1 m/s is 3.6 km/h or 2.237 mph), how to convert a distance, and the names. <code>UNITS[unit]</code> picks the right one, so <code>showNumbers()</code> needs no <code>if</code> at all. The average is the distance divided by the time spent moving, so stops at red lights don't pull it down.</p>
-            <p>The chosen unit is saved with <code>localStorage</code>, so a user in the US only has to choose mph once.</p>
+            <p>Each unit is an object with all the values that change. These are the conversion of a speed (1 m/s is 3.6 km/h or 2.237 mph), the conversion of a distance, and the names. <code>UNITS[unit]</code> selects the correct unit, so <code>showNumbers()</code> has no <code>if</code>. The average is the distance divided by the time in movement. For this reason, stops at red lights do not make it lower.</p>
+            <p>The code saves the unit with <code>localStorage</code>. For this reason, a user in the US must select mph only one time.</p>
         """),
         ("Step 6: No signal", """
-            <p>In a tunnel the GPS loses the satellites, and positions just stop coming. No event tells us that, so we check once a second when the last one came:</p>
+            <p>In a tunnel, the GPS loses the satellites, and positions stop. No event shows this. For this reason, the code examines the time of the last position one time each second:</p>
             <pre><code class="language-javascript">function checkSignal() {
                 if (watchId !== null &amp;&amp; lastFixTime &gt; 0 &amp;&amp; Date.now() - lastFixTime &gt; SIGNAL_TIMEOUT) {
                     showGps("No GPS signal", "none");
@@ -274,7 +278,7 @@ SPEC = {
             setInterval(checkSignal, 1000);</code></pre>
         """),
         ("Step 7: Keep the screen on", """
-            <p>When the screen turns off, the browser stops sending positions, to save battery. The <strong>Screen Wake Lock API</strong> asks to keep the screen on:</p>
+            <p>When the screen goes off, the browser stops the positions, to save the battery. The <strong>Screen Wake Lock API</strong> asks the browser to keep the screen on:</p>
             <pre><code class="language-javascript">async function keepScreenOn() {
                 if (!("wakeLock" in navigator)) {
                     return;
@@ -293,24 +297,24 @@ SPEC = {
                 }
             });</code></pre>
             <ul>
-                <li><code>navigator.wakeLock.request("screen")</code> returns a promise, so <code>keepScreenOn</code> is <code>async</code> and <code>await</code>s it, as in the <a href="/tutorials/web/bubble-level/">Bubble level</a>.</li>
-                <li>Not every browser has it, so we check for it first, and a <code>try</code> catches a no.</li>
-                <li>The browser lets go of the lock when the page is hidden, for example when you switch apps. The <code>visibilitychange</code> event tells us when the page comes back, and we ask again.</li>
-                <li><code>stop()</code> calls <code>wakeLock.release()</code>, so the screen can turn off as usual again.</li>
+                <li><code>navigator.wakeLock.request("screen")</code> gives a promise. For this reason, <code>keepScreenOn</code> is <code>async</code>, and uses <code>await</code>, as in the <a href="/tutorials/web/bubble-level/">Bubble level</a>.</li>
+                <li>Not all browsers have it. For this reason, the code first looks for it, and a <code>try</code> catches a refusal.</li>
+                <li>When the page is not visible, for example when you change apps, the browser releases the lock. The <code>visibilitychange</code> event shows when the page is visible again. Then the code asks again.</li>
+                <li><code>stop()</code> uses <code>wakeLock.release()</code>. Then the screen can go off as usual.</li>
               </ul>
         """),
     ],
     "test": [
-        "Put the page on a server with <code>https://</code>, and open it on a phone, outdoors. Indoors, the GPS often can't see the satellites.",
-        "Press Start and say no to the location. The message should say how to allow it.",
-        "Stand still for a minute. The speed should stay at 0, and the distance shouldn't grow.",
-        "Walk, cycle or ride as a passenger in a car, and compare with the car's speedometer. The app should show a little less: the car's shows too much.",
-        "Switch to mph and reload. It should still show mph.",
-        "On a computer, Firefox and Chrome can fake a position, but no speed. That is a good way to test the haversine fallback.",
+        "Put the page on a server with <code>https://</code>, and open it on a phone, outdoors. Indoors, the GPS frequently cannot see the satellites.",
+        "Push Start, and refuse the location. Make sure that the message shows how to give the permission.",
+        "Stand still for one minute. Make sure that the speed stays at 0, and that the distance does not increase.",
+        "Walk, ride a bicycle, or be a passenger in a car. Compare with the speedometer of the car. The app must show a little less, because the car shows too much.",
+        "Change to mph, and load the page again. Make sure that it shows mph.",
+        "On a computer, Firefox and Chrome can simulate a position, but no speed. This is a good test of the haversine formula.",
     ],
     "try": [
-        "Show the speed as a needle on a round dial, with SVG like the <a href=\"/tutorials/web/compass/\">Compass</a>.",
-        "Add a speed limit: the number turns red, and the phone vibrates with <code>navigator.vibrate()</code>, when you go faster.",
-        "Show how long the trip has taken, in hours and minutes.",
+        "Show the speed as a needle on a round dial, with SVG, as in the <a href=\"/tutorials/web/compass/\">Compass</a>.",
+        "Add a speed limit. When you go faster than the limit, the number becomes red, and the phone vibrates with <code>navigator.vibrate()</code>.",
+        "Show the time of the trip in hours and minutes.",
     ],
 }

@@ -5,22 +5,23 @@ SPEC = {
     "page": "pages/tools/calculator.html",
     "chapter": "01", "chapter_title": "Everyday",
     "keywords": ["javascript", "calculator", "state", "data attributes", "dataset", "percent", "floating point", "isFinite", "toPrecision"],
-    "open": "<a href=\"/assets/tutorials/calculator.html\">Open the finished calculator</a>",
+    "open": "<a href=\"/assets/tutorials/calculator.html\">Open the complete calculator</a>",
     "keep_finished": True,
     "intro": [
-        "We build a calculator: digits, <code>+ - X /</code>, a decimal point, backspace, clear, and a <code>%</code> button that works like on a pocket calculator. The new idea in this tutorial is <strong>state</strong>: the calculator has to remember what you have typed so far.",
+        "This tutorial makes a calculator. It has digits, <code>+ - X /</code>, a decimal point, backspace, clear, and a <code>%</code> button. The <code>%</code> button works as on a pocket calculator.",
+        "The new subject in this tutorial is <strong>state</strong>. The calculator must record the keys that you pushed before.",
     ],
     "steps": [
-        ("State, and drawing from state", """
-            <p>The calculator remembers three things, kept as text:</p>
+        ("State, and a display made from state", """
+            <p>The calculator keeps three values, as text:</p>
             <pre><code class="language-plaintext">firstNumber    "200"   the number before the operator
             operator       "+"     one of + - X /
             secondNumber   "20"    the number after the operator</code></pre>
-            <p>Every button press changes the state, and then one function draws the display from the state. The display is never edited directly. That makes the code easy to follow: to know what is on the screen, you only have to look at three variables.</p>
-            <p>We keep the numbers as text while typing, so that <code>0.</code> and <code>12.50</code> look right. They are turned into real numbers only when we calculate.</p>
+            <p>Each push of a button changes the state. Then one function makes the display from the state. No other code changes the display. This makes the code easy to read. The three variables show what is on the screen.</p>
+            <p>While you type, the numbers stay as text, so <code>0.</code> and <code>12.50</code> show correctly. The code changes them into numbers only when it calculates.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>calculator.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. There is a display, and 19 keys. Every key is a <code>&lt;button&gt;</code> with a <code>data-val</code> attribute that says what the key is. Attributes that start with <code>data-</code> are free to use for anything, and JavaScript reads them through <code>button.dataset.val</code>.</p>
+            <p>Make <code>calculator.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. The page has a display and 19 keys. Each key is a <code>&lt;button&gt;</code> with a <code>data-val</code> attribute, which gives the value of the key. You can use attributes that start with <code>data-</code> for all purposes. JavaScript reads them with <code>button.dataset.val</code>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Calculator&lt;/h1&gt;
 
             &lt;div class="calculator"&gt;
@@ -56,10 +57,10 @@ SPEC = {
                 &lt;li&gt;200 - 20 % gives 160, which is 200 minus 20%&lt;/li&gt;
               &lt;/ul&gt;
             &lt;/details&gt;</code></pre>
-            <p><code>&amp;lt;</code> is how you write <code>&lt;</code> in HTML. The display is <code>readonly</code>, so only the keys can change it. The <code>0</code> key has the class <code>wide</code>, so it can be twice as wide as the others. We use <code>&lt;button&gt;</code> and not <code>&lt;div&gt;</code>, so the keys can also be reached with Tab and pressed with Enter.</p>
+            <p>In HTML, you write <code>&lt;</code> as <code>&amp;lt;</code>. The display is <code>readonly</code>, so only the keys can change it. The <code>0</code> key has the class <code>wide</code>, so it can be two times as wide as the other keys. The keys are <code>&lt;button&gt;</code> elements, not <code>&lt;div&gt;</code> elements. You can also go to a key with Tab, and push it with Enter.</p>
         """),
         ("Step 2: The CSS", """
-            <p>CSS grid lays out the keys. <code>grid-template-columns: repeat(4, 1fr)</code> makes four columns of the same width, and the buttons fill them row by row. <code>grid-column: span 2</code> makes the <code>0</code> key take two columns.</p>
+            <p>A CSS grid puts the keys in position. <code>grid-template-columns: repeat(4, 1fr)</code> makes four columns of the same width. The buttons fill the columns, one row after the other. <code>grid-column: span 2</code> gives the <code>0</code> key two columns. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -117,16 +118,16 @@ SPEC = {
             function updateDisplay() {
                 display.value = firstNumber + operator + secondNumber;
             }</code></pre>
-            <p>The state uses <code>let</code> because it changes. The elements use <code>const</code> because they never change. <code>querySelectorAll</code> finds every element that matches a CSS selector, here all 19 buttons.</p>
+            <p>The state uses <code>let</code> because it changes. The elements use <code>const</code> because they do not change. <code>querySelectorAll</code> finds all the elements for a CSS selector. Here, it finds the 19 buttons.</p>
         """),
-        ("Step 4: The maths", """
+        ("Step 4: The calculations", """
             <pre><code class="language-javascript">function calculate(a, op, b) {
                 if (op === "+") return a + b;
                 if (op === "-") return a - b;
                 if (op === "X") return a * b;
                 if (op === "/") return a / b;
             }</code></pre>
-            <p>Percent works like on a pocket calculator. You type the total first, then the percentage:</p>
+            <p>Percent works as on a pocket calculator. First you type the total, and then the percentage. This function calculates the percent:</p>
             <pre><code class="language-javascript">//   200 X 20%  -&gt;  40    (20% of 200)
             //   200 + 20%  -&gt;  240   (200 plus 20% of 200)
             //   200 - 20%  -&gt;  160   (200 minus 20% of 200)
@@ -140,8 +141,8 @@ SPEC = {
                 if (op === "/") return a / (b / 100);
             }</code></pre>
         """),
-        ("Step 5: Showing a result", """
-            <p>The result becomes the new first number, so you can keep calculating with it. Two things can go wrong. Dividing by zero gives <code>Infinity</code>, and broken input gives <code>NaN</code>. <code>isFinite()</code> is false for both:</p>
+        ("Step 5: Show a result", """
+            <p>The result becomes the new first number, so you can continue to calculate with it. Two errors can occur. A division by zero gives <code>Infinity</code>, and incorrect input gives <code>NaN</code>. <code>isFinite()</code> is false for the two errors. These functions show the result:</p>
             <pre><code class="language-javascript">// 0.1 + 0.2 is 0.30000000000000004 in JavaScript. 12 significant digits hide that.
             function round(number) {
                 return Number(number.toPrecision(12));
@@ -160,9 +161,10 @@ SPEC = {
                 showingResult = true;
                 updateDisplay();
             }</code></pre>
-            <p><code>showingResult</code> remembers that the display shows an answer. If the next key is a digit, we start a new calculation. If it is an operator, we keep calculating with the answer.</p>
+            <p><code>showingResult</code> records that the display shows a result. If the next key is a digit, a new calculation starts. If the next key is an operator, the calculation continues with the result.</p>
         """),
-        ("Step 6: Typing a digit", """
+        ("Step 6: Type a digit", """
+            <p>This function adds a digit to the current number:</p>
             <pre><code class="language-javascript">function typeDigit(digit) {
                 if (showingResult) {
                     clearAll();
@@ -190,7 +192,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 7: Operators, equals and percent", """
-            <p>When you press an operator after <code>200+20</code>, we first calculate <code>200+20</code>, like a pocket calculator does. Then we continue with the new operator:</p>
+            <p>If you push an operator after <code>200+20</code>, the code first calculates <code>200+20</code>, as a pocket calculator does. Then it continues with the new operator. These functions are for the operators and for equals:</p>
             <pre><code class="language-javascript">function chooseOperator(newOperator) {
                 if (firstNumber === "") {
                     return;                     // we need a number first
@@ -212,10 +214,10 @@ SPEC = {
                 }
                 showResult(calculate(Number(firstNumber), operator, Number(secondNumber)));
             }</code></pre>
-            <p><code>pressPercent()</code> is the same as <code>pressEquals()</code> but uses <code>calculatePercent</code>. Clear sets all the state back to empty. Backspace removes the last thing typed: a digit of the second number first, then the operator, then digits of the first number. <code>slice(0, -1)</code> gives a string without its last character.</p>
+            <p><code>pressPercent()</code> is the same as <code>pressEquals()</code>, but it uses <code>calculatePercent</code>. Clear makes all the state empty. Backspace removes the last character that you typed. First it removes the digits of the second number, then the operator, and then the digits of the first number. <code>slice(0, -1)</code> gives a string without its last character.</p>
         """),
         ("Step 8: One click handler for all buttons", """
-            <p>Instead of 19 functions, one function reads <code>data-val</code> and decides what to do. <code>event.currentTarget</code> is the element the listener is on, which is the button:</p>
+            <p>One function reads <code>data-val</code> and selects the action, so 19 functions are not necessary. <code>event.currentTarget</code> is the element of the listener, which is the button. This is the click handler:</p>
             <pre><code class="language-javascript">function onButtonClick(event) {
                 const value = event.currentTarget.dataset.val;
 
@@ -242,14 +244,14 @@ SPEC = {
     "test": [
         "<code>200 X 20 %</code> gives <code>40</code>, <code>200 + 20 %</code> gives <code>240</code>, <code>200 - 20 %</code> gives <code>160</code>.",
         "<code>0.1 + 0.2 =</code> gives <code>0.3</code>.",
-        "<code>2 + 2 =</code> then <code>5</code> shows <code>5</code>. <code>2 + 2 =</code> then <code>X 3 =</code> shows <code>12</code>.",
+        "<code>2 + 2 =</code> and then <code>5</code> shows <code>5</code>. <code>2 + 2 =</code> and then <code>X 3 =</code> shows <code>12</code>.",
         "<code>200 + 20 X</code> shows <code>220X</code>.",
         "<code>1 / 0 =</code> shows <code>Error</code>.",
         "<code>1 . . 5</code> shows <code>1.5</code>.",
-        "Press Tab until a key has focus, then press Enter.",
+        "Push Tab until a key has the focus. Then push Enter.",
     ],
     "try": [
-        "Keyboard support: listen for <code>\"keydown\"</code> on <code>document</code> and call the same functions for <code>event.key</code>, like <code>\"7\"</code>, <code>\"+\"</code>, <code>\"Enter\"</code> and <code>\"Backspace\"</code>.",
-        "Show the last calculation above the display, like <code>200 + 20 =</code>.",
+        "Add the keyboard. Listen for <code>\"keydown\"</code> on <code>document</code>. For <code>event.key</code>, use the same functions. Examples of keys are <code>\"7\"</code>, <code>\"+\"</code>, <code>\"Enter\"</code> and <code>\"Backspace\"</code>.",
+        "Show the last calculation above the display, for example <code>200 + 20 =</code>.",
     ],
 }

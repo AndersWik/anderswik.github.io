@@ -4,15 +4,15 @@ SPEC = {
     "slug": "discgolf", "number": "02", "title": "Disc golf score card",
     "chapter": "13", "chapter_title": "Novelty games",
     "keywords": ["javascript", "state", "render", "localStorage", "json", "form", "preventDefault", "table", "createElement", "keyboard", "views"],
-    "open": "<a href=\"/assets/tutorials/discgolf.html\">Open the finished page</a>",
+    "open": "<a href=\"/assets/tutorials/discgolf.html\">Open the complete page</a>",
     "keep_finished": True,
     "intro": [
-        "A score card for a round of disc golf, made for a phone. Add players, choose the number of holes, and enter scores one player and one hole at a time. You can look at the whole card as a table. Nothing is lost if you close the browser in the middle of a round.",
-        "This is the biggest app so far, but it is built from one simple idea, which keeps it under control.",
+        "This is a score card for a round of disc golf, for a phone. Add players, select the number of holes, and write scores one player and one hole at a time. You can look at all the card as a table. If you close the browser in the middle of a round, you lose nothing.",
+        "This is the largest app until now. But it uses one simple idea, which keeps it under control.",
     ],
     "steps": [
-        ("The idea: one state object, one render function", """
-            <p>Everything the app knows is in one object:</p>
+        ("The idea", """
+            <p>The idea is one state object and one render function. All the data of the app is in one object:</p>
             <pre><code class="language-javascript">function newState() {
                 return {
                     view: "setup",  // "setup", "play" or "card"
@@ -24,20 +24,21 @@ SPEC = {
                     player: 0       // the player shown in the play view
                 };
             }</code></pre>
-            <p>And every button follows the same pattern:</p>
+            <p>All the buttons follow the same pattern:</p>
               <ol>
                 <li>Change the state.</li>
-                <li>Call <code>changed()</code>, which saves the state and draws the page again from it.</li>
+                <li>Run <code>changed()</code>. It saves the state, and draws the page again from it.</li>
               </ol>
+            <p>This is the code:</p>
             <pre><code class="language-javascript">function changed() {
                 saveState();
                 render();
             }</code></pre>
-            <p>The buttons never change the page directly. Only <code>render()</code> does that. So the page always shows what is in the state, and to find a bug you only have to ask: is the state wrong, or is the drawing wrong?</p>
-            <p>The state uses index numbers. <code>scores[1][0]</code> is the second player's score on the first hole. <code>null</code> means "not entered yet", which is different from any real score.</p>
+            <p>The buttons never change the page directly. Only <code>render()</code> does that. For this reason, the page always shows the state. To find a bug, ask only one question. Is the state wrong, or is the drawing wrong?</p>
+            <p>The state uses index numbers. <code>scores[1][0]</code> is the score of the second player on the first hole. <code>null</code> means "no score", which is different from all real scores.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>discgolf.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The HTML has three <code>&lt;section&gt;</code>s, one per view, and only one of them is shown at a time. The two that aren't shown have the <code>hidden</code> attribute.</p>
+            <p>Make <code>discgolf.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The HTML has three <code>&lt;section&gt;</code>s, one for each view. Only one of them shows at a time. The other two have the <code>hidden</code> attribute. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Disc Golf Score Card&lt;/h1&gt;
 
             &lt;!-- Setup --&gt;
@@ -288,10 +289,10 @@ SPEC = {
             tfoot td {
                 font-weight: bold;
             }</code></pre>
-            <p>The first rule is important. <code>hidden</code> works by setting <code>display: none</code>, but a CSS rule like <code>display: flex</code> on the same element wins over it, and the element shows anyway. <code>[hidden] { display: none !important; }</code> makes <code>hidden</code> always win.</p>
+            <p>The first rule is important. <code>hidden</code> sets <code>display: none</code>. But a CSS rule such as <code>display: flex</code> on the same element wins over it, and the element shows. <code>[hidden] { display: none !important; }</code> makes <code>hidden</code> always win.</p>
         """),
-        ("Step 3: Saving in the browser", """
-            <p><code>localStorage</code> stores text in the browser, under a name you choose, and keeps it after the page is closed. <code>JSON.stringify</code> turns the state object into text, and <code>JSON.parse</code> turns it back:</p>
+        ("Step 3: Save in the browser", """
+            <p><code>localStorage</code> keeps text in the browser, with a name that you select. The text stays after you close the page. <code>JSON.stringify</code> changes the state object into text, and <code>JSON.parse</code> changes it back:</p>
             <pre><code class="language-javascript">function saveState() {
                 try {
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -313,15 +314,15 @@ SPEC = {
             }
 
             let state = loadState();</code></pre>
-            <p>Two kinds of things can go wrong, and we handle both:</p>
+            <p>Two types of errors can occur, and the code handles the two:</p>
             <ul>
-                <li>Some browsers turn storage off, for example in private windows, and then <code>localStorage</code> throws an error. With <code>try</code>/<code>catch</code> the app still works, it just doesn't remember.</li>
-                <li>What we load may be broken, or saved by an older version of the app. <code>JSON.parse</code> throws on broken text. Text that isn't ours could crash <code>render()</code> later, so we check that it has the parts we need before using it, and otherwise start fresh.</li>
+                <li>Some browsers turn storage off, for example in private windows. Then <code>localStorage</code> throws an error. With <code>try</code>/<code>catch</code>, the app continues to work, but it does not keep the data.</li>
+                <li>The saved text can have errors, or come from an older version of the app. <code>JSON.parse</code> throws an error on broken text. Text from a different app can crash <code>render()</code> later. For this reason, the code makes sure that the text has the necessary parts before it uses it. If not, it starts again with an empty state.</li>
               </ul>
-            <p><code>localStorage.getItem</code> gives <code>null</code> when nothing is saved, and <code>JSON.parse(null)</code> is <code>null</code>, so a first visit also starts fresh.</p>
+            <p><code>localStorage.getItem</code> gives <code>null</code> when there is no saved text. <code>JSON.parse(null)</code> is <code>null</code>. For this reason, a first visit also starts with an empty state.</p>
         """),
-        ("Step 4: Setup: adding players with a form", """
-            <p>The player name box and the Add button are in a <code>&lt;form&gt;</code>. That gives us Enter to add a player for free. A form normally sends the page to a server and reloads it, so we stop that with <code>event.preventDefault()</code>:</p>
+        ("Step 4: Add players with a form", """
+            <p>The player name box and the Add button are in a <code>&lt;form&gt;</code>. For this reason, Enter also adds a player. A form usually sends the page to a server and reloads it. <code>event.preventDefault()</code> stops that:</p>
             <pre><code class="language-javascript">function addPlayer(event) {
                 event.preventDefault();
 
@@ -336,7 +337,7 @@ SPEC = {
             }
 
             playerForm.addEventListener("submit", addPlayer);</code></pre>
-            <p>Drawing the list builds each item with <code>createElement</code>. Names are set with <code>textContent</code>, so a name like <code>&lt;b&gt;Bo&lt;/b&gt;</code> shows as text and not as HTML. Each item gets a remove button. <code>splice(index, 1)</code> removes one item at that position from an array:</p>
+            <p>The code builds each item of the list with <code>createElement</code>. It sets the names with <code>textContent</code>. For this reason, a name such as <code>&lt;b&gt;Bo&lt;/b&gt;</code> shows as text, not as HTML. Each item has a remove button. <code>splice(index, 1)</code> removes one item at that position from an array:</p>
             <pre><code class="language-javascript">state.players.forEach(function (name, index) {
                 const item = document.createElement("li");
                 const nameText = document.createElement("span");
@@ -355,9 +356,9 @@ SPEC = {
                 item.append(nameText, removeButton);
                 playerList.appendChild(item);
             });</code></pre>
-            <p>The button shows only "×", so <code>aria-label</code> gives it a name that screen readers can read out.</p>
+            <p>The button shows only "×". For this reason, <code>aria-label</code> gives it a name for screen readers.</p>
         """),
-        ("Step 5: Starting a round", """
+        ("Step 5: Start a round", """
             <pre><code class="language-javascript">function startRound() {
                 const holes = selectedHoleCount();
                 const par = clamp(parseInt(defaultParInput.value, 10) || 3, 2, 9);
@@ -372,11 +373,11 @@ SPEC = {
                 state.view = "play";
                 changed();
             }</code></pre>
-            <p><code>Array(9).fill(3)</code> makes <code>[3, 3, 3, 3, 3, 3, 3, 3, 3]</code>. <code>map</code> makes one empty score list per player. Values typed into a number box are still text, and the user can type anything, so we use <code>parseInt</code> and keep the result inside the allowed range with <code>clamp()</code>. <code>|| 3</code> uses 3 when <code>parseInt</code> gives <code>NaN</code>.</p>
-            <p>The selected radio button is found with a CSS selector: <code>input[name='course-size']:checked</code>.</p>
+            <p><code>Array(9).fill(3)</code> makes <code>[3, 3, 3, 3, 3, 3, 3, 3, 3]</code>. <code>map</code> makes one empty score list for each player. Values in a number box are text, and the user can type all characters. For this reason, the code uses <code>parseInt</code>, and <code>clamp()</code> keeps the result in the permitted range. <code>|| 3</code> uses 3 when <code>parseInt</code> gives <code>NaN</code>.</p>
+            <p>A CSS selector finds the selected radio button, <code>input[name='course-size']:checked</code>.</p>
         """),
         ("Step 6: The play view", """
-            <p><code>render()</code> shows the right section and calls the drawing function for that view:</p>
+            <p><code>render()</code> shows the correct section, and runs the drawing function for that view:</p>
             <pre><code class="language-javascript">function render() {
                 for (const name in views) {
                     views[name].hidden = name !== state.view;
@@ -390,7 +391,7 @@ SPEC = {
                     renderCard();
                 }
             }</code></pre>
-            <p>Before a score is entered, the play view shows par in grey. Par is the most likely score, so for most players you only need to press "next". Moving on saves the shown score:</p>
+            <p>Before you write a score, the play view shows par in gray. Par is the most usual score. For this reason, for most players, you only push "next". When you go to the next player, the code saves the score on the screen:</p>
             <pre><code class="language-javascript">function nextPlayer() {
                 setCurrentScore(currentScore());
 
@@ -402,7 +403,7 @@ SPEC = {
                 }
                 changed();
             }</code></pre>
-            <p><code>currentScore()</code> gives the saved score, or par if nothing is saved. The score's name comes from a lookup table, keyed by the difference to par:</p>
+            <p><code>currentScore()</code> gives the saved score, or par if there is no saved score. The name of the score comes from a table, with the difference to par as the key:</p>
             <pre><code class="language-javascript">const SCORE_NAMES = {
                 "-3": "Albatross",
                 "-2": "Eagle",
@@ -412,23 +413,23 @@ SPEC = {
                 "2": "Double bogey",
                 "3": "Triple bogey"
             };</code></pre>
-            <p><code>SCORE_NAMES[diff]</code> works with the number <code>-1</code> too, because object keys are always text and <code>-1</code> becomes <code>"-1"</code>. For differences that aren't in the table, <code>||</code> falls back to text like <code>+4</code>.</p>
+            <p><code>SCORE_NAMES[diff]</code> also works with the number <code>-1</code>, because object keys are always text. <code>-1</code> becomes <code>"-1"</code>. For differences that are not in the table, <code>||</code> uses text such as <code>+4</code>.</p>
         """),
         ("Step 7: The score card table", """
-            <p>A table can be built with <code>createTHead()</code>, <code>createTBody()</code>, <code>insertRow()</code> and <code>insertCell()</code>, which is shorter than <code>createElement</code> for each part. Each score cell gets a click listener that opens that player and hole in the play view:</p>
+            <p>You can build a table with <code>createTHead()</code>, <code>createTBody()</code>, <code>insertRow()</code> and <code>insertCell()</code>. This is shorter than <code>createElement</code> for each part. Each score cell has a click listener that opens that player and hole in the play view:</p>
             <pre><code class="language-javascript">cell.addEventListener("click", function () {
                 state.hole = hole;
                 state.player = player;
                 state.view = "play";
                 changed();
             });</code></pre>
-            <p>The total par row adds up all the pars with <code>reduce</code>, which goes through an array and builds one value:</p>
+            <p>The total par row adds all the pars with <code>reduce</code>. It goes through an array and builds one value:</p>
             <pre><code class="language-javascript">state.par.reduce(function (sum, par) {
                 return sum + par;
             }, 0);</code></pre>
         """),
         ("Step 8: Keyboard and new round", """
-            <p>In the play view, the arrow keys move between players and change the score. We skip the keys while the user is typing in a box, and <code>preventDefault()</code> stops the arrows from also scrolling the page:</p>
+            <p>In the play view, the arrow keys move between players and change the score. The code skips the keys while the user types in a box. <code>preventDefault()</code> stops the scroll of the page with the arrows:</p>
             <pre><code class="language-javascript">function onKey(event) {
                 if (state.view !== "play" || event.target.tagName === "INPUT") {
                     return;
@@ -444,20 +445,20 @@ SPEC = {
                     actions[event.key]();
                 }
             }</code></pre>
-            <p>"New round" asks first with <code>confirm()</code>, because it throws away all the scores. It keeps the players, since the same people often play again.</p>
+            <p>"New round" asks first with <code>confirm()</code>, because it removes all the scores. It keeps the players, because the same people often play again.</p>
         """),
     ],
     "test": [
-        "Add two players, and try an empty name. Start a 9 hole round.",
-        "Press + once for the first player (Bogey), then → twice. You are on hole 2.",
-        "Reload the page. You are still on hole 2 with the same scores.",
-        "Open the score card. Click a score to jump to it.",
-        "In the console, run <code>localStorage.setItem(\"discgolf-scorecard\", \"broken\")</code> and reload. The app should start fresh instead of crashing.",
-        "Look at the saved state in the developer tools under <strong>Application</strong> (Chrome) or <strong>Storage</strong> (Firefox), then <strong>Local Storage</strong>.",
+        "Add two players, and add an empty name. Start a 9 hole round.",
+        "Push + one time for the first player (Bogey), and then push → two times. Make sure that you are on hole 2.",
+        "Reload the page. Make sure that you are on hole 2 with the same scores.",
+        "Open the score card. Click a score to go to it.",
+        "In the console, run <code>localStorage.setItem(\"discgolf-scorecard\", \"broken\")</code> and reload. Make sure that the app starts with an empty state, and does not crash.",
+        "Look at the saved state in the developer tools, in <strong>Application</strong> (Chrome) or <strong>Storage</strong> (Firefox), and then <strong>Local Storage</strong>.",
     ],
     "try": [
-        "Let the user name the course, and show the name on the score card.",
-        "Save finished rounds in a list in <code>localStorage</code> and show a history.",
-        "Show each player's best and worst hole on the score card.",
+        "Make it possible to give the course a name. Show the name on the score card.",
+        "Save complete rounds in a list in <code>localStorage</code>, and show a history.",
+        "Show the best and the worst hole of each player on the score card.",
     ],
 }

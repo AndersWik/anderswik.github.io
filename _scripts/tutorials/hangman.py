@@ -6,12 +6,12 @@ SPEC = {
     "keywords": ["javascript", "game", "words", "strings", "split", "join", "includes", "filter", "every", "svg", "keyboard", "createElement"],
     "keep_finished": True,
     "intro": [
-        "Guess the secret word one letter at a time. Every wrong letter adds a part to the hanging man, and after six wrong letters you lose. You can click the letters on the page or type them on your keyboard.",
-        "Hangman is a game that needs no canvas and no game loop. Nothing happens until the player does something, so all the code runs from event listeners, like the tools in the first chapters. The new parts are working with the letters of a word, and building the buttons with JavaScript instead of writing them in the HTML.",
+        "Guess the secret word, one letter at a time. Each wrong letter adds a part to the man on the gallows. After six wrong letters, you lose. You can click the letters on the page, or type them on your keyboard.",
+        "Hangman does not use a canvas or a game loop. Nothing occurs until the player does something. For this reason, all the code runs from event listeners, as the tools in the first chapters. The new parts are the work with the letters of a word, and buttons that JavaScript makes. The HTML does not have them.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>hangman.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The man is an SVG picture, like the coin in <a href="/tutorials/web/coin-flip/">Coin flip</a>:</p>
+            <p>Make <code>hangman.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The man is an SVG picture, as the coin in <a href="/tutorials/web/coin-flip/">Coin flip</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Hangman&lt;/h1&gt;
             &lt;svg viewBox="0 0 200 220" role="img" aria-label="The hanging man"&gt;
               &lt;line x1="20" y1="210" x2="180" y2="210"/&gt;
@@ -30,8 +30,9 @@ SPEC = {
             &lt;p id="message" aria-live="polite"&gt;&lt;/p&gt;
             &lt;div id="keyboard"&gt;&lt;/div&gt;
             &lt;button type="button" id="newWord"&gt;New word&lt;/button&gt;</code></pre>
-            <p>A <code>&lt;line&gt;</code> goes from the point <code>x1, y1</code> to <code>x2, y2</code>. In SVG, y grows <strong>downwards</strong>, so <code>y1="210"</code> is near the bottom. The first four lines are the gallows: the ground, the pole, the beam and the rope. Then come the six parts of the man, in the order they should appear: head, body, two arms and two legs. They all have <code>class="part"</code>, so the code can find them.</p>
-            <p><code>#keyboard</code> is empty. The code fills it with 26 buttons. <code>aria-live="polite"</code> on the message makes screen readers read it out when it changes.</p>
+            <p>A <code>&lt;line&gt;</code> goes from the point <code>x1, y1</code> to <code>x2, y2</code>. In SVG, y increases <strong>downward</strong>, so <code>y1="210"</code> is near the bottom. The first four lines are the gallows. These are the ground, the pole, the beam and the rope.</p>
+            <p>Then come the six parts of the man, in the sequence that they come on the page. These are the head, the body, two arms and two legs. They all have <code>class="part"</code>, so the code can find them.</p>
+            <p><code>#keyboard</code> is empty. The code fills it with 26 buttons. With <code>aria-live="polite"</code> on the message, screen readers read the message when it changes. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -86,7 +87,7 @@ SPEC = {
             #keyboard button.wrong {
                 background-color: #d47575;
             }</code></pre>
-            <p>SVG shapes are styled with <code>stroke</code> (the color of the line) and <code>fill</code> (the inside) instead of <code>color</code> and <code>background</code>. <code>stroke-linecap: round</code> gives the lines round ends. <code>min-height</code> on the message keeps its space on the page while it is empty, so the keyboard doesn't jump down when the game ends.</p>
+            <p>SVG shapes use <code>stroke</code> (the color of the line) and <code>fill</code> (the inner part), not <code>color</code> and <code>background</code>. <code>stroke-linecap: round</code> gives the lines round ends. <code>min-height</code> on the message keeps its space on the page while it is empty. For this reason, the keyboard does not jump down when the game ends.</p>
         """),
         ("Step 2: The state", """
             <pre><code class="language-javascript">const WORDS = [
@@ -99,9 +100,9 @@ SPEC = {
             let word = "";
             let guessed = [];      // every letter guessed so far, right or wrong
             let gameOver = false;</code></pre>
-            <p>That is all the game needs to remember: the secret word and the letters guessed. Everything else can be worked out from those two. We don't keep a separate count of wrong guesses, or a list of the letters found so far, that could get out of step with <code>guessed</code>.</p>
+            <p>The game keeps only these two values, the secret word and the letters that you guessed. The code can calculate all the other values from them. It does not keep a separate count of wrong guesses, or a list of the letters that you found. Such values can become different from <code>guessed</code>.</p>
         """),
-        ("Step 3: Working things out from the guesses", """
+        ("Step 3: Calculate from the guesses", """
             <pre><code class="language-javascript">function wrongCount() {
                 return guessed.filter(function (letter) {
                     return !word.includes(letter);
@@ -114,13 +115,13 @@ SPEC = {
                 });
             }</code></pre>
             <ul>
-                <li><code>word.includes(letter)</code> is true if the letter is somewhere in the word. Strings and lists both have <code>includes</code>.</li>
+                <li><code>word.includes(letter)</code> is true if the letter is in the word. Strings and lists both have <code>includes</code>.</li>
                 <li><code>filter</code> keeps the guesses that are <strong>not</strong> in the word. Their <code>length</code> is the number of wrong guesses.</li>
-                <li><code>"PEAR".split("")</code> splits the word between every letter: <code>["P", "E", "A", "R"]</code>.</li>
-                <li><code>every</code> is true if the test is true for every letter. The word is solved when every one of its letters has been guessed. A word with the same letter twice, like APPLE, needs P guessed only once.</li>
+                <li><code>"PEAR".split("")</code> divides the word between all the letters, into <code>["P", "E", "A", "R"]</code>.</li>
+                <li><code>every</code> is true if the test is true for each letter. You solve the word when you guess each of its letters. In a word with the same letter two times, for example APPLE, you guess P only one time.</li>
               </ul>
         """),
-        ("Step 4: Showing the game", """
+        ("Step 4: Show the game", """
             <pre><code class="language-javascript">function show() {
                 wordText.textContent = word.split("").map(function (letter) {
                     return guessed.includes(letter) ? letter : "_";
@@ -133,10 +134,10 @@ SPEC = {
                     part.style.visibility = index &lt; wrong ? "visible" : "hidden";
                 });
             }</code></pre>
-            <p><code>map</code> turns every letter of the word into itself if it has been guessed, and into <code>_</code> if not. <code>join(" ")</code> puts the list back together with a space between them. For PEAR with E and R guessed, that is <code>_ E _ R</code>.</p>
-            <p><code>parts</code> is the six parts of the man, from <code>document.querySelectorAll(".part")</code>, in the order they are in the HTML. With 2 wrong guesses, part 0 (the head) and part 1 (the body) are shown. We use <code>style.visibility</code> instead of <code>hidden</code> here, because the <code>hidden</code> attribute only works on HTML tags, not on the shapes inside an SVG.</p>
+            <p><code>map</code> keeps each letter of the word that you guessed. It changes the other letters into <code>_</code>. <code>join(" ")</code> connects the list again, with a space between the letters. For PEAR with E and R guessed, that is <code>_ E _ R</code>.</p>
+            <p><code>parts</code> is the six parts of the man, from <code>document.querySelectorAll(".part")</code>, in the sequence of the HTML. With 2 wrong guesses, part 0 (the head) and part 1 (the body) show. Here the code uses <code>style.visibility</code>, not <code>hidden</code>. The <code>hidden</code> attribute works only on HTML tags, not on the shapes in an SVG.</p>
         """),
-        ("Step 5: Building the keyboard", """
+        ("Step 5: Build the keyboard", """
             <pre><code class="language-javascript">const buttons = {};
 
             LETTERS.split("").forEach(function (letter) {
@@ -149,10 +150,10 @@ SPEC = {
                 keyboard.appendChild(button);
                 buttons[letter] = button;
             });</code></pre>
-            <p><code>document.createElement("button")</code> makes a new button that isn't on the page yet. We set it up and then <code>appendChild</code> puts it at the end of <code>#keyboard</code>. Writing 26 buttons by hand in the HTML would work too, but this is shorter and can't have a typo in one of them.</p>
-            <p>Each button calls <code>guess</code> with its own letter. We also keep the buttons in an object, so <code>buttons["E"]</code> is the E button. We need it to color the button when E is typed on the keyboard instead of clicked.</p>
+            <p><code>document.createElement("button")</code> makes a new button that is not on the page. The code prepares it, and then <code>appendChild</code> puts it at the end of <code>#keyboard</code>. 26 buttons in the HTML also work, but this code is shorter. It also cannot have a wrong letter in one of the buttons.</p>
+            <p>Each button runs <code>guess</code> with its own letter. The code also keeps the buttons in an object, so <code>buttons["E"]</code> is the E button. When you type E on the keyboard, the code uses it to give the button a color.</p>
         """),
-        ("Step 6: Guessing a letter", """
+        ("Step 6: Guess a letter", """
             <pre><code class="language-javascript">function guess(letter) {
                 if (gameOver || guessed.includes(letter)) {
                     return;
@@ -170,10 +171,10 @@ SPEC = {
                     endGame("Game over! The word was " + word + ".");
                 }
             }</code></pre>
-            <p>A letter that is already guessed is ignored. Without that check, typing the same wrong letter six times would lose the game. The button is disabled, so it can't be clicked again, and it gets green or red from the CSS classes.</p>
+            <p>The code ignores a letter that you guessed before. Without that test, if you type the same wrong letter six times, you lose the game. The code disables the button, so you cannot click it again. It becomes green or red from the CSS classes.</p>
             <p><code>endGame</code> shows the message, sets <code>gameOver</code> and disables all the buttons.</p>
         """),
-        ("Step 7: Typing letters", """
+        ("Step 7: Type letters", """
             <pre><code class="language-javascript">document.addEventListener("keydown", function (event) {
                 if (event.ctrlKey || event.metaKey || event.altKey) {
                     return;
@@ -183,7 +184,7 @@ SPEC = {
                     guess(letter);
                 }
             });</code></pre>
-            <p><code>event.key</code> is the character typed, like <code>"e"</code>, or a name like <code>"Enter"</code> or <code>"Shift"</code> for other keys. <code>toUpperCase()</code> makes <code>"e"</code> into <code>"E"</code>. <code>"ENTER"</code> is longer than one letter, so it is skipped. We also skip keys pressed with Ctrl, Cmd or Alt, so reloading the page with Ctrl+R doesn't guess R.</p>
+            <p><code>event.key</code> is the character that you typed, for example <code>"e"</code>. For other keys, it is a name, for example <code>"Enter"</code> or <code>"Shift"</code>. <code>toUpperCase()</code> changes <code>"e"</code> into <code>"E"</code>. <code>"ENTER"</code> is longer than one letter, so the code skips it. It also skips keys with Ctrl, Cmd or Alt. For this reason, when you reload the page with Ctrl+R, it does not guess R.</p>
         """),
         ("Step 8: A new word", """
             <pre><code class="language-javascript">function newGame() {
@@ -197,18 +198,18 @@ SPEC = {
                 });
                 show();
             }</code></pre>
-            <p>Picking a random item from a list is the same as in <a href="/tutorials/web/8-ball/">8-ball</a>. The first version of this game reloaded the whole page to start again. Resetting the state ourselves is quicker, and it is the same code that starts the very first game.</p>
+            <p>The code selects a random item from a list, as in <a href="/tutorials/web/8-ball/">8-ball</a>. The first version of this game reloaded all the page to start again. A reset of the state is faster, and it is the same code that starts the first game.</p>
         """),
     ],
     "test": [
-        "Guess a letter that is in the word twice, like P in APPLE. Both should show.",
-        "Click a letter, then type the same letter. Nothing should happen the second time.",
-        "Make six wrong guesses. The whole man should be shown and the keyboard locked.",
-        "Press New word in the middle of a game. The man and the colors should go away.",
+        "Guess a letter that is two times in the word, for example P in APPLE. Make sure that the two letters show.",
+        "Click a letter, and then type the same letter. Make sure that nothing occurs the second time.",
+        "Make six wrong guesses. Make sure that all the man shows, and that you cannot use the keyboard.",
+        "Push New word in the middle of a game. Make sure that the man and the colors go away.",
     ],
     "try": [
-        "Add more words, or a second list with a different theme and a way to choose between them.",
-        "Count wins and losses, like the heads and tails in <a href=\"/tutorials/web/coin-flip/\">Coin flip</a>.",
-        "Let a second player type in the secret word, in a password field so it isn't shown.",
+        "Add more words, or a second list with a different theme. Make it possible to select the list.",
+        "Count wins and losses, as the heads and tails in <a href=\"/tutorials/web/coin-flip/\">Coin flip</a>.",
+        "Make it possible for a second player to type the secret word. Use a password field, so the word does not show.",
     ],
 }

@@ -6,12 +6,12 @@ SPEC = {
     "keywords": ["javascript", "game", "board game", "othello", "two players", "directions", "2d array", "css grid", "pseudo-element", "pass"],
     "keep_finished": True,
     "intro": [
-        "Two players, black and white, take turns placing a piece on an 8 by 8 board. A piece must be placed so that it traps one or more lines of the other player's pieces between itself and one of your own pieces, across, down or diagonally. All the trapped pieces flip to your color. If you can't make a move, you pass. When nobody can move, the player with the most pieces wins.",
-        "The board is built like <a href=\"/tutorials/web/four-in-a-row/\">Four in a Row</a>, and looking along lines in eight directions is like checking for four in a row there. The new parts are a single function that holds all the rules, small dots that show where you may play, and passing.",
+        "Two players, black and white, in turn put a piece on an 8 by 8 board. A new piece must trap one or more lines of pieces of the other player. The line must be between the new piece and one of your pieces, across, down or diagonally. All the trapped pieces turn over to your color. If you cannot make a move, you pass. When no player can move, the player with the most pieces wins.",
+        "The board is the same as in <a href=\"/tutorials/web/four-in-a-row/\">Four in a Row</a>. The code looks along lines in eight directions, as Four in a Row does. The new parts are one function with all the rules, small dots that show the squares where you can play, and the pass.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>reversi.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+            <p>Make <code>reversi.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML and the CSS:</p>
             <pre><code class="language-html">&lt;h1&gt;Reversi&lt;/h1&gt;
             &lt;div id="board"&gt;&lt;/div&gt;
             &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
@@ -75,18 +75,18 @@ SPEC = {
                 color: #c25e00;
                 min-height: 1.5em;
             }</code></pre>
-            <p>The pieces are drawn by CSS alone. <code>::after</code> is a <strong>pseudo-element</strong>: an extra box inside the square that only exists in CSS. With <code>content: ""</code> it is shown, <code>position: absolute</code> and <code>inset: 10%</code> place it 10% in from every side of the square, and <code>border-radius: 50%</code> makes it round. A square with the class <code>black</code> gets a black circle, <code>white</code> a white one, and <code>hint</code> a small gray dot (<code>inset: 40%</code>).</p>
-            <p>So there is nothing inside the squares in the HTML at all. This also fixes a bug in the first version: there each piece was a <code>&lt;div&gt;</code> inside the square. Clicking on the piece instead of the square around it gave a click on a <code>&lt;div&gt;</code> with no row or column, and the game crashed.</p>
+            <p>Only CSS draws the pieces. <code>::after</code> is a <strong>pseudo-element</strong>, which is one more box in the square that exists only in CSS. With <code>content: ""</code>, it shows. <code>position: absolute</code> and <code>inset: 10%</code> put it 10% in from each side of the square. <code>border-radius: 50%</code> makes it round. A square with the class <code>black</code> has a black circle, <code>white</code> has a white circle, and <code>hint</code> has a small gray dot (<code>inset: 40%</code>).</p>
+            <p>For this reason, the squares in the HTML are empty. This also corrects a bug in the first version. There, each piece was a <code>&lt;div&gt;</code> in the square. A click on the piece, not on the square around it, was a click on a <code>&lt;div&gt;</code> with no row or column. Then the game stopped with an error.</p>
         """),
         ("Step 2: The board", """
-            <p><code>newGame</code> builds 64 squares in a grid of rows, like Four in a Row, with a click listener on each that calls <code>play(row, col)</code>. Then it puts the four starting pieces in the middle:</p>
+            <p><code>newGame</code> makes 64 squares in a grid of rows, as in Four in a Row. Each square has a click listener that uses <code>play(row, col)</code>. Then the function puts the four first pieces in the middle:</p>
             <pre><code class="language-javascript">board[3][3] = "white";
             board[3][4] = "black";
             board[4][3] = "black";
             board[4][4] = "white";</code></pre>
         """),
         ("Step 3: All the rules in one function", """
-            <p>Which pieces would a move flip? If the answer is "none", the move isn't allowed. So one function answers both questions:</p>
+            <p>Which pieces does a move turn over? If the answer is "none", the move is not permitted. For this reason, one function answers the two questions:</p>
             <pre><code class="language-javascript">function flipsFor(row, col, who) {
                 if (board[row][col] !== null) {
                     return [];
@@ -107,8 +107,8 @@ SPEC = {
                 }
                 return flips;
             }</code></pre>
-            <p>From the empty square, walk in each of the eight directions as long as there are pieces of the other color, and remember them in <code>line</code>. If the walk stops at one of your own pieces, and there was at least one piece between, the line is trapped. If it stops at an empty square or the edge, nothing in that direction flips.</p>
-            <p>The first version had three loops like this: one to check if a move was allowed, one to count the flips, and one to do the flips. They had to agree with each other exactly. One function can't disagree with itself.</p>
+            <p>From the empty square, the code goes in each of the eight directions while there are pieces of the other color. It records these pieces in <code>line</code>. If it stops at one of your pieces, and there was one or more pieces between, the move traps the line. If it stops at an empty square or the edge, nothing in that direction turns over.</p>
+            <p>The first version had three such loops. One examined if the rules permitted a move, one counted the pieces to turn over, and one turned them over. The three loops had to agree exactly. One function cannot disagree with itself. This function finds all the permitted moves:</p>
             <pre><code class="language-javascript">function validMoves(who) {
                 const moves = [];
                 for (let row = 0; row &lt; SIZE; row++) {
@@ -121,9 +121,10 @@ SPEC = {
                 }
                 return moves;
             }</code></pre>
-            <p><code>validMoves</code> tries every square. We use it to show the hints, to know if a player has to pass, and in the next tutorial to let the computer choose.</p>
+            <p><code>validMoves</code> examines each square. The code uses it to show the hints, and to find if a player must pass. In the next tutorial, the computer uses it to select a move.</p>
         """),
-        ("Step 4: Playing a move", """
+        ("Step 4: Play a move", """
+            <p>This function plays a move:</p>
             <pre><code class="language-javascript">function play(row, col) {
                 if (gameOver) {
                     return;
@@ -139,7 +140,8 @@ SPEC = {
                 nextTurn();
             }</code></pre>
         """),
-        ("Step 5: Passing, and the end", """
+        ("Step 5: The pass, and the end", """
+            <p>This function goes to the next turn:</p>
             <pre><code class="language-javascript">function nextTurn() {
                 const next = other(player);
                 messageText.textContent = "";
@@ -152,27 +154,27 @@ SPEC = {
                 }
                 show();
             }</code></pre>
-            <p>Three cases. Usually the other player can move, and it is their turn. If they can't, they pass, and the same player goes again. If neither can move, the game is over, even if the board isn't full.</p>
+            <p>There are three possible conditions. Usually, the other player can move, and it is the turn of that player. If that player cannot move, that player passes, and the same player plays again. If no player can move, the game ends, also if the board is not full.</p>
         """),
-        ("Step 6: Showing the board", """
-            <p><code>show()</code> sets the class of every square from <code>board</code>, adds <code>hint</code> to every square in <code>validMoves(player)</code>, and counts the pieces for the status line. When the game is over, it says who won, or that it's a draw.</p>
+        ("Step 6: Show the board", """
+            <p><code>show()</code> sets the class of each square from <code>board</code>. It adds <code>hint</code> to each square in <code>validMoves(player)</code>, and counts the pieces for the status line. When the game ends, it shows the winner, or a draw:</p>
             <pre><code class="language-javascript">function count(who) {
                 return board.flat().filter(function (piece) {
                     return piece === who;
                 }).length;
             }</code></pre>
-            <p><code>board.flat()</code> turns the list of 8 rows into one list of 64 squares, so one <code>filter</code> can count them.</p>
+            <p><code>board.flat()</code> changes the list of 8 rows into one list of 64 squares. For this reason, one <code>filter</code> can count them.</p>
         """),
     ],
     "test": [
-        "At the start there should be four dots, and only those squares should work.",
-        "Make a move that traps pieces in two directions at once. Both lines should flip.",
-        "Click right on a piece. Nothing should happen, and nothing should break.",
-        "Play to the end. The winner should be the one with the most pieces.",
+        "Make sure that there are four dots at the start, and that only those squares work.",
+        "Make a move that traps pieces in two directions at the same time. Make sure that the two lines turn over.",
+        "Click directly on a piece. Make sure that nothing occurs, and that the game continues to work.",
+        "Play to the end. Make sure that the player with the most pieces wins.",
     ],
     "try": [
-        "Animate the flipping, with a CSS transition on the piece's color.",
-        "Show the number of pieces that would flip when the mouse is over a hint.",
-        "Add an Undo button that keeps a copy of the board before every move.",
+        "Add an animation when a piece turns over, with a CSS transition on the color of the piece.",
+        "When the mouse is over a hint, show the number of pieces that turn over.",
+        "Add an Undo button that keeps a copy of the board before each move.",
     ],
 }

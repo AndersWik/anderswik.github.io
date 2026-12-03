@@ -6,75 +6,77 @@ SPEC = {
     "keywords": ["javascript", "game", "phone", "deviceorientation", "tilt", "gravity", "vectors", "area",
                  "shoelace formula", "clipping", "bisection", "spring", "canvas", "Web Audio", "localStorage"],
     "intro": [
-        "Your phone is a glass of beer. Tip it like a glass, and the beer stays level with the world and pours out over the rim, just like real beer. Tip it towards your face to drink it. The clock runs from the first sip until the glass is empty.",
-        "It uses the tilt from the <a href=\"/tutorials/web/bubble-level/\">Bubble level</a> and <a href=\"/tutorials/web/marble-maze/\">Marble Maze</a>, but the new part is the beer itself. The glass is a shape with four corners, and the beer is the part of it below a straight line. How high is that line, for a given amount of beer, when the glass is tipped? And how much beer fits before it goes over the rim? A little geometry answers both.",
+        "Your phone is a glass of beer. Tip it as a glass. The beer stays level with the world, and pours out over the rim, as real beer. To drink it, tip it toward your face. The clock runs from the first sip until the glass is empty.",
+        "It uses the tilt from the <a href=\"/tutorials/web/bubble-level/\">Bubble level</a> and <a href=\"/tutorials/web/marble-maze/\">Marble Maze</a>. The new part is the beer itself. The glass is a shape with four corners, and the beer is the part of it below a straight line.",
+        "When the glass tips, what is the height of that line for an amount of beer? How much beer fits before it goes over the rim? A little geometry answers the two questions.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>pint.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The glass is drawn on a canvas, tall like a phone:</p>
+            <p>Make <code>pint.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The glass is on a canvas, tall as a phone. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p><code>touch-action: none</code> lets a finger move over the glass without scrolling the page:</p>
+            <p>With <code>touch-action: none</code>, a finger can move over the glass, and the page does not scroll:</p>
             <pre><code class="language-css">{{css:canvas}}</code></pre>
         """),
         ("Step 2: The glass as a shape", """
-            <p>The glass is seen from the side: wide at the rim, narrower at the bottom. It is just four corners:</p>
+            <p>You see the glass from the side. It is wide at the rim, and narrower at the bottom. It is only four corners:</p>
             <pre><code class="language-javascript">{{js:const GLASS = |}}</code></pre>
-            <p>The area of a shape with straight sides can be worked out from its corners with the <strong>shoelace formula</strong>: go round the corners, and add up <code>x1 × y2 - x2 × y1</code> for each corner and the next. Half of that is the area:</p>
+            <p>The <strong>shoelace formula</strong> calculates the area of a shape with straight sides from its corners. Go round the corners, and add <code>x1 × y2 - x2 × y1</code> for each corner and the next corner. Half of that sum is the area:</p>
             <pre><code class="language-javascript">{{fn:area}}</code></pre>
-            <p>Amounts of beer are areas in square pixels. A fresh pint is 86 percent of the glass, and the rest is foam.</p>
+            <p>Amounts of beer are areas in square pixels. A new pint is 86 percent of the glass, and the other part is foam.</p>
         """),
         ("Step 3: The beer is the glass, cut by a line", """
-            <p>The surface of the beer is always at right angles to gravity. If <code>g</code> is an arrow pointing down, <code>dot(p, g)</code> says how far down point <code>p</code> is. The beer is every part of the glass that is further down than the surface. To get that part, we cut the glass along the line, corner by corner:</p>
+            <p>The surface of the beer is always at a right angle to gravity. If <code>g</code> is an arrow that points down, <code>dot(p, g)</code> gives the distance down to point <code>p</code>. The beer is all the parts of the glass that are further down than the surface. To find that part, the code cuts the glass along the line, one corner at a time:</p>
             <pre><code class="language-javascript">{{fn:below}}</code></pre>
-            <p>Corners below the line are kept. Where a side crosses the line, a new corner is made where it crosses. This is the <strong>Sutherland-Hodgman</strong> way of cutting a shape, used in 3D games to cut away what is off the screen.</p>
+            <p>The code keeps the corners below the line. Where a side crosses the line, it makes a new corner at that point. This is the <strong>Sutherland-Hodgman</strong> method to cut a shape. 3D games use it to cut away the parts that are off the screen.</p>
         """),
-        ("Step 4: Finding the surface", """
-            <p>For an amount of beer and a tilt, where is the surface? We can't work it out directly, but we can guess and check. A higher line leaves more beer below it. So start with the whole range, try the middle, and keep the half the answer is in. After 30 halvings, the guess is exact to far less than a pixel:</p>
+        ("Step 4: Find the surface", """
+            <p>For an amount of beer and a tilt, where is the surface? The code cannot calculate it directly, but it can guess and examine the guess. A higher line has more beer below it. For this reason, start with the full range, and test the middle. Keep the half with the answer. After 30 divisions, the error of the guess is much less than a pixel:</p>
             <pre><code class="language-javascript">{{fn:gravity}}
 
 {{fn:surfaceLevel}}</code></pre>
-            <p>This is called <strong>bisection</strong>, the same trick as guessing a number between 1 and 100 in 7 guesses.</p>
+            <p>The name of this method is <strong>bisection</strong>. It is the same method that finds a number between 1 and 100 in 7 guesses.</p>
         """),
-        ("Step 5: Pouring over the rim", """
-            <p>Tipped, the glass holds less: everything below the lower corner of the rim stays in, and the rest pours out:</p>
+        ("Step 5: Pour over the rim", """
+            <p>When it tips, the glass holds less. All the beer below the lower corner of the rim stays in, and the other beer pours out:</p>
             <pre><code class="language-javascript">{{fn:capacity}}</code></pre>
-            <p>Every step, any beer above what the glass can hold flows out. The further over the rim, the faster it flows, so tipping the glass more drinks faster:</p>
+            <p>In each step, the beer above the capacity of the glass flows out. When more beer is over the rim, it flows faster. For this reason, when you tip the glass more, you drink faster:</p>
             <pre><code class="language-javascript">{{js:// Beer above the rim pours out|amount = Math.max}}</code></pre>
-            <p>A fresh pint starts to pour at about 24 degrees, and a glass on its side, at 90 degrees, holds nothing.</p>
+            <p>A new pint starts to pour at approximately 24 degrees. A glass on its side, at 90 degrees, holds nothing.</p>
         """),
-        ("Step 6: Which way is down?", """
-            <p>The phone gives two angles: <code>beta</code>, tipped forward and back, and <code>gamma</code>, left and right. From them comes the direction of "up", seen from the phone:</p>
+        ("Step 6: The direction of down", """
+            <p>The phone gives two angles. <code>beta</code> is the tip forward and back, and <code>gamma</code> left and right. From them comes the direction of "up", as seen from the phone:</p>
             <pre><code class="language-javascript">{{fn:upFromSensor}}</code></pre>
-            <p>Most people hold a phone leaned back a little, so the lean at Start counts as upright: every reading is turned forward by that much. Then the tip is the angle between the phone's long side and up, in any direction, and the angle we see on the screen is the part of gravity that lies in the screen:</p>
+            <p>Most people hold a phone a little back. For this reason, the angle at Start counts as upright. The code turns each value forward by that angle. Then the tip is the angle between the long side of the phone and up, in all directions. The angle on the screen is the part of gravity that is in the plane of the screen:</p>
             <pre><code class="language-javascript">{{fn:readTilt}}</code></pre>
-            <p>The beer pours out by the tip, but is drawn at the angle on the screen. Tipped to the side, they are the same, and the beer pours over the corner of the rim. Tipped towards your face, the angle on the screen stays 0: the beer just gets lower, as it goes into your mouth.</p>
+            <p>The beer pours out by the tip, but the code draws it at the angle on the screen. When you tip the phone to the side, they are the same, and the beer pours over the corner of the rim. When you tip it toward your face, the angle on the screen stays 0. The beer only becomes lower, as it goes into your mouth.</p>
         """),
-        ("Step 7: Sloshing, foam and bubbles", """
-            <p>Real beer doesn't follow the glass at once: it sloshes. The angle the surface is drawn at follows the real one on a spring, as the coffee does in <a href="/tutorials/web/steady-hand/">Steady Hand</a>:</p>
+        ("Step 7: Slosh, foam and bubbles", """
+            <p>Real beer does not follow the glass immediately. It sloshes. The angle of the surface on the screen follows the real angle on a spring, as the coffee in <a href="/tutorials/web/steady-hand/">Steady Hand</a>:</p>
             <pre><code class="language-javascript">{{js:// The surface follows the tilt on a spring|shown += }}</code></pre>
-            <p>The foam is a band on top of the beer: the glass cut twice, below a line a little higher than the surface, and above the surface. Bubbles rise against gravity, and are gone when they reach the surface:</p>
+            <p>The foam is a band on top of the beer. It is the glass, cut two times. The first cut keeps the part below a line a little higher than the surface. The second cut keeps the part above the surface. Bubbles go up against gravity, and go away at the surface:</p>
             <pre><code class="language-javascript">{{fn:moveBubbles}}</code></pre>
         """),
         ("Step 8: Glug, fizz and burp", """
-            <p>All the sounds are made with Web Audio. A glug is a short burst of noise through a narrow filter, a fizz is noise with only the high sounds left, and the burp at the end is a low buzz that wobbles in pitch:</p>
+            <p>Web Audio makes all the sounds. A glug is a short burst of noise through a narrow filter. A fizz is noise with only the high sounds. The burp at the end is a low buzz that wobbles in pitch:</p>
             <pre><code class="language-javascript">{{fn:noiseBurst}}
 
 {{fn:burp}}</code></pre>
-            <p>The wobble is a second, slow oscillator connected to the buzz's frequency: it pushes the pitch up and down 22 times a second.</p>
+            <p>The wobble is a second, slow oscillator, connected to the frequency of the buzz. It pushes the pitch up and down 22 times each second.</p>
         """),
     ],
     "test": [
-        "Check the areas: <code>area(GLASS)</code> should match a trapezoid's area by hand: (280 + 220) / 2 × 480 = 120,000. And <code>capacity(0)</code> should be all of it.",
-        "Try the tilt without a phone: in the console, call <code>onOrientation({ beta: 60, gamma: 0 })</code>, then <code>pourDone()</code>, and feed it other poses. Leaning back 50 degrees more should give a tip of 50 degrees and an angle of 0; turning the phone like a steering wheel should give the same tip and angle. This game was checked with five poses, worked out from the geometry.",
-        "Drink on a phone: tip it back slowly, then faster. Tipping steadily back empties the pint in 2 to 3 seconds.",
-        "Tip the phone to the side: the beer should pour over the low corner of the rim.",
+        "Examine the areas. <code>area(GLASS)</code> must be the area of a trapezoid, (280 + 220) / 2 × 480 = 120,000. <code>capacity(0)</code> must be all of it.",
+        "Test the tilt without a phone. In the console, run <code>onOrientation({ beta: 60, gamma: 0 })</code>, then <code>pourDone()</code>. Then give it other poses.",
+        "Lean back 50 degrees more. Make sure that the tip is 50 degrees and the angle is 0. Turn the phone as a steering wheel. Make sure that the tip and the angle are the same. The test for this game used five poses, calculated from the geometry.",
+        "Drink on a phone. Tip it back slowly, and then faster. A steady tip back empties the pint in 2 to 3 seconds.",
+        "Tip the phone to the side. Make sure that the beer pours over the low corner of the rim.",
         "On a computer, move the mouse over the glass.",
-        "Empty a glass, and check the best time after a reload.",
+        "Empty a glass, and reload the page. Make sure that the best time is there.",
     ],
     "try": [
-        "Make other drinks: a tall thin glass of lemonade, or a wide one of wine. Only <code>GLASS</code> and the colors change.",
-        "Make the foam pour out first, before the beer, as it does from a real glass.",
-        "Add a two-player race: two phones, and the first empty glass wins.",
+        "Make other drinks, for example a tall thin glass of lemonade, or a wide glass of wine. Change only <code>GLASS</code> and the colors.",
+        "Make the foam pour out first, before the beer, as from a real glass.",
+        "Add a two-player race on two phones. The first empty glass wins.",
     ],
-    "app": "Pint is made for a phone: install it, and it works without the browser around it.",
+    "app": "Pint is for a phone. Install it, and it works without the browser around it.",
 }

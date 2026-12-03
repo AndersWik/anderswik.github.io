@@ -6,24 +6,25 @@ SPEC = {
     "page": "pages/tools/colorhex.html",
     "chapter": "02", "chapter_title": "Developer tools",
     "keywords": ["javascript", "color", "hex", "rgb", "rgba", "alpha", "range slider", "location.hash", "hashchange", "history.replaceState", "createElement"],
-    "open": "<a href=\"/assets/tutorials/color-hex.html\">Open the finished color picker</a>",
+    "open": "<a href=\"/assets/tutorials/color-hex.html\">Open the complete color picker</a>",
     "keep_finished": True,
     "intro": [
-        "We build a color picker. Sliders for red, green, blue and alpha show the color as <code>rgb()</code>, <code>rgba()</code> and hex, together with its opposite color, 10 lighter and 10 darker versions, and a list of favorites. The color is also kept in the address, like <code>color-hex.html#ff8800</code>, so you can bookmark or share it.",
+        "This tutorial makes a color picker. With sliders for red, green, blue and alpha, you set a color. The page shows the color as <code>rgb()</code>, <code>rgba()</code> and hex. It also shows the opposite color, 10 lighter colors, 10 darker colors, and a list of favorites.",
+        "The address also keeps the color, for example <code>color-hex.html#ff8800</code>. For this reason, you can bookmark the color or send it to a friend.",
     ],
     "steps": [
-        ("How screen colors work", """
-            <p>A pixel mixes red, green and blue light, each from 0 to 255. The same color can be written in different ways:</p>
+        ("Colors on a screen", """
+            <p>A pixel mixes red, green and blue light, each from 0 to 255. You can write the same color in different ways:</p>
             <pre><code class="language-plaintext">rgb(255, 136, 0)          three numbers
             #ff8800                   the same numbers in hexadecimal: ff = 255, 88 = 136, 00 = 0
             rgba(255, 136, 0, 0.5)    plus alpha: 0 is see-through, 1 is solid</code></pre>
-            <p>Hexadecimal counts with 16 digits, <code>0-9</code> and then <code>a-f</code>, so two hex digits hold 0 to 255. In JavaScript, <code>(255).toString(16)</code> gives <code>"ff"</code> and <code>parseInt("ff", 16)</code> gives <code>255</code>.</p>
+            <p>Hexadecimal counts with 16 digits, <code>0-9</code> and then <code>a-f</code>. For this reason, two hex digits hold 0 to 255. In JavaScript, <code>(255).toString(16)</code> gives <code>"ff"</code>, and <code>parseInt("ff", 16)</code> gives <code>255</code>.</p>
         """),
         ("The plan", """
-            <p>The sliders are the state. Every time one moves, <code>render()</code> reads all of them and redraws everything. There is one way to draw the page, so it can't get out of step with the sliders.</p>
+            <p>The sliders are the state. Each time that a slider moves, <code>render()</code> reads all the sliders and draws all the page again. There is only one method to draw the page. For this reason, the page always agrees with the sliders.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>color-hex.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>.</p>
+            <p>Make <code>color-hex.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Color picker&lt;/h1&gt;
 
             &lt;div class="panels"&gt;
@@ -49,7 +50,7 @@ SPEC = {
 
             &lt;h2&gt;Favorites&lt;/h2&gt;
             &lt;div id="favorite-color-container" class="swatches"&gt;&lt;/div&gt;</code></pre>
-            <p>The lighter, darker and favorite lists are empty <code>div</code>s that JavaScript fills. A <code>label</code> that wraps its input doesn't need <code>for</code>.</p>
+            <p>The lists of lighter colors, darker colors and favorites are empty <code>div</code> elements, which JavaScript fills. When a <code>label</code> contains its input, <code>for</code> is not necessary. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -98,8 +99,8 @@ SPEC = {
                 justify-content: center;
                 text-decoration: none;
             }</code></pre>
-            <p><code>display: flex</code> with <code>align-items: center</code> and <code>justify-content: center</code> puts the text in the middle of each panel. The swatch lists use a grid with <code>repeat(auto-fill, minmax(120px, 1fr))</code>, which fits as many 120px columns as there is room for.</p>
-            <p>The script starts by finding the elements, and a list of favorite colors:</p>
+            <p><code>display: flex</code> with <code>align-items: center</code> and <code>justify-content: center</code> puts the text in the middle of each panel. The lists of swatches use a grid with <code>repeat(auto-fill, minmax(120px, 1fr))</code>. This grid has as many columns of 120px as the space permits.</p>
+            <p>At the start, the script finds the elements, and makes a list of favorite colors:</p>
             <pre><code class="language-javascript">const redSlider = document.getElementById("red");
             const greenSlider = document.getElementById("green");
             const blueSlider = document.getElementById("blue");
@@ -118,7 +119,7 @@ SPEC = {
                                "#d9c89e", "#899064", "#6ba4b8", "#d9d9d6", "#caffca"];</code></pre>
         """),
         ("Step 2: Colors as objects", """
-            <p>We store a color as an object like <code>{ red: 255, green: 136, blue: 0 }</code>. The helpers below only calculate. They never touch the page, so you can try every one in the console.</p>
+            <p>The code keeps a color as an object, for example <code>{ red: 255, green: 136, blue: 0 }</code>. The helpers below only calculate. They do not change the page, so you can test each helper in the console:</p>
             <pre><code class="language-javascript">// Keep a value inside 0-255 and make it a whole number.
             function clamp(value) {
                 return Math.min(255, Math.max(0, Math.round(value)));
@@ -131,8 +132,8 @@ SPEC = {
                 });
                 return "#" + parts.join("");
             }</code></pre>
-            <p><code>padStart(2, "0")</code> is needed because <code>(8).toString(16)</code> is only <code>"8"</code>, and a hex color needs <code>"08"</code>.</p>
-            <p>Going the other way, a regular expression checks that the text is exactly six hex digits. The <code>i</code> at the end means upper and lower case both count. <code>slice(0, 2)</code> takes the first two characters.</p>
+            <p><code>padStart(2, "0")</code> is necessary because <code>(8).toString(16)</code> is only <code>"8"</code>. A hex color must have <code>"08"</code>.</p>
+            <p>For the opposite direction, a regular expression makes sure that the text is exactly six hex digits. With the <code>i</code> at the end, upper case and lower case are both correct. <code>slice(0, 2)</code> gives the first two characters. This function reads a hex color:</p>
             <pre><code class="language-javascript">// "#ff8800" -&gt; { red: 255, green: 136, blue: 0 }, or null if not valid.
             function fromHex(hex) {
                 hex = hex.replace("#", "");
@@ -148,7 +149,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 3: Alpha, opposite, lighter and darker", """
-            <p>A see-through color on a white page looks like a lighter solid color. We work out that solid color by mixing each part with white (255), using alpha as the weight:</p>
+            <p>A transparent color on a white page looks like a lighter solid color. To calculate that solid color, the code mixes each part with white (255). Alpha gives the weight. These functions calculate the colors:</p>
             <pre><code class="language-javascript">function onWhite(color, alpha) {
                 function mix(value) {
                     return clamp(alpha * value + (1 - alpha) * 255);
@@ -169,10 +170,10 @@ SPEC = {
                     blue: clamp(color.blue + amount)
                 };
             }</code></pre>
-            <p>The opposite color is used for the text, so it can always be read on the background.</p>
+            <p>The text has the opposite color, so you can always read it on the background.</p>
         """),
-        ("Step 4: Swatches built with createElement", """
-            <p>Each swatch is a link like <code>&lt;a href="#ff8800"&gt;</code>. We build it with <code>document.createElement</code> and set <code>textContent</code>, instead of joining HTML strings. That way there is no risk of broken HTML.</p>
+        ("Step 4: Swatches made with createElement", """
+            <p>Each swatch is a link, for example <code>&lt;a href="#ff8800"&gt;</code>. The code makes it with <code>document.createElement</code> and sets <code>textContent</code>. It does not join strings of HTML. Then the HTML cannot have errors. These functions make the swatches:</p>
             <pre><code class="language-javascript">function showSwatches(list, hexColors) {
                 list.innerHTML = "";    // remove the old swatches
 
@@ -192,6 +193,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 5: render()", """
+            <p>This function draws the page:</p>
             <pre><code class="language-javascript">function render() {
                 const color = {
                     red: Number(redSlider.value),
@@ -224,15 +226,15 @@ SPEC = {
                 showSwatches(lighterList, lighter);
                 showSwatches(darkerList, darker);
             }</code></pre>
-            <p><code>paintPanel()</code> sets a panel's background and text color and writes the CSS text into it. A slider's <code>value</code> is always text, even for <code>type="range"</code>, so we use <code>Number()</code>.</p>
+            <p><code>paintPanel()</code> sets the background and the text color of a panel, and writes the CSS text in it. The <code>value</code> of a slider is always text, also for <code>type="range"</code>. For this reason, the code uses <code>Number()</code>.</p>
         """),
         ("Step 6: The color in the address", """
-            <p>The part of the address after <code>#</code> is the <strong>hash</strong>. Changing it doesn't load a new page, but the browser fires a <code>"hashchange"</code> event. We use that in two directions:</p>
+            <p>The part of the address after <code>#</code> is the <strong>hash</strong>. When the hash changes, the browser does not load a new page. But it sends a <code>"hashchange"</code> event. The code uses the hash in two directions:</p>
             <ul>
-                <li>Clicking a swatch, which is a link to <code>#ff8800</code>, changes the hash. We listen for <code>"hashchange"</code> and move the sliders.</li>
-                <li>Moving a slider writes the color into the hash with <code>history.replaceState()</code>. That changes the address without adding a history entry, so the back button doesn't have to step through every slider move, and it doesn't fire <code>"hashchange"</code>.</li>
+                <li>A swatch is a link to <code>#ff8800</code>. When you click it, the hash changes. The code listens for <code>"hashchange"</code> and moves the sliders.</li>
+                <li>When a slider moves, the code writes the color into the hash with <code>history.replaceState()</code>. This changes the address, but adds no history entry. For this reason, the back button does not go through all the slider moves. It also does not send <code>"hashchange"</code>.</li>
               </ul>
-            <p>The second part matters more than it looks. Without it, if you click <code>#ff8800</code>, move a slider and click <code>#ff8800</code> again, the hash doesn't change, no event fires, and nothing happens.</p>
+            <p>The second part is more important than it seems. Without it, this problem occurs. You click <code>#ff8800</code>, move a slider, and click <code>#ff8800</code> again. The hash does not change, there is no event, and nothing occurs. This code connects the sliders and the hash:</p>
             <pre><code class="language-javascript">function loadHex(hex) {
                 const color = fromHex(hex);
 
@@ -249,7 +251,7 @@ SPEC = {
             window.addEventListener("hashchange", function () {
                 loadHex(window.location.hash);
             });</code></pre>
-            <p>A valid hex typed in the hex box goes into the address too, which loads it the same way:</p>
+            <p>When you type a valid hex in the hex box, the code also puts it into the address. Then the color loads in the same way:</p>
             <pre><code class="language-javascript">hexInput.addEventListener("input", function () {
                 if (fromHex(hexInput.value) !== null) {
                     window.location.hash = hexInput.value.replace("#", "");
@@ -257,7 +259,7 @@ SPEC = {
             });</code></pre>
         """),
         ("Step 7: Start", """
-            <p>At the start we show the favorites. If the page was opened with a color in the address, we load it, otherwise we draw the sliders' default color.</p>
+            <p>At the start, the code shows the favorites. If the address has a color, the code loads it. If not, it draws the default color of the sliders:</p>
             <pre><code class="language-javascript">showSwatches(favoriteList, favorites);
 
             if (fromHex(window.location.hash) !== null) {
@@ -268,13 +270,13 @@ SPEC = {
         """),
     ],
     "test": [
-        "Drag each slider. All panels and swatches update while you drag, because <code>\"input\"</code> fires during the drag and <code>\"change\"</code> only fires when you let go.",
-        "Type <code>ff8800</code> in the hex box. The address ends with <code>#ff8800</code>.",
-        "Click a swatch, move a slider, then click the same swatch again. It should load again.",
-        "Add <code>#253746</code> to the end of the address and press Enter in a new tab. It starts with that color.",
+        "Drag each slider. Make sure that all the panels and swatches change while you drag. <code>\"input\"</code> occurs during the drag, and <code>\"change\"</code> occurs only at the end.",
+        "Type <code>ff8800</code> in the hex box. Make sure that the address ends with <code>#ff8800</code>.",
+        "Click a swatch, move a slider, and then click the same swatch again. Make sure that the color loads again.",
+        "In a new tab, add <code>#253746</code> to the end of the address, and push Enter. Make sure that the page starts with that color.",
     ],
     "try": [
-        "Accept short hex colors like <code>#f80</code>: if there are three digits, double each one.",
-        "Add a slider for hue using <code>hsl()</code> colors.",
+        "Accept short hex colors, for example <code>#f80</code>. If there are three digits, write each digit two times.",
+        "Add a slider for hue, with <code>hsl()</code> colors.",
     ],
 }

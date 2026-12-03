@@ -6,58 +6,58 @@ SPEC = {
     "keywords": ["javascript", "game", "word game", "dictionary", "fetch", "Set", "prefixes", "search",
                  "recursion", "move generation", "scoring", "computer player", "grid", "CSS grid"],
     "intro": [
-        "Wordsmith is a word game: put your letters on the board to make words, across or down, that cross the words already there. Every letter has points, and the bonus squares double or triple them. You play against the computer, and every game has a new board.",
-        "Two things make a word game: knowing what a word is, and, for the computer, finding every word it could play. The first is a list of 105,000 words in a <code>Set</code>. The second is a search that lays letters one by one, and gives up the moment no word starts that way.",
+        "Wordsmith is a word game. Put your letters on the board to make words, across or down. The words must cross the words on the board. Each letter has points, and the bonus squares multiply them by two or three. You play against the computer, and each game has a new board.",
+        "A word game has two important parts. The game must identify the words, and the computer must find all the words that it can play. The first part is a list of 105,000 words in a <code>Set</code>. The second part is a search that puts letters one at a time. It stops immediately when no word starts with those letters.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>wordsmith.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The board is 81 buttons in a CSS grid, made by the JavaScript:</p>
+            <p>Make <code>wordsmith.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The board is 81 buttons in a CSS grid, which the JavaScript makes. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p>The bonus squares show their sign with <code>::after</code>, so the HTML only needs a class:</p>
+            <p>The bonus squares show their sign with <code>::after</code>. For this reason, the HTML has only a class:</p>
             <pre><code class="language-css">{{css:.square.dw::after}}</code></pre>
         """),
         ("Step 2: The words", """
-            <p>The words come from ENABLE, a public-domain list of English words used by many word games. <code>_scripts/make-wordlist.py</code> keeps the words of 2 to 9 letters, as the board is 9 squares wide, and takes out swear words and slurs. The game loads the file with <code>fetch</code>, and keeps the words in a <code>Set</code>, which answers "is this a word?" at once:</p>
+            <p>The words come from ENABLE, a public-domain list of English words for many word games. <code>_scripts/make-wordlist.py</code> keeps the words of 2 to 9 letters, because the board is 9 squares wide. It removes bad words. The game loads the file with <code>fetch</code>, and keeps the words in a <code>Set</code>. The set answers "is this a word?" immediately:</p>
             <pre><code class="language-javascript">{{fn:loadWords}}</code></pre>
-            <p>It also keeps every start of every word: "c", "ca" and "cat" for "cats". That set is the key to the computer's search, in Step 5.</p>
+            <p>It also keeps all the starts of each word, for example "c", "ca" and "cat" for "cats". That set is the most important part of the search of the computer, in Step 5.</p>
         """),
-        ("Step 3: A new board every game", """
-            <p>The bonus squares are put in new places every game. Each kind is put on a random square in one corner, and copied to the other three corners, turned round the middle, so the board is fair from every side:</p>
+        ("Step 3: A new board in each game", """
+            <p>In each game, the bonus squares go to new positions. The code puts each type on a random square in one corner. It copies it to the other three corners, turned round the middle. For this reason, the board is fair from all sides:</p>
             <pre><code class="language-javascript">{{fn:makeBonuses}}</code></pre>
         """),
-        ("Step 4: Checking a move", """
-            <p>One function checks any move, yours or the computer's: the letters must be in one line, make one word with no gaps, and touch a word already there. Then it finds every word the move makes, the main one and every word across it, checks each against the list, and adds up the points:</p>
+        ("Step 4: Examine a move", """
+            <p>One function examines all moves, your moves and the moves of the computer. The letters must be in one line, make one word with no gaps, and touch a word on the board. Then it finds all the words that the move makes, the main word and each word across it. It compares each word with the list, and adds the points:</p>
             <pre><code class="language-javascript">{{fn:evaluateMove}}</code></pre>
-            <p>Bonus squares only count for letters put on them in this move, so a bonus is used once. As you lay letters, the same function runs after each one, and the Play button shows the points.</p>
+            <p>Bonus squares count only for letters that you put on them in this move. For this reason, you use a bonus only one time. While you put letters, the same function runs after each letter, and the Play button shows the points.</p>
         """),
-        ("Step 5: The computer's search", """
-            <p>To find its moves, the computer goes along every row and column, and from every square where a word could start, lays letters one at a time. A square with a letter already on it must be used; on an empty one, it tries each of its letters:</p>
+        ("Step 5: The search of the computer", """
+            <p>To find its moves, the computer goes along each row and column. From each square where a word can start, it puts letters one at a time. It must use a square that has a letter. On an empty square, it tests each of its letters:</p>
             <pre><code class="language-javascript">{{fn:allMoves}}
 
 {{fn:extend}}</code></pre>
-            <p>The trick is the set of word starts: as soon as the letters so far don't start any word, that whole branch is dropped. With 6 letters there are thousands of orders, but almost all are dropped after two or three letters, so the search takes at most about 27 milliseconds. Every word it finds still goes through <code>evaluateMove</code>, so the computer follows exactly the same rules as you.</p>
+            <p>The method uses the set of word starts. When the letters do not start a word, the code stops all that branch. With 6 letters, there are thousands of sequences. But the code stops almost all of them after two or three letters. For this reason, the search takes a maximum of approximately 27 milliseconds. Each word that it finds also goes through <code>evaluateMove</code>, so the computer follows the same rules as you.</p>
         """),
         ("Step 6: Levels", """
-            <p>The hard computer plays its best-scoring move. Medium picks from the top fifth of its moves, and easy prefers short words from the middle of the list:</p>
+            <p>The hard computer plays the move with the best score. Medium selects from the top fifth of its moves. Easy prefers short words from the middle of the list:</p>
             <pre><code class="language-javascript">{{fn:computerMove}}</code></pre>
-            <p>In games of the computer against itself, hard beat easy 6 games to 0, with an average of 221 points to 58, and medium beat easy 6 to 0 too.</p>
+            <p>In games of the computer against itself, hard won against easy 6 games to 0, with an average of 221 points to 58. Medium also won against easy 6 to 0.</p>
         """),
         ("Step 7: The end", """
-            <p>The game ends when the bag is empty and a player has used all their letters, or when nobody has played for two rounds. Letters left in a hand count against it:</p>
+            <p>The game ends when the bag is empty and a player used all their letters. It also ends when nobody played for two rounds. At the end, the code subtracts the points of the letters in each hand:</p>
             <pre><code class="language-javascript">{{fn:finish}}</code></pre>
         """),
     ],
     "test": [
-        "Make a first word that doesn't cover the middle: Play should stay off, with a reason.",
-        "Make a word that isn't a word: it should name the word that isn't in the list.",
-        "Make a word that crosses another one: the points should count both words.",
-        "Put a letter on a bonus square, and check the points.",
-        "Use all six letters at once, for 20 extra points.",
+        "Make a first word that does not cover the middle. Make sure that Play stays off, with a reason.",
+        "Make a word that is not in the list. Make sure that the game shows that word.",
+        "Make a word that crosses a different word. Make sure that the points count the two words.",
+        "Put a letter on a bonus square, and examine the points.",
+        "Use all six letters at the same time, for 20 extra points.",
     ],
     "try": [
-        "Add a blank tile, worth nothing, that can be any letter.",
-        "Show the computer's best move as a hint, on the easy level.",
-        "Let two players play on the same screen, hiding each rack between turns.",
+        "Add a blank tile, with no points, that can be all letters.",
+        "On the easy level, show the best move of the computer as a hint.",
+        "Make it possible for two players to play on the same screen. Hide each rack between turns.",
     ],
-    "app": "Wordsmith is played by tapping, so it works on a phone. The word list is saved with the app, so it works offline too.",
+    "app": "You tap to play Wordsmith, so it works on a phone. The app keeps the word list, so it also works offline.",
 }

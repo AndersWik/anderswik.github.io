@@ -5,20 +5,21 @@ SPEC = {
     "page": "pages/tools/page-search.html",
     "chapter": "02", "chapter_title": "Developer tools",
     "keywords": ["javascript", "regex", "regular expression", "RegExp", "matchAll", "search", "fetch", "DOMParser", "textContent", "sitemap", "sitemap.xml", "sitemapindex", "xml", "application/xml", "parsererror", "radio button", "cors", "iframe", "same-origin", "contentDocument", "async", "await", "for loop", "csv"],
-    "open": "<a href=\"/assets/tutorials/page-search.html\">Open the finished page</a>",
+    "open": "<a href=\"/assets/tutorials/page-search.html\">Open the complete page</a>",
     "keep_finished": True,
     "intro": [
-        "We build a tool that searches many web pages at once. You give it a regular expression and a list of pages, and it downloads every page and shows what it found on each one. The list you can write yourself, or read from the site's <strong>sitemap</strong>. It is handy for checking your own site: which pages still link to an old address, which ones mention a product, where an email address is written.",
-        "The new ideas are <code>matchAll</code> to find every match, <code>DOMParser</code> to get the text out of HTML and to read XML, and running <code>await</code> in a loop, one page at a time.",
+        "This tutorial makes a tool that searches many web pages at the same time. You give it a regular expression and a list of pages. The tool downloads each page, and shows the matches on each page. You can write the list, or read it from the <strong>sitemap</strong> of the site.",
+        "The tool is useful to examine your own site. For example, you can find the pages that link to an old address, the pages about a product, or the locations of an email address.",
+        "The new subjects are <code>matchAll</code>, which finds all matches, and <code>DOMParser</code>, which gives the text of HTML and reads XML. The tool also uses <code>await</code> in a loop, for one page at a time.",
         "{{open}}",
         "Read <a href=\"/tutorials/web/make-request/\">Make Request</a> first. It explains <code>fetch()</code> and CORS.",
     ],
     "steps": [
-        ("Which pages can we read?", """
-            <p>The same rule as in Make Request: <code>fetch()</code> can read every page on the same site as our tool, but pages on other sites only if the server allows it with CORS. Most websites don't. So the tool is best for searching your own site, and APIs that allow CORS. The <a href="#firefox-add-on">Firefox add-on</a> version can read any page.</p>
+        ("The pages that the tool can read", """
+            <p>The rule is the same as in Make Request. <code>fetch()</code> can read all the pages on the same site as the tool. It can read pages on other sites only if the server permits it with CORS. Most websites do not. For this reason, the tool is best for your own site, and for APIs that permit CORS. The <a href="#firefox-add-on">Firefox add-on</a> version can read all pages.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>page-search.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Two radio buttons choose where the pages come from, and each choice has its own part of the form:</p>
+            <p>Make <code>page-search.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. Two radio buttons select the source of the pages. Each source has its own part of the form. This is the HTML:</p>
             <pre><code class="language-html">&lt;form id="form"&gt;
               &lt;p&gt;
                 Pages from:
@@ -51,10 +52,11 @@ SPEC = {
 
             &lt;p id="summary"&gt;&lt;/p&gt;
             &lt;ul id="results"&gt;&lt;/ul&gt;</code></pre>
-            <p>Radio buttons with the same <code>name</code> belong together: checking one unchecks the others. The <code>hidden</code> attribute hides the sitemap part to begin with.</p>
-            <p>Load has <code>type="button"</code>. A button inside a form is a submit button if you don't say otherwise, and then Load would start the search.</p>
+            <p>Radio buttons with the same <code>name</code> are a group. When you select one button, the other buttons become clear. At the start, the <code>hidden</code> attribute hides the sitemap part.</p>
+            <p>Load has <code>type="button"</code>. Usually, a button in a form is a submit button. Without <code>type="button"</code>, Load starts the search.</p>
         """),
-        ("Step 2: Switch between the two", """
+        ("Step 2: Change between the two sources", """
+            <p>This code shows the part for the selected source:</p>
             <pre><code class="language-javascript">function source() {
                 return form.elements.source.value;
             }
@@ -63,9 +65,10 @@ SPEC = {
                 listPart.hidden = source() !== "list";
                 sitemapPart.hidden = source() !== "sitemap";
             });</code></pre>
-            <p><code>form.elements.source</code> is the group of radio buttons named <code>source</code>, and its <code>value</code> is the value of the one that is checked. The <code>change</code> event bubbles up from every field to the form, so one listener on the form is enough. Setting <code>hidden</code> to <code>true</code> or <code>false</code> hides or shows an element.</p>
+            <p><code>form.elements.source</code> is the group of radio buttons with the name <code>source</code>. Its <code>value</code> is the value of the selected button. The <code>change</code> event goes up from each field to the form. For this reason, one listener on the form is sufficient. When <code>hidden</code> is <code>true</code>, the browser hides the element. When it is <code>false</code>, the browser shows it.</p>
         """),
         ("Step 3: Read a list of URLs", """
+            <p>This function reads the list of URLs:</p>
             <pre><code class="language-javascript">function readUrls(text) {
                 const urls = [];
                 text.split(/\\s+/).forEach(function (part) {
@@ -83,10 +86,12 @@ SPEC = {
                 });
                 return urls;
             }</code></pre>
-            <p><code>split(/\\s+/)</code> splits on any run of spaces, tabs and newlines, so one per line, or several on a line, both work. <code>new URL(part, location.href)</code> reads the address, and the second argument is the base for addresses without a site: <code>/tools/</code> becomes <code>https://www.anderswik.se/tools/</code>. It throws an error if the text can't be an address, and then we skip it. <code>includes</code> stops the same page from being searched twice.</p>
+            <p><code>split(/\\s+/)</code> cuts the text at each group of spaces, tabs and new lines. For this reason, you can write one URL on each line, or many URLs on a line.</p>
+            <p><code>new URL(part, location.href)</code> reads the address. The second argument is the base for addresses without a site. For example, <code>/tools/</code> becomes <code>https://www.anderswik.se/tools/</code>. If the text cannot be an address, <code>new URL</code> throws an error, and the code ignores the text. With <code>includes</code>, the code does not search the same page two times.</p>
         """),
-        ("Step 4: What is a sitemap?", """
-            <p>Most sites already have a list of their pages: the sitemap. It is there so search engines can find every page. It is usually at <code>/sitemap.xml</code>, and the address is often written in <code>/robots.txt</code>. It is XML, a format that looks like HTML but where you make up the tag names yourself:</p>
+        ("Step 4: Sitemaps", """
+            <p>Most sites have a list of their pages, which is the sitemap. With the sitemap, search engines can find all the pages.</p>
+            <p>The sitemap is usually at <code>/sitemap.xml</code>. Frequently, <code>/robots.txt</code> contains its address. The sitemap is XML. XML looks like HTML, but you make the names of the tags. This is a sitemap:</p>
             <pre><code class="language-xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
             &lt;urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"&gt;
               &lt;url&gt;
@@ -97,14 +102,14 @@ SPEC = {
                 &lt;loc&gt;https://example.com/about/&lt;/loc&gt;
               &lt;/url&gt;
             &lt;/urlset&gt;</code></pre>
-            <p>Every page is a <code>&lt;loc&gt;</code> (location) inside a <code>&lt;url&gt;</code>. A sitemap may only have 50,000 pages, so a big site has a <strong>sitemap index</strong> instead: a list of sitemaps, with the same <code>&lt;loc&gt;</code> tag:</p>
+            <p>Each page is a <code>&lt;loc&gt;</code> (location) in a <code>&lt;url&gt;</code>. A sitemap can have only 50,000 pages. For this reason, a large site has a <strong>sitemap index</strong>, which is a list of sitemaps with the same <code>&lt;loc&gt;</code> tag:</p>
             <pre><code class="language-xml">&lt;sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"&gt;
               &lt;sitemap&gt;&lt;loc&gt;https://example.com/sitemap-pages.xml&lt;/loc&gt;&lt;/sitemap&gt;
               &lt;sitemap&gt;&lt;loc&gt;https://example.com/sitemap-posts.xml&lt;/loc&gt;&lt;/sitemap&gt;
             &lt;/sitemapindex&gt;</code></pre>
         """),
         ("Step 5: Read the sitemap", """
-            <p><code>DOMParser</code> turns text into a document, the same kind of object as <code>document</code>. With <code>"application/xml"</code> it reads XML:</p>
+            <p><code>DOMParser</code> changes text into a document, the same type of object as <code>document</code>. With <code>"application/xml"</code>, it reads XML. This function reads a sitemap:</p>
             <pre><code class="language-javascript">function parseSitemap(xml) {
                 const doc = new DOMParser().parseFromString(xml, "application/xml");
                 if (doc.querySelector("parsererror")) {
@@ -119,9 +124,10 @@ SPEC = {
                 }
                 return { urls: locs, sitemaps: [] };
             }</code></pre>
-            <p>HTML is forgiving: the browser fixes a missing end tag and carries on. XML is strict, one mistake and the whole file is wrong. <code>parseFromString</code> doesn't throw an error then. It gives back a document with a <code>&lt;parsererror&gt;</code> element that describes the problem, so that is what we look for.</p>
-            <p><code>getElementsByTagName("loc")</code> finds every <code>&lt;loc&gt;</code>, wherever it is. <code>documentElement</code> is the outermost element, so its name tells if this is a <code>urlset</code> or a <code>sitemapindex</code>. We use <code>localName</code>, the name without a namespace prefix, since some sitemaps write <code>&lt;sm:sitemapindex&gt;</code>.</p>
-            <p>To read an index, we download each sitemap in it and add its pages:</p>
+            <p>HTML accepts errors. If an end tag is not there, the browser adds it and continues. XML does not accept errors. One error makes all the file incorrect.</p>
+            <p>Then <code>parseFromString</code> does not throw an error. It gives a document with a <code>&lt;parsererror&gt;</code> element, which describes the problem. For this reason, the code looks for that element.</p>
+            <p><code>getElementsByTagName("loc")</code> finds all the <code>&lt;loc&gt;</code> elements, at all locations. <code>documentElement</code> is the outermost element. Its name shows if this is a <code>urlset</code> or a <code>sitemapindex</code>. The code uses <code>localName</code>, which is the name without a namespace prefix, because some sitemaps have <code>&lt;sm:sitemapindex&gt;</code>.</p>
+            <p>To read an index, the code downloads each sitemap in it, and adds its pages:</p>
             <pre><code class="language-javascript">async function download(url) {
                 const response = await fetch(url);
                 if (!response.ok) {
@@ -139,12 +145,12 @@ SPEC = {
                 }
                 return urls;
             }</code></pre>
-            <p>For a normal sitemap, the loop does nothing and we get the pages. <code>concat</code> joins two lists into a new one.</p>
-            <p>Remember that a 404 is not an error to <code>fetch()</code>, see <a href="/tutorials/web/make-request/">Make Request</a>. Without the <code>response.ok</code> check, a missing sitemap would give us the text of a "Not found" page, which is not valid XML, and a confusing message. We use <code>download</code> for the pages too, so a missing page shows as failed.</p>
-            <p>The sitemap is downloaded with <code>fetch()</code>, so CORS applies to it as well: the sitemap of your own site works, other sites' sitemaps only if they allow it. You can always open a sitemap in the browser, copy it, and paste it into the text area. The pages in it still have to be readable, of course.</p>
+            <p>For a usual sitemap, the loop does nothing, and the result is the pages. <code>concat</code> joins two lists into a new list.</p>
+            <p>For <code>fetch()</code>, a 404 is not an error. See <a href="/tutorials/web/make-request/">Make Request</a>. Without the <code>response.ok</code> test, a sitemap that is not there gives the text of a "Not found" page. That text is not valid XML, and the message is not clear. The code also uses <code>download</code> for the pages, so the result for a page that is not there is "failed".</p>
+            <p>The code downloads the sitemap with <code>fetch()</code>, so CORS also applies. The sitemap of your own site works. The sitemaps of other sites work only if they permit CORS. But you can always open a sitemap in the browser, copy it, and paste it into the text area. The tool must also have access to the pages in the sitemap.</p>
         """),
         ("Step 6: Text, not HTML", """
-            <p>A search for <code>class</code> in the HTML of a page finds hundreds of <code>class="..."</code> attributes. Usually you want to search what the page <em>says</em>. <code>DOMParser</code> with <code>"text/html"</code> reads HTML, without showing it or running its scripts:</p>
+            <p>A search for <code>class</code> in the HTML of a page finds hundreds of <code>class="..."</code> attributes. Usually, you search the <em>text</em> of the page. <code>DOMParser</code> with <code>"text/html"</code> reads HTML. It does not show the HTML, and it does not run its scripts. This function gives the text of a page:</p>
             <pre><code class="language-javascript">function pageText(html) {
                 const doc = new DOMParser().parseFromString(html, "text/html");
                 doc.querySelectorAll("script, style, noscript, template").forEach(function (el) {
@@ -152,10 +158,11 @@ SPEC = {
                 });
                 return doc.body.textContent.replace(/\\s+/g, " ");
             }</code></pre>
-            <p><code>textContent</code> is all the text inside an element, without tags. But it includes the code inside <code>&lt;script&gt;</code> and <code>&lt;style&gt;</code>, so we remove those first. HTML is full of line breaks and indentation, so <code>replace(/\\s+/g, " ")</code> turns every run of white space into one space. Then <code>Hello&lt;br&gt;\\n    world</code> can be found with <code>Hello world</code>.</p>
-            <p>The checkbox lets you search the raw HTML too, to find things like a link to an old address in an <code>href</code>.</p>
+            <p><code>textContent</code> is all the text in an element, without tags. But it includes the code in <code>&lt;script&gt;</code> and <code>&lt;style&gt;</code>. For this reason, the code first removes these elements. HTML has many line breaks and indents. <code>replace(/\\s+/g, " ")</code> changes each group of white space into one space. Then a search for <code>Hello world</code> finds <code>Hello&lt;br&gt;\\n    world</code>.</p>
+            <p>With the checkbox, you can also search the HTML. Then you can find, for example, a link to an old address in an <code>href</code>.</p>
         """),
-        ("Step 7: Find every match", """
+        ("Step 7: Find all matches", """
+            <p>This function finds all matches in a text:</p>
             <pre><code class="language-javascript">const regex = new RegExp(patternInput.value, "gi");
 
             function findMatches(text, regex) {
@@ -167,12 +174,12 @@ SPEC = {
                 }
                 return { total: total, counts: counts };
             }</code></pre>
-            <p><code>new RegExp(text, flags)</code> makes a regular expression from text that the user typed. It throws an error if the text is not a valid expression, like <code>(abc</code>, so <code>search()</code> puts it in a <code>try</code>. The flag <code>i</code> ignores upper and lower case, and <code>g</code> means "global": find every match, not only the first.</p>
-            <p><code>matchAll</code> needs the <code>g</code> flag, and gives every match one after the other. <code>match[0]</code> is the text that matched. We count each different text, so the result can say "Test ×3, test ×1" instead of a long list.</p>
-            <p>Why <code>matchAll</code> and not a loop with <code>regex.exec()</code>? A pattern like <code>a*</code> can match zero characters. An <code>exec</code> loop then finds the same empty match at the same place forever, and the page freezes. <code>matchAll</code> moves on by itself.</p>
+            <p><code>new RegExp(text, flags)</code> makes a regular expression from the text that the user typed. If the text is not a valid expression, for example <code>(abc</code>, it throws an error. For this reason, <code>search()</code> puts it in a <code>try</code>. The flag <code>i</code> ignores upper case and lower case. The flag <code>g</code> is "global", which finds all matches, not only the first match.</p>
+            <p><code>matchAll</code> must have the <code>g</code> flag. It gives all the matches, one after the other. <code>match[0]</code> is the text of the match. The code counts each different text. For this reason, the result can show "Test ×3, test ×1", and not a long list.</p>
+            <p>Why <code>matchAll</code> and not a loop with <code>regex.exec()</code>? A pattern such as <code>a*</code> can match zero characters. Then an <code>exec</code> loop finds the same empty match at the same location again and again, and the page stops. <code>matchAll</code> moves forward automatically.</p>
         """),
         ("Step 8: One page at a time", """
-            <p>First we get the list of pages, from the text area or from the sitemap. Reading a sitemap can fail, so it goes in a <code>try</code>:</p>
+            <p>First, the code makes the list of pages from the text area or from the sitemap. The sitemap can fail, so the code reads it in a <code>try</code>:</p>
             <pre><code class="language-javascript">let urls;
             try {
                 urls = source() === "list" ? readUrls(urlList.value) : await sitemapUrls(sitemapInput.value);
@@ -180,7 +187,7 @@ SPEC = {
                 summary.textContent = "Could not read the sitemap: " + error.message;
                 return;
             }</code></pre>
-            <p>From here on it doesn't matter where the list came from:</p>
+            <p>After this, the source of the list is not important. This code searches the pages:</p>
             <pre><code class="language-javascript">async function searchPage(url, regex) {
                 const html = await download(url);
                 const text = searchHtml.checked ? html : pageText(html);
@@ -196,36 +203,36 @@ SPEC = {
                     showFailed(rows[i], error);
                 }
             }</code></pre>
-            <p><code>await</code> inside a <code>for</code> loop waits for each page before it starts the next. That is slower than downloading all of them at once, but kind to the server: a hundred requests at the same moment can look like an attack, and get you blocked.</p>
-            <p>The <code>try</code> is inside the loop, so one page that fails doesn't stop the rest. The list of results is made before the loop, with "waiting" on every page, so you can see how far it has come.</p>
+            <p><code>await</code> in a <code>for</code> loop waits for each page before it starts the next page. This is slower than a download of all the pages at the same time, but it is better for the server. A hundred requests at the same time can look like an attack, and the server can block you.</p>
+            <p>The <code>try</code> is in the loop. For this reason, if one page fails, the search continues with the other pages. The code makes the list of results before the loop, with "waiting" for each page. Then you can see the progress.</p>
         """),
     ],
     "test": [
     ],
     "test_intro": """
             <ul>
-                <li>Search <code>https://jsonplaceholder.typicode.com/posts/1</code> and <code>https://jsonplaceholder.typicode.com/posts/2</code> for <code>\\bsunt\\b</code>. That API allows CORS, so it works from anywhere.</li>
-                <li>Add <code>https://example.com/</code>. It fails, since example.com doesn't allow CORS.</li>
-                <li>Switch to sitemap, paste this, and search for <code>\\bsunt\\b</code> again. It finds the same matches:
+                <li>Search <code>https://jsonplaceholder.typicode.com/posts/1</code> and <code>https://jsonplaceholder.typicode.com/posts/2</code> for <code>\\bsunt\\b</code>. That API permits CORS, so it works from all sites.</li>
+                <li>Add <code>https://example.com/</code>. It fails, because example.com does not permit CORS.</li>
+                <li>Select sitemap, paste this text, and search for <code>\\bsunt\\b</code> again. Make sure that the tool finds the same matches:
                   <pre><code class="language-xml">&lt;urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"&gt;
               &lt;url&gt;&lt;loc&gt;https://jsonplaceholder.typicode.com/posts/1&lt;/loc&gt;&lt;/url&gt;
               &lt;url&gt;&lt;loc&gt;https://jsonplaceholder.typicode.com/posts/2&lt;/loc&gt;&lt;/url&gt;
             &lt;/urlset&gt;</code></pre></li>
-                <li>Remove the last <code>&gt;</code>. The count says it is not valid XML.</li>
-                <li>Put the finished page on a web server with some other pages, a sitemap index and two sitemaps, and load the index. Both sitemaps are read.</li>
-                <li>Search for <code>(abc</code>. You get an error message, not a broken page.</li>
+                <li>Remove the last <code>&gt;</code>. Make sure that the count shows that the XML is not valid.</li>
+                <li>Put the complete page on a web server with some other pages, a sitemap index and two sitemaps. Load the index. Make sure that the tool reads the two sitemaps.</li>
+                <li>Search for <code>(abc</code>. Make sure that you see an error message, and that the page continues to work.</li>
               </ul>
         """,
     "try": [
-        "Show a little of the text around each match, like a search engine does. <code>match.index</code> is where the match starts.",
-        "Search two or three pages at the same time, to make it faster without flooding the server.",
-        "Read <code>&lt;lastmod&gt;</code> from the sitemap too, and only search pages changed after a date.",
-        "Find the sitemap by itself: download <code>/robots.txt</code> and look for a line that starts with <code>Sitemap:</code>.",
-        "Follow the links on each page, to search a whole site from just its front page.",
+        "Show a small part of the text around each match, as a search engine does. <code>match.index</code> is the start of the match.",
+        "Search two or three pages at the same time. This makes the search faster, and the server does not receive too many requests.",
+        "Also read <code>&lt;lastmod&gt;</code> from the sitemap. Search only the pages that changed after a date.",
+        "Find the sitemap automatically. Download <code>/robots.txt</code>, and find a line that starts with <code>Sitemap:</code>.",
+        "Follow the links on each page. Then you can search a full site from only its front page.",
     ],
     "after": [
-        ("Pages that are made by JavaScript: a frame", """
-            <p><code>fetch()</code> gives you the HTML the server sends. Some pages are almost empty HTML, and JavaScript fills them in when they are shown. To search those, the <a href="/tools/page-search/">version on this site</a> can load each page in an <code>&lt;iframe&gt;</code> instead, wait a little, and read what it shows:</p>
+        ("Pages that JavaScript makes: a frame", """
+            <p><code>fetch()</code> gives the HTML from the server. Some pages are almost empty HTML, and JavaScript fills them when they show. To search these pages, the <a href="/tools/page-search/">version on this site</a> can load each page in an <code>&lt;iframe&gt;</code>. Then it waits a short time, and reads the text on the page:</p>
             <pre><code class="language-javascript">loader.onload = function () {
                 setTimeout(function () {
                     const doc = loader.contentDocument;
@@ -234,30 +241,30 @@ SPEC = {
                 }, delay);
             };
             loader.src = url;</code></pre>
-            <p><code>contentDocument</code> is the document inside the frame. But the browser only gives it to you if the page in the frame is from the <strong>same site</strong>. For any other site it is <code>null</code>, whatever the server says, and CORS doesn't change that. If it didn't work that way, any site could open your webmail in a hidden frame and read it. So the frame only works for your own site, and the tool checks that before loading a page:</p>
+            <p><code>contentDocument</code> is the document in the frame. But the browser gives it only if the page in the frame is from the <strong>same site</strong>. For all other sites, it is <code>null</code>, and CORS does not change this. Without this rule, all sites can open your webmail in a hidden frame and read it. For this reason, the frame works only for your own site. The tool examines the site before it loads a page:</p>
             <pre><code class="language-javascript">if (new URL(url).origin !== location.origin) {
                 // can't be read in a frame, use fetch instead
             }</code></pre>
-            <p>An <strong>origin</strong> is the scheme, host and port together, like <code>https://www.anderswik.se</code>. Note that <code>https://anderswik.se</code> and <code>https://www.anderswik.se</code> are different origins.</p>
+            <p>An <strong>origin</strong> is the scheme, the host and the port together, for example <code>https://www.anderswik.se</code>. <code>https://anderswik.se</code> and <code>https://www.anderswik.se</code> are different origins.</p>
         """),
         ("The version on this site", """
-            <p><a href="/tools/page-search/">Page Search on this site</a> also:</p>
+            <p><a href="/tools/page-search/">Page Search on this site</a> also has these functions:</p>
             <ul>
-                <li>Has a Stop button and a progress bar.</li>
-                <li>Takes flags for the regular expression, so you can turn off "ignore case".</li>
-                <li>Loads the sitemap by itself if you press Search with only an address.</li>
-                <li>Skips sitemaps in an index that can't be read, and says which, instead of stopping. It reads at most 50 sitemaps from an index, so a huge site doesn't take forever.</li>
-                <li>Has a limit, so you can try your search on the first 10 pages before you search them all.</li>
-                <li>Remembers the form in <code>localStorage</code>, the same way as <a href="/tutorials/web/checklist/">Checklist</a>.</li>
-                <li>Saves the results as a CSV file you can open in a spreadsheet.</li>
+                <li>A Stop button and a progress bar.</li>
+                <li>Flags for the regular expression. For this reason, you can turn off "ignore case".</li>
+                <li>If you push Search with only an address, it loads the sitemap automatically.</li>
+                <li>If it cannot read a sitemap in an index, it ignores that sitemap, and shows its name. It does not stop. It reads a maximum of 50 sitemaps from an index. Then a very large site does not take too much time.</li>
+                <li>A limit. Do a test of your search on the first 10 pages. Then search all the pages.</li>
+                <li>It keeps the form in <code>localStorage</code>, in the same way as <a href="/tutorials/web/checklist/">Checklist</a>.</li>
+                <li>It saves the results as a CSV file, which you can open in a spreadsheet.</li>
               </ul>
-            <p>The CSV is made the same way as the export in <a href="/tutorials/web/make-request/#history-and-library">Make Request</a>, with a <code>Blob</code>. Text with a comma, a quote or a line break in it goes inside quotes, with each quote doubled:</p>
+            <p>The code makes the CSV in the same way as the export in <a href="/tutorials/web/make-request/#history-and-library">Make Request</a>, with a <code>Blob</code>. Text with a comma, a quote or a line break goes in quotes. Each quote in the text becomes two quotes:</p>
             <pre><code class="language-javascript">function csvCell(text) {
                 return /[",\\n\\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
             }</code></pre>
         """),
         ("Any site: the Firefox add-on", """
-            <p>Like <a href="/tutorials/web/make-request/#firefox-add-on">Make Request</a>, Page Search is also a Firefox add-on with permission for every site, and in the add-on <code>fetch()</code> can read any page and sitemap. The frame still only works for pages from the add-on itself, so in the add-on, always use Download.</p>
+            <p>Page Search is also a Firefox add-on with permission for all sites, as <a href="/tutorials/web/make-request/#firefox-add-on">Make Request</a> is. In the add-on, <code>fetch()</code> can read all pages and sitemaps. The frame works only for pages from the add-on. For this reason, in the add-on, always use Download.</p>
         """, "firefox-add-on"),
         "try",
     ],

@@ -7,69 +7,71 @@ SPEC = {
                  "pointer events", "multi-touch", "two players", "fixed time step", "substeps", "computer player",
                  "bank shot", "web audio"],
     "intro": [
-        "Air hockey is played on a table that blows air through tiny holes, so the puck floats and glides with almost no friction. Each player has a mallet, and tries to hit the puck into the other player's goal. The first to 7 goals wins.",
-        "The bouncing comes from <a href=\"/tutorials/web/pool/\">Pool</a> and <a href=\"/tutorials/web/novuss/\">Novuss</a>, but here the things that hit the puck are moved by your hand, not by the physics. That gives two new problems: a mallet that moves fast must send the puck off fast, and it must not jump over the puck between two frames. You play the computer, or a friend on the same phone, each with a finger in their own half.",
+        "The table for air hockey blows air through very small holes. For this reason, the puck floats and glides with almost no friction. Each player has a mallet, and hits the puck into the goal of the other player. The first player with 7 goals wins.",
+        "The bounce comes from <a href=\"/tutorials/web/pool/\">Pool</a> and <a href=\"/tutorials/web/novuss/\">Novuss</a>. But here your hand moves the mallets, not the physics. This gives two new problems. A mallet that moves fast must send the puck off fast. It also must not jump over the puck between two frames.",
+        "You play against the computer, or against a friend on the same phone. Each player has a finger in their own half.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>air-hockey.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The table is one tall canvas, with the score above it:</p>
+            <p>Make <code>air-hockey.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The table is one tall canvas, with the score above it. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p><code>touch-action: none</code> stops a finger on the table from scrolling the page, and <code>cursor: none</code> hides the mouse pointer: your mallet is the pointer.</p>
+            <p><code>touch-action: none</code> stops the scroll of the page when a finger is on the table. <code>cursor: none</code> hides the mouse pointer, because your mallet is the pointer. This is the CSS:</p>
             <pre><code class="language-css">{{css:canvas}}</code></pre>
         """),
         ("Step 2: The mallets follow your hand", """
-            <p>Each mallet has a <code>target</code>, where its player wants it. The mouse or a finger sets the target, but a mallet must stay in its own half:</p>
+            <p>Each mallet has a <code>target</code>, the position for it from its player. The mouse or a finger sets the target, but a mallet must stay in its own half:</p>
             <pre><code class="language-javascript">{{fn:keepInHalf}}</code></pre>
-            <p>Every update the mallet moves towards its target, but never more than a set distance. The distance it moved is its speed, which the puck needs in Step 4:</p>
+            <p>In each update, the mallet moves toward its target, but never more than a set distance. The distance that it moved is its speed. The puck uses it in Step 4:</p>
             <pre><code class="language-javascript">{{fn:moveMallet}}</code></pre>
-            <p>With a friend, two fingers move at once. Every finger has its own <code>pointerId</code>, so the game remembers which mallet each finger moves: the one in the half it first touched. A finger that slides over the middle line still moves the same mallet, which stays at the line:</p>
+            <p>With a friend, two fingers move at the same time. Each finger has its own <code>pointerId</code>. For this reason, the game keeps the mallet for each finger. This is the mallet in the half that the finger touched first. A finger that slides over the middle line continues to move the same mallet. The mallet stays at the line:</p>
             <pre><code class="language-javascript">{{fn:malletFor}}</code></pre>
         """),
         ("Step 3: The puck and the rails", """
-            <p>The puck moves by its speed and bounces off the rails, losing a little speed each time. The end rails have an opening, the goal, where the puck goes through:</p>
+            <p>The puck moves by its speed and bounces off the rails. At each bounce, it loses a little speed. The end rails have an opening, the goal, where the puck goes through:</p>
             <pre><code class="language-javascript">{{fn:rails}}</code></pre>
-            <p>The puck bounces only off a rail it moves <em>into</em>. A puck that is already moving away is left alone, or one pushed against a rail would bounce back and forth there.</p>
+            <p>The puck bounces only off a rail that it moves <em>into</em>. The code does not change a puck that moves away. If it did, a puck that you push against a rail bounces back and forward there.</p>
         """),
-        ("Step 4: A hit from a moving mallet", """
-            <p>In Pool, two balls push each other. Here the puck can't push a mallet: the player holds it. So for the puck, a mallet is like a wall that moves. The trick is to look at the hit from the mallet, as if you rode on it. From there, the puck comes at a still wall, and simply bounces. Back at the table, the mallet's own speed is added again:</p>
+        ("Step 4: A hit from a mallet that moves", """
+            <p>In Pool, two balls push each other. Here, the puck cannot push a mallet, because the player holds it. For this reason, for the puck, a mallet is a wall that moves. The method is to look at the hit from the mallet, as if you ride on it. From there, the puck comes at a wall that stands still, and bounces. Back on the table, the code adds the speed of the mallet again:</p>
             <pre><code class="language-javascript">{{fn:hitRound}}</code></pre>
-            <p><code>closing</code> is how fast the puck comes at the mallet, seen from the mallet. A still puck, hit by a mallet moving at 10, comes at it at 10 and bounces off at 9, which on the table is 9 + 10 = 19. That's why a fast swing makes a hard shot. The same function does the goal posts: a "mallet" of size 0 that never moves.</p>
+            <p><code>closing</code> is the speed of the puck toward the mallet, as seen from the mallet. A mallet at speed 10 hits a puck that stands still. Seen from the mallet, the puck comes at 10 and bounces off at 9. On the table, this is 9 + 10 = 19. For this reason, a fast swing makes a hard shot. The same function does the goal posts, as a "mallet" of size 0 that never moves.</p>
         """),
         ("Step 5: Small steps", """
-            <p>A mallet can move 26 pixels in one update, and the puck 22, but the two touch only within 44 pixels of each other. In one big step, they could pass right through each other. So the puck moves in 4 small steps per update, and each time the mallets are put part of the way along their move:</p>
+            <p>A mallet can move 26 pixels in one update, and the puck 22. But they touch only when they are less than 44 pixels apart. In one large step, they can go through each other. For this reason, the puck moves in 4 small steps in each update. At each small step, the code puts the mallets part of the distance along their movement:</p>
             <pre><code class="language-javascript">{{js:// Where the mallets were, then move them.|=    }}}</code></pre>
-            <p>One more case: you press the puck into a corner with your mallet. The puck can't move, so the mallet must stop. After each update, a mallet that overlaps the puck is pushed back out:</p>
+            <p>There is one more case. You push the puck into a corner with your mallet. The puck cannot move, so the mallet must stop. After each update, the code pushes a mallet that overlaps the puck back out:</p>
             <pre><code class="language-javascript">{{js:// A puck trapped against a rail stops a mallet|=    });}}</code></pre>
         """),
         ("Step 6: The computer", """
-            <p>The computer moves its mallet like you do, by setting its target, only slower: 5, 9 or 14 pixels an update for easy, medium and hard. It works out a new target every update on hard, but only every 12th on easy, so it reacts late. Where it wants to be depends on the puck:</p>
+            <p>The computer moves its mallet as you do, with its target, but slower. This is 5, 9 or 14 pixels in each update for easy, medium and hard. On hard, it calculates a new target in each update. On easy, it does this only in each 12th update, so it reacts late. The puck sets its target:</p>
             <pre><code class="language-javascript">{{fn:computerTarget}}</code></pre>
-            <p>To shoot, it first gets behind the puck, on the line from where it aims, and then strikes through it. A puck racing at its goal is blocked, not chased: it works out where the puck will cross in front of the goal, folding the line back where it would bounce off a side rail:</p>
+            <p>To shoot, it first goes behind the puck, on the line from its aim, and then hits through the puck. It blocks a puck that moves fast toward its goal, and does not follow it. It calculates where the puck crosses in front of the goal. Where the puck bounces off a side rail, it folds the line back:</p>
             <pre><code class="language-javascript">{{fn:guardPoint}}</code></pre>
-            <p>Aiming straight at the goal is easy to block, so the computer picks one of three shots: at the side of your goal away from your mallet, or off one of the side rails. For a bank shot it aims at the goal as seen in the rail, like in a mirror: the puck bounces off the rail and goes on to the real goal. The easier levels miss by up to 35 or 70 pixels:</p>
+            <p>It is easy to block a shot straight at the goal. For this reason, the computer selects one of three shots. It aims at the side of your goal away from your mallet, or off one of the side rails. For a bank shot, it aims at the goal as seen in the rail, as in a mirror. The puck bounces off the rail and continues to the real goal. The easier levels miss by up to 35 or 70 pixels:</p>
             <pre><code class="language-javascript">{{fn:pickAim}}</code></pre>
-            <p>After each hit, it steps aside for a moment, so that a puck that bounces back off the rail doesn't get stuck between it and the rail. When the computers played each other, the hard one beat the easy one 7–0 and 7–1.</p>
+            <p>After each hit, it moves to the side for a short time. For this reason, a puck that bounces back off the rail does not stay between the mallet and the rail. When the computers played against each other, the hard computer won against the easy computer 7–0 and 7–1.</p>
         """),
         ("Step 7: Goals", """
-            <p>When the puck goes through an opening, the other player scores. The puck goes to the player who let the goal in, as in a real game:</p>
+            <p>When the puck goes through an opening, the other player scores. The puck goes to the player who did not stop the goal, as in a real game:</p>
             <pre><code class="language-javascript">{{fn:goal}}
 
 {{fn:serve}}</code></pre>
-            <p>The phase <code>"goal"</code> stops the game for a moment, while "GOAL!" shows on the table.</p>
+            <p>The phase <code>"goal"</code> stops the game for a short time, while "GOAL!" shows on the table.</p>
         """),
     ],
     "test": [
-        "Hold the mallet still and let the puck hit it: it should bounce off. Then swing at a still puck: the faster the swing, the harder the shot.",
-        "Swing as fast as you can at the puck: it should never pass through the mallet.",
-        "Press the puck into a corner with your mallet: neither should go into the other or out of the table.",
-        "Try to move your mallet over the middle line: it should stop there.",
-        "Play the hard computer, then the easy one: easy should be slower to react, and miss more.",
-        "On a phone, pick a friend and play with two fingers at once, one in each half.",
+        "Hold the mallet still, and wait until the puck hits it. Make sure that the puck bounces off.",
+        "Swing at a puck that stands still. Make sure that a faster swing gives a harder shot.",
+        "Swing at the puck as fast as possible. Make sure that it never goes through the mallet.",
+        "Push the puck into a corner with your mallet. Make sure that they do not overlap, and stay on the table.",
+        "Move your mallet over the middle line. Make sure that it stops there.",
+        "Play against the hard computer, and then the easy computer. Make sure that easy reacts slower, and misses more.",
+        "On a phone, select a friend. Play with two fingers at the same time, one in each half.",
     ],
     "try": [
-        "Let the puck spin: a puck hit on its side could curve a little, like in real air hockey.",
-        "Add a power-up that sometimes appears on the table: a wider goal for the other player, or two pucks at once.",
-        "Make the hard computer learn: count which of the three shots scores best against you, and pick that one more often.",
+        "Make the puck spin. A puck that you hit on its side curves a little, as in real air hockey.",
+        "Add a power-up that sometimes comes on the table. This is a wider goal for the other player, or two pucks at the same time.",
+        "Make the hard computer learn. Count which of the three shots scores best against you, and select that shot more often.",
     ],
-    "app": "Air Hockey is played with a finger or the mouse, so it works well on a phone, and with a friend on a tablet.",
+    "app": "You play Air Hockey with a finger or the mouse. For this reason, it works well on a phone, and with a friend on a tablet.",
 }
