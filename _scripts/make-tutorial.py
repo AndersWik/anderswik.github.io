@@ -24,7 +24,8 @@ A spec is a Python file with one dict, SPEC:
     slug           the tutorial's address, and the game, as in assets/<slug>/
     game           the game, when its slug is not the tutorial's (optional)
     page           the app's page, if not pages/games/<game>.html, like
-                   pages/tools/<game>.html for a tool (optional)
+                   pages/tools/<game>.html for a tool, or
+                   pages/screensavers/<game>.html (optional)
     number         its place in the chapter, like "15"
     chapter        "06" (the default) or another chapter, like "07"
     chapter_title  "Casino games" (the default), "Board games", ...

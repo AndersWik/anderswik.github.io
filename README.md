@@ -51,7 +51,8 @@ It never draws over icons that are there, unless you add `--force`.
 
 ### Game thumbnails
 
-The pictures on the Games page are `assets/images/games/<slug>.webp`, 240 x 180.
+The pictures on the Games page are `assets/images/games/<slug>.webp`, 240 x 180,
+and on the Screensavers page `assets/images/screensavers/<slug>.webp`.
 To take one again, from the game as it looks now (needs Firefox):
 
 ```bash

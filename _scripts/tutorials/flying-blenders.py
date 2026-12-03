@@ -1,7 +1,7 @@
 """The tutorial for flying-blenders. Build it with: python3 _scripts/make-tutorial.py flying-blenders"""
 
 SPEC = {
-    "slug": "flying-blenders", "number": "01", "title": "Flying Blenders",
+    "slug": "flying-blenders", "page": "pages/screensavers/flying-blenders.html", "number": "01", "title": "Flying Blenders",
     "chapter": "15", "chapter_title": "Screensavers",
     "keywords": ["javascript", "screensaver", "canvas", "Fullscreen API", "Screen Wake Lock API", "devicePixelRatio",
                  "requestAnimationFrame", "depth", "clip", "Path2D", "translate", "rotate", "localStorage",

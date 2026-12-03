@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Take the thumbnail for a game on the Games page: a screenshot of the game in
-a headless Firefox, cropped to the title and the top of the board, and saved
-as assets/images/games/<slug>.webp (240 x 180).
+Take the thumbnail for a game on the Games page, or a screensaver on the
+Screensavers page: a screenshot of the page in a headless Firefox, cropped to
+the title and the top of the board, and saved as
+assets/images/<section>/<slug>.webp (240 x 180), where the section is games
+or screensavers, the folder in pages/ that has the page.
 
     python3 _scripts/make-thumbnail.py fia                  one game
     python3 _scripts/make-thumbnail.py ludo fia reversi     several games
@@ -19,7 +21,7 @@ functions, like play(row, col).
 
 How it works:
 
-  1. Makes a page from pages/games/<slug>.html: the site's style.css, the
+  1. Makes a page from pages/<section>/<slug>.html: the site's style.css, the
      game's css and js from the front matter, and the HTML in <div class="game">.
      That is the real game page, without the site header and footer.
   2. Serves it on localhost from a temporary folder with links to css/ and
@@ -50,7 +52,7 @@ import yaml
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "assets/images/games"
+SECTIONS = ["games", "screensavers"]   # folders in pages/, and in assets/images/
 
 WINDOW = (560, 800)          # the browser window, in pixels
 CROP_WIDTH = 460             # the part of the card to keep, 4:3, or less if the card is narrower
@@ -59,11 +61,17 @@ THUMBNAIL = (240, 180)
 PAGE_COLOR = "#f0f0f0"       # the grey around the card
 
 
+def section_of(slug):
+    """The section the page is in: games or screensavers."""
+    for section in SECTIONS:
+        if (ROOT / "pages" / section / f"{slug}.html").is_file():
+            return section
+    sys.exit(f"{slug}: there is no pages/<{'|'.join(SECTIONS)}>/{slug}.html")
+
+
 def read_page(slug):
     """The front matter (a dict) and the HTML of a game's page."""
-    path = ROOT / "pages/games" / f"{slug}.html"
-    if not path.is_file():
-        sys.exit(f"{slug}: there is no pages/games/{slug}.html")
+    path = ROOT / "pages" / section_of(slug) / f"{slug}.html"
     match = re.match(r"^---\n(.*?)\n---\n(.*)$", path.read_text(encoding="utf-8"), re.S)
     if not match:
         sys.exit(f"{path}: no front matter")
@@ -168,7 +176,7 @@ def crop(png, wanted_width=CROP_WIDTH):
 
 def main():
     parser = argparse.ArgumentParser(description="Take the Games page thumbnail for one or more games.")
-    parser.add_argument("slugs", nargs="+", help="games, as in pages/games/<slug>.html")
+    parser.add_argument("slugs", nargs="+", help="games or screensavers, as in pages/games/<slug>.html or pages/screensavers/<slug>.html")
     parser.add_argument("--moves", help="JavaScript to run before the screenshot, for one game")
     parser.add_argument("--width", type=int, default=CROP_WIDTH,
                         help=f"how wide a part of the card to keep, in pixels (default {CROP_WIDTH})")
@@ -183,7 +191,7 @@ def main():
         with tempfile.TemporaryDirectory() as folder:
             png = screenshot(slug, args.moves, Path(folder))
             thumbnail = crop(png, args.width)
-        target = OUT / f"{slug}.webp"
+        target = ROOT / "assets/images" / section_of(slug) / f"{slug}.webp"
         thumbnail.save(target, quality=85)
         print(f"{slug:26} {target.relative_to(ROOT)}")
 
