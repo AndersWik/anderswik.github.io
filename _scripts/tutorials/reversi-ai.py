@@ -7,12 +7,12 @@ SPEC = {
     "keywords": ["javascript", "game", "board game", "computer player", "ai", "minimax", "greedy", "weights", "undo", "pass"],
     "keep_finished": True,
     "intro": [
-        "The same game as <a href=\"/tutorials/web/reversi/\">Reversi</a>, but white can be played by the computer. The easy computer takes the move that flips the most pieces. The hard one looks four moves ahead, and knows which squares on the board are worth having.",
-        "Start from your Reversi page. Taking turns with the computer works exactly as in <a href=\"/tutorials/web/four-in-a-row-ai/\">Four in a Row vs computer</a>, and the hard computer uses the same minimax. This tutorial is mostly about why the move that flips the most pieces is often a bad move.",
+        "This is the same game as <a href=\"/tutorials/web/reversi/\">Reversi</a>, but the computer can play white. The easy computer takes the move that turns over the most pieces. The hard computer looks four moves ahead, and uses the squares on the board that have a high value.",
+        "Start from your Reversi page. The turns with the computer work exactly as in <a href=\"/tutorials/web/four-in-a-row-ai/\">Four in a Row vs computer</a>, and the hard computer uses the same minimax. This tutorial mostly explains why the move that turns over the most pieces is frequently a bad move.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Add the same drop-down list as in Four in a Row vs computer under the New game button:</p>
+            <p>Below the New game button, add the same drop-down list as in Four in a Row vs computer:</p>
             <pre><code class="language-html">&lt;p&gt;
               &lt;label for="mode"&gt;Play against:&lt;/label&gt;
               &lt;select id="mode"&gt;
@@ -22,18 +22,19 @@ SPEC = {
               &lt;/select&gt;
             &lt;/p&gt;</code></pre>
         """),
-        ("Step 2: Taking turns", """
+        ("Step 2: Turns", """
             <p>This is the same as in Four in a Row vs computer:</p>
             <ul>
-                <li><code>isComputersTurn()</code> is true when the mode isn't "pvp" and it is white's turn.</li>
-                <li>A click on a square only plays if it isn't the computer's turn.</li>
-                <li>At the end of <code>nextTurn</code>, if the game goes on and it's the computer's turn, <code>computerTimer = setTimeout(computerMove, COMPUTER_DELAY)</code>.</li>
+                <li><code>isComputersTurn()</code> is true when the mode is not "pvp", and it is the turn of white.</li>
+                <li>A click on a square plays only if it is not the turn of the computer.</li>
+                <li>At the end of <code>nextTurn</code>, if it is the turn of the computer, the code sets <code>computerTimer = setTimeout(computerMove, COMPUTER_DELAY)</code>.</li>
                 <li><code>newGame</code> starts with <code>clearTimeout(computerTimer)</code>.</li>
-                <li>The hints aren't shown while the computer thinks.</li>
+                <li>The hints do not show while the computer calculates.</li>
               </ul>
-            <p>Passing needs no extra code. If you can't move, <code>nextTurn</code> keeps white as the player, and the computer simply moves again. In the first version, you could click during the computer's turn, and New game didn't cancel the computer's move, so it could land on the new board.</p>
+            <p>A pass does not have more code. If you cannot move, <code>nextTurn</code> keeps white as the player, and the computer moves again. In the first version, you can click during the turn of the computer. Also, New game does not cancel the move of the computer, so the move can occur on the new board.</p>
         """),
-        ("Step 3: Doing and undoing a move", """
+        ("Step 3: Do and undo a move", """
+            <p>These functions do and undo a move:</p>
             <pre><code class="language-javascript">function doMove(move, who) {
                 board[move.row][move.col] = who;
                 move.flips.forEach(function ([r, c]) {
@@ -47,9 +48,10 @@ SPEC = {
                     board[r][c] = other(who);
                 });
             }</code></pre>
-            <p>A move from <code>validMoves</code> already knows which pieces it flips. So undoing it is easy: empty the square, and flip those pieces back to the other color. <code>play</code> now uses <code>doMove</code> too.</p>
+            <p>A move from <code>validMoves</code> contains the pieces that it turns over. For this reason, it is easy to undo it. Make the square empty, and turn those pieces back to the other color. <code>play</code> now also uses <code>doMove</code>.</p>
         """),
         ("Step 4: The easy computer", """
+            <p>This function selects a move:</p>
             <pre><code class="language-javascript">function computerMove() {
                 const moves = validMoves(COMPUTER);
                 let best = moves[0];
@@ -70,11 +72,11 @@ SPEC = {
                 });
                 play(best.row, best.col);
             }</code></pre>
-            <p>The easy computer's score for a move is just how many pieces it flips. This is called a <strong>greedy</strong> computer: it always takes the most it can get right now. It is fun to play against, because it falls into traps.</p>
+            <p>For the easy computer, the score of a move is only the number of pieces that it turns over. The name of this type of computer is <strong>greedy</strong>. It always takes the most that it can have now. It is fun to play against it, because it falls into traps.</p>
         """),
         ("Step 5: Not all squares are equal", """
-            <p>In Reversi, a piece in a corner can never be flipped: there is no square beyond it to trap it from. Pieces on the edges are hard to flip. And the squares right next to a corner are dangerous: a piece there often lets the other player into the corner. Having many pieces in the middle of the game means little, because they flip back and forth.</p>
-            <p>So the hard computer gives every square a value:</p>
+            <p>In Reversi, a piece in a corner can never turn over. There is no square beyond it, so no piece can trap it. Pieces on the edges are difficult to turn over. The squares directly next to a corner are dangerous. A piece there frequently gives the corner to the other player. Many pieces in the middle of the game are not important, because they turn over again and again.</p>
+            <p>For this reason, the hard computer gives each square a value:</p>
             <pre><code class="language-javascript">const WEIGHTS = [
                 [100, -20, 10, 5, 5, 10, -20, 100],
                 [-20, -50, -2, -2, -2, -2, -50, -20],
@@ -85,9 +87,10 @@ SPEC = {
                 [-20, -50, -2, -2, -2, -2, -50, -20],
                 [100, -20, 10, 5, 5, 10, -20, 100]
             ];</code></pre>
-            <p>Laid out like that, the code looks like the board: 100 in the corners, -50 for the squares diagonally next to them. <code>scoreBoard()</code> adds up the values of the computer's squares and takes away the values of the human's.</p>
+            <p>In this form, the code looks like the board. The corners have 100, and the squares diagonally next to them have -50. <code>scoreBoard()</code> adds the values of the squares of the computer, and subtracts the values of the squares of the human.</p>
         """),
-        ("Step 6: Looking ahead", """
+        ("Step 6: Look ahead", """
+            <p>This is the search:</p>
             <pre><code class="language-javascript">function minimax(who, depth) {
                 const moves = validMoves(who);
                 if (moves.length === 0) {
@@ -108,23 +111,23 @@ SPEC = {
                 });
                 return best;
             }</code></pre>
-            <p>This is the minimax from Four in a Row vs computer, with two things that are special for Reversi:</p>
+            <p>This is the minimax from Four in a Row vs computer, with two special parts for Reversi:</p>
             <ul>
-                <li>If the player can't move, but the other one can, that is a pass: go on with the other player. A pass also uses up one depth, so the search always ends.</li>
-                <li>If neither can move, the game is over, and now the number of pieces is all that counts. Times 1000, so a win always beats any square values.</li>
+                <li>If the player cannot move, but the other player can, that is a pass. Then the search continues with the other player. A pass also uses one depth, so the search always ends.</li>
+                <li>If no player can move, the game ends. Then only the number of pieces counts. The code multiplies it by 1000, so a win always beats all square values.</li>
               </ul>
-            <p>Four moves deep is a few thousand boards, which takes a fraction of a second. Try changing <code>DEPTH</code> to 5 or 6 and feel the difference in strength and in waiting time.</p>
+            <p>Four moves deep is some thousand boards, which takes less than a second. Change <code>DEPTH</code> to 5 or 6, and see the difference in strength and in time.</p>
         """),
     ],
     "test": [
-        "Play the easy computer. Give it a chance to flip many pieces next to a corner, and then take the corner.",
-        "Try the same trap on the hard computer.",
-        "Get into a position where you can't move. The computer should move again.",
-        "Press New game while the computer is thinking.",
+        "Play against the easy computer. Give it a chance to turn over many pieces next to a corner, and then take the corner.",
+        "Use the same trap against the hard computer.",
+        "Go to a position where you cannot move. Make sure that the computer moves again.",
+        "While the computer calculates, push New game.",
     ],
     "try": [
-        "Change the weights and see if the computer gets better or worse.",
-        "Add \"mobility\" to <code>scoreBoard</code>: a point for each move the computer can make, minus one for each move the human can make. Having moves to choose from is worth a lot in Reversi.",
-        "Let the human choose to play white, so the computer starts.",
+        "Change the weights. Find if the computer becomes better or worse.",
+        "Add \"mobility\" to <code>scoreBoard</code>. Add a point for each possible move of the computer. Subtract one for each possible move of the human. In Reversi, many possible moves have a high value.",
+        "Make it possible for the human to play white. Then the computer starts.",
     ],
 }

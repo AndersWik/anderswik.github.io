@@ -6,12 +6,12 @@ SPEC = {
     "keywords": ["javascript", "game", "puzzle", "backtracking", "recursion", "inputs", "regex", "keyboard", "arrow keys", "unique solution"],
     "keep_finished": True,
     "intro": [
-        "Fill the board so that every row, every column and every 3 by 3 box has the numbers 1 to 9 once each. The page makes a new puzzle every game, in four difficulties, and helps you along: it lights up the row, column and box you are in, can check your numbers, and gives hints.",
-        "The interesting part is how the computer makes a puzzle. It fills a whole board by trying numbers and going back when it gets stuck. This is called <strong>backtracking</strong>. Then it takes numbers away, as long as the puzzle still has exactly one solution.",
+        "Fill the board so that each row, each column and each 3 by 3 box has the numbers 1 to 9, one time each. The page makes a new puzzle in each game, with four difficulties. It also helps you. It shows the row, the column and the box of the current square. It can examine your numbers, and it gives hints.",
+        "The most important part is how the computer makes a puzzle. It fills a full board. It tests numbers, and goes back when it cannot continue. The name of this is <strong>backtracking</strong>. Then it removes numbers, while the puzzle has exactly one solution.",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>sudoku.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>:</p>
+            <p>Make <code>sudoku.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Sudoku&lt;/h1&gt;
             &lt;label&gt;
               Difficulty
@@ -33,7 +33,7 @@ SPEC = {
             &lt;button type="button" id="hint"&gt;Hint&lt;/button&gt;
             &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
             &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;</code></pre>
-            <p>The number pad is for phones, where typing in a small square is fiddly. The last button has an empty <code>data-number</code>, which erases.</p>
+            <p>The number pad is for phones, because it is difficult to type in a small square. The last button has an empty <code>data-number</code>, which erases. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -113,9 +113,9 @@ SPEC = {
                 min-height: 1.5em;
                 font-size: 18px;
             }</code></pre>
-            <p>The thick lines between the 3 by 3 boxes come from the squares' <code>data-row</code> and <code>data-col</code> attributes. <code>.cell[data-col="2"]</code> means "a square whose <code>data-col</code> is 2", so columns 2 and 5 get a thick right border and rows 2 and 5 a thick bottom border. <code>caret-color: transparent</code> hides the blinking text cursor in the squares.</p>
+            <p>The thick lines between the 3 by 3 boxes come from the <code>data-row</code> and <code>data-col</code> attributes of the squares. <code>.cell[data-col="2"]</code> means "a square whose <code>data-col</code> is 2". For this reason, columns 2 and 5 have a thick right border, and rows 2 and 5 a thick bottom border. <code>caret-color: transparent</code> hides the text cursor in the squares.</p>
         """),
-        ("Step 2: Can a number go here?", """
+        ("Step 2: The rules for a number", """
             <pre><code class="language-javascript">function canPlace(board, row, col, num) {
                 for (let i = 0; i &lt; 9; i++) {
                     if (board[row][i] === num || board[i][col] === num) {
@@ -133,9 +133,9 @@ SPEC = {
                 }
                 return true;
             }</code></pre>
-            <p>These are all the rules of Sudoku. One loop checks the row and the column at the same time. For the box: <code>row % 3</code> is how far into its box the row is, so <code>row - row % 3</code> is the box's first row: 0, 3 or 6.</p>
+            <p>These are all the rules of Sudoku. One loop examines the row and the column at the same time. For the box, <code>row % 3</code> is the position of the row in its box. For this reason, <code>row - row % 3</code> is the first row of the box, 0, 3 or 6.</p>
         """),
-        ("Step 3: Filling a board by backtracking", """
+        ("Step 3: Fill a board by backtracking", """
             <pre><code class="language-javascript">function fillBoard(board) {
                 for (let row = 0; row &lt; 9; row++) {
                     for (let col = 0; col &lt; 9; col++) {
@@ -156,11 +156,12 @@ SPEC = {
                 }
                 return true;
             }</code></pre>
-            <p>Find the first empty square (0). Try the numbers 1 to 9 in random order. For each one that fits, put it in and ask <code>fillBoard</code> to fill the <strong>rest</strong> of the board, the same way. If that works, we are done. If it gets stuck, take the number out again and try the next one. If no number works here, return false: the square <em>before</em> this one must change, and the call that asked us will try its next number.</p>
-            <p>That is backtracking: go forward while you can, and step back when you are stuck. It sounds slow, but most numbers fit the first or second time, and a full board takes a few milliseconds. The random order makes every board different.</p>
+            <p>Find the first empty square (0). Test the numbers 1 to 9 in a random sequence. Put in each number that fits. Then <code>fillBoard</code> fills the <strong>other part</strong> of the board, in the same way. If that works, the board is complete. If not, remove the number and test the next number.</p>
+            <p>If no number works here, return false. Then the square <em>before</em> this square must change, and the call before this call tests its next number.</p>
+            <p>That is backtracking. Go forward while possible, and go back when you cannot continue. It sounds slow, but most numbers fit the first or second time. A full board takes some milliseconds. The random sequence makes each board different.</p>
         """),
         ("Step 4: Exactly one solution", """
-            <p>A good Sudoku has only one solution. So we take away numbers one by one, in random order, and after each one we count the solutions. If there is more than one, the number goes back:</p>
+            <p>A good Sudoku has only one solution. For this reason, the code removes numbers one at a time, in a random sequence. After each number, it counts the solutions. If there is more than one, the number goes back:</p>
             <pre><code class="language-javascript">for (const square of shuffle(squares)) {
                 if (filled &lt;= given) {
                     break;
@@ -176,11 +177,12 @@ SPEC = {
                 }
             }</code></pre>
             <p><code>squares</code> is the numbers 0 to 80, one for each square. <code>Math.floor(square / 9)</code> is the row and <code>square % 9</code> the column.</p>
-            <p><code>countSolutions</code> is backtracking again, but instead of stopping at the first solution it counts them. We only need to know if there is one or more than one, so it stops at <code>limit</code> = 2. It also has a trick to be fast: instead of the first empty square, it fills the empty square with the <em>fewest</em> possible numbers first. A square with only one possible number can't go wrong, and the search shrinks a lot.</p>
-            <p>Expert asks for only 25 numbers. If the puzzle runs out of numbers that can be taken away, it keeps a few more. That is why the comment at the top says the hard puzzles can end up with more.</p>
+            <p><code>countSolutions</code> is also backtracking. But it does not stop at the first solution. It counts them. The code must only find if there is one solution or more. For this reason, it stops at <code>limit</code> = 2.</p>
+            <p>It also has a method to be fast. It does not fill the first empty square first. It fills the empty square with the <em>fewest</em> possible numbers first. A square with only one possible number cannot be wrong, and the search becomes much smaller.</p>
+            <p>Expert asks for only 25 numbers. Sometimes the code cannot remove more numbers. Then the puzzle keeps some more numbers. For this reason, the comment at the top says that the hard puzzles can have more.</p>
         """),
         ("Step 5: The squares", """
-            <p>Each square is an <code>&lt;input&gt;</code>, so it can be typed in. The given numbers are <code>readOnly</code> with the class <code>given</code>. Typing goes through one function:</p>
+            <p>Each square is an <code>&lt;input&gt;</code>, so you can type in it. The given numbers are <code>readOnly</code> with the class <code>given</code>. All the typed text goes through one function:</p>
             <pre><code class="language-javascript">function setValue(cell, text) {
                 if (cell.readOnly) {
                     return;
@@ -190,24 +192,24 @@ SPEC = {
                 cell.classList.remove("wrong");
                 statusText.textContent = "";
             }</code></pre>
-            <p><code>/[^1-9]/g</code> is a regular expression for "every character that is not 1 to 9", like the ones in the <a href="/tutorials/web/url-encoder/">Developer tools</a>. They are replaced with nothing. Then <code>slice(-1)</code> keeps only the last digit, so typing a new number replaces the old one. The number pad calls the same function, with the button's <code>data-number</code>.</p>
-            <p>When a square gets the focus, <code>selectCell</code> lights up its row, column and box with <code>classList.toggle("related", ...)</code>. The arrow keys move between squares:</p>
+            <p><code>/[^1-9]/g</code> is a regular expression for "each character that is not 1 to 9", as in the <a href="/tutorials/web/url-encoder/">Developer tools</a>. The code removes these characters. Then <code>slice(-1)</code> keeps only the last digit. For this reason, a new number replaces the old number. The number pad runs the same function, with the <code>data-number</code> of the button.</p>
+            <p>When a square receives the focus, <code>selectCell</code> shows its row, column and box with <code>classList.toggle("related", ...)</code>. The arrow keys move between squares. This is the line:</p>
             <pre><code class="language-javascript">cells[(row + move[0] + 9) % 9][(col + move[1] + 9) % 9].focus();</code></pre>
-            <p><code>+ 9</code> and <code>% 9</code> make it wrap around: up from row 0 is row 8.</p>
+            <p><code>+ 9</code> and <code>% 9</code> make it go round. Up from row 0 is row 8.</p>
         """),
         ("Step 6: Check and hint", """
-            <p>We made the full solution first, so checking is easy: compare each filled square with <code>solution</code>, and mark the wrong ones red. A hint writes the right number in the chosen square, or in a random empty or wrong square, and locks it.</p>
+            <p>The code made the full solution first, so the examination is easy. Compare each full square with <code>solution</code>, and make the wrong squares red. A hint writes the correct number in the selected square, or in a random empty or wrong square. Then it locks the square.</p>
         """),
     ],
     "test": [
-        "Type a letter, and two digits. Only the last digit should stay.",
-        "Put in a wrong number and press Check. It should turn red.",
-        "Use Hint until the board is solved, then press Check.",
-        "Try Expert. The new board should still come in a moment.",
+        "Type a letter, and two digits. Make sure that only the last digit stays.",
+        "Put in a wrong number and push Check. Make sure that it becomes red.",
+        "Use Hint until the board is full, and then push Check.",
+        "Select Expert. Make sure that the new board comes in a short time.",
     ],
     "try": [
         "Add a clock, and save the best time for each difficulty in <code>localStorage</code>.",
-        "Let the player write small \"pencil marks\": several possible numbers in one square.",
-        "Light up every square with the same number as the chosen one.",
+        "Make it possible to write small \"pencil marks\". These are some possible numbers in one square.",
+        "Show all the squares with the same number as the selected square.",
     ],
 }

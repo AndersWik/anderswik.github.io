@@ -6,77 +6,79 @@ SPEC = {
     "keywords": ["javascript", "game", "cards", "31", "thirty-one", "scat", "blitz", "card game",
                  "computer player", "strategy", "CSS cards", "setTimeout", "Web Audio", "noise"],
     "intro": [
-        "31, also called Scat or Blitz, is a quick card game for two or more players. Everyone has three cards, and a hand is worth the points of its best suit: an ace 11, a picture card 10, and the rest their number. Take a card, throw a card, and knock when you think your hand is the best. The lower hand loses a life.",
-        "The cards are the same CSS cards as in <a href=\"/tutorials/web/blackjack/\">Blackjack</a> and <a href=\"/tutorials/web/crazy-eights/\">Crazy Eights</a>. The new parts are counting a hand by its best suit, a turn in two halves, and a computer player that decides when to knock.",
+        "31 is a fast card game for two or more players. Other names for 31 are Scat and Blitz. Each player has three cards. The value of a hand is the sum of the cards in its best suit. An ace is 11, a picture card is 10, and the other cards are their number.",
+        "On your turn, take a card, and then throw a card. When your hand is good, knock. The lower hand loses a life.",
+        "The cards are the same CSS cards as in <a href=\"/tutorials/web/blackjack/\">Blackjack</a> and <a href=\"/tutorials/web/crazy-eights/\">Crazy Eights</a>. This tutorial adds three new parts:",
+        "<ul><li>The value of a hand from its best suit.</li><li>A turn in two parts.</li><li>A computer player that knocks at the correct time.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>thirty-one.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The computer's cards are at the top, the deck and the pile in the middle, and your cards at the bottom. The deck and the pile are buttons, as you take a card by clicking one of them:</p>
+            <p>Make the file <code>thirty-one.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The computer's cards are at the top. The deck and the pile are in the middle, and your cards are at the bottom. The deck and the pile are buttons. To take a card, you click one of them. This is the HTML:</p>
             <pre><code class="language-html">{{html}}</code></pre>
-            <p>When it's time to throw a card, the cards you may throw stand up, with a gold edge:</p>
+            <p>When you must throw a card, the cards that you can throw move up and have a gold edge. Add this CSS:</p>
             <pre><code class="language-css">{{css:.hand .playing-card.can}}</code></pre>
-            <p>The cards that don't count, the ones outside your best suit, are a little darker:</p>
+            <p>The cards that are not in your best suit do not count. This CSS makes them a little darker:</p>
             <pre><code class="language-css">{{css:.playing-card.dim .front}}</code></pre>
         """),
-        ("Step 2: Counting a hand", """
-            <p>An ace is worth 11, a king, queen and jack 10, and the rest their number:</p>
+        ("Step 2: The value of a hand", """
+            <p>An ace is 11. A king, a queen and a jack are 10. The other cards are their number. This function gives the points of a card:</p>
             <pre><code class="language-javascript">{{fn:cardPoints}}</code></pre>
-            <p>Only one suit counts: the best one. <code>suitPoints</code> adds up the cards of one suit, and <code>handValue</code> tries all four and keeps the highest. Three of a kind is a special hand, worth 30½:</p>
+            <p>Only the best suit counts. <code>suitPoints</code> adds the cards of one suit. <code>handValue</code> does this for all four suits, and keeps the highest value. Three of a kind is a special hand, with a value of 30½. These two functions count the points:</p>
             <pre><code class="language-javascript">{{fn:handValue}}
 
 {{fn:suitPoints}}</code></pre>
-            <p><code>Math.max.apply(null, list)</code> gives the highest number in a list. A♥ K♥ 4♣ is 21 in hearts and 4 in clubs, so the hand is worth 21.</p>
+            <p><code>Math.max.apply(null, list)</code> gives the highest number in a list. For example, A♥ K♥ 4♣ is 21 in hearts and 4 in clubs. The value of the hand is 21.</p>
         """),
         ("Step 3: A round", """
-            <p>Each player gets three cards, and one card is turned up to start the pile. The deal goes to the other player every round, and the player after the dealer starts. Three cards that make 31 straight from the deal win at once:</p>
+            <p>Each player receives three cards. The game turns one card face up to start the pile. In each new round, the other player deals, and the player after the dealer starts. Three cards with a value of 31 from the deal win immediately. This function starts a round:</p>
             <pre><code class="language-javascript">{{fn:newRound}}</code></pre>
-            <p>When the deck runs out, the pile is shuffled into a new deck, all but its top card:</p>
+            <p>When the deck is empty, the game shuffles the pile into a new deck. The top card of the pile stays on the pile. This function draws a card:</p>
             <pre><code class="language-javascript">{{fn:drawCard}}</code></pre>
         """),
-        ("Step 4: Your turn, in two halves", """
-            <p>A turn has two halves, kept in <code>phase</code>: first you take a card (<code>"take"</code>), then you throw one (<code>"throw"</code>). Taking the top of the pile remembers the card in <code>taken</code>, as it may not go straight back:</p>
+        ("Step 4: Your turn, in two parts", """
+            <p>A turn has two parts, and the variable <code>phase</code> keeps the current part. First you take a card (<code>"take"</code>), and then you throw a card (<code>"throw"</code>). When you take the top card of the pile, <code>taken</code> keeps that card. You cannot throw it back immediately. These functions take and throw a card:</p>
             <pre><code class="language-javascript">{{fn:takeFromPile}}
 
 {{fn:throwCard}}</code></pre>
-            <p>After the throw, a hand of 31 wins the round. If not, it's the other player's turn:</p>
+            <p>After the throw, a hand of 31 wins the round. If the hand is not 31, the turn goes to the other player. This function ends a turn:</p>
             <pre><code class="language-javascript">{{fn:endTurn}}</code></pre>
         """),
-        ("Step 5: Knocking", """
-            <p>Instead of taking a card, a player can knock, but not on their first turn of the round. The other player gets one last turn:</p>
+        ("Step 5: Knock", """
+            <p>On a turn, a player can knock and not take a card. A player cannot knock on the first turn of a round. After a knock, the other player has one last turn. This function knocks:</p>
             <pre><code class="language-javascript">{{fn:knock}}</code></pre>
-            <p>That last turn is easy to code: when the turn comes back to the player who knocked, the round is over, and the hands are shown:</p>
+            <p>This last turn is easy to code. When the turn goes back to the player who knocked, the round ends, and the game shows the hands. This function starts a turn:</p>
             <pre><code class="language-javascript">{{fn:startTurn}}</code></pre>
-            <p>The lower hand loses a life. Knocking with the lower hand costs two, and on a tie the knocker is safe:</p>
+            <p>The lower hand loses one life. If the player who knocked has the lower hand, that player loses two lives. If the two hands have the same value, the player who knocked is safe. This function compares the hands:</p>
             <pre><code class="language-javascript">{{fn:showdown}}</code></pre>
         """),
         ("Step 6: The computer player", """
-            <p>With four cards, the computer tries throwing each one, and keeps the three worth the most. When two choices are worth the same, it keeps more cards of one suit, as they can grow into a better hand, and throws the cheaper card. <code>keep</code> is the card taken from the pile, which it may not throw:</p>
+            <p>For each of its four cards, the computer calculates the value of the hand without that card. Then it throws the card that gives the highest value. If two cards give the same value, the computer keeps more cards of one suit, because they can become a better hand. It also throws the card with fewer points. <code>keep</code> is the card from the pile, which the computer cannot throw. This function finds the card to throw:</p>
             <pre><code class="language-javascript">{{fn:bestThrow}}</code></pre>
-            <p>It knocks when its hand is good enough. Early in a round it waits for 27 or 28 points, and the longer the round goes on, the less it asks for, down to 22, as your hand has had time to grow too:</p>
+            <p>The computer knocks when its hand is good. At the start of a round, it knocks at 27 or 28 points. After each turn, it knocks at a lower value, down to 22, because your hand can also become better. This function decides when to knock:</p>
             <pre><code class="language-javascript">{{fn:wantsToKnock}}</code></pre>
-            <p>If it doesn't knock, it takes the top of the pile when that card makes its hand better, and otherwise draws from the deck:</p>
+            <p>If the computer does not knock, it takes the top card of the pile when this card makes its hand better. If not, it draws a card from the deck. This is the turn of the computer:</p>
             <pre><code class="language-javascript">{{fn:computerTurn}}</code></pre>
-            <p>The computer's turn starts with a <code>setTimeout</code> in <code>startTurn</code>, so you can see what it does. In 300 test games against a simple player, every game went to the end, every hand had three cards between turns, and the 52 cards were always all there: in the deck, the pile or a hand.</p>
+            <p>The turn of the computer starts with a <code>setTimeout</code> in <code>startTurn</code>, so you can see what the computer does. In a test of 300 games against a simple player, all the games went to the end. Each hand had three cards between turns. All 52 cards were always in the deck, the pile or a hand.</p>
         """),
-        ("Step 7: Showing which cards count", """
-            <p>When the hands are shown, the cards outside the best suit are dimmed, so you can see how the points were counted. Three of a kind counts all three cards, so nothing is dimmed then:</p>
+        ("Step 7: Show the cards that count", """
+            <p>When the game shows the hands, the cards outside the best suit are darker. This shows how the game counted the points. In three of a kind, all three cards count, so no card is darker. These functions find the cards that count:</p>
             <pre><code class="language-javascript">{{fn:bestSuit}}
 
 {{fn:markCounting}}</code></pre>
         """),
     ],
     "test": [
-        "Take the top of the pile, and try to throw it straight back: it should say no.",
-        "Try to knock on your first turn: the button should be grey. Knock on your second turn, and check that the computer gets one more turn before the hands are shown.",
-        "Knock with a poor hand, and check that you lose two lives.",
-        "Collect three cards of one suit, and check that the points under your hand are right.",
-        "Play until someone is out of lives, and start again.",
+        "Take the top card of the pile, and throw it back. Make sure that the game shows a message and keeps the card in your hand.",
+        "On your first turn, make sure that the Knock button is gray. On your second turn, knock. Make sure that the computer has one more turn before the game shows the hands.",
+        "Knock with a bad hand. Make sure that you lose two lives.",
+        "Collect three cards of one suit. Make sure that the points next to your name are correct.",
+        "Play until a player has no lives, and then start a new game.",
     ],
     "try": [
-        "Make three aces worth 32, the best hand there is.",
-        "Add more computer players, each with three lives. The one who knocks still gets no more turns.",
-        "Let a player with no lives left stay in once more, \"on the bike\", before they are out.",
-        "Make the computer remember the cards you take from the pile, and stop throwing you cards of that suit.",
+        "Make three aces 32 points, the best hand in the game.",
+        "Add more computer players, each with three lives. After a knock, the player who knocked has no more turns.",
+        "Give a player with no lives one more round \"on the bike\" before the player is out.",
+        "Make the computer record the cards that you take from the pile. Then make sure that it does not throw you cards of that suit.",
     ],
-    "app": "31 is played by tapping the cards, so it works well on a phone.",
+    "app": "In 31, you touch the cards to play, so the game works well on a phone.",
 }

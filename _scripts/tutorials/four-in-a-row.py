@@ -6,12 +6,13 @@ SPEC = {
     "keywords": ["javascript", "game", "board game", "two players", "grid", "2d array", "css grid", "aspect-ratio", "four in a row", "directions"],
     "keep_finished": True,
     "intro": [
-        "Two players take turns dropping a piece into one of the seven columns. The piece falls to the lowest free place in that column. The first to get four in a row, across, down or diagonally, wins.",
-        "This is a board game, so the game is a grid: a list of rows, where each row is a list of places. The new parts are making a grid like that, drawing it with CSS grid, and checking for four in a row in every direction with one small function.",
+        "Two players, in turn, drop a piece into one of the seven columns. The piece falls to the lowest empty place in that column. The first player with four in a row, across, down or diagonally, wins.",
+        "This is a board game, so the game is a grid. The grid is a list of rows, and each row is a list of places. The new parts are:",
+        "<ul><li>Such a grid.</li><li>A CSS grid that draws it.</li><li>One small function that looks for four in a row in all directions.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>four-in-a-row.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The board starts empty, and the code fills it with 42 places:</p>
+            <p>Make <code>four-in-a-row.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. At the start, the board is empty, and the code fills it with 42 places. This is the HTML and the CSS:</p>
             <pre><code class="language-html">&lt;h1&gt;Four in a Row&lt;/h1&gt;
             &lt;div id="board"&gt;&lt;/div&gt;
             &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
@@ -61,12 +62,13 @@ SPEC = {
                 font-size: 20px;
             }</code></pre>
             <ul>
-                <li><code>display: grid</code> with <code>grid-template-columns: repeat(7, 1fr)</code> puts the places in 7 columns of the same width. After the 7th place, the next one starts a new row by itself.</li>
-                <li><code>aspect-ratio: 1</code> makes each place as tall as it is wide. Together with <code>1fr</code> the board shrinks on a small phone and the places stay round.</li>
-                <li><code>border-radius: 50%</code> turns a square into a circle. An empty place is white, a played place gets the class <code>player1</code> (red) or <code>player2</code> (yellow).</li>
+                <li><code>display: grid</code> with <code>grid-template-columns: repeat(7, 1fr)</code> puts the places in 7 columns of the same width. After the 7th place, the next place automatically starts a new row.</li>
+                <li><code>aspect-ratio: 1</code> makes the height of each place equal to its width. With <code>1fr</code>, the board becomes smaller on a small phone, and the places stay round.</li>
+                <li><code>border-radius: 50%</code> changes a square into a circle. An empty place is white. A place with a piece has the class <code>player1</code> (red) or <code>player2</code> (yellow).</li>
               </ul>
         """),
         ("Step 2: A grid in JavaScript", """
+            <p>This is the grid:</p>
             <pre><code class="language-javascript">const ROWS = 6;
             const COLS = 7;
             const NAMES = { 1: "Red", 2: "Yellow" };
@@ -76,10 +78,11 @@ SPEC = {
             let player = 1;         // whose turn it is
             let moves = 0;
             let gameOver = false;</code></pre>
-            <p><code>grid</code> is a list of 6 rows, and each row is a list of 7 numbers. <code>grid[5][3]</code> is row 5 (the bottom row, since row 0 is the top) and column 3 (the middle). A list of lists like this is often called a 2D array.</p>
-            <p><code>cells</code> has the same shape, but holds the <code>&lt;div&gt;</code> on the page for each place. With it, we never have to search the page for the place at a row and column: it is just <code>cells[row][col]</code>.</p>
+            <p><code>grid</code> is a list of 6 rows, and each row is a list of 7 numbers. <code>grid[5][3]</code> is row 5 (the bottom row, because row 0 is the top) and column 3 (the middle). Frequently, the name of such a list of lists is a 2D array.</p>
+            <p><code>cells</code> has the same shape, but it holds the <code>&lt;div&gt;</code> on the page for each place. With it, the code never searches the page for the place at a row and column. It is only <code>cells[row][col]</code>.</p>
         """),
-        ("Step 3: Building the board", """
+        ("Step 3: Make the board", """
+            <p>This function makes the board:</p>
             <pre><code class="language-javascript">function newGame() {
                 grid = [];
                 cells = [];
@@ -105,11 +108,12 @@ SPEC = {
                 gameOver = false;
                 statusText.textContent = NAMES[player] + "'s turn";
             }</code></pre>
-            <p>One loop inside another: for each row, make a new empty list, then add 7 places to it. The places are added to the page in the same order, row by row, and the CSS grid puts 7 on each line.</p>
-            <p>Each place calls <code>play(col)</code> when it's clicked. Only the column matters: in Four in a Row you choose a column, not a place. <code>let col</code> in the <code>for</code> loop is a new variable each time round, so every place remembers its own column.</p>
-            <p><code>newGame</code> resets <strong>everything</strong>, including <code>moves</code>. In the first version of this game, the move count was never reset. After a few games, it said "It's a draw!" in the middle of a game.</p>
+            <p>One loop is in a different loop. For each row, the code makes a new empty list, and then adds 7 places to it. The code adds the places to the page in the same sequence, one row after the other. The CSS grid puts 7 places on each line.</p>
+            <p>When you click a place, it uses <code>play(col)</code>. Only the column is important. In Four in a Row, you select a column, not a place. <code>let col</code> in the <code>for</code> loop is a new variable each time. For this reason, each place keeps its own column.</p>
+            <p><code>newGame</code> resets <strong>all</strong> the state, also <code>moves</code>. In the first version of this game, the code never reset the move count. After some games, the page showed "It's a draw!" in the middle of a game.</p>
         """),
-        ("Step 4: Where does the piece land?", """
+        ("Step 4: The place where the piece lands", """
+            <p>This function finds the place:</p>
             <pre><code class="language-javascript">function freeRow(col) {
                 for (let row = ROWS - 1; row &gt;= 0; row--) {
                     if (grid[row][col] === 0) {
@@ -118,10 +122,10 @@ SPEC = {
                 }
                 return -1;
             }</code></pre>
-            <p>Start at the bottom row and go up. The first empty place is where the piece lands. If there is none, the column is full, and we return -1.</p>
+            <p>The function starts at the bottom row and goes up. The piece lands in the first empty place. If there is no empty place, the column is full, and the function gives -1.</p>
         """),
         ("Step 5: Four in a row", """
-            <p>A new piece can only win together with the pieces next to it. So we look out from the new piece in a line, one step at a time, for as long as the pieces are the same color:</p>
+            <p>A new piece can win only together with the pieces next to it. For this reason, the code looks out from the new piece in a line, one step at a time. It continues while the pieces have the same color:</p>
             <pre><code class="language-javascript">function lineFrom(row, col, dRow, dCol) {
                 const who = grid[row][col];
                 const line = [];
@@ -134,8 +138,8 @@ SPEC = {
                 }
                 return line;
             }</code></pre>
-            <p><code>dRow</code> and <code>dCol</code> are the step: how far to move down and right each time. <code>[0, 1]</code> is one step right, <code>[0, -1]</code> one step left, <code>[1, 1]</code> one step down and right. The loop stops at the edge of the board, or at a place that is empty or the other color.</p>
-            <p>There are four directions a line can have. Each one goes two ways from the new piece, so we look both ways and add them up:</p>
+            <p><code>dRow</code> and <code>dCol</code> are the step, which is the distance down and right each time. <code>[0, 1]</code> is one step right, <code>[0, -1]</code> is one step left, and <code>[1, 1]</code> is one step down and right. The loop stops at the edge of the board, or at a place that is empty or has the other color.</p>
+            <p>A line can have four directions. Each direction goes two ways from the new piece. For this reason, the code looks in the two ways, and adds the results:</p>
             <pre><code class="language-javascript">const DIRECTIONS = [
                 [0, 1],   // across
                 [1, 0],   // down
@@ -154,10 +158,11 @@ SPEC = {
                 }
                 return null;
             }</code></pre>
-            <p><code>const [dRow, dCol] of DIRECTIONS</code> takes each pair from the list and puts the two numbers into two variables at once. <code>-dRow, -dCol</code> is the opposite way. The line is the new piece, plus the pieces one way, plus the pieces the other way. If that is 4 or more, we return the places in it, so they can be marked. Otherwise <code>null</code>, which counts as false in an <code>if</code>.</p>
-            <p>Looking both ways matters. If you drop the piece in the middle of a line, like <code>R R _ R</code>, looking only one way would find 2, not 4.</p>
+            <p><code>const [dRow, dCol] of DIRECTIONS</code> takes each pair from the list, and puts the two numbers into two variables at the same time. <code>-dRow, -dCol</code> is the opposite way. The line is the new piece, plus the pieces in one way, plus the pieces in the other way. If that is 4 or more, the function gives the places in it, so that the code can mark them. If not, it gives <code>null</code>, which is false in an <code>if</code>.</p>
+            <p>It is important to look in the two ways. If you drop the piece in the middle of a line, for example <code>R R _ R</code>, a search in one way finds only 2, not 4.</p>
         """),
-        ("Step 6: Playing a move", """
+        ("Step 6: Play a move", """
+            <p>This function plays a move:</p>
             <pre><code class="language-javascript">function play(col) {
                 if (gameOver) {
                     return;
@@ -186,19 +191,19 @@ SPEC = {
                     statusText.textContent = NAMES[player] + "'s turn";
                 }
             }</code></pre>
-            <p>The order is important. We change <code>grid</code> first, then the page. <code>grid</code> is the real game, and the page only shows it. Then we check for a win, then a full board, and only if the game goes on, we switch player. If we switched first, the message would name the wrong winner.</p>
-            <p><code>"player" + player</code> makes the class <code>player1</code> or <code>player2</code>. <code>function ([r, c])</code> takes each pair of the winning line apart, the same way as in the <code>for</code> loop above.</p>
+            <p>The sequence is important. The code changes <code>grid</code> first, and then the page. <code>grid</code> is the real game, and the page only shows it. Then the code looks for a win, and then for a full board. Only if the game continues, the code changes the player. If the code changes the player first, the message shows the incorrect winner.</p>
+            <p><code>"player" + player</code> makes the class <code>player1</code> or <code>player2</code>. <code>function ([r, c])</code> divides each pair of the line that won into two values, in the same way as in the <code>for</code> loop above.</p>
         """),
     ],
     "test": [
-        "Win across, down, and in both diagonals. The four winning pieces should get a green ring.",
-        "Win by dropping the piece in the middle of a line, not at the end.",
-        "Fill a column, then click it again. Nothing should happen, and it should still be the same player's turn.",
-        "Play a few games in a row. \"It's a draw!\" should only come when the board is full.",
+        "Win across, down, and on the two diagonals. Make sure that the four pieces that won have a green ring.",
+        "Win with a piece in the middle of a line, not at the end.",
+        "Fill a column, and then click it again. Make sure that nothing occurs, and that the turn stays with the same player.",
+        "Play some games, one after the other. Make sure that \"It's a draw!\" comes only when the board is full.",
     ],
     "try": [
-        "Count the wins for each color, and let the loser start the next game.",
-        "Show the piece above the board when the mouse is over a column, so you can see where it will go.",
-        "Change <code>ROWS</code> and <code>COLS</code> for a bigger board, and the CSS to match. Does everything else still work?",
+        "Count the wins for each color. Make the player who lost start the next game.",
+        "When the mouse is over a column, show the piece above the board. Then you can see where it goes.",
+        "For a larger board, change <code>ROWS</code> and <code>COLS</code>, and the CSS. Does all the other code continue to work?",
     ],
 }

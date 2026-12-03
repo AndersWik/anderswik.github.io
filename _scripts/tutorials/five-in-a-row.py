@@ -6,11 +6,13 @@ SPEC = {
     "keywords": ["javascript", "game", "board game", "gomoku", "luffarschack", "computer player", "ai", "score", "open ends", "pseudo-element", "nth-child", "radial-gradient", "css grid"],
     "keep_finished": True,
     "intro": [
-        "Two players, black and white, take turns placing a stone where the lines cross on a 15 by 15 board. The first to get five or more in a row, across, down or diagonally, wins. The game is also called Gomoku, and in Sweden luffarschack, where it is played with X and O on squared paper. 15 by 15 is the standard board.",
-        "It is <a href=\"/tutorials/web/tic-tac-toe/\">Tic Tac Toe</a> on a big board, and the check for a row is the same as in <a href=\"/tutorials/web/four-in-a-row/\">Four in a Row</a>, just with five. The new parts are drawing a board where the stones go on the lines, not in the squares, and a computer for a board too big to look ahead on.",
+        "Two players, black and white, in turn put a stone where the lines cross on a 15 by 15 board. The first player with five or more in a row, across, down or diagonally, wins. Other names of the game are Gomoku, and in Sweden luffarschack. In Sweden, players use X and O on squared paper. 15 by 15 is the standard board.",
+        "It is <a href=\"/tutorials/web/tic-tac-toe/\">Tic Tac Toe</a> on a large board. The test for a row is the same as in <a href=\"/tutorials/web/four-in-a-row/\">Four in a Row</a>, but with five. The new parts are:",
+        "<ul><li>A board where the stones are on the lines, not in the squares.</li><li>A computer for a board that is too large to look ahead.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
+            <p>This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Five in a Row&lt;/h1&gt;
             &lt;div id="board"&gt;&lt;/div&gt;
             &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
@@ -29,10 +31,10 @@ SPEC = {
                 &lt;li&gt;...&lt;/li&gt;
               &lt;/ul&gt;
             &lt;/details&gt;</code></pre>
-            <p><code>&lt;details&gt;</code> is a box the browser opens and closes by itself when you click its <code>&lt;summary&gt;</code>. It needs no JavaScript at all, so it is a good place for the rules.</p>
+            <p><code>&lt;details&gt;</code> is a box that the browser opens and closes automatically when you click its <code>&lt;summary&gt;</code>. It does not use JavaScript, so it is a good location for the rules.</p>
         """),
         ("Step 2: Stones on the lines", """
-            <p>In Four in a Row every piece sat in a square. Here the stones go where the lines cross. The trick: make a grid of 15 by 15 points as usual, and let every point draw a short line across and a short line down through its middle. Side by side, the short lines join up into the board's lines, and they cross exactly in the middle of each point, where the stone goes.</p>
+            <p>In Four in a Row, each piece was in a square. Here, the stones go where the lines cross. The method is to make a grid of 15 by 15 points as usual. Each point draws a short line across, and a short line down, through its middle. Next to each other, the short lines join and make the lines of the board. They cross exactly in the middle of each point, where the stone goes:</p>
             <pre><code class="language-css">.point {
                 position: relative;
                 aspect-ratio: 1;
@@ -64,19 +66,20 @@ SPEC = {
                 bottom: 0;
                 width: 1px;
             }</code></pre>
-            <p><code>::before</code> and <code>::after</code> are two extra boxes CSS can add to any element, without any HTML. With <code>content: ""</code> they are empty, and <code>position: absolute</code> places them inside the point.</p>
-            <p>At the edge of the board, the lines must stop in the middle of the point, not go on to its edge. <code>nth-child</code> finds the points at the edges by their place among the 225:</p>
+            <p><code>::before</code> and <code>::after</code> are two more boxes that CSS can add to any element, without HTML. With <code>content: ""</code>, they are empty. <code>position: absolute</code> puts them in the point.</p>
+            <p>At the edge of the board, the lines must stop in the middle of the point, and not continue to its edge. <code>nth-child</code> finds the points at the edges by their position in the 225 points:</p>
             <pre><code class="language-css">.point:nth-child(15n + 1)::before { left: 50%; }
             .point:nth-child(15n)::before { right: 50%; }
             .point:nth-child(-n + 15)::after { top: 50%; }
             .point:nth-last-child(-n + 15)::after { bottom: 50%; }</code></pre>
-            <p><code>15n + 1</code> is 1, 16, 31...: the first point of every row, the left edge. <code>15n</code> is 15, 30, 45...: the right edge. <code>-n + 15</code> is 15, 14, 13... down to 1: the top row. <code>nth-last-child</code> counts from the end instead, so <code>nth-last-child(-n + 15)</code> is the bottom row.</p>
-            <p>The five small dots, like on a Go board, are a <code>radial-gradient</code> that is dark in the very middle of the point:</p>
+            <p><code>15n + 1</code> is 1, 16, 31..., the first point of each row, which is the left edge. <code>15n</code> is 15, 30, 45..., the right edge. <code>-n + 15</code> is 15, 14, 13... down to 1, the top row. <code>nth-last-child</code> counts from the end. For this reason, <code>nth-last-child(-n + 15)</code> is the bottom row.</p>
+            <p>The five small dots, as on a Go board, are a <code>radial-gradient</code> that is dark in the exact middle of the point:</p>
             <pre><code class="language-css">.point.star {
                 background-image: radial-gradient(circle, #5a4320 0 14%, transparent 16%);
             }</code></pre>
         """),
         ("Step 3: The stones", """
+            <p>This is the CSS for the stones:</p>
             <pre><code class="language-css">.stone {
                 position: relative;
                 z-index: 1;
@@ -93,8 +96,8 @@ SPEC = {
             .stone.white {
                 background-image: radial-gradient(circle at 35% 30%, #ffffff, #d6d6d6 70%);
             }</code></pre>
-            <p><code>z-index: 1</code> puts the stone on top of the lines. A gradient that is light up to the left and dark further out, and a small shadow, make it look round.</p>
-            <p>On a big board it can be hard to see where the other player just played, so the last stone gets a small red dot. <code>play</code> takes the class <code>last</code> off the stone before, and puts it on the new one:</p>
+            <p><code>z-index: 1</code> puts the stone on top of the lines. A gradient that is light at the top left and dark farther out, and a small shadow, make it look round.</p>
+            <p>On a large board, it can be difficult to see the last move of the other player. For this reason, the last stone has a small red dot. <code>play</code> removes the class <code>last</code> from the stone before, and puts it on the new stone:</p>
             <pre><code class="language-javascript">if (lastMove) {
                 points[lastMove[0]][lastMove[1]].firstChild.classList.remove("last");
             }
@@ -104,7 +107,7 @@ SPEC = {
             lastMove = [row, col];</code></pre>
         """),
         ("Step 4: Five in a row", """
-            <p>This is the check from Four in a Row. <code>lineFrom</code> walks from a point in one direction as long as the stones are the same color. <code>findWin</code> looks both ways in each of the four directions:</p>
+            <p>This is the test from Four in a Row. <code>lineFrom</code> goes from a point in one direction while the stones have the same color. <code>findWin</code> looks in the two ways of each of the four directions:</p>
             <pre><code class="language-javascript">function findWin(row, col, who) {
                 for (const [dRow, dCol] of DIRECTIONS) {
                     // Look both ways from the new stone.
@@ -117,10 +120,10 @@ SPEC = {
                 }
                 return null;
             }</code></pre>
-            <p>One change: <code>lineFrom</code> and <code>findWin</code> now get <code>who</code>, the color to look for, instead of reading it from the board. Then the computer can ask "would a black stone here make five?" for a point that is still empty.</p>
+            <p>There is one change. <code>lineFrom</code> and <code>findWin</code> now receive <code>who</code>, the color to look for. They do not read it from the board. Then the computer can ask "does a black stone here make five?" for a point that is empty.</p>
         """),
         ("Step 5: Where to look", """
-            <p>The board has 225 points. A stone far away from all the others does nothing, so the computer only looks at free points near a stone:</p>
+            <p>The board has 225 points. A stone far from all the other stones does nothing. For this reason, the computer looks only at empty points near a stone:</p>
             <pre><code class="language-javascript">function candidates(distance) {
                 const list = [];
                 for (let row = 0; row &lt; SIZE; row++) {
@@ -135,6 +138,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 6: The easy computer", """
+            <p>This function selects the move of the easy computer:</p>
             <pre><code class="language-javascript">function easyMove() {
                 const choices = candidates(1);
                 const win = choices.find(function ([r, c]) { return findWin(r, c, COMPUTER); });
@@ -147,11 +151,11 @@ SPEC = {
                 }
                 return randomItem(choices);
             }</code></pre>
-            <p>The same three rules as the easy computer in <a href="/tutorials/web/four-in-a-row-ai/">Four in a Row vs computer</a>: win if you can, block if the human is about to win, otherwise play somewhere next to a stone. It only sees a five when it is one move away, so it is easy to beat with a row of three that is open at both ends.</p>
+            <p>It has the same three rules as the easy computer in <a href="/tutorials/web/four-in-a-row-ai/">Four in a Row vs computer</a>. Win if possible, and block if the human can win with the next move. If not, play next to a stone. It sees a five only one move ahead. For this reason, it is easy to beat with a row of three that is open at the two ends.</p>
         """),
         ("Step 7: Open ends", """
-            <p>In Four in a Row the hard computer looked five moves ahead with minimax. Here there are often 50 or more points to choose from, so five moves ahead would be hundreds of millions of boards. Instead the hard computer gives every point a score, and the secret is in the ends of a line.</p>
-            <p>Four in a row with both ends free can't be stopped: block one end, and the other player plays the other. Four with one end blocked is only a threat that you must answer. And a line blocked at both ends can never become five, so it is worth nothing:</p>
+            <p>In Four in a Row, the hard computer looked five moves ahead with minimax. Here, there are frequently 50 or more possible points. Five moves ahead are then hundreds of millions of boards. For this reason, the hard computer gives each point a score. The secret is in the ends of a line.</p>
+            <p>You cannot stop four in a row with the two ends empty. If you block one end, the other player plays the other end. Four with one end blocked is only a threat that you must answer. A line blocked at the two ends can never become five, so it has no value:</p>
             <pre><code class="language-javascript">function lineScore(length, openEnds) {
                 if (length &gt;= WIN) {
                     return 100000;
@@ -167,9 +171,10 @@ SPEC = {
                 };
                 return scores[length][openEnds - 1];
             }</code></pre>
-            <p>An open three scores the same as a closed four: both force the other player to answer.</p>
+            <p>An open three has the same score as a closed four. The two make the other player answer.</p>
         """),
-        ("Step 8: Scoring a point", """
+        ("Step 8: The score of a point", """
+            <p>This function gives a point its score:</p>
             <pre><code class="language-javascript">function scorePoint(row, col, who) {
                 let score = 0;
                 for (const [dRow, dCol] of DIRECTIONS) {
@@ -183,27 +188,27 @@ SPEC = {
                 }
                 return score;
             }</code></pre>
-            <p>For each direction: imagine a stone on the point, count the line it would be part of, and look at the point just past each end. <code>isOpen</code> gives 1 or 0, so adding them up gives 0, 1 or 2 open ends. A point that makes two open threes at once gets 2000, more than one open three. That is a "fork", and it usually wins.</p>
-            <p>A good point is good for two reasons: the lines it makes for the computer, and the lines it takes away from the human. So the hard computer scores each point both ways:</p>
+            <p>For each direction, the code puts a stone on the point. It counts the line of that stone, and looks at the point immediately past each end. <code>isOpen</code> gives 1 or 0, so the sum is 0, 1 or 2 open ends. A point that makes two open threes at the same time receives 2000, more than one open three. That is a "fork", and it usually wins.</p>
+            <p>A good point is good for two reasons. These are the lines that it makes for the computer, and the lines that it takes from the human. For this reason, the hard computer gives each point a score in the two ways:</p>
             <pre><code class="language-javascript">// Making your own lines is a little better than stopping theirs,
             // so a win always comes before a block.
             const score = scorePoint(row, col, COMPUTER) + 0.9 * scorePoint(row, col, HUMAN);</code></pre>
-            <p>If several points get the same score, it picks one of them at random, so it doesn't play the same game every time. Every move takes about a millisecond. In tests, the hard computer beat the easy one in every game.</p>
+            <p>If many points have the same score, it selects one of them at random. For this reason, it does not play the same game each time. Each move takes approximately one millisecond. In tests, the hard computer beat the easy computer in each game.</p>
         """),
     ],
     "test": [
         "Make an open three against the easy computer, and win.",
-        "Try the same against the hard computer: it blocks it.",
-        "Make four with one end blocked, and see the computer block the other end.",
-        "Get five in a row at the edge of the board and in a corner.",
-        "Get six in a row by filling the gap between a two and a three. It should count.",
-        "Press New game while the computer is thinking.",
+        "Do the same against the hard computer. Make sure that it blocks the three.",
+        "Make four with one end blocked. Make sure that the computer blocks the other end.",
+        "Make five in a row at the edge of the board, and in a corner.",
+        "Make six in a row. Fill the gap between a two and a three. Make sure that it counts.",
+        "While the computer calculates, push New game.",
     ],
     "try": [
-        "Lines with a gap, like two stones, a free point and two more, are just as dangerous as four. Teach <code>scorePoint</code> to see them.",
-        "Black has an advantage from playing first. In the game Renju, black may not make two open threes at once. Add that rule.",
-        "Play with X and O on squared paper instead, like luffarschack: the stones in the squares, as in Tic Tac Toe.",
-        "Let the hard computer look two moves ahead: for its best few points, what is the human's best answer?",
+        "Lines with a gap are as dangerous as four. An example is two stones, an empty point and two more stones. Make <code>scorePoint</code> see them.",
+        "Black has an advantage because it plays first. In the game Renju, black cannot make two open threes at the same time. Add that rule.",
+        "Play with X and O on squared paper, as in luffarschack. Put the marks in the squares, as in Tic Tac Toe.",
+        "Make the hard computer look two moves ahead. For its best points, find the best answer of the human.",
     ],
-    "app": "Five in a Row needs no keyboard, so it works well on a phone.",
+    "app": "Five in a Row does not use a keyboard, so it works well on a phone.",
 }

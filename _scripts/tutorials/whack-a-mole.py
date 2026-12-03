@@ -7,12 +7,14 @@ SPEC = {
     "open": "<a href=\"/assets/whack-a-mole/standalone.html\">Open the finished game</a>",
     "finished": "assets/whack-a-mole/standalone.html",
     "intro": [
-        "Moles pop up out of five holes. Hit them with the mallet before they hide again. Every mole that gets away costs a life, and you have three. The moles get quicker as your score goes up. It looks like a cartoon browser game from around the year 2000: moles that pop up and get squashed, a swinging mallet, and a big POW!",
-        "It is built like <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>: targets that come and go, and clicking on them. The new parts are a game that gets harder by itself, replacing the mouse pointer with a mallet, and drawing a whole cartoon garden, moles and all, with code instead of pictures.",
+        "Moles come up out of five holes. Hit them with the mallet before they hide again. Each mole that escapes costs a life, and you have three lives. The moles become faster when your score increases.",
+        "It looks like a cartoon browser game from approximately the year 2000. It has moles that come up and become flat, a mallet that swings, and a large POW!",
+        "The game has the same parts as <a href=\"/tutorials/web/tux-shooter/\">Tux Shooter</a>, with targets that come and go, and clicks on them. The new parts are:",
+        "<ul><li>A game that automatically becomes more difficult.</li><li>A mallet in place of the mouse pointer.</li><li>A full cartoon garden with moles, drawn with code, not pictures.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create <code>whack-a-mole.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The canvas sits in a glossy blue window, like the web games of around the year 2000, the same as in <a href="/tutorials/web/volleyball/">Volleyball</a>:</p>
+            <p>Make <code>whack-a-mole.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The canvas is in a shiny blue window, the same as in <a href="/tutorials/web/volleyball/">Volleyball</a>. This is the HTML and the CSS:</p>
             <pre><code class="language-html">{{html}}</code></pre>
             <pre><code class="language-css">/*
              * The game sits in a glossy window, like the web games of around the year
@@ -89,71 +91,73 @@ SPEC = {
                 background: linear-gradient(180deg, #2a6fc4, #1a4f94);
                 border-radius: 0 0 8px 8px;
             }</code></pre>
-            <p><code>cursor: none</code> hides the mouse pointer over the canvas. The game draws the mallet where the pointer is instead.</p>
+            <p><code>cursor: none</code> hides the mouse pointer over the canvas. The game draws the mallet at the position of the pointer.</p>
         """),
         ("Step 2: The holes", """
             <pre><code class="language-javascript">{{js:const HOLES |=];}}</code></pre>
-            <p>These are the middles of the five holes: three at the back and two at the front. The game draws the holes there (step 9). A mole stands in its hole:</p>
+            <p>These are the middles of the five holes, three at the back and two at the front. The game draws the holes there (step 9). A mole stands in its hole:</p>
             <pre><code class="language-javascript">{{fn:moleBox}}</code></pre>
-            <p>Centered over the hole, with its bottom 15 pixels below the middle of the hole, so it looks like it comes out of it. The same box is used to draw the mole and to check if a click hit it, so they always agree.</p>
+            <p>The box is in the center over the hole, with its bottom 15 pixels below the middle of the hole. For this reason, the mole looks as if it comes out of the hole. The code uses the same box to draw the mole, and to find if a click hit it. For this reason, they always agree.</p>
         """),
         ("Step 3: Moles come and go", """
-            <p>A mole is an object with its hole, its kind, how many steps it has left before it hides, and how old it is, for popping up (step 7):</p>
+            <p>A mole is an object with its hole and its type. It also has the number of steps before it hides, and its age, for the movement up (step 7):</p>
             <pre><code class="language-javascript">{{js:moles.push({|});}}</code></pre>
-            <p><code>freeHoles</code> is the holes that have no mole in them now, so two moles never share a hole. Every step, each mole's <code>timeLeft</code> goes down by one, and when it reaches 0 the mole got away. A heart breaks, and a sad tone plays:</p>
+            <p><code>freeHoles</code> is the holes that have no mole in them now. For this reason, two moles never share a hole. At each step, the <code>timeLeft</code> of each mole decreases by one. At 0, the mole escaped. A heart breaks, and a sad tone plays:</p>
             <pre><code class="language-javascript">{{js:moles = mole|});}}</code></pre>
-            <p>The first version gave every mole its own <code>setTimeout</code>. Those timers kept running in the pause and the menu, so moles got away while you weren't playing. Counting steps in <code>update</code>, which only runs while playing, can't do that.</p>
+            <p>The first version gave each mole its own <code>setTimeout</code>. Those timers continued during the pause and in the menu. For this reason, moles escaped while you did not play. A count of steps in <code>update</code>, which runs only during the game, cannot do that.</p>
         """),
-        ("Step 4: Getting harder", """
+        ("Step 4: More and more difficult", """
+            <p>This code calculates the difficulty:</p>
             <pre><code class="language-javascript">{{fn:upTime}}
 
             {{fn:spawnTime}}</code></pre>
-            <p>Difficulty is just two numbers worked out from the score. <code>Math.floor(score / 1000)</code> goes up by one every 1000 points. At the start a mole stays up 90 steps (1.5 seconds) and a new one comes every 60 steps. Every 1000 points, they stay 10 steps less and come 6 steps sooner. <code>Math.max</code> sets a limit, so it never gets impossible: at least half a second up.</p>
+            <p>The difficulty is only two numbers that the code calculates from the score. <code>Math.floor(score / 1000)</code> increases by one each 1000 points. At the start, a mole stays up 90 steps (1.5 seconds), and a new mole comes each 60 steps. Each 1000 points, they stay 10 steps less and come 6 steps earlier. <code>Math.max</code> sets a limit, so the game never becomes impossible. A mole stays up for a minimum of half a second.</p>
         """),
         ("Step 5: Whack!", """
             <pre><code class="language-javascript">{{js:canvas.addEventListener("moused|=});}}</code></pre>
-            <p>We hit on <code>mousedown</code>, not <code>click</code>. A click only comes when the button is let go, and that feels slow when you are trying to be fast. <code>canvasPosition</code> scales the mouse position to the canvas, as in Tux Shooter.</p>
+            <p>The hit occurs on <code>mousedown</code>, not <code>click</code>. A click comes only when you release the button. That feels slow when you must be fast. <code>canvasPosition</code> scales the mouse position to the canvas, as in Tux Shooter. This function is for a hit:</p>
             <pre><code class="language-javascript">{{fn:hit}}</code></pre>
-            <p>A hit removes the mole, leaves a "POW!" over the hole, and puts the mole in <code>bonked</code>, to be squashed (step 8). A click that hits nothing is a whoosh. In the menu and after a game, a click starts a new game, so you never need the keyboard.</p>
+            <p>A hit removes the mole, leaves a "POW!" over the hole, and puts the mole in <code>bonked</code>, which makes it flat (step 8). A click that hits nothing is a whoosh. In the menu and after a game, a click starts a new game. For this reason, the keyboard is never necessary.</p>
         """),
         ("Step 6: The mallet", """
+            <p>This function draws the mallet:</p>
             <pre><code class="language-javascript">{{fn:drawMallet}}</code></pre>
-            <p>The mallet is drawn last, on top of everything, at the mouse. While the button is up, it is lifted and leans back. When you click, it swings down onto the mole: for 8 steps after a click (<code>swing</code>) it leans forward. <code>translate</code> and <code>rotate</code> turn the canvas round the mouse, as with the ship in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>, so the mallet turns with it.</p>
-            <p>It only shows while the mouse is over the game. Otherwise it would hang in the middle of the menu:</p>
+            <p>The code draws the mallet last, on top of all the other items, at the mouse. While the button is up, the mallet is up and leans back. When you click, it swings down onto the mole. For 8 steps after a click (<code>swing</code>), it leans forward. <code>translate</code> and <code>rotate</code> turn the canvas round the mouse, as with the ship in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>. For this reason, the mallet turns with it.</p>
+            <p>It shows only while the mouse is over the game. If not, it stays in the middle of the menu:</p>
             <pre><code class="language-javascript">{{js:canvas.addEventListener("mousel|=});}}</code></pre>
-            <p><code>mouseup</code> is listened for on the whole window, so the mallet comes up even if you let go outside the canvas.</p>
+            <p>The code listens for <code>mouseup</code> on all the window. For this reason, the mallet comes up also if you release the button outside the canvas.</p>
         """),
-        ("Step 7: Popping up", """
-            <p>A mole shouldn't just appear: it should come up out of its hole. Each mole counts its <code>age</code>. For the first 8 steps it rises, and for its last 8 steps it sinks again:</p>
+        ("Step 7: Come up from the hole", """
+            <p>A mole must not only appear. It must come up out of its hole. Each mole counts its <code>age</code>. For the first 8 steps, it goes up. For its last 8 steps, it goes down again:</p>
             <pre><code class="language-javascript">moles.forEach(function (mole) {
                 // Up in RISE steps, and down again in the last RISE steps.
                 const up = Math.min(1, mole.age / RISE, mole.timeLeft / RISE);
                 drawMole(mole.hole, mole.picture, up, 0);
             });</code></pre>
-            <p><code>up</code> is 0 down in the hole and 1 all the way up. <code>Math.min</code> takes the smallest of three: the rising, the sinking, and 1. To make it come out of the ground, everything under the edge of the hole is cut off with <code>clip</code>, as the stripes in Pool:</p>
+            <p><code>up</code> is 0 down in the hole, and 1 fully up. <code>Math.min</code> takes the smallest of three values. These are the value up, the value down, and 1. To make the mole come out of the ground, <code>clip</code> cuts off the drawing below the edge of the hole. The stripes in Pool use the same method:</p>
             <pre><code class="language-javascript">{{fn:drawMole}}</code></pre>
-            <p>The mole moves down by how far it is still in the hole, and the clip hides that part. <code>translate</code> puts (0, 0) at the bottom of the mole, and <code>scale</code> sets its size. <code>squash</code> is for whacked moles: it makes the mole lower and a bit wider, flattened by the mallet.</p>
+            <p>The mole moves down by the distance that it is in the hole, and the clip hides that part. <code>translate</code> puts (0, 0) at the bottom of the mole, and <code>scale</code> sets its size. <code>squash</code> is for moles that the mallet hit. It makes the mole lower and a little wider, flat from the mallet.</p>
         """),
         ("Step 8: POW!, stars and hearts", """
-            <p>A whacked mole is squashed flat at once, then sinks into its hole in a third of a second, with three stars spinning round its head. A star is ten points round a center, every other one further out:</p>
+            <p>A mole that the mallet hits becomes flat immediately. Then it goes down into its hole in a third of a second, with three stars that turn round its head. A star is ten points round a center, and alternate points are farther out:</p>
             <pre><code class="language-javascript">{{fn:drawStar}}</code></pre>
-            <p>"POW!" sits in a comic-book burst: 24 points, long and short in turn, squashed a little flat, yellow with a red edge. It grows quickly when it appears, and "+100" floats up next to it:</p>
+            <p>"POW!" is in a comic-book burst. The burst has 24 points, alternately long and short, a little flat, yellow with a red edge. It grows fast when it appears, and "+100" moves up next to it:</p>
             <pre><code class="language-javascript">{{fn:drawPow}}</code></pre>
-            <p>The lives are hearts. A heart is two curves, made with <code>bezierCurveTo</code>, which bends a line towards two points: from the point at the bottom, round the left top, to the middle, and the same on the right. A heart that is lost grows, goes grey, floats up and fades:</p>
+            <p>The lives are hearts. A heart is two curves from <code>bezierCurveTo</code>, which bends a line toward two points. One curve goes from the point at the bottom, round the left top, to the middle. The other curve is the same on the right. A heart that you lose grows, becomes gray, moves up, and fades:</p>
             <pre><code class="language-javascript">{{fn:drawHeart}}</code></pre>
-            <p>The text is the chunky, outlined kind from Volleyball, and the score and the hearts sit on glossy panels.</p>
+            <p>The text is the thick text with an outline from Volleyball. The score and the hearts are on shiny panels.</p>
         """),
         ("Step 9: Drawing it all with code", """
-            <p>There are no pictures: the garden, the moles and the mallet are all drawn with the canvas, in the same cartoon style as <a href="/tutorials/web/volleyball/">Volleyball</a>. Everything has a dark outline, a gradient for light and shade, and bright colors.</p>
-            <p>A mole is drawn round its own (0, 0), the middle of its bottom, so <code>drawMole</code> can move, size and squash it. The body is straight sides and a round top made with <code>bezierCurveTo</code>. On it go a lighter belly, the eyes, whiskers, two big teeth, the mouth, a shiny nose and two paws:</p>
+            <p>There are no pictures. The code draws the garden, the moles and the mallet on the canvas, in the same cartoon style as <a href="/tutorials/web/volleyball/">Volleyball</a>. All the items have a dark outline, a gradient for light and shade, and bright colors.</p>
+            <p>The code draws a mole round its own (0, 0), which is the middle of its bottom. For this reason, <code>drawMole</code> can move it, set its size, and make it flat. The body is straight sides and a round top from <code>bezierCurveTo</code>. On it are a lighter belly, the eyes, whiskers, two large teeth, the mouth, a shiny nose and two paws:</p>
             <pre><code class="language-javascript">{{fn:drawMoleArt}}</code></pre>
-            <p>The three kinds of mole only differ in the fur color and the face. Happy has round eyes and a smile. Surprised has big eyes with small pupils, raised brows, and an "o" for a mouth. Grumpy has heavy eyelids and brows that slope down. A whacked mole gets X eyes:</p>
+            <p>The three types of mole are different only in the fur color and the face. Happy has round eyes and a smile. Surprised has large eyes with small pupils, raised brows, and an "o" for a mouth. Grumpy has heavy eyelids, and brows that slope down. A mole that the mallet hits has X eyes:</p>
             <pre><code class="language-javascript">{{fn:drawEyes}}</code></pre>
-            <p>The garden is the same: a sky gradient with the sun and clouds from Volleyball, rolling hills, round trees, a picket fence and a lawn with flowers. The hills are a wavy line made of two sine waves added together, which looks less regular than one:</p>
+            <p>The garden is the same. It has a sky gradient with the sun and the clouds from Volleyball, hills, round trees, a picket fence, and a lawn with flowers. The hills are a wavy line from the sum of two sine waves, which looks less regular than one wave:</p>
             <pre><code class="language-javascript">{{fn:drawHills}}</code></pre>
-            <p>A tree crown is three circles. Outlining each one would show lines where they overlap. So the outline is drawn first, twice as thick, and the fill over it: the fill covers the inner half of every line, and only the outer edge of the whole crown shows:</p>
+            <p>A tree crown is three circles. An outline on each circle shows lines where they overlap. For this reason, the code draws the outline first, two times as thick, and the fill over it. The fill covers the inner half of each line. Only the outer edge of the full crown shows:</p>
             <pre><code class="language-javascript">{{fn:drawTree}}</code></pre>
-            <p>Last, the order. A mole in a front hole stands in front of the back holes. So the holes are drawn from the back to the front, each with its mole and then the front edge of the hole, which covers the bottom of the mole:</p>
+            <p>The last subject is the sequence. A mole in a front hole stands in front of the back holes. For this reason, the code draws the holes from the back to the front. It draws each hole with its mole, and then the front edge of the hole, which covers the bottom of the mole:</p>
             <pre><code class="language-javascript">// Hole by hole, from the back to the front: the hole, its mole, then
             // the front edge of the hole. Then a mole in a front hole is drawn over
             // the holes behind it, the way it would be in a real garden.
@@ -161,26 +165,26 @@ SPEC = {
             <p>The mallet is a wooden barrel with a grain of curved lines, two metal bands with a shine, and a handle.</p>
         """),
         ("Step 10: Sounds", """
-            <p>A mole pops up with a "bloop", a tone that slides up. A whack is a bonk: a burst of low noise and a tone that falls fast. A missed click is a whoosh of high noise, and a mole that gets away a sad falling tone. They use the <code>tone</code> function from Rock Blaster. And the end of the game is the classic sad trombone, four notes going down:</p>
+            <p>A mole comes up with a "bloop", which is a tone that slides up. A hit is a bonk, which is a burst of low noise and a tone that falls fast. A click that misses is a whoosh of high noise. A mole that escapes is a sad tone that goes down. They use the <code>tone</code> function from Rock Blaster. The end of the game is the classic sad trombone, four notes that go down:</p>
             <pre><code class="language-javascript">// Wah, wah, wah, wahhh: four notes going down, the last one long.
             {{js:[392, 370, 3|});}}</code></pre>
-            <p>The sound starts at the first click or key press, and <strong>M</strong> turns it off and on.</p>
+            <p>The sound starts at the first click or key push, and <strong>M</strong> turns it off and on.</p>
         """),
     ],
     "test": [
-        "Watch a mole: it should rise out of its hole, and sink back if you leave it.",
-        "Hit a mole: it should be squashed with stars, X eyes and a POW, and the score go up 100.",
-        "Let a mole get away: a heart should break.",
-        "Pause for a while and go on. No lives should be lost during the pause.",
-        "Get to a few thousand points. The moles should be quicker.",
-        "Click to start, and click again after the game is over.",
+        "Look at a mole. Make sure that it comes up out of its hole, and goes back down if you do not hit it.",
+        "Hit a mole. Make sure that it becomes flat with stars, X eyes and a POW, and that the score increases by 100.",
+        "Do not hit a mole. Make sure that a heart breaks.",
+        "Pause for some time, and continue. Make sure that you do not lose lives during the pause.",
+        "Score some thousand points. Make sure that the moles are faster.",
+        "Click to start, and click again after the end of the game.",
     ],
     "test_more": """
-            <p>A test with an autopilot that hit each mole after a random wait played a whole game: 17 moles came up with 17 bloops, 13 were whacked with 13 bonks, and when the third one got away, the trombone played.</p>
+            <p>A test played a full game with an autopilot that hit each mole after a random wait. 17 moles came up with 17 bloops, and the autopilot hit 13 with 13 bonks. When the third mole escaped, the trombone played.</p>
         """,
     "try": [
-        "Make the moles rise out of the hole and sink back, instead of popping up. (Draw the picture lower, by less and less, and clip it at the hole.)",
-        "Add a golden mole that is rare, quick and worth 500 points.",
+        "Make each mole turn its head to look at the mallet.",
+        "Add a golden mole that is rare, fast, and has a value of 500 points.",
         "Add a bomb that you must not hit.",
     ],
 }

@@ -6,25 +6,25 @@ SPEC = {
     "page": "pages/tools/encode-base64.html",
     "chapter": "02", "chapter_title": "Developer tools",
     "keywords": ["javascript", "base64", "btoa", "atob", "TextEncoder", "TextDecoder", "utf-8", "bytes", "Uint8Array"],
-    "open": "<a href=\"/assets/tutorials/base64.html\">Open the finished Base64 encoder</a>",
+    "open": "<a href=\"/assets/tutorials/base64.html\">Open the complete Base64 encoder</a>",
     "keep_finished": True,
     "intro": [
-        "We build a Base64 encoder. The page looks almost exactly like the <a href=\"/tutorials/web/url-encoder/\">URL encoder</a>, but the JavaScript has to deal with a classic problem: text and bytes are not the same thing.",
+        "This tutorial makes a Base64 encoder. The page is almost the same as the <a href=\"/tutorials/web/url-encoder/\">URL encoder</a>. But the JavaScript must solve an old problem. Text and bytes are not the same.",
     ],
     "steps": [
-        ("What Base64 is", """
-            <p>Base64 writes any data, text or images, using only 64 safe characters: <code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>+</code> and <code>/</code>, plus <code>=</code> as padding at the end. It is used where only plain text is allowed, like email attachments, data URLs and tokens in JSON. Every 3 bytes become 4 characters, so the result is about a third longer.</p>
-            <p>Base64 is not encryption. Anyone can decode it.</p>
+        ("Base64", """
+            <p>Base64 writes all types of data, for example text or images, with only 64 safe characters. These characters are <code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>+</code> and <code>/</code>. Also, <code>=</code> is the padding at the end. Base64 is for locations that permit only plain text, for example email attachments, data URLs and tokens in JSON. Each 3 bytes become 4 characters, so the result is approximately one third longer.</p>
+            <p>Base64 is not encryption. All persons can decode it.</p>
         """),
         ("The problem with btoa and atob", """
-            <p>The browser has <code>btoa()</code> (binary to ASCII, which encodes) and <code>atob()</code> (which decodes). They were made long ago and only accept characters with codes 0-255, one character per byte:</p>
+            <p>The browser has <code>btoa()</code> (binary to ASCII), which encodes, and <code>atob()</code>, which decodes. These functions are old. They accept only characters with codes 0-255, one character for each byte. For example:</p>
             <pre><code class="language-javascript">btoa("hello")   // "aGVsbG8="
             btoa("åäö")     // works, but gives the wrong answer for UTF-8
             btoa("😀")      // error: "The string contains characters outside of the Latin1 range"</code></pre>
-            <p>Text on the web is UTF-8, where <code>å</code> is two bytes and <code>😀</code> is four. So we first turn the text into UTF-8 bytes, and then give <code>btoa()</code> one character per byte.</p>
+            <p>Text on the web is UTF-8. In UTF-8, <code>å</code> is two bytes, and <code>😀</code> is four bytes. For this reason, the code first changes the text into UTF-8 bytes. Then it gives <code>btoa()</code> one character for each byte.</p>
         """),
         ("Step 1: The page and CSS", """
-            <p>Create <code>base64.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. The HTML:</p>
+            <p>Make <code>base64.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Base64 encoder&lt;/h1&gt;
 
             &lt;label for="decoded-text"&gt;Text&lt;/label&gt;
@@ -35,7 +35,7 @@ SPEC = {
 
             &lt;button type="button" id="encode-btn"&gt;Encode&lt;/button&gt;
             &lt;button type="button" id="decode-btn"&gt;Decode&lt;/button&gt;</code></pre>
-            <p>The CSS:</p>
+            <p>This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -58,16 +58,16 @@ SPEC = {
                 padding: 8px 16px;
                 margin-top: 16px;
             }</code></pre>
-            <p>Then find the elements at the start of the script:</p>
+            <p>Then find the elements at the start of the script, with this code:</p>
             <pre><code class="language-javascript">const plainText = document.getElementById("decoded-text");
             const base64Text = document.getElementById("encoded-text");
             const encodeButton = document.getElementById("encode-btn");
             const decodeButton = document.getElementById("decode-btn");</code></pre>
         """),
         ("Step 2: Text to bytes", """
-            <p><code>TextEncoder</code> turns text into UTF-8 bytes. The result is a <code>Uint8Array</code>, a list of numbers from 0 to 255. Try it in the console:</p>
+            <p><code>TextEncoder</code> changes text into UTF-8 bytes. The result is a <code>Uint8Array</code>, which is a list of numbers from 0 to 255. Do a test in the console:</p>
             <pre><code class="language-javascript">new TextEncoder().encode("åä")   // Uint8Array [195, 165, 195, 164]</code></pre>
-            <p><code>String.fromCharCode(195)</code> gives the character with code 195. We do that for every byte and join the characters into a string, which <code>btoa()</code> accepts:</p>
+            <p><code>String.fromCharCode(195)</code> gives the character with code 195. The code does this for each byte. Then it joins the characters into a string, which <code>btoa()</code> accepts. This function encodes the text:</p>
             <pre><code class="language-javascript">// "åäö" -&gt; "w6XDpMO2"
             function textToBase64(text) {
                 const bytes = new TextEncoder().encode(text);
@@ -81,7 +81,7 @@ SPEC = {
             }</code></pre>
         """),
         ("Step 3: Bytes back to text", """
-            <p>Decoding is the same steps in reverse. <code>atob()</code> gives one character per byte. <code>charCodeAt(0)</code> gives the number of a character, and <code>Uint8Array.from()</code> builds the byte list. <code>TextDecoder</code> turns UTF-8 bytes back into text:</p>
+            <p>To decode, do the same steps in the opposite sequence. <code>atob()</code> gives one character for each byte. <code>charCodeAt(0)</code> gives the number of a character, and <code>Uint8Array.from()</code> makes the list of bytes. <code>TextDecoder</code> changes UTF-8 bytes back into text. This function decodes the text:</p>
             <pre><code class="language-javascript">// "w6XDpMO2" -&gt; "åäö"
             function base64ToText(base64) {
                 const binary = atob(base64.trim());
@@ -92,10 +92,10 @@ SPEC = {
 
                 return new TextDecoder().decode(bytes);
             }</code></pre>
-            <p><code>trim()</code> removes spaces and new lines at the start and end, which are easy to get when you copy and paste.</p>
+            <p><code>trim()</code> removes spaces and new lines at the start and the end. When you copy and paste text, these characters are frequently in the text.</p>
         """),
         ("Step 4: The buttons", """
-            <p><code>atob()</code> throws an error if the text is not valid Base64, so decoding goes in a <code>try</code>:</p>
+            <p>If the text is not valid Base64, <code>atob()</code> throws an error. For this reason, the code decodes in a <code>try</code>. This is the code for the buttons:</p>
             <pre><code class="language-javascript">function encode() {
                 base64Text.value = textToBase64(plainText.value);
             }
@@ -116,10 +116,10 @@ SPEC = {
     ],
     "test_intro": """
             <table class="table table-striped"><tr><th>Text</th><th>Base64</th></tr><tr><td><code>hello</code></td><td><code>aGVsbG8=</code></td></tr><tr><td><code>åäö</code></td><td><code>w6XDpMO2</code></td></tr><tr><td><code>åäö 😀</code></td><td><code>w6XDpMO2IPCfmIA=</code></td></tr><tr><td><code>@@@</code> (decode)</td><td>That is not valid Base64.</td></tr></table>
-            <p>Encode each text, clear the text box, and decode again. You should get the same text back.</p>
+            <p>Encode each text, clear the text box, and decode the result. Make sure that you receive the same text.</p>
         """,
     "try": [
-        "Base64URL, used in web tokens, uses <code>-</code> and <code>_</code> instead of <code>+</code> and <code>/</code> and drops the <code>=</code>. Add a checkbox that converts the result with <code>replaceAll</code>.",
-        "Let the user pick a file with <code>&lt;input type=\"file\"&gt;</code> and show it as Base64. <code>FileReader.readAsDataURL()</code> does the work.",
+        "Web tokens use Base64URL. Base64URL has <code>-</code> and <code>_</code> in place of <code>+</code> and <code>/</code>, and has no <code>=</code>. Add a checkbox that changes the result with <code>replaceAll</code>.",
+        "Make it possible to select a file with <code>&lt;input type=\"file\"&gt;</code>, and show the file as Base64. Use <code>FileReader.readAsDataURL()</code>.",
     ],
 }

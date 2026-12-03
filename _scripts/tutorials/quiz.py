@@ -6,12 +6,13 @@ SPEC = {
     "keywords": ["javascript", "game", "quiz", "json", "fetch", "async", "await", "objects", "list of objects", "shuffle", "fisher-yates", "splice", "dataset", "setTimeout", "buttons", "hidden"],
     "keep_finished": True,
     "intro": [
-        "Every game has a topic, picked at random: animals, space, the human body, food and drink, around the world, science and inventions, the ocean, or sports and games. You get five questions about it. Click an answer and the page shows at once if it was right: the right answer turns green, and a wrong click turns red. After a moment the next question comes by itself.",
-        "The new parts are keeping the questions in a JSON file and loading it with <code>fetch</code>, shuffling a list properly, dealing questions like cards so they don't repeat, and stopping a second click from counting.",
+        "Each game has a random topic. The topics are animals, space, the human body, food and drink, around the world, science and inventions, the ocean, and sports and games. You receive five questions about the topic. When you click an answer, the page shows immediately if it is correct. The correct answer becomes green, and a wrong click becomes red. After a short time, the next question comes automatically.",
+        "These are the new parts:",
+        "<ul><li>The questions are in a JSON file, and <code>fetch</code> loads it.</li><li>A correct shuffle of a list.</li><li>The game deals questions as cards, so they do not repeat.</li><li>A second click does not count.</li></ul>",
     ],
     "steps": [
         ("Step 1: The page", """
-            <p>Create a folder for the game with <code>quiz.html</code>, made from the <a href="/tutorials/web/utility-page/">skeleton</a>, and <code>questions.json</code> next to it:</p>
+            <p>Make a folder for the game. Put <code>quiz.html</code> in it, from the <a href="/tutorials/web/utility-page/">skeleton</a>, and <code>questions.json</code> next to it. This is the folder and the HTML:</p>
             <pre><code class="language-plaintext">quiz/
                 quiz.html
                 questions.json</code></pre>
@@ -26,7 +27,7 @@ SPEC = {
             &lt;div id="answers"&gt;&lt;/div&gt;
             &lt;p id="result" aria-live="polite"&gt;&lt;/p&gt;
             &lt;button type="button" id="restart" hidden&gt;Play again&lt;/button&gt;</code></pre>
-            <p>The answer buttons and the dots are made by the code for each question. The Play again button is <code>hidden</code> until the quiz is over.</p>
+            <p>The code makes the answer buttons and the dots for each question. The Play again button is <code>hidden</code> until the quiz is over. This is the CSS:</p>
             <pre><code class="language-css">.topic {
                 display: inline-block;
                 min-height: 1.2em;
@@ -74,10 +75,11 @@ SPEC = {
                 gap: 10px;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }</code></pre>
-            <p>The topic is a label with round ends: <code>border-radius: 999px</code> is more than half its height, so the ends become half circles. <code>:empty</code> matches an element with no text in it, so the label doesn't show before the questions are loaded. The row with the question number and the score is a flex box, and <code>display: flex</code> would show it even when it is <code>hidden</code>, so <code>.status[hidden]</code> says to hide it after all. <code>repeat(2, minmax(0, 1fr))</code> puts the four answers in two columns of the same width, two by two.</p>
+            <p>The topic is a label with round ends. <code>border-radius: 999px</code> is more than half its height, so the ends become half circles. <code>:empty</code> selects an element with no text in it. For this reason, the label does not show before the questions load.</p>
+            <p>The row with the question number and the score is a flex box. <code>display: flex</code> shows it also when it is <code>hidden</code>. For this reason, <code>.status[hidden]</code> hides it. <code>repeat(2, minmax(0, 1fr))</code> puts the four answers in two columns of the same width, two by two.</p>
         """),
         ("Step 2: The questions in a JSON file", """
-            <p>400 questions would make the code very long. So they live in their own file, <code>questions.json</code>, and the code only reads it. Download <a href="/assets/quiz/questions.json">questions.json</a>, or start your own like this:</p>
+            <p>400 questions make the code very long. For this reason, they are in their own file, <code>questions.json</code>, and the code only reads it. Download <a href="/assets/quiz/questions.json">questions.json</a>, or start your own file as this example:</p>
             <pre><code class="language-json">{
               "topics": [
                 {
@@ -94,10 +96,10 @@ SPEC = {
                 }
               ]
             }</code></pre>
-            <p>JSON looks like JavaScript objects and lists, with two rules: every name is in double quotes, and there is no comma after the last item. The file has a list of <code>topics</code>, and each topic has a <code>name</code> and a list of <code>questions</code>.</p>
-            <p>Each question is an object with three parts: the question, a list of answers, and <code>correct</code>, the index of the right answer. 3 is the fourth answer, because lists count from 0. Keeping everything about one question together makes it easy to add more: copy a line and change the text. Then anyone can add questions without touching the code.</p>
+            <p>JSON looks as JavaScript objects and lists, with two rules. Each name is in double quotes, and there is no comma after the last item. The file has a list of <code>topics</code>. Each topic has a <code>name</code> and a list of <code>questions</code>.</p>
+            <p>Each question is an object with three parts. These are the question, a list of answers, and <code>correct</code>, the index of the correct answer. 3 is the fourth answer, because lists count from 0. All the parts of one question are together, so it is easy to add more. Copy a line and change the text. Then all persons can add questions, and not touch the code.</p>
         """),
-        ("Step 3: Loading the file", """
+        ("Step 3: Load the file", """
             <pre><code class="language-javascript">const QUESTIONS_FILE = "/assets/quiz/questions.json";
 
             async function loadQuestions() {
@@ -114,11 +116,12 @@ SPEC = {
                     questionText.textContent = "The questions could not be loaded (" + error.message + ").";
                 }
             }</code></pre>
-            <p>This is the same <code>fetch</code>, <code>async</code> and <code>await</code> as in <a href="/tutorials/web/my-ip/">My IP</a>, but for a file next to the page instead of a web service. <code>response.json()</code> turns the text of the file into real objects and lists. If the file is missing, <code>response.ok</code> is false, and the page says so instead of showing nothing. On the site the file is at <code>/assets/quiz/questions.json</code>; on a page of your own, set <code>QUESTIONS_FILE</code> to <code>"questions.json"</code>.</p>
-            <p><strong>One catch:</strong> browsers don't let <code>fetch</code> read files when a page is opened straight from your disk, with an address that starts with <code>file://</code>. You get "The questions could not be loaded". Start a small web server in the game's folder instead, and open the page from it:</p>
+            <p>This is the same <code>fetch</code>, <code>async</code> and <code>await</code> as in <a href="/tutorials/web/my-ip/">My IP</a>. But it is for a file next to the page, not for a web service. <code>response.json()</code> changes the text of the file into real objects and lists. If the file is not there, <code>response.ok</code> is false. Then the page shows a message, not an empty page.</p>
+            <p>On the site, the file is at <code>/assets/quiz/questions.json</code>. On your own page, set <code>QUESTIONS_FILE</code> to <code>"questions.json"</code>.</p>
+            <p><strong>One problem.</strong> When you open a page straight from your disk, browsers do not permit <code>fetch</code> to read files. The address of such a page starts with <code>file://</code>. You see "The questions could not be loaded". Start a small web server in the folder of the game, and open the page from it:</p>
             <pre><code class="language-bash">$ cd quiz
             $ python3 -m http.server 8000</code></pre>
-            <p>Then open <code>http://localhost:8000/quiz.html</code>. (<a href="/tutorials/web/eliza/">Eliza</a> keeps its script in a <code>.js</code> file for this reason, so it also works from disk.)</p>
+            <p>Then open <code>http://localhost:8000/quiz.html</code>. (For this reason, <a href="/tutorials/web/eliza/">Eliza</a> keeps its script in a <code>.js</code> file. For this reason, it also works from disk.)</p>
         """),
         ("Step 4: A topic", """
             <pre><code class="language-javascript">// A random topic, but not the same as last game.
@@ -128,9 +131,9 @@ SPEC = {
                 });
                 return randomItem(others.length &gt; 0 ? others : topics);
             }</code></pre>
-            <p><code>filter</code> keeps every topic except the one we just played, and <code>randomItem</code> picks one of them. The very first game has no topic yet, so <code>others</code> is all of them.</p>
+            <p><code>filter</code> keeps all the topics, but not the last topic. <code>randomItem</code> selects one of them. The first game has no last topic, so <code>others</code> is all the topics.</p>
         """),
-        ("Step 5: Shuffling", """
+        ("Step 5: The shuffle", """
             <pre><code class="language-javascript">function shuffle(list) {
                 const copy = list.slice();
                 for (let i = copy.length - 1; i &gt; 0; i--) {
@@ -141,11 +144,11 @@ SPEC = {
                 }
                 return copy;
             }</code></pre>
-            <p>This is the <strong>Fisher-Yates shuffle</strong>. Start at the last item and swap it with a random item at or before it, maybe itself. Then do the same with the second to last, and so on to the front. Every order is just as likely, which is not true for most home-made ways of shuffling.</p>
-            <p>The three lines with <code>temp</code> swap two items: save one in <code>temp</code>, copy the other over it, then put <code>temp</code> back in the other's place. <code>list.slice()</code> with nothing between the brackets makes a copy, so the shuffle doesn't mix up the list it was given.</p>
+            <p>This is the <strong>Fisher-Yates shuffle</strong>. Start at the last item. Interchange it with a random item at or before it, possibly itself. Then do the same with the second to last, and so on to the front. All sequences have the same chance. This is not true for most other shuffle methods.</p>
+            <p>The three lines with <code>temp</code> interchange two items. Put one item in <code>temp</code>, and copy the other item over it. Then put <code>temp</code> in the position of the other item. <code>list.slice()</code> with nothing between the brackets makes a copy. For this reason, the shuffle does not change the list that it received.</p>
         """),
-        ("Step 6: Dealing the questions", """
-            <p>The first version took five random questions every game. With only a few questions, you saw the same ones again and again. Even with 50, picking at random gives repeats sooner than you'd think. So each topic deals its questions like a deck of cards:</p>
+        ("Step 6: Deal the questions", """
+            <p>The first version took five random questions in each game. With only some questions, you saw the same questions again and again. Also with 50 questions, a random selection repeats very soon. For this reason, each topic deals its questions as a deck of cards:</p>
             <pre><code class="language-javascript">// The next questions from the topic's deck. When the deck runs low, the
             // whole topic is shuffled into a new deck.
             function dealQuestions(t) {
@@ -154,9 +157,9 @@ SPEC = {
                 }
                 return decks[t.name].splice(0, QUESTIONS_PER_GAME);
             }</code></pre>
-            <p><code>decks</code> has one pile for each topic, by its name. The first time, or when there are fewer than five left, the whole topic is shuffled into a new pile. <code>splice(0, 5)</code> takes the first five questions out of the pile and gives them back, so the next game gets the next five. You don't see a question again until you have seen all 50 of that topic.</p>
+            <p><code>decks</code> has one pile for each topic, by its name. The first time, or when there are fewer than five questions in the pile, the code shuffles all the topic into a new pile. <code>splice(0, 5)</code> removes the first five questions from the pile and gives them. For this reason, the next game receives the next five. You see a question again only after you saw all 50 questions of that topic.</p>
         """),
-        ("Step 7: Showing a question", """
+        ("Step 7: Show a question", """
             <pre><code class="language-javascript">function showQuestion() {
                 const q = questions[current];
                 answered = false;
@@ -178,9 +181,9 @@ SPEC = {
                     answersBox.appendChild(button);
                 });
             }</code></pre>
-            <p>In the file, the right answer is always at the same place for a question. Shuffling the numbers 0 to 3 shows the answers in a new order every time. Each button still has to know which answer it is, so it gets it in <code>data-index</code>: <code>button.dataset.index = index</code> sets the attribute, and <code>answer</code> can read it back. Each button also passes itself to <code>answer</code>, so it can be colored red.</p>
+            <p>In the file, the correct answer is always at the same position for a question. The code shuffles the numbers 0 to 3, so the answers come in a new sequence each time. Each button must also have the index of its answer. It keeps it in <code>data-index</code>. <code>button.dataset.index = index</code> sets the attribute, and <code>answer</code> can read it. Each button also gives itself to <code>answer</code>, so <code>answer</code> can make it red.</p>
         """),
-        ("Step 8: Answering", """
+        ("Step 8: The answer", """
             <pre><code class="language-javascript">function answer(index, clicked) {
                 // Only the first click counts.
                 if (answered) {
@@ -209,8 +212,8 @@ SPEC = {
 
                 setTimeout(nextQuestion, NEXT_TIME);
             }</code></pre>
-            <p>The page waits <code>NEXT_TIME</code> (1.2 seconds) before the next question, so there is time to see the colors. During that time the buttons are still there, and a fast double click could give two points for one question. So the first click sets <code>answered</code>, and every click after that returns at once. The buttons are also disabled, so they look finished.</p>
-            <p>The right answer always turns green, also when you clicked a wrong one: the button whose <code>data-index</code> is <code>q.correct</code>. <code>dataset</code> values are always text, so <code>Number()</code> makes it a number before comparing. That way you learn something even when you miss.</p>
+            <p>The page waits <code>NEXT_TIME</code> (1.2 seconds) before the next question. For this reason, you have time to see the colors. During that time, the buttons stay on the page. A fast double click can give two points for one question. For this reason, the first click sets <code>answered</code>, and each click after that returns immediately. The buttons are also disabled, so they look complete.</p>
+            <p>The correct answer always becomes green, also when you clicked a wrong answer. This is the button whose <code>data-index</code> is <code>q.correct</code>. <code>dataset</code> values are always text. For this reason, <code>Number()</code> makes it a number before the comparison. In this way, you learn something also when you miss.</p>
         """),
         ("Step 9: The dots, and the end", """
             <pre><code class="language-javascript">function showDots() {
@@ -228,20 +231,20 @@ SPEC = {
                     dotsBox.appendChild(dot);
                 });
             }</code></pre>
-            <p><code>results</code> has <code>true</code> or <code>false</code> for each question answered, so far. A question not answered yet is <code>undefined</code>, neither true nor false, and its dot stays grey, or gets a ring if it is the question showing now.</p>
-            <p>When the last question is answered, <code>endGame</code> hides the row with the question number and the score, shows the score big instead, with a few words under it, and shows Play again by setting <code>restartButton.hidden = false</code>. Play again calls <code>newGame</code>, which picks a new topic and deals five new questions.</p>
+            <p><code>results</code> has <code>true</code> or <code>false</code> for each question that you answered. A question with no answer is <code>undefined</code>, not true and not false. Its dot stays gray. If it is the current question, its dot has a ring.</p>
+            <p>After the last answer, <code>endGame</code> hides the row with the question number and the score. It shows the score in large text, with some words below it. It shows Play again with <code>restartButton.hidden = false</code>. Play again runs <code>newGame</code>, which selects a new topic and deals five new questions.</p>
         """),
     ],
     "test": [
-        "Answer right and wrong. Green and red should show, in the buttons and the dots, and only right answers should count.",
-        "Double click an answer fast. The score should only go up by one.",
-        "Play a few games. The topic should change every time, and the answers come in a new order.",
-        "Rename <code>questions.json</code> for a moment. The page should say that the questions could not be loaded.",
-        "Add a question of your own to the file, with a mistake like a missing comma. The page can't load it either: JSON is strict.",
+        "Answer correctly and incorrectly. Make sure that green and red show in the buttons and the dots. Only correct answers must count.",
+        "Double click an answer fast. Make sure that the score increases by only one.",
+        "Play some games. Make sure that the topic changes each time, and that the answers come in a new sequence.",
+        "Change the name of <code>questions.json</code> for a short time. Make sure that the page shows the message \"The questions could not be loaded\".",
+        "Add your own question to the file, with an error, for example no comma. Make sure that the page cannot load it. JSON is strict.",
     ],
     "try": [
-        "Let the player choose the topic from a list, instead of a random one.",
-        "Add a timer: 10 seconds per question, and a question without an answer counts as wrong.",
-        "Save the best score in <code>localStorage</code>, so it is still there next time.",
+        "Make it possible to select the topic from a list, not a random topic.",
+        "Add a timer of 10 seconds for each question. A question without an answer counts as wrong.",
+        "Save the best score in <code>localStorage</code>, so it stays there for the next time.",
     ],
 }

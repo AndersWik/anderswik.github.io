@@ -6,11 +6,11 @@ SPEC = {
     "keywords": ["javascript", "game", "random", "svg", "setInterval", "setTimeout", "hidden", "disabled"],
     "keep_finished": True,
     "intro": [
-        "Flip a coin: it spins for two seconds, lands on heads or tails, and the page counts how many of each you have had. It is a small game, but it shows two useful things: drawing pictures with SVG right in the HTML, and making sure a button can't be pressed again while something is still going on.",
+        "Flip a coin. It spins for two seconds, and lands on heads or tails. The page counts the heads and the tails. It is a small game, but it shows two useful methods. It draws pictures with SVG in the HTML. It also makes sure that you cannot push a button again while the coin spins.",
     ],
     "steps": [
-        ("Step 1: The page, with pictures made of SVG", """
-            <p>Create <code>coin-flip.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>.</p>
+        ("Step 1: The page, with SVG pictures", """
+            <p>Make <code>coin-flip.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Coin flip&lt;/h1&gt;
 
             &lt;div id="resultCoinHeads"&gt;
@@ -30,14 +30,14 @@ SPEC = {
             &lt;button type="button" id="flipCoinBtn"&gt;Flip coin!&lt;/button&gt;
             &lt;p id="resultHeads"&gt;Heads: 0&lt;/p&gt;
             &lt;p id="resultTails"&gt;Tails: 0&lt;/p&gt;</code></pre>
-            <p>The two sides of the coin are <strong>SVG</strong>: pictures described with tags, right in the HTML. <code>viewBox="0 0 200 200"</code> sets up a 200 x 200 drawing area. Then:</p>
+            <p>The two sides of the coin are <strong>SVG</strong>. These are pictures that tags in the HTML describe. <code>viewBox="0 0 200 200"</code> makes a 200 x 200 drawing area. These are the shapes:</p>
             <ul>
                 <li><code>&lt;circle cx="100" cy="100" r="95"&gt;</code> is a circle in the middle.</li>
                 <li><code>&lt;text&gt;</code> writes the ₿ sign. <code>text-anchor="middle"</code> centers it.</li>
                 <li><code>&lt;rect&gt;</code> is a rectangle. <code>fill="none"</code> draws only the outline.</li>
               </ul>
-            <p>SVG pictures stay sharp at any size, and since they are part of the page there are no files to keep track of. <code>role="img"</code> and <code>aria-label</code> tell screen readers what the picture shows.</p>
-            <p>The tails side starts with <code>hidden</code>, so only heads shows.</p>
+            <p>SVG pictures stay sharp at all sizes. They are part of the page, so there are no files to record. <code>role="img"</code> and <code>aria-label</code> give screen readers a description of the picture.</p>
+            <p>The tails side starts with <code>hidden</code>, so only heads shows. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -63,15 +63,15 @@ SPEC = {
                 font-size: 24px;
             }</code></pre>
         """),
-        ("Step 2: Showing one side", """
+        ("Step 2: Show one side", """
             <pre><code class="language-javascript">function showSide(isHeads) {
                 headsSide.hidden = !isHeads;
                 tailsSide.hidden = isHeads;
             }</code></pre>
-            <p><code>!</code> turns true into false and false into true. One of the two sides is always hidden.</p>
+            <p><code>!</code> changes true into false and false into true. One of the two sides is always hidden.</p>
         """),
-        ("Step 3: Spinning", """
-            <p>While the coin spins, we switch sides every 150 milliseconds with <code>setInterval</code>. After two seconds, <code>setTimeout</code> stops the switching with <code>clearInterval</code> and picks the real result:</p>
+        ("Step 3: The spin", """
+            <p>While the coin spins, <code>setInterval</code> changes the side each 150 milliseconds. After two seconds, <code>setTimeout</code> stops the changes with <code>clearInterval</code>, and selects the real result:</p>
             <pre><code class="language-javascript">let showingHeads = true;
             const spin = setInterval(function () {
                 showingHeads = !showingHeads;
@@ -84,10 +84,10 @@ SPEC = {
                 const isHeads = Math.random() &lt; 0.5;
                 ...
             }, FLIP_TIME);</code></pre>
-            <p>The switching is only for show. The result is decided at the end: <code>Math.random()</code> is below 0.5 exactly half of the time.</p>
+            <p>The changes are only for the eye. The code selects the result at the end. <code>Math.random()</code> is below 0.5 exactly half of the time.</p>
         """),
         ("Step 4: One flip at a time", """
-            <p>What happens if you click twice quickly? Without a check, two flips would run at the same time, two intervals would fight over the picture, and the counter would go up by two. A <code>flipping</code> flag stops that, and disabling the button shows it:</p>
+            <p>What occurs if you click two times fast? Without a test, two flips run at the same time. Two intervals change the picture, and the counter increases by two. A <code>flipping</code> flag stops that. The disabled button shows it:</p>
             <pre><code class="language-javascript">function flipCoin() {
                 if (flipping) {
                     return;
@@ -99,17 +99,17 @@ SPEC = {
                 flipping = false;
                 flipButton.disabled = false;
             }</code></pre>
-            <p>The flag is the real protection. A disabled button can't be clicked, but the function could still be called in other ways, for example from the console.</p>
+            <p>The flag is the real protection. You cannot click a disabled button. But other code can run the function, for example from the console.</p>
         """),
     ],
     "test": [
-        "Flip ten times and check that heads plus tails is 10.",
-        "Click the button many times quickly. It should still count only one flip at a time.",
-        "In the console, <code>Math.random = () =&gt; 0.2</code> makes every flip heads. Reload the page to undo it.",
+        "Flip ten times. Make sure that heads plus tails is 10.",
+        "Click the button many times fast. Make sure that it counts only one flip at a time.",
+        "In the console, <code>Math.random = () =&gt; 0.2</code> makes all flips heads. To undo it, reload the page.",
     ],
     "try": [
-        "Show the result in words too, like \"Heads!\", for screen readers.",
+        "Also show the result in words, for example \"Heads!\", for screen readers.",
         "Add a \"Best of 5\" mode that stops when one side has 3.",
-        "Make the coin really turn with a CSS 3D animation: <code>transform: rotateY(...)</code>.",
+        "Make the coin turn with a CSS 3D animation, <code>transform: rotateY(...)</code>.",
     ],
 }
