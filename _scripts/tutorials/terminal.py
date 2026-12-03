@@ -1,7 +1,7 @@
 """The tutorial for terminal. Build it with: python3 _scripts/make-tutorial.py terminal"""
 
 SPEC = {
-    "slug": "terminal", "number": "03", "title": "Terminal",
+    "slug": "terminal", "page": "pages/screensavers/terminal.html", "number": "03", "title": "Terminal",
     "chapter": "15", "chapter_title": "Screensavers",
     "keywords": ["javascript", "screensaver", "canvas", "Fullscreen API", "Screen Wake Lock API", "devicePixelRatio",
                  "requestAnimationFrame", "fillText", "monospace", "katakana", "code rain", "shadowBlur", "localStorage",

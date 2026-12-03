@@ -1,7 +1,7 @@
 """The tutorial for flying-hamsters. Build it with: python3 _scripts/make-tutorial.py flying-hamsters"""
 
 SPEC = {
-    "slug": "flying-hamsters", "number": "02", "title": "Flying Hamsters",
+    "slug": "flying-hamsters", "page": "pages/screensavers/flying-hamsters.html", "number": "02", "title": "Flying Hamsters",
     "chapter": "15", "chapter_title": "Screensavers",
     "keywords": ["javascript", "screensaver", "canvas", "Fullscreen API", "Screen Wake Lock API", "devicePixelRatio",
                  "requestAnimationFrame", "depth", "drawing order", "sine wave", "translate", "scale", "localStorage",
