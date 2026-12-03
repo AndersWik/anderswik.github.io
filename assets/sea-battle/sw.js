@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sea-battle-45bd4e3618";
+const CACHE = "sea-battle-7c06928ae2";
 
 const FILES = [
     "/assets/sea-battle/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/sea-battle/manifest.webmanifest",
     "/assets/sea-battle/sea-battle.css",
     "/assets/sea-battle/sea-battle.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

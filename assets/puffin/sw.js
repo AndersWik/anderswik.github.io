@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "puffin-eccab5b508";
+const CACHE = "puffin-f71b697170";
 
 const FILES = [
     "/assets/puffin/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/puffin/manifest.webmanifest",
     "/assets/puffin/puffin.css",
     "/assets/puffin/puffin.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

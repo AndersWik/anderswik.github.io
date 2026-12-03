@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "minesweeper-57cf175504";
+const CACHE = "minesweeper-dd37255a72";
 
 const FILES = [
     "/assets/minesweeper/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/minesweeper/manifest.webmanifest",
     "/assets/minesweeper/minesweeper.css",
     "/assets/minesweeper/minesweeper.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

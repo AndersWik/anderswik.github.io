@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "bubble-level-1edf6627f6";
+const CACHE = "bubble-level-5fdfc5e267";
 
 const FILES = [
     "/assets/bubble-level/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/bubble-level/images/icon-512.png",
     "/assets/bubble-level/images/icon-maskable-512.png",
     "/assets/bubble-level/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

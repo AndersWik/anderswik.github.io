@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "mines-6256f906f5";
+const CACHE = "mines-5e1f4ca65e";
 
 const FILES = [
     "/assets/mines/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/mines/manifest.webmanifest",
     "/assets/mines/mines.css",
     "/assets/mines/mines.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

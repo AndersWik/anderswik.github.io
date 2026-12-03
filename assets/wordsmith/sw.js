@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "wordsmith-fe71482e17";
+const CACHE = "wordsmith-02e65733c2";
 
 const FILES = [
     "/assets/wordsmith/app.html",
@@ -18,6 +18,7 @@ const FILES = [
     "/assets/wordsmith/words.txt",
     "/assets/wordsmith/wordsmith.css",
     "/assets/wordsmith/wordsmith.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

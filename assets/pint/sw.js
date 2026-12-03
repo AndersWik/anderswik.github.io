@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pint-3988854294";
+const CACHE = "pint-ae50448007";
 
 const FILES = [
     "/assets/pint/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/pint/manifest.webmanifest",
     "/assets/pint/pint.css",
     "/assets/pint/pint.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

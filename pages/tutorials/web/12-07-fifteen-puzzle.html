@@ -1,0 +1,612 @@
+---
+layout: default
+title: 15 Puzzle
+permalink: /tutorials/web/fifteen-puzzle/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [javascript, game, puzzle, sliding puzzle, 15 puzzle, array, neighbours, shuffle, solvable, CSS transition, CSS custom properties, transform, arrow keys, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>15 Puzzle</h1>
+  <p>A board has 15 tiles with numbers and one empty slot. Slide a tile next to the slot into the slot. Do this until the tiles are in order, from 1 to 15. The odd numbers are on red tiles and the even numbers on white tiles, all with gold numbers.</p>
+  <p>The game is a list of 16 numbers, and a move swaps two of them. These are the new parts:</p>
+  <ul><li>A puzzle that you can always solve.</li><li>Tiles that slide with a CSS transition, without a canvas.</li><li>Arrow keys that move the tile into the empty slot.</li></ul>
+  <p><a href="/assets/tutorials/fifteen-puzzle.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>fifteen-puzzle.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The JavaScript adds the tiles to the empty <code>div</code>. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;15 Puzzle&lt;/h1&gt;
+  &lt;div class="board"&gt;
+    &lt;div class="tiles" id="tiles" aria-label="The puzzle: 15 numbered tiles and one empty slot"&gt;&lt;/div&gt;
+  &lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;Put the tiles in order, from 1 to 15.&lt;/p&gt;
+  &lt;p class="stats"&gt;Moves: &lt;span id="moves"&gt;0&lt;/span&gt; &amp;nbsp;·&amp;nbsp; Best: &lt;span id="best"&gt;–&lt;/span&gt;&lt;/p&gt;
+  &lt;button type="button" id="newGame" class="btn btn-dark"&gt;New game&lt;/button&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Move the tiles until they are in order: 1, 2, 3, 4 on the first row, 5, 6, 7, 8 on the second row, and so on. The empty slot is last.&lt;/li&gt;
+      &lt;li&gt;Click or tap a tile next to the empty slot, and it slides into the slot.&lt;/li&gt;
+      &lt;li&gt;On a keyboard, the arrow keys slide a tile into the empty slot, in the direction of the arrow.&lt;/li&gt;
+      &lt;li&gt;Each new game starts in order, and then makes 100 random moves. For this reason, each puzzle can be solved.&lt;/li&gt;
+      &lt;li&gt;Your best game, with the fewest moves, is saved.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The board is a black square with a black frame. The tiles go in a square box in it, and <code>aspect-ratio: 1</code> keeps the box square at all widths. This is the CSS for the board and the box:</p>
+  <pre><code class="language-css">.board {
+    width: 380px;
+    max-width: 100%;
+    margin: 12px auto 0;
+    padding: 10px;
+    box-sizing: border-box;
+    background-color: #000000;
+    border-radius: 14px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 0 0 2px #1c1c1c;
+}
+
+.tiles {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    background-color: #000000;
+    touch-action: manipulation;
+}</code></pre>
+
+  <h2>Step 2: The board is a list</h2>
+  <p>The board is a list of 16 places, row by row. Place 0 is at the top left, and place 15 at the bottom right. Each place holds the number of a tile, or 0 for the empty slot. In order, the list is 1 to 15, and then 0:</p>
+  <pre><code class="language-javascript">function inOrder() {
+  const order = [];
+  for (let n = 1; n &lt; SIZE * SIZE; n++) order.push(n);
+  order.push(0);
+  return order;
+}</code></pre>
+  <p>The puzzle is complete when each place holds its place plus 1. The last place holds 0. <code>% 16</code> makes 16 into 0. This function finds if the puzzle is complete:</p>
+  <pre><code class="language-javascript">function isSolved() {
+  return board.every(function (n, place) { return n === (place + 1) % (SIZE * SIZE); });
+}</code></pre>
+
+  <h2>Step 3: The neighbours of a place</h2>
+  <p>A tile can move only when it is next to the empty slot, above, below, left or right. The row is the place divided by 4, and the column is the remainder. A place in the top row has no place above it. This function gives the neighbours of a place:</p>
+  <pre><code class="language-javascript">function neighbours(place) {
+  const row = Math.floor(place / SIZE);
+  const col = place % SIZE;
+  const list = [];
+  if (row &gt; 0) list.push(place - SIZE);
+  if (row &lt; SIZE - 1) list.push(place + SIZE);
+  if (col &gt; 0) list.push(place - 1);
+  if (col &lt; SIZE - 1) list.push(place + 1);
+  return list;
+}</code></pre>
+
+  <h2>Step 4: A puzzle that you can always solve</h2>
+  <p>If you put the 15 tiles in a random order, you cannot solve half of the puzzles. For example, you cannot change only the 14 and the 15 of a solved puzzle. For this reason, the game does not use a random order. It starts in order, and makes 100 random moves, as a player does. Each move can go back, so you can solve each puzzle. This function shuffles the board:</p>
+  <pre><code class="language-javascript">function shuffle() {
+  do {
+    board = inOrder();
+    let previous = -1;
+    for (let i = 0; i &lt; SHUFFLE_MOVES; i++) {
+      const empty = board.indexOf(0);
+      const choices = neighbours(empty).filter(function (place) { return place !== previous; });
+      const place = choices[Math.floor(Math.random() * choices.length)];
+      swapWithEmpty(place);
+      previous = empty;          // the tile is now where the empty slot was
+    }
+  } while (isSolved());
+}</code></pre>
+  <p>A move never goes back to the place of the move before it. If it does, the two moves do nothing, and the puzzle is too easy. If the 100 moves give the solved board, the loop shuffles again.</p>
+
+  <h2>Step 5: Move a tile</h2>
+  <p>A move swaps the empty slot and a tile. This function swaps them:</p>
+  <pre><code class="language-javascript">function swapWithEmpty(place) {
+  const empty = board.indexOf(0);
+  board[empty] = board[place];
+  board[place] = 0;
+}</code></pre>
+  <p>A click on a tile calls <code>move</code> with its place. If the tile is not next to the empty slot, or the puzzle is complete, nothing occurs. This function moves a tile:</p>
+  <pre><code class="language-javascript">function move(place) {
+  if (solved || !neighbours(board.indexOf(0)).includes(place)) return;
+  swapWithEmpty(place);
+  moves++;
+  render();
+  if (isSolved()) win();
+}</code></pre>
+
+  <h2>Step 6: The arrow keys</h2>
+  <p>An arrow key moves a tile into the empty slot, in the direction of the arrow. For this reason, ArrowUp moves the tile below the slot, and ArrowLeft the tile at the right of the slot. This function finds the tile for each key:</p>
+  <pre><code class="language-javascript">function moveByKey(key) {
+  const empty = board.indexOf(0);
+  const row = Math.floor(empty / SIZE);
+  const col = empty % SIZE;
+  if (key === "ArrowUp" &amp;&amp; row &lt; SIZE - 1) move(empty + SIZE);
+  if (key === "ArrowDown" &amp;&amp; row &gt; 0) move(empty - SIZE);
+  if (key === "ArrowLeft" &amp;&amp; col &lt; SIZE - 1) move(empty + 1);
+  if (key === "ArrowRight" &amp;&amp; col &gt; 0) move(empty - 1);
+}</code></pre>
+
+  <h2>Step 7: Tiles that slide</h2>
+  <p>Each tile is a button with a position on the board. The code does not move the button in the HTML. It only changes two CSS custom properties, <code>--col</code> and <code>--row</code>. This function sets them for each tile:</p>
+  <pre><code class="language-javascript">function render() {
+  const movable = neighbours(board.indexOf(0));
+  board.forEach(function (n, place) {
+    if (n === 0) return;
+    const button = buttons[n];
+    button.style.setProperty("--col", place % SIZE);
+    button.style.setProperty("--row", Math.floor(place / SIZE));
+    button.disabled = solved;
+    button.setAttribute("aria-label", "Tile " + n
+      + ", row " + (Math.floor(place / SIZE) + 1) + ", column " + (place % SIZE + 1)
+      + (movable.includes(place) &amp;&amp; !solved ? ", can move" : ""));
+  });
+  movesText.textContent = moves;
+  const best = loadBest();
+  bestText.textContent = best === null ? "–" : best;
+}</code></pre>
+  <p>In the CSS, <code>translate</code> uses the two values. A percent in <code>translate</code> is a percent of the tile itself. For this reason, <code>--col</code> times 100% moves the tile by full tiles. When a value changes, the <code>transition</code> makes the tile slide. This is the CSS for a tile:</p>
+  <pre><code class="language-css">.tile {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 25%;
+    height: 25%;
+    padding: 3px;
+    box-sizing: border-box;
+    border: none;
+    background: none;
+    transform: translate(calc(var(--col) * 100%), calc(var(--row) * 100%));
+    transition: transform 0.12s ease-out;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}</code></pre>
+
+  <h2>Step 8: Red and white tiles</h2>
+  <p>The odd tiles have the class <code>odd</code>, and the even tiles the class <code>even</code>. The function <code>makeTiles</code> gives each tile its class. Gold on white is difficult to read, so the white tiles have a darker gold. This is the CSS for the two colors:</p>
+  <pre><code class="language-css">.tile.odd .face {
+    background: linear-gradient(160deg, #d8343c, #a5161d);
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.tile.even .face {
+    background: linear-gradient(160deg, #ffffff, #e2e2e2);
+    color: #c08a1e;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.8), 0 -1px 0 rgba(120, 80, 0, 0.25);
+    box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 rgba(0, 0, 0, 0.15);
+}</code></pre>
+
+  <h2>Step 9: Win, and the best game</h2>
+  <p>When you solve the puzzle, the tiles shine, and the game shows the number of moves. If it is the smallest number until now, the game saves it in <code>localStorage</code>. This function ends the game:</p>
+  <pre><code class="language-javascript">function win() {
+  solved = true;
+  tilesBox.classList.add("solved");
+  const best = loadBest();
+  if (best === null || moves &lt; best) {
+    saveBest(moves);
+    statusText.textContent = "Solved in " + moves + " moves. A new best!";
+  } else {
+    statusText.textContent = "Solved in " + moves + " moves.";
+  }
+  render();
+}</code></pre>
+
+  <h2>Step 10: Test it</h2>
+  <ul>
+    <li>Click a tile that is not next to the empty slot. Make sure that it does not move.</li>
+    <li>Click a tile next to the empty slot. Make sure that it slides into the slot, and that the number of moves increases.</li>
+    <li>Push each arrow key. Make sure that each key moves the correct tile.</li>
+    <li>Click New game many times. Make sure that the board is never in order at the start.</li>
+    <li>Solve a puzzle, and reload the page. Make sure that your best game stays.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>fifteen-puzzle.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;15 Puzzle&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* --- The board ------------------------------------------------------------ */
+
+    /* A black square with a black frame. */
+    .board {
+        width: 380px;
+        max-width: 100%;
+        margin: 12px auto 0;
+        padding: 10px;
+        box-sizing: border-box;
+        background-color: #000000;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 0 0 2px #1c1c1c;
+    }
+
+    .tiles {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1;
+        background-color: #000000;
+        touch-action: manipulation;
+    }
+
+    /* A tile is a quarter of the board. --col and --row put it in place, and
+       the transition makes it slide. */
+    .tile {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 25%;
+        height: 25%;
+        padding: 3px;
+        box-sizing: border-box;
+        border: none;
+        background: none;
+        transform: translate(calc(var(--col) * 100%), calc(var(--row) * 100%));
+        transition: transform 0.12s ease-out;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .tile .face {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        font-size: clamp(22px, 7vw, 36px);
+        color: #e8b455;
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+        user-select: none;
+    }
+
+    /* Odd numbers: red. Even numbers: white, with a darker gold that shows on white. */
+    .tile.odd .face {
+        background: linear-gradient(160deg, #d8343c, #a5161d);
+        box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+    }
+
+    .tile.even .face {
+        background: linear-gradient(160deg, #ffffff, #e2e2e2);
+        color: #c08a1e;
+        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.8), 0 -1px 0 rgba(120, 80, 0, 0.25);
+        box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 0 rgba(0, 0, 0, 0.15);
+    }
+
+    .tile:focus-visible .face {
+        outline: 3px solid #e8b455;
+        outline-offset: -3px;
+    }
+
+    .tile:disabled {
+        cursor: default;
+    }
+
+    /* When the puzzle is solved, the tiles shine for a moment. */
+    .tiles.solved .face {
+        animation: shine 0.9s ease-out;
+    }
+
+    @keyframes shine {
+        0%, 100% { filter: none; }
+        40% { filter: brightness(1.35); }
+    }
+
+    /* --- Text under the board ------------------------------------------------- */
+
+    #status {
+        margin: 14px 0 4px;
+        min-height: 1.4em;
+        font-weight: bold;
+        color: #333333;
+    }
+
+    .stats {
+        margin: 0 0 12px;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the board, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- How to play ---------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;15 Puzzle&lt;/h1&gt;
+    &lt;div class="board"&gt;
+      &lt;div class="tiles" id="tiles" aria-label="The puzzle: 15 numbered tiles and one empty slot"&gt;&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;Put the tiles in order, from 1 to 15.&lt;/p&gt;
+    &lt;p class="stats"&gt;Moves: &lt;span id="moves"&gt;0&lt;/span&gt; &amp;nbsp;·&amp;nbsp; Best: &lt;span id="best"&gt;–&lt;/span&gt;&lt;/p&gt;
+    &lt;button type="button" id="newGame" class="btn btn-dark"&gt;New game&lt;/button&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Move the tiles until they are in order: 1, 2, 3, 4 on the first row, 5, 6, 7, 8 on the second row, and so on. The empty slot is last.&lt;/li&gt;
+        &lt;li&gt;Click or tap a tile next to the empty slot, and it slides into the slot.&lt;/li&gt;
+        &lt;li&gt;On a keyboard, the arrow keys slide a tile into the empty slot, in the direction of the arrow.&lt;/li&gt;
+        &lt;li&gt;Each new game starts in order, and then makes 100 random moves. For this reason, each puzzle can be solved.&lt;/li&gt;
+        &lt;li&gt;Your best game, with the fewest moves, is saved.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * 15 Puzzle: slide the tiles until they are in order, 1 to 15.
+     *
+     * The board is a list of 16 places, row by row. Each place holds the number
+     * of a tile, or 0 for the empty slot. A move swaps the empty slot with a
+     * tile next to it.
+     *
+     * Half of all orders of the tiles cannot be solved. So a new game does not
+     * put the tiles in a random order: it starts in order, and makes 100 random
+     * moves, as a player would. Each move can be made back, so each puzzle can
+     * be solved.
+     */
+
+    const SIZE = 4;
+    const SHUFFLE_MOVES = 100;
+    const BEST_KEY = "fifteen-puzzle-best";
+
+    const tilesBox = document.getElementById("tiles");
+    const statusText = document.getElementById("status");
+    const movesText = document.getElementById("moves");
+    const bestText = document.getElementById("best");
+    const newGameButton = document.getElementById("newGame");
+
+    let board = [];           // 16 places: a tile number, or 0 for the empty slot
+    let buttons = {};         // the button of each tile, by its number
+    let moves = 0;
+    let solved = false;
+
+    // --- The board -------------------------------------------------------------
+
+    function inOrder() {
+      const order = [];
+      for (let n = 1; n &lt; SIZE * SIZE; n++) order.push(n);
+      order.push(0);
+      return order;
+    }
+
+    function isSolved() {
+      return board.every(function (n, place) { return n === (place + 1) % (SIZE * SIZE); });
+    }
+
+    // The places next to a place: above, below, left and right.
+    function neighbours(place) {
+      const row = Math.floor(place / SIZE);
+      const col = place % SIZE;
+      const list = [];
+      if (row &gt; 0) list.push(place - SIZE);
+      if (row &lt; SIZE - 1) list.push(place + SIZE);
+      if (col &gt; 0) list.push(place - 1);
+      if (col &lt; SIZE - 1) list.push(place + 1);
+      return list;
+    }
+
+    function swapWithEmpty(place) {
+      const empty = board.indexOf(0);
+      board[empty] = board[place];
+      board[place] = 0;
+    }
+
+    // Start in order, and make random moves. A move never takes back the move
+    // before it, or many of the moves would do nothing.
+    function shuffle() {
+      do {
+        board = inOrder();
+        let previous = -1;
+        for (let i = 0; i &lt; SHUFFLE_MOVES; i++) {
+          const empty = board.indexOf(0);
+          const choices = neighbours(empty).filter(function (place) { return place !== previous; });
+          const place = choices[Math.floor(Math.random() * choices.length)];
+          swapWithEmpty(place);
+          previous = empty;          // the tile is now where the empty slot was
+        }
+      } while (isSolved());
+    }
+
+    // --- Moves -----------------------------------------------------------------
+
+    function move(place) {
+      if (solved || !neighbours(board.indexOf(0)).includes(place)) return;
+      swapWithEmpty(place);
+      moves++;
+      render();
+      if (isSolved()) win();
+    }
+
+    function moveTile(number) {
+      move(board.indexOf(number));
+    }
+
+    // An arrow key slides the tile on the other side of the empty slot in the
+    // direction of the arrow: ArrowUp moves the tile below the slot up.
+    function moveByKey(key) {
+      const empty = board.indexOf(0);
+      const row = Math.floor(empty / SIZE);
+      const col = empty % SIZE;
+      if (key === "ArrowUp" &amp;&amp; row &lt; SIZE - 1) move(empty + SIZE);
+      if (key === "ArrowDown" &amp;&amp; row &gt; 0) move(empty - SIZE);
+      if (key === "ArrowLeft" &amp;&amp; col &lt; SIZE - 1) move(empty + 1);
+      if (key === "ArrowRight" &amp;&amp; col &gt; 0) move(empty - 1);
+    }
+
+    function win() {
+      solved = true;
+      tilesBox.classList.add("solved");
+      const best = loadBest();
+      if (best === null || moves &lt; best) {
+        saveBest(moves);
+        statusText.textContent = "Solved in " + moves + " moves. A new best!";
+      } else {
+        statusText.textContent = "Solved in " + moves + " moves.";
+      }
+      render();
+    }
+
+    // --- Best score ------------------------------------------------------------
+
+    function loadBest() {
+      try {
+        const value = parseInt(localStorage.getItem(BEST_KEY), 10);
+        return Number.isNaN(value) ? null : value;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveBest(value) {
+      try {
+        localStorage.setItem(BEST_KEY, String(value));
+      } catch (e) {
+        // A private window can block storage. The game works without it.
+      }
+    }
+
+    // --- Drawing ---------------------------------------------------------------
+
+    function makeTiles() {
+      tilesBox.innerHTML = "";
+      buttons = {};
+      for (let n = 1; n &lt; SIZE * SIZE; n++) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tile " + (n % 2 === 1 ? "odd" : "even");
+        button.innerHTML = '&lt;span class="face"&gt;' + n + "&lt;/span&gt;";
+        button.addEventListener("click", function () { moveTile(n); });
+        tilesBox.appendChild(button);
+        buttons[n] = button;
+      }
+    }
+
+    function render() {
+      const movable = neighbours(board.indexOf(0));
+      board.forEach(function (n, place) {
+        if (n === 0) return;
+        const button = buttons[n];
+        button.style.setProperty("--col", place % SIZE);
+        button.style.setProperty("--row", Math.floor(place / SIZE));
+        button.disabled = solved;
+        button.setAttribute("aria-label", "Tile " + n
+          + ", row " + (Math.floor(place / SIZE) + 1) + ", column " + (place % SIZE + 1)
+          + (movable.includes(place) &amp;&amp; !solved ? ", can move" : ""));
+      });
+      movesText.textContent = moves;
+      const best = loadBest();
+      bestText.textContent = best === null ? "–" : best;
+    }
+
+    function newGame() {
+      shuffle();
+      moves = 0;
+      solved = false;
+      tilesBox.classList.remove("solved");
+      statusText.textContent = "Put the tiles in order, from 1 to 15.";
+      render();
+    }
+
+    // --- Events ----------------------------------------------------------------
+
+    newGameButton.addEventListener("click", newGame);
+
+    document.addEventListener("keydown", function (event) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        moveByKey(event.key);
+      }
+    });
+
+    makeTiles();
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a clock that shows the time from the first move.</li>
+    <li>Make the board 3 by 3, with 8 tiles. Change <code>SIZE</code>, and make sure that all the code uses it.</li>
+    <li>Permit a click on a tile further away in the row or column of the empty slot. Then move all the tiles between them.</li>
+    <li>Show a picture on the tiles instead of numbers. Each tile shows a part of the picture.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>You play the 15 Puzzle with taps, so it works on a phone. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "thirty-one-9e67b3c896";
+const CACHE = "thirty-one-5b7e0cfa05";
 
 const FILES = [
     "/assets/thirty-one/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/thirty-one/manifest.webmanifest",
     "/assets/thirty-one/thirty-one.css",
     "/assets/thirty-one/thirty-one.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

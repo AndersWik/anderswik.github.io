@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "kvarn-fea04d0530";
+const CACHE = "kvarn-e0a18f8cd5";
 
 const FILES = [
     "/assets/kvarn/app.html",
@@ -20,6 +20,7 @@ const FILES = [
     "/assets/kvarn/kvarn.css",
     "/assets/kvarn/kvarn.js",
     "/assets/kvarn/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

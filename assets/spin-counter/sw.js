@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "spin-counter-c2a924220b";
+const CACHE = "spin-counter-9b0eccd3ae";
 
 const FILES = [
     "/assets/spin-counter/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/spin-counter/manifest.webmanifest",
     "/assets/spin-counter/spin-counter.css",
     "/assets/spin-counter/spin-counter.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

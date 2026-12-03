@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sic-bo-242b439b41";
+const CACHE = "sic-bo-956f641429";
 
 const FILES = [
     "/assets/sic-bo/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/sic-bo/manifest.webmanifest",
     "/assets/sic-bo/sic-bo.css",
     "/assets/sic-bo/sic-bo.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

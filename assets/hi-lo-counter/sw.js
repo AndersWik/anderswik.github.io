@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "hi-lo-counter-55647ed614";
+const CACHE = "hi-lo-counter-0914d99183";
 
 const FILES = [
     "/assets/hi-lo-counter/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/hi-lo-counter/images/icon-512.png",
     "/assets/hi-lo-counter/images/icon-maskable-512.png",
     "/assets/hi-lo-counter/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

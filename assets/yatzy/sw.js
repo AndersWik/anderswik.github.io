@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "yatzy-7a78d422e6";
+const CACHE = "yatzy-14a4c5f788";
 
 const FILES = [
     "/assets/yatzy/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/yatzy/manifest.webmanifest",
     "/assets/yatzy/yatzy.css",
     "/assets/yatzy/yatzy.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

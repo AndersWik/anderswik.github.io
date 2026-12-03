@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "memory-0fe43c6b31";
+const CACHE = "memory-7d6b4afea3";
 
 const FILES = [
     "/assets/memory/app.html",
@@ -32,6 +32,7 @@ const FILES = [
     "/assets/memory/manifest.webmanifest",
     "/assets/memory/memory.css",
     "/assets/memory/memory.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",
