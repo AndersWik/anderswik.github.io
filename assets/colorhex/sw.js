@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "colorhex-d30b9dee5e";
+const CACHE = "colorhex-705122ae29";
 
 const FILES = [
     "/assets/colorhex/app.html",

@@ -137,6 +137,8 @@ def check(path):
             s = re.sub(r'"([^"]{41,160})"', lambda m: "QUOTE" if all(w[0].isupper() for w in m.group(1).split() if len(w) > 3) else m.group(0), s)
             # Names of things in the games that look like normal words.
             s = re.sub(r"Don't (?:pass|come)|Texas Hold'em|Hold'em|big blind|small blind|try-with-resources|running count|true count|betting table|move ordering|bearing off|USB debugging|hill climbing|playing cards?|Shut the Box", "NAME", s)
+            # A file name, like flying-blenders.html, is a name.
+            s = re.sub(r"[\w-]+\.(?:html|css|js|java|kt|xml|py)\b", "NAME", s)
             # Names from the games, like "three of a kind", are technical names.
             words = re.findall(r"[A-Za-z][A-Za-z'’.]*[A-Za-z]|[A-Za-z]", re.sub(r"(?i)of a kind", "", s.replace("CODE", "").replace("QUOTE", "").replace("NAME", "")))
             first = words[0].lower() if words else ""

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "hangman-89205a1d21";
+const CACHE = "hangman-93b734af25";
 
 const FILES = [
     "/assets/hangman/app.html",

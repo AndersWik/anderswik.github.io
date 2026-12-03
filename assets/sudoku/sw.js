@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sudoku-042b4dad1b";
+const CACHE = "sudoku-3664a4bc81";
 
 const FILES = [
     "/assets/sudoku/app.html",

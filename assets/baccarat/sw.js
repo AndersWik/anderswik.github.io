@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "baccarat-c52d7dd95d";
+const CACHE = "baccarat-383110ffc1";
 
 const FILES = [
     "/assets/baccarat/app.html",

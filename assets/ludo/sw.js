@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "ludo-73fc7c64fa";
+const CACHE = "ludo-56a276e795";
 
 const FILES = [
     "/assets/ludo/app.html",

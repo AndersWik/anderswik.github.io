@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "keno-bc40900893";
+const CACHE = "keno-cb5028a025";
 
 const FILES = [
     "/assets/keno/app.html",

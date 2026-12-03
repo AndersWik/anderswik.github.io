@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "egg-clock-a16c839504";
+const CACHE = "egg-clock-36ac680214";
 
 const FILES = [
     "/assets/egg-clock/app.html",

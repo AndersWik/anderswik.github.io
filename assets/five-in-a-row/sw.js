@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "five-in-a-row-e5da39aa5e";
+const CACHE = "five-in-a-row-3bac348cfb";
 
 const FILES = [
     "/assets/five-in-a-row/app.html",

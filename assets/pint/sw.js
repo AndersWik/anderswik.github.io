@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pint-3de26e6689";
+const CACHE = "pint-3988854294";
 
 const FILES = [
     "/assets/pint/app.html",

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "qr-reader-3e4326e177";
+const CACHE = "qr-reader-22c9d6aaae";
 
 const FILES = [
     "/assets/qr-reader/app.html",

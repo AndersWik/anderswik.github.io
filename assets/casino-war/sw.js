@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "casino-war-2f53a9271d";
+const CACHE = "casino-war-2a1c85f11a";
 
 const FILES = [
     "/assets/casino-war/app.html",

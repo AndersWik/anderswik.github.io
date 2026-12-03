@@ -1,0 +1,998 @@
+---
+layout: default
+title: Flying Blenders
+permalink: /tutorials/web/flying-blenders/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [javascript, screensaver, canvas, Fullscreen API, Screen Wake Lock API, devicePixelRatio, requestAnimationFrame, depth, clip, Path2D, translate, rotate, localStorage, display-mode]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Flying Blenders</h1>
+  <p>A screensaver shows a picture that moves while you are away from the computer. In this one, blenders full of smoothie fly across a night sky. Each blender has a small rotor on the lid. Pieces of fruit fly with them. Move the mouse, push a key or tap the screen, and the screensaver stops.</p>
+  <p>The animation loop comes from <a href="/tutorials/web/paddle/">Paddle</a>, and the drawing with <code>translate</code> and <code>rotate</code> from <a href="/tutorials/web/puffin/">Puffin</a>. These are the new parts:</p>
+  <ul><li>A canvas that fills the screen, and stays sharp on all screens.</li><li>Items far away that are smaller and slower, so the sky looks deep.</li><li>A clip path that keeps the smoothie in the glass.</li><li>A wake lock that keeps the screen on.</li><li>Events that stop the screensaver, but not by accident.</li></ul>
+  <p><a href="/assets/tutorials/flying-blenders.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>flying-blenders.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The page has a small canvas for the preview, three settings and a button. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Flying Blenders&lt;/h1&gt;
+  &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Blenders with spinning rotors fly across a night sky, with pieces of fruit"&gt;&lt;/canvas&gt;
+  &lt;div class="settings"&gt;
+    &lt;label&gt;Blenders &lt;input id="countInput" type="range" min="3" max="30" value="12"&gt; &lt;span id="countValue"&gt;12&lt;/span&gt;&lt;/label&gt;
+    &lt;label&gt;Speed
+      &lt;select id="speedInput"&gt;
+        &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label class="check"&gt;&lt;input id="fruitInput" type="checkbox" checked&gt; Fruit&lt;/label&gt;
+  &lt;/div&gt;
+  &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+  &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;About&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+      &lt;li&gt;Start screensaver shows the blenders on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+      &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+      &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>In fullscreen, the same canvas fills the screen. The pseudo-class <code>:fullscreen</code> sets its size, and <code>cursor: none</code> hides the mouse pointer:</p>
+  <pre><code class="language-css">canvas:fullscreen {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: none;
+}</code></pre>
+  <p>Safari on an iPhone cannot show a canvas in fullscreen. For this reason, the code adds the class <code>full</code>, and the canvas covers the window. This is the CSS for that class:</p>
+  <pre><code class="language-css">canvas.full {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    width: 100vw;
+    height: 100vh !important;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: none;
+}</code></pre>
+
+  <h2>Step 2: A sharp canvas of all sizes</h2>
+  <p>A canvas has two sizes. The CSS size is the size on the screen. The attributes <code>width</code> and <code>height</code> give the number of pixels in the drawing. On a phone, one CSS pixel is two or three pixels of the screen. If the canvas has only one pixel for each CSS pixel, the drawing is not sharp. This function sets the two sizes:</p>
+  <pre><code class="language-javascript">function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  if (running) {
+    width = window.innerWidth;
+    height = window.innerHeight;
+  } else {
+    width = canvas.clientWidth || 400;
+    height = Math.round(width * 0.75);
+  }
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  if (!running) canvas.style.height = height + "px";
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  scale = Math.min(width, height) / 430;
+  makeStars();
+  makeFlyers();
+}</code></pre>
+  <p><code>setTransform</code> multiplies all the drawing by the pixel ratio. For this reason, the code draws in CSS pixels, and does not use the ratio again. The variable <code>scale</code> makes the blenders larger on a large screen. It is 1 when the shorter side of the canvas is 430 pixels.</p>
+
+  <h2>Step 3: Near and far</h2>
+  <p>Each blender and each piece of fruit is a flyer. A flyer has a random depth from 0.45 to 1. Depth 1 is near, and smaller values are far away. This function makes one flyer:</p>
+  <pre><code class="language-javascript">function newFlyer(kind) {
+  return {
+    kind: kind,
+    x: Math.random() * width,
+    y: Math.random() * height,
+    depth: 0.45 + Math.random() * 0.55,      // 1 is near, smaller is far away
+    phase: Math.random() * Math.PI * 2,      // where in its bob and slosh it is
+    spin: (Math.random() - 0.5) * 2,         // fruit turns as it flies
+    color: SMOOTHIES[Math.floor(Math.random() * SMOOTHIES.length)],
+    fruit: ["strawberry", "kiwi", "lemon"][Math.floor(Math.random() * 3)],
+  };
+}</code></pre>
+  <p>A flyer far away is smaller and slower. The code also draws it first, so the near flyers go in front of it. This function makes all the flyers, and sorts them by depth:</p>
+  <pre><code class="language-javascript">function makeFlyers() {
+  flyers = [];
+  for (let i = 0; i &lt; settings.count; i++) flyers.push(newFlyer("blender"));
+  if (settings.fruit) {
+    const fruitCount = Math.round(settings.count * 0.6);
+    for (let i = 0; i &lt; fruitCount; i++) flyers.push(newFlyer("fruit"));
+  }
+  // Far away first, so the near flyers are drawn in front of them.
+  flyers.sort(function (a, b) { return a.depth - b.depth; });
+}</code></pre>
+
+  <h2>Step 4: Fly across the screen</h2>
+  <p>All the flyers move in the same direction, down and to the left. Each step moves a flyer by its speed, multiplied by the time from the last step. This function moves the flyers:</p>
+  <pre><code class="language-javascript">function update(dt) {
+  const speed = BASE_SPEED * scale * settings.speed;
+  for (const f of flyers) {
+    const s = speed * f.depth * (f.kind === "fruit" ? 0.85 : 1);
+    f.x += DIRECTION.x * s * dt;
+    f.y += DIRECTION.y * s * dt;
+    f.phase += dt * (2 + settings.speed);
+    wrap(f);
+  }
+}</code></pre>
+  <p>When a flyer goes off the screen at the left or at the bottom, it moves to the top or to the right side. Its new position is random. For this reason, the flyers never fly in a fixed pattern. This function moves the flyer:</p>
+  <pre><code class="language-javascript">function wrap(f) {
+  const margin = 90 * scale;
+  if (f.x &gt; -margin &amp;&amp; f.y &lt; height + margin) return;
+  if (Math.random() &lt; width / (width + height)) {
+    f.x = Math.random() * (width + margin);
+    f.y = -margin;
+  } else {
+    f.x = width + margin;
+    f.y = Math.random() * height - margin;
+  }
+}</code></pre>
+  <p>The width and the height choose the edge. On a wide screen, more flyers enter at the top, because the top edge is longer.</p>
+
+  <h2>Step 5: The loop</h2>
+  <p>The browser gives the time to the function <code>frame</code>. When you hide the tab, the browser stops the loop. When the tab shows again, the time from the last step can be many minutes. For this reason, the code uses a maximum of a quarter of a second, and the flyers do not jump. This is the loop:</p>
+  <pre><code class="language-javascript">function frame(now) {
+  if (lastTime === null) lastTime = now;
+  // After a hidden tab, don't jump far: at most a quarter of a second.
+  const dt = Math.min((now - lastTime) / 1000, 0.25);
+  lastTime = now;
+  update(dt);
+  draw(now / 1000);
+  requestAnimationFrame(frame);
+}</code></pre>
+
+  <h2>Step 6: Draw a blender</h2>
+  <p>The code draws a blender round its middle, at the position 0, 0. <code>translate</code> moves it to the flyer. <code>scale</code> makes it the correct size, and <code>rotate</code> tilts it a little. The bob is a sine wave, so the blender goes slowly up and down. This is the start of the function:</p>
+  <pre><code class="language-javascript">function drawBlender(f, time) {
+  const bob = Math.sin(f.phase) * 4;
+  ctx.save();
+  ctx.translate(f.x, f.y + bob * scale);
+  ctx.scale(scale * f.depth * 0.9, scale * f.depth * 0.9);
+  ctx.rotate(-0.12 + Math.sin(f.phase * 0.5) * 0.05);</code></pre>
+  <p>The smoothie must stay in the glass, also when its surface moves. A <code>Path2D</code> keeps the shape of the jar. After <code>ctx.clip(jar)</code>, the canvas draws only in that shape. This code draws the smoothie:</p>
+  <pre><code class="language-javascript">// The smoothie in the jar, with a surface that sloshes.
+ctx.save();
+ctx.clip(jar);
+const level = -8 + Math.sin(f.phase * 0.7) * 3;
+const tilt = Math.sin(f.phase) * 5;
+const drink = ctx.createLinearGradient(0, level, 0, 26);
+drink.addColorStop(0, f.color);
+drink.addColorStop(1, shade(f.color, -0.35));
+ctx.fillStyle = drink;
+ctx.beginPath();
+ctx.moveTo(-30, level + tilt);
+ctx.quadraticCurveTo(0, level - tilt * 0.4 + 3, 30, level - tilt);
+ctx.lineTo(30, 30);
+ctx.lineTo(-30, 30);
+ctx.closePath();
+ctx.fill();
+// Small bubbles that rise in the smoothie.
+ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+for (let i = 0; i &lt; 3; i++) {
+  const by = 22 - ((time * 18 + i * 11 + f.phase * 7) % 28);
+  ctx.beginPath();
+  ctx.arc(-10 + i * 10, by, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+}
+ctx.restore();</code></pre>
+  <p><code>restore</code> removes the clip. Then the code draws the glass, the handle and the base on top of the smoothie.</p>
+
+  <h2>Step 7: A rotor that turns</h2>
+  <p>A real rotor turns too fast to see. The code shows a pale disk for the blur, and one line for the two blades. The length of the line is the cosine of the time. For this reason, the blades become shorter and longer, as when they turn towards you and away. This function draws the rotor:</p>
+  <pre><code class="language-javascript">function drawRotor(time, f) {
+  ctx.fillStyle = "rgba(220, 230, 255, 0.18)";
+  ctx.beginPath();
+  ctx.ellipse(0, -67, 42, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const reach = Math.cos(time * 22 + f.phase) * 42;
+  ctx.strokeStyle = "#d8dde6";
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-reach, -67);
+  ctx.lineTo(reach, -67);
+  ctx.stroke();
+  ctx.lineCap = "butt";
+  ctx.fillStyle = "#e8b455";
+  ctx.beginPath();
+  ctx.arc(0, -67, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+}</code></pre>
+
+  <h2>Step 8: Start the screensaver</h2>
+  <p>A browser permits <code>requestFullscreen</code> only after a click or a key. For this reason, the button Start screensaver calls it. If the browser does not have it, or does not permit it, the code adds the class <code>full</code>. This function starts the screensaver:</p>
+  <pre><code class="language-javascript">async function startSaver() {
+  running = true;
+  startedAt = performance.now();
+  firstMouse = null;
+  if (canvas.requestFullscreen) {
+    try {
+      await canvas.requestFullscreen();
+    } catch (e) {
+      canvas.classList.add("full");   // no fullscreen: cover the window instead
+    }
+  } else {
+    canvas.classList.add("full");
+  }
+  resize();
+  // Keep the screen on while the blenders fly, where the browser can.
+  try {
+    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    wakeLock = null;
+  }
+}
+</code></pre>
+  <p>A wake lock keeps the screen on. Without it, the computer or the phone can turn off the screen. Not all browsers have a wake lock, so the code uses it only if <code>navigator.wakeLock</code> exists.</p>
+  <p>When you hide the tab, the browser removes the wake lock. This listener asks for it again:</p>
+  <pre><code class="language-javascript">document.addEventListener("visibilitychange", async function () {
+  if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+    } catch (e) {
+      wakeLock = null;
+    }
+  }
+});</code></pre>
+
+  <h2>Step 9: Stop it, but not by accident</h2>
+  <p>Each key, click, tap or movement of the mouse stops the screensaver. But the click on the button and the change to fullscreen can move the mouse a little. For this reason, the code ignores the first half second. Also, a movement of the mouse must be more than 12 pixels. This function stops the screensaver:</p>
+  <pre><code class="language-javascript">function wakeUp(event) {
+  if (!running || performance.now() - startedAt &lt; 500) return;
+  if (event.type === "mousemove") {
+    if (!firstMouse) {
+      firstMouse = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+  }
+  if (event.type === "keydown") event.preventDefault();
+  stopSaver();
+}</code></pre>
+  <p>This loop adds the function to five events:</p>
+  <pre><code class="language-javascript">for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+  document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+}</code></pre>
+  <p>When the user pushes Esc, the browser closes fullscreen itself. This listener then stops the screensaver:</p>
+  <pre><code class="language-javascript">document.addEventListener("fullscreenchange", function () {
+  if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+});</code></pre>
+
+  <h2>Step 10: Settings that stay</h2>
+  <p>The settings are in <code>localStorage</code>. A private window can block the storage, so the code uses <code>try</code> and <code>catch</code>. This function reads the settings:</p>
+  <pre><code class="language-javascript">function loadSettings() {
+  const fallback = { count: 12, speed: 1, fruit: true };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    return Object.assign(fallback, saved || {});
+  } catch (e) {
+    return fallback;
+  }
+}</code></pre>
+  <p><code>Object.assign</code> copies the saved values over the default values. If a new version adds a setting, the old saved settings do not have it. Then the default value stays.</p>
+
+  <h2>Step 11: Test it</h2>
+  <ul>
+    <li>Start the screensaver. Make sure that it fills the screen, and that the mouse pointer is not visible.</li>
+    <li>Move the mouse a very small distance, and then more. Make sure that the small movement does not stop the screensaver, and that the large movement stops it.</li>
+    <li>Start it again, and push Esc. Then do the same with a letter key. Make sure that each key stops the screensaver, and that the preview returns.</li>
+    <li>Open the page on a phone, and start the screensaver. Wait some minutes. Make sure that the screen stays on.</li>
+    <li>Change the settings, and reload the page. Make sure that the settings stay.</li>
+    <li>Make the window narrow, and then wide. Make sure that the blenders stay sharp, and that they enter from the top and from the right.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>flying-blenders.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Flying Blenders&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The preview. In fullscreen the same canvas fills the screen. */
+    canvas {
+        display: block;
+        width: 420px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        background-color: #0b1330;
+    }
+
+    canvas:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    /* Browsers without fullscreen for a canvas, like Safari on an iPhone:
+       the canvas covers the window instead. */
+    canvas.full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100vw;
+        height: 100vh !important;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    .settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 10px 18px;
+        margin: 16px 0 12px;
+        color: #333333;
+    }
+
+    .settings label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .settings input[type="range"] {
+        width: 110px;
+    }
+
+    #countValue {
+        min-width: 2ch;
+        font-weight: bold;
+    }
+
+    .keys {
+        margin: 12px 0 0;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the canvas, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- About -------------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Flying Blenders&lt;/h1&gt;
+    &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Blenders with spinning rotors fly across a night sky, with pieces of fruit"&gt;&lt;/canvas&gt;
+    &lt;div class="settings"&gt;
+      &lt;label&gt;Blenders &lt;input id="countInput" type="range" min="3" max="30" value="12"&gt; &lt;span id="countValue"&gt;12&lt;/span&gt;&lt;/label&gt;
+      &lt;label&gt;Speed
+        &lt;select id="speedInput"&gt;
+          &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label class="check"&gt;&lt;input id="fruitInput" type="checkbox" checked&gt; Fruit&lt;/label&gt;
+    &lt;/div&gt;
+    &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+    &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;About&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+        &lt;li&gt;Start screensaver shows the blenders on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+        &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+        &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Flying Blenders: a screensaver. Blenders full of smoothie fly across a
+     * night sky with a small rotor on the lid, with pieces of fruit among them.
+     *
+     * The same canvas is the preview on the page and, after Start screensaver,
+     * the whole screen. Everything is drawn in code. The blenders far away are
+     * smaller, slower and drawn first, so the near ones fly in front: that
+     * makes the sky look deep. A blender that leaves the screen at the left or
+     * the bottom comes back at the top or the right.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SETTINGS_KEY = "flying-blenders-settings";
+    const DIRECTION = { x: -1, y: 0.55 };   // down and to the left
+    const BASE_SPEED = 110;                 // pixels a second for a near blender, on a 430 pixel screen
+    const STAR_COUNT = 90;
+    const SMOOTHIES = ["#e8426a", "#f2c230", "#7cc242", "#7a4fd0", "#f28a2e", "#e86fb0"];
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("saverCanvas");
+    const ctx = canvas.getContext("2d");
+    const countInput = document.getElementById("countInput");
+    const countValue = document.getElementById("countValue");
+    const speedInput = document.getElementById("speedInput");
+    const fruitInput = document.getElementById("fruitInput");
+    const startButton = document.getElementById("startButton");
+
+    let width = 400;          // the size of the canvas in CSS pixels
+    let height = 300;
+    let scale = 1;            // how big things are: 1 on a 430 pixel screen
+    let flyers = [];          // blenders and fruit: { kind, x, y, depth, phase, spin, color }
+    let stars = [];
+    let settings = loadSettings();
+    let lastTime = null;
+    let running = false;      // true while the screensaver fills the screen
+    let startedAt = 0;
+    let firstMouse = null;
+    let wakeLock = null;
+
+    // --- Settings, saved between visits ---------------------------------------
+
+    function loadSettings() {
+      const fallback = { count: 12, speed: 1, fruit: true };
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        return Object.assign(fallback, saved || {});
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        // Private windows can block storage. The screensaver works without it.
+      }
+    }
+
+    function showSettings() {
+      countInput.value = settings.count;
+      countValue.textContent = settings.count;
+      speedInput.value = String(settings.speed);
+      fruitInput.checked = settings.fruit;
+    }
+
+    // --- Size ----------------------------------------------------------------
+
+    // The canvas has as many pixels as the screen shows, times the pixel ratio
+    // of the screen, so the drawing is sharp. The code draws in CSS pixels.
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      if (running) {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = canvas.clientWidth || 400;
+        height = Math.round(width * 0.75);
+      }
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      if (!running) canvas.style.height = height + "px";
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      scale = Math.min(width, height) / 430;
+      makeStars();
+      makeFlyers();
+    }
+
+    // --- The flyers ----------------------------------------------------------
+
+    function makeStars() {
+      stars = [];
+      for (let i = 0; i &lt; STAR_COUNT; i++) {
+        stars.push({ x: Math.random() * width, y: Math.random() * height, r: 0.4 + Math.random() * 1.2, phase: Math.random() * 6.3 });
+      }
+    }
+
+    function newFlyer(kind) {
+      return {
+        kind: kind,
+        x: Math.random() * width,
+        y: Math.random() * height,
+        depth: 0.45 + Math.random() * 0.55,      // 1 is near, smaller is far away
+        phase: Math.random() * Math.PI * 2,      // where in its bob and slosh it is
+        spin: (Math.random() - 0.5) * 2,         // fruit turns as it flies
+        color: SMOOTHIES[Math.floor(Math.random() * SMOOTHIES.length)],
+        fruit: ["strawberry", "kiwi", "lemon"][Math.floor(Math.random() * 3)],
+      };
+    }
+
+    function makeFlyers() {
+      flyers = [];
+      for (let i = 0; i &lt; settings.count; i++) flyers.push(newFlyer("blender"));
+      if (settings.fruit) {
+        const fruitCount = Math.round(settings.count * 0.6);
+        for (let i = 0; i &lt; fruitCount; i++) flyers.push(newFlyer("fruit"));
+      }
+      // Far away first, so the near flyers are drawn in front of them.
+      flyers.sort(function (a, b) { return a.depth - b.depth; });
+    }
+
+    // A flyer that leaves at the left or the bottom comes back at the top or the
+    // right, at a random place, so they never fly in a fixed pattern.
+    function wrap(f) {
+      const margin = 90 * scale;
+      if (f.x &gt; -margin &amp;&amp; f.y &lt; height + margin) return;
+      if (Math.random() &lt; width / (width + height)) {
+        f.x = Math.random() * (width + margin);
+        f.y = -margin;
+      } else {
+        f.x = width + margin;
+        f.y = Math.random() * height - margin;
+      }
+    }
+
+    function update(dt) {
+      const speed = BASE_SPEED * scale * settings.speed;
+      for (const f of flyers) {
+        const s = speed * f.depth * (f.kind === "fruit" ? 0.85 : 1);
+        f.x += DIRECTION.x * s * dt;
+        f.y += DIRECTION.y * s * dt;
+        f.phase += dt * (2 + settings.speed);
+        wrap(f);
+      }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function drawSky(time) {
+      const sky = ctx.createLinearGradient(0, 0, 0, height);
+      sky.addColorStop(0, "#050a1f");
+      sky.addColorStop(1, "#1b2b5e");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, width, height);
+      for (const star of stars) {
+        // Each star twinkles slowly at its own pace.
+        ctx.globalAlpha = 0.45 + 0.4 * Math.sin(time * 1.3 + star.phase);
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // A blender, drawn round its middle, about 130 units tall.
+    function drawBlender(f, time) {
+      const bob = Math.sin(f.phase) * 4;
+      ctx.save();
+      ctx.translate(f.x, f.y + bob * scale);
+      ctx.scale(scale * f.depth * 0.9, scale * f.depth * 0.9);
+      ctx.rotate(-0.12 + Math.sin(f.phase * 0.5) * 0.05);
+
+      // A soft shadow far behind, so it seems to float.
+      ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+      ctx.beginPath();
+      ctx.ellipse(8, 70, 34, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // The jar: a glass that is wider at the top.
+      const jar = new Path2D();
+      jar.moveTo(-28, -48);
+      jar.lineTo(28, -48);
+      jar.lineTo(22, 26);
+      jar.lineTo(-22, 26);
+      jar.closePath();
+
+      // The smoothie in the jar, with a surface that sloshes.
+      ctx.save();
+      ctx.clip(jar);
+      const level = -8 + Math.sin(f.phase * 0.7) * 3;
+      const tilt = Math.sin(f.phase) * 5;
+      const drink = ctx.createLinearGradient(0, level, 0, 26);
+      drink.addColorStop(0, f.color);
+      drink.addColorStop(1, shade(f.color, -0.35));
+      ctx.fillStyle = drink;
+      ctx.beginPath();
+      ctx.moveTo(-30, level + tilt);
+      ctx.quadraticCurveTo(0, level - tilt * 0.4 + 3, 30, level - tilt);
+      ctx.lineTo(30, 30);
+      ctx.lineTo(-30, 30);
+      ctx.closePath();
+      ctx.fill();
+      // Small bubbles that rise in the smoothie.
+      ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+      for (let i = 0; i &lt; 3; i++) {
+        const by = 22 - ((time * 18 + i * 11 + f.phase * 7) % 28);
+        ctx.beginPath();
+        ctx.arc(-10 + i * 10, by, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // The glass itself: a light tint, a bright edge and a shine.
+      ctx.fillStyle = "rgba(190, 225, 255, 0.18)";
+      ctx.fill(jar);
+      ctx.strokeStyle = "rgba(230, 245, 255, 0.85)";
+      ctx.lineWidth = 2.5;
+      ctx.stroke(jar);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-19, -40);
+      ctx.lineTo(-15, 14);
+      ctx.stroke();
+
+      // The handle, on the right of the jar.
+      ctx.strokeStyle = "rgba(230, 245, 255, 0.8)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(26, -36);
+      ctx.quadraticCurveTo(46, -32, 42, -8);
+      ctx.quadraticCurveTo(40, 8, 24, 12);
+      ctx.stroke();
+
+      // The blade at the bottom of the jar, which turns fast.
+      const blade = Math.cos(time * 25 + f.phase) * 14;
+      ctx.strokeStyle = "#c9ced6";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-blade, 20);
+      ctx.lineTo(blade, 22);
+      ctx.stroke();
+
+      // The base, with a dial and two buttons.
+      const base = ctx.createLinearGradient(0, 26, 0, 60);
+      base.addColorStop(0, "#5a616d");
+      base.addColorStop(1, "#23272e");
+      ctx.fillStyle = base;
+      roundedRect(-30, 26, 60, 34, 7);
+      ctx.fill();
+      ctx.fillStyle = "#e8b455";
+      ctx.beginPath();
+      ctx.arc(0, 43, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#23272e";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 43);
+      ctx.lineTo(Math.cos(f.phase) * 5, 43 + Math.sin(f.phase) * 5);
+      ctx.stroke();
+      ctx.fillStyle = "#7cc242";
+      ctx.fillRect(-22, 40, 7, 5);
+      ctx.fillStyle = "#e8426a";
+      ctx.fillRect(15, 40, 7, 5);
+
+      // The lid, and the rotor on top of it.
+      ctx.fillStyle = "#30353d";
+      roundedRect(-31, -56, 62, 10, 4);
+      ctx.fill();
+      ctx.fillStyle = "#4a515c";
+      ctx.fillRect(-3, -66, 6, 11);
+      drawRotor(time, f);
+
+      ctx.restore();
+    }
+
+    // The rotor turns fast: a pale disk shows the blur, and the two blades get
+    // shorter and longer as they turn towards you and away.
+    function drawRotor(time, f) {
+      ctx.fillStyle = "rgba(220, 230, 255, 0.18)";
+      ctx.beginPath();
+      ctx.ellipse(0, -67, 42, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const reach = Math.cos(time * 22 + f.phase) * 42;
+      ctx.strokeStyle = "#d8dde6";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-reach, -67);
+      ctx.lineTo(reach, -67);
+      ctx.stroke();
+      ctx.lineCap = "butt";
+      ctx.fillStyle = "#e8b455";
+      ctx.beginPath();
+      ctx.arc(0, -67, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // A piece of fruit, turning slowly: a strawberry or a slice of kiwi or lemon.
+    function drawFruit(f) {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.scale(scale * f.depth * 0.8, scale * f.depth * 0.8);
+      ctx.rotate(f.phase * f.spin * 0.3);
+      if (f.fruit === "strawberry") {
+        ctx.fillStyle = "#e23b4e";
+        ctx.beginPath();
+        ctx.moveTo(0, 18);
+        ctx.bezierCurveTo(-18, 6, -16, -12, 0, -10);
+        ctx.bezierCurveTo(16, -12, 18, 6, 0, 18);
+        ctx.fill();
+        ctx.fillStyle = "#ffe08a";
+        for (const [x, y] of [[-6, -2], [5, -3], [0, 4], [-4, 9], [5, 8]]) {
+          ctx.beginPath();
+          ctx.ellipse(x, y, 1.2, 1.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = "#4fa83a";
+        for (let i = 0; i &lt; 4; i++) {
+          ctx.save();
+          ctx.translate(0, -11);
+          ctx.rotate(-1.2 + i * 0.8);
+          ctx.beginPath();
+          ctx.ellipse(0, -4, 2.5, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else {
+        const kiwi = f.fruit === "kiwi";
+        ctx.fillStyle = kiwi ? "#8a6a3c" : "#f5d33b";
+        ctx.beginPath();
+        ctx.arc(0, 0, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = kiwi ? "#8fca3f" : "#fff3a8";
+        ctx.beginPath();
+        ctx.arc(0, 0, 13, 0, Math.PI * 2);
+        ctx.fill();
+        if (kiwi) {
+          ctx.fillStyle = "#f4f8e8";
+          ctx.beginPath();
+          ctx.arc(0, 0, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#2b2b20";
+          for (let i = 0; i &lt; 10; i++) {
+            const a = (i / 10) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.ellipse(Math.cos(a) * 7, Math.sin(a) * 7, 0.9, 1.6, a, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          // The segments of a lemon slice.
+          ctx.strokeStyle = "#f5d33b";
+          ctx.lineWidth = 1.5;
+          for (let i = 0; i &lt; 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    function roundedRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    // A color a little darker (amount below 0) or lighter (above 0).
+    function shade(hex, amount) {
+      const n = parseInt(hex.slice(1), 16);
+      const channel = function (c) {
+        const v = amount &lt; 0 ? c * (1 + amount) : c + (255 - c) * amount;
+        return Math.max(0, Math.min(255, Math.round(v)));
+      };
+      const r = channel(n &gt;&gt; 16), g = channel((n &gt;&gt; 8) &amp; 255), b = channel(n &amp; 255);
+      return "rgb(" + r + "," + g + "," + b + ")";
+    }
+
+    function draw(time) {
+      drawSky(time);
+      for (const f of flyers) {
+        if (f.kind === "blender") drawBlender(f, time);
+        else drawFruit(f);
+      }
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    function frame(now) {
+      if (lastTime === null) lastTime = now;
+      // After a hidden tab, don't jump far: at most a quarter of a second.
+      const dt = Math.min((now - lastTime) / 1000, 0.25);
+      lastTime = now;
+      update(dt);
+      draw(now / 1000);
+      requestAnimationFrame(frame);
+    }
+
+    // --- The screensaver -----------------------------------------------------
+
+    async function startSaver() {
+      running = true;
+      startedAt = performance.now();
+      firstMouse = null;
+      if (canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+        } catch (e) {
+          canvas.classList.add("full");   // no fullscreen: cover the window instead
+        }
+      } else {
+        canvas.classList.add("full");
+      }
+      resize();
+      // Keep the screen on while the blenders fly, where the browser can.
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        wakeLock = null;
+      }
+    }
+
+    function stopSaver() {
+      if (!running) return;
+      running = false;
+      canvas.classList.remove("full");
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release().catch(function () {});
+      wakeLock = null;
+      resize();
+    }
+
+    // The first half second is for the click on Start and the change to
+    // fullscreen. After that, any key, click, tap or real mouse movement stops it.
+    function wakeUp(event) {
+      if (!running || performance.now() - startedAt &lt; 500) return;
+      if (event.type === "mousemove") {
+        if (!firstMouse) {
+          firstMouse = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+      }
+      if (event.type === "keydown") event.preventDefault();
+      stopSaver();
+    }
+
+    // --- Events --------------------------------------------------------------
+
+    countInput.addEventListener("input", function () {
+      settings.count = Number(countInput.value);
+      countValue.textContent = settings.count;
+      saveSettings();
+      makeFlyers();
+    });
+
+    speedInput.addEventListener("change", function () {
+      settings.speed = Number(speedInput.value);
+      saveSettings();
+    });
+
+    fruitInput.addEventListener("change", function () {
+      settings.fruit = fruitInput.checked;
+      saveSettings();
+      makeFlyers();
+    });
+
+    startButton.addEventListener("click", startSaver);
+
+    for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+      document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+    }
+
+    // The user can also leave fullscreen with Esc, which the browser handles.
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+    });
+
+    window.addEventListener("resize", resize);
+
+    // The wake lock goes when the tab is hidden. Ask again when it comes back.
+    document.addEventListener("visibilitychange", async function () {
+      if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+        } catch (e) {
+          wakeLock = null;
+        }
+      }
+    });
+
+    showSettings();
+    resize();
+    requestAnimationFrame(frame);
+
+    // Installed as an app that opens on the whole screen: start at once. A
+    // browser only gives fullscreen after a click, so this covers the window.
+    if (window.matchMedia("(display-mode: fullscreen)").matches) startSaver();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Start the screensaver when nobody moves the mouse or pushes a key for one minute. Use <code>setTimeout</code>, and start the time again at each event. A browser does not permit fullscreen without a click, so use the class <code>full</code>.</li>
+    <li>Add a different kitchen machine, like a kettle with steam.</li>
+    <li>Show a clock that moves slowly across the screen, so you can see the time from far away.</li>
+    <li>Give the flyers a new direction at each start.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>As an app, an old phone or tablet can show the blenders all the time. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes. In <code>_data/pwa.yml</code>, <code>display: fullscreen</code> opens the app with no status bar. Then the last line of the code starts the screensaver immediately.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

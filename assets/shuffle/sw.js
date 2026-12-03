@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "shuffle-b49db01195";
+const CACHE = "shuffle-076b1c7b0c";
 
 const FILES = [
     "/assets/shuffle/app.html",
