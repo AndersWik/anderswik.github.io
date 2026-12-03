@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "craps-308a3ebb68";
+const CACHE = "craps-0775c0586d";
 
 const FILES = [
     "/assets/craps/app.html",

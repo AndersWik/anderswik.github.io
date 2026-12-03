@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "checklist-bac204f645";
+const CACHE = "checklist-8f76edd6ba";
 
 const FILES = [
     "/assets/checklist/app.html",

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "coin-flip-2a96d5004c";
+const CACHE = "coin-flip-d81726f458";
 
 const FILES = [
     "/assets/coin-flip/app.html",

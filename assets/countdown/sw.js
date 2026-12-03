@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "countdown-ab48bb2d87";
+const CACHE = "countdown-36c0f9ff51";
 
 const FILES = [
     "/assets/countdown/app.html",

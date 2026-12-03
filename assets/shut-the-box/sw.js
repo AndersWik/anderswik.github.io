@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "shut-the-box-d53bddf20d";
+const CACHE = "shut-the-box-f276dd86e3";
 
 const FILES = [
     "/assets/shut-the-box/app.html",

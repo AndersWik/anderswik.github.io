@@ -220,7 +220,7 @@ def build(app):
         "id": "./app.html",
         "start_url": "./app.html",
         "scope": "./",
-        "display": "standalone",
+        "display": app.get("display", "standalone"),
         "background_color": BACKGROUND_COLOR,
         "theme_color": THEME_COLOR,
         "icons": [

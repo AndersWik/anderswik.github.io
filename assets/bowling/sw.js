@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "bowling-0b4c35c1fa";
+const CACHE = "bowling-d7bd5b56c5";
 
 const FILES = [
     "/assets/bowling/app.html",

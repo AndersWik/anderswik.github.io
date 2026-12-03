@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "plinko-ceb5dcee39";
+const CACHE = "plinko-f32ab36273";
 
 const FILES = [
     "/assets/plinko/app.html",

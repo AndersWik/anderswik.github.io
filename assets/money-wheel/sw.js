@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "money-wheel-68cada36e4";
+const CACHE = "money-wheel-64ef91df62";
 
 const FILES = [
     "/assets/money-wheel/app.html",

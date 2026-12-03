@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "rock-paper-scissors-c3cfd16b99";
+const CACHE = "rock-paper-scissors-5b999b2612";
 
 const FILES = [
     "/assets/rock-paper-scissors/app.html",

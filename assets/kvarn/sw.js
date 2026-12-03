@@ -1,12 +1,12 @@
 /*
- * Service worker for Kvarn (Nine Men's Morris). Made by _scripts/make-pwa.py, don't edit by hand.
+ * Service worker for Nine Men's Morris (Kvarn). Made by _scripts/make-pwa.py, don't edit by hand.
  *
  * On install it saves every file the app needs in a cache. After that the app
  * loads from the cache, so it works without a connection. The cache name is a
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "kvarn-4dca7428c2";
+const CACHE = "kvarn-fea04d0530";
 
 const FILES = [
     "/assets/kvarn/app.html",

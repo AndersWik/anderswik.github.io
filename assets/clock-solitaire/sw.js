@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "clock-solitaire-004abba20c";
+const CACHE = "clock-solitaire-9fbe4181dc";
 
 const FILES = [
     "/assets/clock-solitaire/app.html",
