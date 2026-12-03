@@ -45,6 +45,8 @@ BOOTSTRAP_JS = ("https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.
                 "sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz")
 
 # Site files every app uses: the site stylesheet and the fonts it loads.
+KEEP_AWAKE = "/assets/js/keep-awake.js"
+
 SITE_FILES = [
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
@@ -191,6 +193,9 @@ def build(app):
     short_name = app.get("short_name") or name
     css = front.get("css") or []
     js = front.get("js") or []
+    # As _layouts/game.html: game pages keep a phone's screen on while you play.
+    if front.get("layout") == "game" and front.get("keep_awake", True) is not False:
+        js = js + [KEEP_AWAKE]
     body = app_body(page_path, front, html)
     uses_bootstrap_js = bool(re.search(r"data-bs-|accordion|collapse", body))
 

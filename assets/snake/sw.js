@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "snake-ad77930857";
+const CACHE = "snake-1cb7791f33";
 
 const FILES = [
     "/assets/snake/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/snake/manifest.webmanifest",
     "/assets/snake/snake.css",
     "/assets/snake/snake.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "keno-cb5028a025";
+const CACHE = "keno-d4b41402ca";
 
 const FILES = [
     "/assets/keno/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/keno/keno.css",
     "/assets/keno/keno.js",
     "/assets/keno/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

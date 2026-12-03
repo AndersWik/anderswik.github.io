@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "klondike-c5156ef185";
+const CACHE = "klondike-1670ccaf4c";
 
 const FILES = [
     "/assets/klondike/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/klondike/klondike.css",
     "/assets/klondike/klondike.js",
     "/assets/klondike/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

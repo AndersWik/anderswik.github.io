@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "nim-b2e175fb3e";
+const CACHE = "nim-aa7742b4b1";
 
 const FILES = [
     "/assets/nim/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/nim/manifest.webmanifest",
     "/assets/nim/nim.css",
     "/assets/nim/nim.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

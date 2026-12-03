@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "peg-solitaire-e17e9cc50b";
+const CACHE = "peg-solitaire-92adbab128";
 
 const FILES = [
     "/assets/peg-solitaire/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/peg-solitaire/manifest.webmanifest",
     "/assets/peg-solitaire/peg-solitaire.css",
     "/assets/peg-solitaire/peg-solitaire.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

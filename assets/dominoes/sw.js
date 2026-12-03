@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "dominoes-3eae1e9abc";
+const CACHE = "dominoes-8c9f0f8299";
 
 const FILES = [
     "/assets/dominoes/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/dominoes/images/icon-512.png",
     "/assets/dominoes/images/icon-maskable-512.png",
     "/assets/dominoes/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

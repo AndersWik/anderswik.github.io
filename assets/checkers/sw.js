@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "checkers-390faa572f";
+const CACHE = "checkers-eaf5198e06";
 
 const FILES = [
     "/assets/checkers/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/checkers/images/icon-512.png",
     "/assets/checkers/images/icon-maskable-512.png",
     "/assets/checkers/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

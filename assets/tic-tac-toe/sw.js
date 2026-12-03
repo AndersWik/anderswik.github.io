@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "tic-tac-toe-a1d2679623";
+const CACHE = "tic-tac-toe-54b009b179";
 
 const FILES = [
     "/assets/tic-tac-toe/app.html",
@@ -19,6 +19,7 @@ const FILES = [
     "/assets/tic-tac-toe/manifest.webmanifest",
     "/assets/tic-tac-toe/tic-tac-toe.css",
     "/assets/tic-tac-toe/tic-tac-toe.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

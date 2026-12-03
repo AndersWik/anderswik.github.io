@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "choose-dice-84610c6837";
+const CACHE = "choose-dice-02d70e9aa9";
 
 const FILES = [
     "/assets/choose-dice/app.html",
@@ -25,6 +25,7 @@ const FILES = [
     "/assets/choose-dice/images/icon-512.png",
     "/assets/choose-dice/images/icon-maskable-512.png",
     "/assets/choose-dice/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

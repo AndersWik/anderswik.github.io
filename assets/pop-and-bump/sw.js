@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pop-and-bump-4dccf4df87";
+const CACHE = "pop-and-bump-03d49455a7";
 
 const FILES = [
     "/assets/pop-and-bump/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/pop-and-bump/manifest.webmanifest",
     "/assets/pop-and-bump/pop-and-bump.css",
     "/assets/pop-and-bump/pop-and-bump.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "video-poker-47746215cd";
+const CACHE = "video-poker-357379ed9e";
 
 const FILES = [
     "/assets/video-poker/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/video-poker/manifest.webmanifest",
     "/assets/video-poker/video-poker.css",
     "/assets/video-poker/video-poker.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

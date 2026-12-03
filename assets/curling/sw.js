@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "curling-0049e38a4b";
+const CACHE = "curling-e38cd6c415";
 
 const FILES = [
     "/assets/curling/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/curling/images/icon-512.png",
     "/assets/curling/images/icon-maskable-512.png",
     "/assets/curling/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

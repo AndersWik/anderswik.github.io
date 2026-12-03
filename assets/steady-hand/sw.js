@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "steady-hand-8e6c2cabf8";
+const CACHE = "steady-hand-0fa004da8e";
 
 const FILES = [
     "/assets/steady-hand/app.html",
@@ -17,6 +17,7 @@ const FILES = [
     "/assets/steady-hand/manifest.webmanifest",
     "/assets/steady-hand/steady-hand.css",
     "/assets/steady-hand/steady-hand.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",
