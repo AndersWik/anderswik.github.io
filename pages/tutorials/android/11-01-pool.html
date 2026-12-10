@@ -1,0 +1,828 @@
+---
+layout: default
+title: "Pool"
+permalink: /tutorials/android/pool/
+chapter: "11"
+chapter_title: "Table sport"
+keywords: [kotlin, android, pool, 8-ball, billiards, physics, elastic collision, equal masses, normal vector, dot product, friction, cushions, half steps, pockets, aim line, touch, landscape, onMeasure, CanvasView, Ctx]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pool</h1>
+<p>This is a game of 8-ball for one player. The first ball that you pot sets your group, solids (1 to 7) or stripes (9 to 15). Pot all the balls of your group, and then the black 8. If you pot the 8 too early, you lose.</p>
+  <p>Put your finger on the table to aim. A dotted line shows where the white ball goes. Keep the finger there to increase the power, and lift it to shoot. The cue stick moves back as the power increases. The phone shows the table on its side, because the table is wide.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/pool/menu.webp" alt="The menu of Pool" width="540" height="243" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/pool/game.webp" alt="Pool running" width="540" height="243" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.pool</code> and the app name <strong>Pool</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a> and <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.pool</code>.</p>
+<p>The game is wide. In the manifest, set <code>android:screenOrientation="landscape"</code> on the activity, so that the phone shows it on its side.</p>
+
+  <h2>Step 2: The balls</h2>
+  <p>This class is a ball:</p>
+<pre><code class="language-kotlin">private class Ball(val number: Int, var x: Double, var y: Double) {
+    var vx = 0.0
+    var vy = 0.0
+    var potted = false
+}</code></pre>
+  <p>This function puts the balls on the table:</p>
+<pre><code class="language-kotlin">private fun newGame() {
+    balls.clear()
+    balls += Ball(0, CUE_X, CUE_Y)
+    // The rack: a triangle of 15 balls, the 8 in the middle of the third row.
+    var index = 0
+    for (row in 0 until 5) for (col in 0..row) {
+        val x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1)
+        val y = TABLE_H / 2 + (col - row / 2.0) * (BALL_RADIUS * 2 + 1)
+        balls += Ball(RACK[index++], x, y)
+    }
+    group = null
+    score = 0
+    shots = 0
+    potted.clear()
+    charging = false
+    power = 0.0
+    started = true
+    screen = "playing"
+    showScore()
+}</code></pre>
+  <p>The rack is a triangle of 15 balls in 5 rows. The rows are 0.87 of a diameter apart, the height of an equal triangle. The array <code>RACK</code> puts the 8 in the middle of the third row.</p>
+
+  <h2>Step 3: Shoot</h2>
+  <p>This function shoots the white ball:</p>
+<pre><code class="language-kotlin">// The white ball goes towards the finger, as fast as the power.
+private fun shoot() {
+    val cue = cueBall()
+    val dx = aimX - cue.x
+    val dy = aimY - cue.y
+    val distance = hypot(dx, dy)
+    if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+        cue.vx = dx / distance * power * MAX_SPEED
+        cue.vy = dy / distance * power * MAX_SPEED
+        shots++
+        tone(900.0, 500.0, 50, Wave.TRIANGLE, 0.1 + power * 0.2)   // the tip of the cue
+        showScore()
+    }
+    charging = false
+    power = 0.0
+}</code></pre>
+  <p>The white ball goes to the finger. The code divides the vector to the finger by its length, and multiplies it by the power and the maximum speed. This function receives the finger:</p>
+<pre><code class="language-kotlin">override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            when (screen) {
+                "paused" -&gt; { screen = "playing"; return }
+                "won", "gameOver" -&gt; { newGame(); return }
+            }
+            aimX = x.toDouble()
+            aimY = y.toDouble()
+            if (allStopped() &amp;&amp; !cueBall().potted) {
+                charging = true
+                power = 0.0
+            }
+        }
+        MotionEvent.ACTION_MOVE -&gt; { aimX = x.toDouble(); aimY = y.toDouble() }
+        MotionEvent.ACTION_UP -&gt; {
+            if (charging &amp;&amp; screen == "playing") shoot()
+            charging = false
+            power = 0.0
+        }
+        else -&gt; { charging = false; power = 0.0 }
+    }
+}</code></pre>
+  <p>A touch starts to increase the power, but only when all the balls stopped. A movement of the finger changes the aim. When you lift the finger, the white ball goes.</p>
+
+  <h2>Step 4: Two balls that hit</h2>
+  <p>This function makes two balls hit:</p>
+<pre><code class="language-kotlin">// Two balls that touch: move them apart, and swap the part of their speeds
+// along the line between their centers (equal masses).
+private fun collide(a: Ball, b: Ball) {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val distance = hypot(dx, dy)
+    if (distance == 0.0 || distance &gt;= BALL_RADIUS * 2) return
+    val nx = dx / distance
+    val ny = dy / distance
+    val overlap = (BALL_RADIUS * 2 - distance) / 2
+    a.x -= nx * overlap
+    a.y -= ny * overlap
+    b.x += nx * overlap
+    b.y += ny * overlap
+    val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+    if (closing &lt;= 0) return   // already moving apart
+    tone(2200.0, 1500.0, 40, Wave.TRIANGLE, min(0.35, closing * 0.04))
+    a.vx -= closing * nx
+    a.vy -= closing * ny
+    b.vx += closing * nx
+    b.vy += closing * ny
+}</code></pre>
+  <ol>
+    <li>The vector <code>nx, ny</code> is the line between the two middles, with a length of 1.</li>
+    <li>The code moves the balls apart, half the overlap each.</li>
+    <li><code>closing</code> is the dot product of the difference of the speeds and the line. This is how fast the balls come near each other.</li>
+    <li>If the balls move apart, the code stops.</li>
+    <li>If not, the balls change the part of their speeds along the line. This is correct for two balls with the same mass.</li>
+  </ol>
+  <p>This function bounces a ball off the cushions:</p>
+<pre><code class="language-kotlin">private fun bounceOffCushions(b: Ball) {
+    var hit = 0.0
+    if (b.x &lt; BALL_RADIUS) { b.x = BALL_RADIUS; hit = max(hit, -b.vx); b.vx = abs(b.vx) }
+    else if (b.x &gt; TABLE_W - BALL_RADIUS) { b.x = TABLE_W - BALL_RADIUS; hit = max(hit, b.vx); b.vx = -abs(b.vx) }
+    if (b.y &lt; BALL_RADIUS) { b.y = BALL_RADIUS; hit = max(hit, -b.vy); b.vy = abs(b.vy) }
+    else if (b.y &gt; TABLE_H - BALL_RADIUS) { b.y = TABLE_H - BALL_RADIUS; hit = max(hit, b.vy); b.vy = -abs(b.vy) }
+    if (hit &gt; 0.5) tone(140.0, 90.0, 80, Wave.SINE, min(0.3, hit * 0.03))
+}</code></pre>
+  <p>The code puts the ball back on the table, and turns the speed into the table.</p>
+
+  <h2>Step 5: A step</h2>
+  <p>This function does one step:</p>
+<pre><code class="language-kotlin">private fun update() {
+    if (charging) power = min(1.0, power + 1.0 / CHARGE_STEPS)
+    val moving = balls.filter { !it.potted }
+    repeat(2) {
+        for (b in moving) {
+            b.x += b.vx / 2
+            b.y += b.vy / 2
+            bounceOffCushions(b)
+        }
+        for (i in moving.indices) for (j in i + 1 until moving.size) collide(moving[i], moving[j])
+    }
+    for (b in moving) {
+        b.vx *= FRICTION
+        b.vy *= FRICTION
+        if (hypot(b.vx, b.vy) &lt; 0.05) { b.vx = 0.0; b.vy = 0.0 }
+        if (screen == "playing") checkPockets(b)
+    }
+    // A potted white ball comes back on its spot when everything has stopped.
+    if (cueBall().potted &amp;&amp; allStopped()) {
+        cueBall().potted = false
+        cueBall().x = CUE_X
+        cueBall().y = CUE_Y
+    }
+}</code></pre>
+  <p>The balls move in two half steps. For this reason, two fast balls cannot go through each other. After each half step, the code examines each pair of balls one time. Friction keeps 98.5% of the speed in each step. A very slow ball stops. If the white ball goes into a pocket, it returns to its spot when all the balls stop.</p>
+  <p>This function sets the height of the table:</p>
+<pre><code class="language-kotlin">// In landscape a board as wide as the screen is taller than the
+// screen: make it lower, and the drawing stays in the middle.
+override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    val most = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+    if (measuredHeight &gt; most) setMeasuredDimension(measuredWidth, most)
+}</code></pre>
+  <p>The canvas kit makes the table as wide as the screen. On a phone on its side, the table is then taller than the screen. The code makes it a maximum of 60% of the height of the screen, so the score under it also shows.</p>
+
+  <h2>Step 6: The pockets</h2>
+  <p>This function finds if a ball goes into a pocket:</p>
+<pre><code class="language-kotlin">private fun checkPockets(b: Ball) {
+    if (POCKETS.none { hypot(b.x - it[0], b.y - it[1]) &lt; POCKET_RADIUS }) return
+    b.potted = true
+    b.vx = 0.0
+    b.vy = 0.0
+    tone(320.0, 110.0, 250, Wave.SINE, 0.3)   // the clunk of a ball dropping in
+    when (b.number) {
+        0 -&gt; {
+            score = max(0, score - 1)
+            tone(150.0, 140.0, 400, Wave.SQUARE, 0.08, 150)
+        }
+        8 -&gt; {
+            val g = group
+            if (g != null &amp;&amp; ballsLeft(g) == 0) {
+                score += 10
+                message = "You potted the 8 in $shots shots!"
+                screen = "won"
+                listOf(523.0, 659.0, 784.0, 1047.0).forEachIndexed { i, note -&gt;
+                    tone(note, note, if (i == 3) 600 else 150, Wave.TRIANGLE, 0.25, 300 + i * 150)
+                }
+            } else {
+                message = "The 8 went in too early."
+                screen = "gameOver"
+            }
+        }
+        else -&gt; {
+            potted += b.number
+            if (group == null) group = groupOf(b.number)   // the first ball decides
+            if (groupOf(b.number) == group) score++
+        }
+    }
+    showScore()
+}</code></pre>
+  <ul>
+    <li>The white ball costs one point.</li>
+    <li>The 8 wins if all the balls of your group are in the pockets. If not, you lose.</li>
+    <li>The first ball that you pot sets your group. Each ball of your group gives one point.</li>
+  </ul>
+
+  <h2>Step 7: The aim line</h2>
+  <p>This function finds where the white ball stops:</p>
+<pre><code class="language-kotlin">// Where the white ball goes: to the first ball it would touch, or to a cushion.
+private fun aim(cue: Ball, nx: Double, ny: Double): Pair&lt;Double, Ball?&gt; {
+    var distance = Double.MAX_VALUE
+    if (nx &gt; 0) distance = min(distance, (TABLE_W - BALL_RADIUS - cue.x) / nx)
+    else if (nx &lt; 0) distance = min(distance, (BALL_RADIUS - cue.x) / nx)
+    if (ny &gt; 0) distance = min(distance, (TABLE_H - BALL_RADIUS - cue.y) / ny)
+    else if (ny &lt; 0) distance = min(distance, (BALL_RADIUS - cue.y) / ny)
+    var target: Ball? = null
+    val reach = BALL_RADIUS * 2
+    for (b in balls) {
+        if (b === cue || b.potted) continue
+        val fx = b.x - cue.x
+        val fy = b.y - cue.y
+        val along = fx * nx + fy * ny
+        val beside = fx * fx + fy * fy - along * along
+        if (along &lt;= 0 || beside &gt; reach * reach) continue
+        val touch = along - sqrt(reach * reach - beside)
+        if (touch &lt; distance) { distance = touch; target = b }
+    }
+    return Pair(distance, target)
+}</code></pre>
+  <p>The code first finds the distance to the cushion in the direction of the aim. Then, for each ball, <code>along</code> is the distance along the aim, and <code>beside</code> is the square of the distance to the side. If the side distance is less than two radii, the white ball touches that ball. The Pythagorean theorem gives the distance to the touch. The nearest touch wins.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Keep your finger on the table for one second. Make sure that the cue moves back and the power bar fills.</li>
+    <li>Shoot into the rack. Make sure that the balls spread and slowly stop.</li>
+    <li>Pot a stripe first. Make sure that your group becomes Stripes.</li>
+    <li>Pot the white ball. Make sure that it returns to its spot when all the balls stop.</li>
+    <li>Pot the 8 too early. Make sure that you lose.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/pool/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.pool
+
+// Pool: a game of 8-ball for one player. The first ball you pot decides your
+// group: solids (1-7) or stripes (9-15). Pot all of your group, then the black
+// 8. Pot the 8 too early and you lose.
+//
+// Put your finger on the table to aim: the dotted line shows where the white
+// ball goes. Keep it there to build up power, and lift it to shoot. The cue
+// pulls back as the power builds up. The physics runs in two half steps of
+// 1/120 second, as the web version, so fast balls do not pass through each
+// other. The table is 800 x 400.
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+class MainActivity : GameActivity() {
+
+    private class Ball(val number: Int, var x: Double, var y: Double) {
+        var vx = 0.0
+        var vy = 0.0
+        var potted = false
+    }
+
+    private var screen = "playing"   // playing, paused, won, gameOver
+    private var started = false
+    private var charging = false
+    private val balls = mutableListOf&lt;Ball&gt;()
+    private var group: String? = null
+    private var score = 0
+    private var shots = 0
+    private var message = ""
+    private var aimX = TABLE_W / 2
+    private var aimY = TABLE_H / 2
+    private var power = 0.0
+    private val potted = mutableListOf&lt;Int&gt;()
+    private lateinit var scoreText: TextView
+    private lateinit var pottedView: PottedView
+
+    override val canContinue get() = started &amp;&amp; (screen == "playing" || screen == "paused")
+
+    override fun onNewGame() = newGame()
+
+    override fun onLeaveGame() {
+        if (screen == "playing") screen = "paused"
+    }
+
+    override fun buildGame(): View {
+        if (!started) newGame()
+        val (page, card) = page()
+        card.addView(title("Pool"))
+        val table = Table(this)
+        card.addView(table, lp())
+        scoreText = text("", 16f, C.TEXT).margins(0, 10, 0, 0)
+        card.addView(scoreText)
+        pottedView = PottedView(this)
+        card.addView(pottedView.size(MATCH, dp(30)).margins(0, 6, 0, 0))
+        card.addView(button("New game", Style.DARK) { newGame() }.margins(0, 10, 0, 0))
+        card.addView(rules(listOf(
+            "Put your finger on the table to aim: the dotted line shows where the white ball goes, and the little line where the ball it hits goes.",
+            "Keep your finger down to build up power, and lift it to shoot. Move your finger to change the aim.",
+            "The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15).",
+            "Pot all of your group, then the black 8. Pot the 8 too early and you lose.",
+            "Potting the white ball costs a point.",
+        )).margins(0, 16, 0, 0))
+        showScore()
+        table.startLoop()
+        return page
+    }
+
+    // --- The game ----------------------------------------------------------------
+
+    private fun newGame() {
+        balls.clear()
+        balls += Ball(0, CUE_X, CUE_Y)
+        // The rack: a triangle of 15 balls, the 8 in the middle of the third row.
+        var index = 0
+        for (row in 0 until 5) for (col in 0..row) {
+            val x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1)
+            val y = TABLE_H / 2 + (col - row / 2.0) * (BALL_RADIUS * 2 + 1)
+            balls += Ball(RACK[index++], x, y)
+        }
+        group = null
+        score = 0
+        shots = 0
+        potted.clear()
+        charging = false
+        power = 0.0
+        started = true
+        screen = "playing"
+        showScore()
+    }
+
+    private fun tone(from: Double, to: Double, ms: Int, wave: Wave, volume: Double, delayMs: Int = 0) {
+        if (volume &gt;= 0.005) Sound.play(Tone(from, ms, wave, volume, toFreq = to, delayMs = delayMs))
+    }
+
+    private fun cueBall() = balls[0]
+
+    private fun allStopped() = balls.all { it.potted || (it.vx == 0.0 &amp;&amp; it.vy == 0.0) }
+
+    private fun ballsLeft(whichGroup: String) = balls.count { !it.potted &amp;&amp; groupOf(it.number) == whichGroup }
+
+    // The white ball goes towards the finger, as fast as the power.
+    private fun shoot() {
+        val cue = cueBall()
+        val dx = aimX - cue.x
+        val dy = aimY - cue.y
+        val distance = hypot(dx, dy)
+        if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+            cue.vx = dx / distance * power * MAX_SPEED
+            cue.vy = dy / distance * power * MAX_SPEED
+            shots++
+            tone(900.0, 500.0, 50, Wave.TRIANGLE, 0.1 + power * 0.2)   // the tip of the cue
+            showScore()
+        }
+        charging = false
+        power = 0.0
+    }
+
+    private fun bounceOffCushions(b: Ball) {
+        var hit = 0.0
+        if (b.x &lt; BALL_RADIUS) { b.x = BALL_RADIUS; hit = max(hit, -b.vx); b.vx = abs(b.vx) }
+        else if (b.x &gt; TABLE_W - BALL_RADIUS) { b.x = TABLE_W - BALL_RADIUS; hit = max(hit, b.vx); b.vx = -abs(b.vx) }
+        if (b.y &lt; BALL_RADIUS) { b.y = BALL_RADIUS; hit = max(hit, -b.vy); b.vy = abs(b.vy) }
+        else if (b.y &gt; TABLE_H - BALL_RADIUS) { b.y = TABLE_H - BALL_RADIUS; hit = max(hit, b.vy); b.vy = -abs(b.vy) }
+        if (hit &gt; 0.5) tone(140.0, 90.0, 80, Wave.SINE, min(0.3, hit * 0.03))
+    }
+
+    // Two balls that touch: move them apart, and swap the part of their speeds
+    // along the line between their centers (equal masses).
+    private fun collide(a: Ball, b: Ball) {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val distance = hypot(dx, dy)
+        if (distance == 0.0 || distance &gt;= BALL_RADIUS * 2) return
+        val nx = dx / distance
+        val ny = dy / distance
+        val overlap = (BALL_RADIUS * 2 - distance) / 2
+        a.x -= nx * overlap
+        a.y -= ny * overlap
+        b.x += nx * overlap
+        b.y += ny * overlap
+        val closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+        if (closing &lt;= 0) return   // already moving apart
+        tone(2200.0, 1500.0, 40, Wave.TRIANGLE, min(0.35, closing * 0.04))
+        a.vx -= closing * nx
+        a.vy -= closing * ny
+        b.vx += closing * nx
+        b.vy += closing * ny
+    }
+
+    private fun checkPockets(b: Ball) {
+        if (POCKETS.none { hypot(b.x - it[0], b.y - it[1]) &lt; POCKET_RADIUS }) return
+        b.potted = true
+        b.vx = 0.0
+        b.vy = 0.0
+        tone(320.0, 110.0, 250, Wave.SINE, 0.3)   // the clunk of a ball dropping in
+        when (b.number) {
+            0 -&gt; {
+                score = max(0, score - 1)
+                tone(150.0, 140.0, 400, Wave.SQUARE, 0.08, 150)
+            }
+            8 -&gt; {
+                val g = group
+                if (g != null &amp;&amp; ballsLeft(g) == 0) {
+                    score += 10
+                    message = "You potted the 8 in $shots shots!"
+                    screen = "won"
+                    listOf(523.0, 659.0, 784.0, 1047.0).forEachIndexed { i, note -&gt;
+                        tone(note, note, if (i == 3) 600 else 150, Wave.TRIANGLE, 0.25, 300 + i * 150)
+                    }
+                } else {
+                    message = "The 8 went in too early."
+                    screen = "gameOver"
+                }
+            }
+            else -&gt; {
+                potted += b.number
+                if (group == null) group = groupOf(b.number)   // the first ball decides
+                if (groupOf(b.number) == group) score++
+            }
+        }
+        showScore()
+    }
+
+    private fun update() {
+        if (charging) power = min(1.0, power + 1.0 / CHARGE_STEPS)
+        val moving = balls.filter { !it.potted }
+        repeat(2) {
+            for (b in moving) {
+                b.x += b.vx / 2
+                b.y += b.vy / 2
+                bounceOffCushions(b)
+            }
+            for (i in moving.indices) for (j in i + 1 until moving.size) collide(moving[i], moving[j])
+        }
+        for (b in moving) {
+            b.vx *= FRICTION
+            b.vy *= FRICTION
+            if (hypot(b.vx, b.vy) &lt; 0.05) { b.vx = 0.0; b.vy = 0.0 }
+            if (screen == "playing") checkPockets(b)
+        }
+        // A potted white ball comes back on its spot when everything has stopped.
+        if (cueBall().potted &amp;&amp; allStopped()) {
+            cueBall().potted = false
+            cueBall().x = CUE_X
+            cueBall().y = CUE_Y
+        }
+    }
+
+    private fun showScore() {
+        if (!this::scoreText.isInitialized) return
+        val g = when (group) { null -&gt; "Pot any ball"; "solids" -&gt; "Solids"; else -&gt; "Stripes" }
+        scoreText.text = "Score $score      Shots $shots      Group: $g"
+        pottedView.invalidate()
+    }
+
+    // --- The table ---------------------------------------------------------------
+
+    inner class Table(context: Context) : CanvasView(context, TABLE_W.toFloat(), TABLE_H.toFloat()) {
+        // In landscape a board as wide as the screen is taller than the
+        // screen: make it lower, and the drawing stays in the middle.
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val most = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+            if (measuredHeight &gt; most) setMeasuredDimension(measuredWidth, most)
+        }
+
+        private var leftover = 0f
+
+        init { grabTouch = true }
+
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) {
+                if (screen == "playing") this@MainActivity.update()
+                leftover -= STEP
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    when (screen) {
+                        "paused" -&gt; { screen = "playing"; return }
+                        "won", "gameOver" -&gt; { newGame(); return }
+                    }
+                    aimX = x.toDouble()
+                    aimY = y.toDouble()
+                    if (allStopped() &amp;&amp; !cueBall().potted) {
+                        charging = true
+                        power = 0.0
+                    }
+                }
+                MotionEvent.ACTION_MOVE -&gt; { aimX = x.toDouble(); aimY = y.toDouble() }
+                MotionEvent.ACTION_UP -&gt; {
+                    if (charging &amp;&amp; screen == "playing") shoot()
+                    charging = false
+                    power = 0.0
+                }
+                else -&gt; { charging = false; power = 0.0 }
+            }
+        }
+
+        private fun text(ctx: Ctx, text: String, x: Double, y: Double, size: Int, color: String) {
+            ctx.fillStyle = color
+            ctx.font = "bold ${size}px Ubuntu, Arial"
+            ctx.textAlign = "center"
+            ctx.fillText(text, x, y)
+        }
+
+        // A shiny ball with a shadow. Stripes are white with a colored band.
+        private fun ball(ctx: Ctx, b: Ball) {
+            val x = b.x
+            val y = b.y
+            val r = BALL_RADIUS
+            val color = colorOf(b.number)
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+            ctx.beginPath()
+            ctx.arc(x + 2.5, y + 3, r, 0, PI * 2)
+            ctx.fill()
+            ctx.beginPath()
+            ctx.arc(x, y, r, 0, PI * 2)
+            ctx.fillStyle = if (b.number &gt;= 9 || b.number == 0) "#f7f3e8" else color
+            ctx.fill()
+            if (b.number &gt;= 9) {
+                ctx.save()
+                ctx.beginPath()
+                ctx.rect(x - r, y - r / 2, r * 2, r)
+                ctx.clip()
+                ctx.beginPath()
+                ctx.arc(x, y, r, 0, PI * 2)
+                ctx.fillStyle = color
+                ctx.fill()
+                ctx.restore()
+            }
+            if (b.number &gt; 0) {
+                ctx.fillStyle = "#f7f3e8"
+                ctx.beginPath()
+                ctx.arc(x, y, r * 0.5, 0, PI * 2)
+                ctx.fill()
+                ctx.fillStyle = "#111111"
+                ctx.font = "bold 7px Arial"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText(b.number.toString(), x, y + 0.5)
+                ctx.textBaseline = "alphabetic"
+            }
+            val shine = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, 0, x, y, r)
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.85)")
+            shine.addColorStop(0.3, "rgba(255, 255, 255, 0.1)")
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.3)")
+            ctx.fillStyle = shine
+            ctx.beginPath()
+            ctx.arc(x, y, r, 0, PI * 2)
+            ctx.fill()
+        }
+
+        private fun table(ctx: Ctx) {
+            val felt = ctx.createRadialGradient(TABLE_W / 2, TABLE_H / 2, 60, TABLE_W / 2, TABLE_H / 2, TABLE_W * 0.6)
+            felt.addColorStop(0, "#2f8a5b")
+            felt.addColorStop(1, "#1b5a3a")
+            ctx.fillStyle = felt
+            ctx.fillRect(0, 0, TABLE_W, TABLE_H)
+            // The cushions throw a little shadow on the felt.
+            val bands = listOf(doubleArrayOf(0.0, 0.0, TABLE_W, 10.0, 0.0, 0.0, 0.0, 10.0),
+                doubleArrayOf(0.0, TABLE_H - 10, TABLE_W, 10.0, 0.0, TABLE_H, 0.0, TABLE_H - 10),
+                doubleArrayOf(0.0, 0.0, 10.0, TABLE_H, 0.0, 0.0, 10.0, 0.0),
+                doubleArrayOf(TABLE_W - 10, 0.0, 10.0, TABLE_H, TABLE_W, 0.0, TABLE_W - 10, 0.0))
+            for (c in bands) {
+                val band = ctx.createLinearGradient(c[4], c[5], c[6], c[7])
+                band.addColorStop(0, "rgba(0, 0, 0, 0.45)")
+                band.addColorStop(1, "rgba(0, 0, 0, 0)")
+                ctx.fillStyle = band
+                ctx.fillRect(c[0], c[1], c[2], c[3])
+            }
+            // The head string and the foot spot.
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.12)"
+            ctx.lineWidth = 1
+            ctx.beginPath()
+            ctx.moveTo(CUE_X, 12)
+            ctx.lineTo(CUE_X, TABLE_H - 12)
+            ctx.stroke()
+            ctx.fillStyle = "rgba(255, 255, 255, 0.25)"
+            ctx.beginPath()
+            ctx.arc(580, TABLE_H / 2, 2.5, 0, PI * 2)
+            ctx.fill()
+            for (p in POCKETS) {
+                val hole = ctx.createRadialGradient(p[0], p[1], 4, p[0], p[1], POCKET_RADIUS)
+                hole.addColorStop(0, "#000000")
+                hole.addColorStop(0.75, "#0b0b0b")
+                hole.addColorStop(1, "#2a1a10")
+                ctx.fillStyle = hole
+                ctx.beginPath()
+                ctx.arc(p[0], p[1], POCKET_RADIUS, 0, PI * 2)
+                ctx.fill()
+                ctx.strokeStyle = "#5a3a22"
+                ctx.lineWidth = 3
+                ctx.stroke()
+            }
+        }
+
+        // Where the white ball goes: to the first ball it would touch, or to a cushion.
+        private fun aim(cue: Ball, nx: Double, ny: Double): Pair&lt;Double, Ball?&gt; {
+            var distance = Double.MAX_VALUE
+            if (nx &gt; 0) distance = min(distance, (TABLE_W - BALL_RADIUS - cue.x) / nx)
+            else if (nx &lt; 0) distance = min(distance, (BALL_RADIUS - cue.x) / nx)
+            if (ny &gt; 0) distance = min(distance, (TABLE_H - BALL_RADIUS - cue.y) / ny)
+            else if (ny &lt; 0) distance = min(distance, (BALL_RADIUS - cue.y) / ny)
+            var target: Ball? = null
+            val reach = BALL_RADIUS * 2
+            for (b in balls) {
+                if (b === cue || b.potted) continue
+                val fx = b.x - cue.x
+                val fy = b.y - cue.y
+                val along = fx * nx + fy * ny
+                val beside = fx * fx + fy * fy - along * along
+                if (along &lt;= 0 || beside &gt; reach * reach) continue
+                val touch = along - sqrt(reach * reach - beside)
+                if (touch &lt; distance) { distance = touch; target = b }
+            }
+            return Pair(distance, target)
+        }
+
+        private fun drawAim(ctx: Ctx, cue: Ball, nx: Double, ny: Double) {
+            val (distance, target) = aim(cue, nx, ny)
+            val gx = cue.x + nx * distance
+            val gy = cue.y + ny * distance
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"
+            ctx.lineWidth = 1.5
+            ctx.setLineDash(listOf(4, 6))
+            ctx.beginPath()
+            ctx.moveTo(cue.x, cue.y)
+            ctx.lineTo(gx, gy)
+            ctx.stroke()
+            ctx.setLineDash(emptyList())
+            // A ghost ball where the white ball will touch.
+            ctx.beginPath()
+            ctx.arc(gx, gy, BALL_RADIUS, 0, PI * 2)
+            ctx.stroke()
+            if (target != null) {
+                // The way the ball it hits goes: along the line between the centers.
+                val tx = target.x - gx
+                val ty = target.y - gy
+                val length = max(1e-9, hypot(tx, ty))
+                ctx.strokeStyle = "rgba(255, 230, 150, 0.8)"
+                ctx.beginPath()
+                ctx.moveTo(target.x, target.y)
+                ctx.lineTo(target.x + tx / length * 45, target.y + ty / length * 45)
+                ctx.stroke()
+            }
+        }
+
+        // The cue: it pulls back from the ball as the power builds up.
+        private fun cue(ctx: Ctx, cue: Ball, nx: Double, ny: Double) {
+            val gap = BALL_RADIUS + 6 + power * 50
+            val tipX = cue.x - nx * gap
+            val tipY = cue.y - ny * gap
+            val buttX = tipX - nx * 320
+            val buttY = tipY - ny * 320
+            ctx.lineCap = "round"
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.3)"
+            ctx.lineWidth = 7
+            ctx.beginPath()
+            ctx.moveTo(tipX + 4, tipY + 5)
+            ctx.lineTo(buttX + 4, buttY + 5)
+            ctx.stroke()
+            val wood = ctx.createLinearGradient(tipX, tipY, buttX, buttY)
+            wood.addColorStop(0, "#f1dcae")
+            wood.addColorStop(0.6, "#c89a5a")
+            wood.addColorStop(0.62, "#3b2414")
+            wood.addColorStop(1, "#24160c")
+            ctx.strokeStyle = wood
+            ctx.lineWidth = 6
+            ctx.beginPath()
+            ctx.moveTo(tipX - nx * 6, tipY - ny * 6)
+            ctx.lineTo(buttX, buttY)
+            ctx.stroke()
+            ctx.lineWidth = 5
+            ctx.strokeStyle = "#f7f3e8"
+            ctx.beginPath()
+            ctx.moveTo(tipX - nx * 2, tipY - ny * 2)
+            ctx.lineTo(tipX - nx * 6, tipY - ny * 6)
+            ctx.stroke()
+            ctx.strokeStyle = "#3a6fb0"
+            ctx.beginPath()
+            ctx.moveTo(tipX, tipY)
+            ctx.lineTo(tipX - nx * 2, tipY - ny * 2)
+            ctx.stroke()
+            ctx.lineCap = "butt"
+        }
+
+        private fun powerBar(ctx: Ctx) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+            ctx.beginPath()
+            ctx.roundRect(24, TABLE_H - 32, 160, 12, 6)
+            ctx.fill()
+            if (power &gt; 0) {
+                val bar = ctx.createLinearGradient(24, 0, 184, 0)
+                bar.addColorStop(0, "#7ddc6a")
+                bar.addColorStop(0.6, "#f2c500")
+                bar.addColorStop(1, "#e53935")
+                ctx.fillStyle = bar
+                ctx.beginPath()
+                ctx.roundRect(24, TABLE_H - 32, 160 * power, 12, 6)
+                ctx.fill()
+            }
+            ctx.fillStyle = "rgba(255, 255, 255, 0.7)"
+            ctx.font = "bold 12px Ubuntu, Arial"
+            ctx.textAlign = "left"
+            ctx.fillText("Power", 24, TABLE_H - 38)
+        }
+
+        private fun message(ctx: Ctx, title: String, lines: List&lt;String&gt;) {
+            ctx.fillStyle = "rgba(10, 30, 20, 0.7)"
+            ctx.fillRect(0, 0, TABLE_W, TABLE_H)
+            text(ctx, title, TABLE_W / 2, TABLE_H / 2 - 50, 40, "#e8b455")
+            lines.forEachIndexed { i, line -&gt; text(ctx, line, TABLE_W / 2, TABLE_H / 2 + i * 28, 17, "rgba(255, 255, 255, 0.9)") }
+        }
+
+        override fun draw(ctx: Ctx) {
+            table(ctx)
+            for (b in balls) if (!b.potted) ball(ctx, b)
+            when (screen) {
+                "playing" -&gt; {
+                    val cue = cueBall()
+                    if (allStopped() &amp;&amp; !cue.potted &amp;&amp; charging) {
+                        val dx = aimX - cue.x
+                        val dy = aimY - cue.y
+                        val distance = max(1e-9, hypot(dx, dy))
+                        drawAim(ctx, cue, dx / distance, dy / distance)
+                        cue(ctx, cue, dx / distance, dy / distance)
+                        powerBar(ctx)
+                    } else if (allStopped() &amp;&amp; !cue.potted) {
+                        text(ctx, "Touch the table to aim", TABLE_W / 2, TABLE_H - 20, 16, "rgba(255, 255, 255, 0.6)")
+                    }
+                }
+                "paused" -&gt; message(ctx, "Pause", listOf("Tap to go on"))
+                "won" -&gt; message(ctx, "You win!", listOf(message, "Score: $score", "Tap to play again"))
+                "gameOver" -&gt; message(ctx, "Game over", listOf(message, "Tap to play again"))
+            }
+        }
+    }
+
+    // The balls you have potted, in order, as small chips.
+    inner class PottedView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+        override fun onDraw(canvas: Canvas) {
+            val size = dpf(24)
+            val gap = dpf(4)
+            var x = (width - potted.size * (size + gap)) / 2
+            val y = (height - size) / 2
+            for (number in potted) {
+                val color = Css.color(colorOf(number))
+                paint.color = if (number &gt;= 9) 0xfff7f3e8.toInt() else color
+                canvas.drawCircle(x + size / 2, y + size / 2, size / 2, paint)
+                if (number &gt;= 9) {
+                    paint.color = color
+                    canvas.drawRect(x + 2, y + size / 4, x + size - 2, y + size * 3 / 4, paint)
+                }
+                paint.color = 0xfff7f3e8.toInt()
+                canvas.drawCircle(x + size / 2, y + size / 2, size / 4, paint)
+                paint.color = 0xff000000.toInt()
+                paint.textSize = dpf(9)
+                paint.isFakeBoldText = true
+                canvas.drawText(number.toString(), x + size / 2, y + size / 2 + dpf(3), paint)
+                x += size + gap
+            }
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val TABLE_W = 800.0
+        const val TABLE_H = 400.0
+        const val BALL_RADIUS = 10.0
+        const val POCKET_RADIUS = 22.0
+        const val FRICTION = 0.985      // speed kept each step
+        const val MAX_SPEED = 14.0      // pixels a step at full power
+        const val CHARGE_STEPS = 90     // steps to build up full power
+        const val CUE_X = 200.0
+        const val CUE_Y = 200.0
+        val RACK = intArrayOf(1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7)
+        val COLORS = listOf("white", "#f2c500", "#1f4fd1", "#d42020", "#6a2c91", "#f07c00", "#138a36", "#7a1f1f", "black")
+        val POCKETS = listOf(doubleArrayOf(0.0, 0.0), doubleArrayOf(TABLE_W / 2, 0.0), doubleArrayOf(TABLE_W, 0.0),
+            doubleArrayOf(0.0, TABLE_H), doubleArrayOf(TABLE_W / 2, TABLE_H), doubleArrayOf(TABLE_W, TABLE_H))
+
+        fun groupOf(number: Int) = when {
+            number in 1..7 -&gt; "solids"
+            number &gt;= 9 -&gt; "stripes"
+            else -&gt; null   // the white ball and the 8
+        }
+
+        fun colorOf(number: Int) = COLORS[if (number &gt; 8) number - 8 else number]
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a computer player that takes turns with you.</li>
+    <li>Add spin, with a second finger above or below the white ball.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/pool/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/pool/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

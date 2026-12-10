@@ -1,0 +1,600 @@
+---
+layout: default
+title: "Magic Cube"
+permalink: /tutorials/android/magic-cube/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: [kotlin, android, magic cube, 3x3x3, 3D, rotation matrix, matrix multiplication, vectors, perspective, projection, back-face culling, painter's algorithm, sort by depth, cross product, Gram-Schmidt, drag, animation, easing, CanvasView, Ctx]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Magic Cube</h1>
+<p>This is a 3 × 3 × 3 cube puzzle. Turn the layers until each face has one color. Drag on the background to spin the cube. Drag on a sticker to turn its layer.</p>
+  <p>The web version uses CSS to draw the 3D. Android has no CSS. For this reason, this app draws the 3D itself on a canvas. It turns the corners of each side with the view, makes far parts smaller, and draws the sides from the back to the front.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/magic-cube/menu.webp" alt="The menu of Magic Cube" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/magic-cube/game.webp" alt="Magic Cube running" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.magiccube</code> and the app name <strong>Magic Cube</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a> and <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.magiccube</code>.</p>
+
+  <h2>Step 2: The model</h2>
+  <p>This class is one small cube, a cubie:</p>
+<pre><code class="language-kotlin">private class Cubie(x: Int, y: Int, z: Int) {
+    var pos = intArrayOf(x, y, z)
+    var rot = arrayOf(intArrayOf(1, 0, 0), intArrayOf(0, 1, 0), intArrayOf(0, 0, 1))
+    val sticker = BooleanArray(6) { NORMALS[it][0] * x + NORMALS[it][1] * y + NORMALS[it][2] * z == 1 }
+}</code></pre>
+  <p>The cube is 26 cubies. Each cubie has a position, with x, y and z from -1 to 1, and a 3 × 3 rotation. The axes are the axes of the screen. x goes to the right, y goes down and z comes to you. A cubie has a sticker on each side that faces out at the start. These arrays give the six sides:</p>
+<pre><code class="language-kotlin">// The six sides: the direction each one faces, and its sticker color.
+val NORMALS = arrayOf(intArrayOf(1, 0, 0), intArrayOf(-1, 0, 0), intArrayOf(0, 1, 0), intArrayOf(0, -1, 0),
+    intArrayOf(0, 0, 1), intArrayOf(0, 0, -1))</code></pre>
+<pre><code class="language-kotlin">val COLORS = arrayOf("#c41e3a", "#ff7f1a", "#ffd500", "#ffffff", "#009b48", "#0046ad")</code></pre>
+
+  <h2>Step 3: Matrices</h2>
+  <p>This function makes a rotation matrix:</p>
+<pre><code class="language-kotlin">fun rotation(axis: Int, angle: Double): Array&lt;DoubleArray&gt; {
+    val c = cos(angle)
+    val s = sin(angle)
+    return when (axis) {
+        0 -&gt; arrayOf(doubleArrayOf(1.0, 0.0, 0.0), doubleArrayOf(0.0, c, -s), doubleArrayOf(0.0, s, c))
+        1 -&gt; arrayOf(doubleArrayOf(c, 0.0, s), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(-s, 0.0, c))
+        else -&gt; arrayOf(doubleArrayOf(c, -s, 0.0), doubleArrayOf(s, c, 0.0), doubleArrayOf(0.0, 0.0, 1.0))
+    }
+}</code></pre>
+  <p>A rotation about one axis changes the two other coordinates with <code>cos</code> and <code>sin</code> of the angle. These functions multiply two matrices, and a matrix and a vector:</p>
+<pre><code class="language-kotlin">fun multiply(a: Array&lt;DoubleArray&gt;, b: Array&lt;DoubleArray&gt;) =</code></pre>
+<pre><code class="language-kotlin">fun apply(m: Array&lt;DoubleArray&gt;, v: DoubleArray) =</code></pre>
+  <p>A matrix times a vector turns the vector. A matrix times a matrix gives one matrix that does the two rotations.</p>
+
+  <h2>Step 4: Turn a layer</h2>
+  <p>This function turns a layer a quarter turn:</p>
+<pre><code class="language-kotlin">// One quarter turn of a layer, in the model. Rounding keeps it exact.
+private fun applyTurn(axis: Int, layer: Int, direction: Int) {
+    val turn = toDouble(round(rotation(axis, direction * PI / 2)))
+    for (c in cubies) {
+        if (c.pos[axis] != layer) continue
+        c.pos = round(apply(turn, toDouble(c.pos)))
+        c.rot = round(multiply(turn, toDouble(c.rot)))
+    }
+}</code></pre>
+  <p>The layer is all the cubies with the same coordinate on the axis. The rotation turns the position and the rotation of each cubie in the layer. The code rounds the values to integers after each turn. A quarter turn gives only 0, 1 and -1. For this reason, the small errors of <code>cos</code> and <code>sin</code> never add up. This function finds if each face has one color:</p>
+<pre><code class="language-kotlin">// Solved: all the stickers that face the same way have the same color.
+private fun isSolved(): Boolean {
+    val colors = HashMap&lt;List&lt;Int&gt;, Int&gt;()
+    for (c in cubies) for (i in 0 until 6) {
+        if (!c.sticker[i]) continue
+        val facing = round(apply(toDouble(c.rot), NORMALS[i].map { it.toDouble() }.toDoubleArray())).toList()
+        val had = colors.putIfAbsent(facing, i)
+        if (had != null &amp;&amp; had != i) return false
+    }
+    return true
+}</code></pre>
+  <p>The rotation of a cubie turns each of its stickers to a new direction. The puzzle is complete when all the stickers in one direction have the same color. This function shuffles the cube:</p>
+<pre><code class="language-kotlin">// Start solved and make random turns of the outer layers. Never two turns
+// round the same axis after each other: they could cancel.
+private fun shuffle() {
+    do {
+        makeCube()
+        var previous = -1
+        repeat(SHUFFLE_TURNS) {
+            var axis: Int
+            do axis = Random.nextInt(3) while (axis == previous)
+            applyTurn(axis, if (Random.nextBoolean()) 1 else -1, if (Random.nextBoolean()) 1 else -1)
+            previous = axis
+        }
+    } while (isSolved())
+}</code></pre>
+  <p>The code makes 25 random turns of the outer layers. Two turns in a row are never about the same axis. If not, two turns can cancel.</p>
+
+  <h2>Step 5: Draw in 3D</h2>
+  <p>This function puts a point of the model on the screen:</p>
+<pre><code class="language-kotlin">// A point of the model to the screen, with perspective.
+private fun project(p: DoubleArray): FloatArray {
+    val v = apply(view, p)
+    val s = SCALE * CAMERA / (CAMERA - v[2])
+    return floatArrayOf((W / 2 + v[0] * s).toFloat(), (H / 2 + v[1] * s).toFloat())
+}</code></pre>
+  <p>The view matrix turns the point. Then the perspective divides by the distance to the eye. A far point comes nearer to the middle of the screen, so far parts are smaller. This function collects the sides to draw:</p>
+<pre><code class="language-kotlin">private fun collect() {
+    faces.clear()
+    val t = turning
+    val extra = if (t != null) {
+        val p = min(1f, turnTime / TURN_TIME)
+        val eased = 1 - (1 - p).toDouble().pow(3)
+        rotation(t.axis, t.direction * eased * PI / 2)
+    } else null
+    for (c in cubies) {
+        var rot = toDouble(c.rot)
+        var pos = toDouble(c.pos)
+        if (t != null &amp;&amp; extra != null &amp;&amp; c.pos[t.axis] == t.layer) {
+            rot = multiply(extra, rot)
+            pos = apply(extra, pos)
+        }
+        for (i in 0 until 6) {
+            val n = apply(rot, NORMALS[i].map { it.toDouble() }.toDoubleArray())
+            // Only the sides that face the eye can be seen.
+            val facing = apply(view, n)
+            val center = doubleArrayOf(pos[0] + n[0] * 0.5, pos[1] + n[1] * 0.5, pos[2] + n[2] * 0.5)
+            val eye = apply(view, center)
+            if (facing[0] * -eye[0] + facing[1] * -eye[1] + facing[2] * (CAMERA - eye[2]) &lt;= 0) continue
+            val a = (i / 2 + 1) % 3
+            val b = (i / 2 + 2) % 3
+            val u = apply(rot, DoubleArray(3).also { it[a] = 1.0 })
+            val w = apply(rot, DoubleArray(3).also { it[b] = 1.0 })
+            faces += Face(corners(center, u, w, 0.5), corners(center, u, w, 0.42), eye[2], c, i,
+                if (c.sticker[i]) COLORS[i] else null)
+        }
+    }
+    faces.sortBy { it.depth }
+}</code></pre>
+  <ol>
+    <li>During a turn, the layer turns by a part of a quarter turn. The easing makes the turn start fast and stop slowly.</li>
+    <li>For each side of each cubie, the code finds the direction of the side.</li>
+    <li>If the side does not face the eye, the code does not draw it. This is back-face culling.</li>
+    <li>The code finds the four corners of the side, and the four corners of a smaller sticker.</li>
+    <li>It sorts the sides by depth, from the back to the front. Then the near sides cover the far sides. This is the painter's algorithm.</li>
+  </ol>
+
+  <h2>Step 6: Turn with a drag</h2>
+  <p>This function turns a layer from a drag on a sticker:</p>
+<pre><code class="language-kotlin">// A drag on a sticker: find the axis along the sticker that is most like
+// the drag on the screen, and turn round normal x that axis.
+private fun turnByDrag(cubie: Cubie, side: Int, dx: Float, dy: Float) {
+    if (turning != null || queue.isNotEmpty() || solved) return
+    val normal = round(apply(toDouble(cubie.rot), NORMALS[side].map { it.toDouble() }.toDoubleArray()))
+    var bestAxis = -1
+    var bestMatch = 0.0
+    for (axis in 0 until 3) {
+        if (normal[axis] != 0) continue
+        val along = DoubleArray(3).also { it[axis] = 1.0 }
+        val screen = apply(view, along)
+        val length = max(1e-6, hypot(screen[0], screen[1]))
+        val match = (screen[0] * dx + screen[1] * dy) / length / hypot(dx.toDouble(), dy.toDouble())
+        if (bestAxis &lt; 0 || abs(match) &gt; abs(bestMatch)) { bestAxis = axis; bestMatch = match }
+    }
+    val tangent = IntArray(3).also { it[bestAxis] = sign(bestMatch).toInt() }
+    val turnAxis = intArrayOf(normal[1] * tangent[2] - normal[2] * tangent[1], normal[2] * tangent[0] - normal[0] * tangent[2],
+        normal[0] * tangent[1] - normal[1] * tangent[0])
+    val axis = turnAxis.indexOfFirst { it != 0 }
+    if (axis &gt;= 0 &amp;&amp; !solved) queue += Turn(axis, cubie.pos[axis], turnAxis[axis])
+}</code></pre>
+  <p>The code finds the direction of the sticker, the normal. Then it looks at the two axes along the sticker. The axis whose direction on the screen is most similar to the drag wins. The layer turns about the cross product of the normal and that axis. For this reason, the sticker moves in the direction of the drag.</p>
+  <p>This function keeps the view correct:</p>
+<pre><code class="language-kotlin">// Many small rotations make the view a little crooked: make its rows
+// square to each other and of length 1 again.
+fun straighten(m: Array&lt;DoubleArray&gt;): Array&lt;DoubleArray&gt; {
+    val la = sqrt(m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2])
+    val a = DoubleArray(3) { m[0][it] / la }
+    val d = m[1][0] * a[0] + m[1][1] * a[1] + m[1][2] * a[2]
+    val b0 = DoubleArray(3) { m[1][it] - d * a[it] }
+    val lb = sqrt(b0[0] * b0[0] + b0[1] * b0[1] + b0[2] * b0[2])
+    val b = DoubleArray(3) { b0[it] / lb }
+    val c = doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    return arrayOf(a, b, c)
+}</code></pre>
+  <p>Each spin multiplies the view by a small rotation. The small errors add up, and the cube becomes crooked. The code makes the rows of the matrix a length of 1 and at right angles again. The third row is the cross product of the first two rows.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Drag on the background. Make sure that the cube spins.</li>
+    <li>Drag a sticker on the front face up. Make sure that its column moves up.</li>
+    <li>Turn one layer four times. Make sure that the cube is the same as before.</li>
+    <li>Spin the cube for a long time. Make sure that it does not become crooked.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/magiccube/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.magiccube
+
+// Magic Cube: a 3 x 3 x 3 cube puzzle. Turn the layers until each face has
+// one color. Drag on the background to spin the cube, and drag on a sticker
+// to turn its layer.
+//
+// The model is the same as in the web version: 26 small cubes ("cubies"),
+// each with a position (x, y and z from -1 to 1) and a 3 x 3 rotation. The
+// axes are those of the screen: x to the right, y down, z towards you.
+//
+// The web version lets the browser draw the 3D with CSS. Here the app draws
+// it itself: it turns the corners of each side with the view, makes far
+// things smaller (perspective), and draws the sides from the back to the
+// front, so the near ones cover the far ones.
+
+import android.content.Context
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Region
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Cubie(x: Int, y: Int, z: Int) {
+        var pos = intArrayOf(x, y, z)
+        var rot = arrayOf(intArrayOf(1, 0, 0), intArrayOf(0, 1, 0), intArrayOf(0, 0, 1))
+        val sticker = BooleanArray(6) { NORMALS[it][0] * x + NORMALS[it][1] * y + NORMALS[it][2] * z == 1 }
+    }
+
+    private data class Turn(val axis: Int, val layer: Int, val direction: Int)
+
+    // One side of a cubie, ready to draw: its corners on the screen, its depth.
+    private class Face(val body: Array&lt;FloatArray&gt;, val sticker: Array&lt;FloatArray&gt;, val depth: Double, val cubie: Cubie,
+                       val side: Int, val color: String?)
+
+    private val cubies = mutableListOf&lt;Cubie&gt;()
+    private var view = startView()
+    private var turning: Turn? = null
+    private var turnTime = 0f
+    private val queue = mutableListOf&lt;Turn&gt;()
+    private var moves = 0
+    private var solved = false
+    private var started = false
+    private var shine = 0f
+    private lateinit var status: TextView
+    private lateinit var stats: TextView
+    private lateinit var cubeView: CubeView
+
+    override val canContinue get() = started &amp;&amp; !solved
+
+    override fun onNewGame() = newGame()
+
+    override fun buildGame(): View {
+        if (!started) newGame()
+        val (page, card) = page()
+        card.addView(title("Magic Cube"))
+        cubeView = CubeView(this)
+        card.addView(cubeView, lp())
+        status = text("", 16f, C.TEXT, bold = true).margins(0, 12, 0, 0)
+        stats = text("", 15f, C.MUTED)
+        card.addView(status)
+        card.addView(stats)
+        card.addView(row(android.view.Gravity.CENTER,
+            button("New game", Style.DARK) { newGame(); update() }.margins(0, 0, 8, 0),
+            button("Reset view", Style.OUTLINE) { view = startView() }).margins(0, 10, 0, 0))
+        card.addView(rules(listOf(
+            "Make each face of the cube one color.",
+            "Drag on the background to spin the whole cube and see all the sides.",
+            "Drag on a sticker to turn its layer. The layer turns in the direction that you drag.",
+            "Each new game starts solved and makes 25 random turns. For this reason, each cube can be solved.",
+            "Your best game, with the fewest moves, is saved.",
+        )).margins(0, 16, 0, 0))
+        update()
+        cubeView.startLoop()
+        return page
+    }
+
+    // --- The cube --------------------------------------------------------------
+
+    private fun makeCube() {
+        cubies.clear()
+        for (x in -1..1) for (y in -1..1) for (z in -1..1) if (x != 0 || y != 0 || z != 0) cubies += Cubie(x, y, z)
+    }
+
+    // One quarter turn of a layer, in the model. Rounding keeps it exact.
+    private fun applyTurn(axis: Int, layer: Int, direction: Int) {
+        val turn = toDouble(round(rotation(axis, direction * PI / 2)))
+        for (c in cubies) {
+            if (c.pos[axis] != layer) continue
+            c.pos = round(apply(turn, toDouble(c.pos)))
+            c.rot = round(multiply(turn, toDouble(c.rot)))
+        }
+    }
+
+    // Solved: all the stickers that face the same way have the same color.
+    private fun isSolved(): Boolean {
+        val colors = HashMap&lt;List&lt;Int&gt;, Int&gt;()
+        for (c in cubies) for (i in 0 until 6) {
+            if (!c.sticker[i]) continue
+            val facing = round(apply(toDouble(c.rot), NORMALS[i].map { it.toDouble() }.toDoubleArray())).toList()
+            val had = colors.putIfAbsent(facing, i)
+            if (had != null &amp;&amp; had != i) return false
+        }
+        return true
+    }
+
+    // Start solved and make random turns of the outer layers. Never two turns
+    // round the same axis after each other: they could cancel.
+    private fun shuffle() {
+        do {
+            makeCube()
+            var previous = -1
+            repeat(SHUFFLE_TURNS) {
+                var axis: Int
+                do axis = Random.nextInt(3) while (axis == previous)
+                applyTurn(axis, if (Random.nextBoolean()) 1 else -1, if (Random.nextBoolean()) 1 else -1)
+                previous = axis
+            }
+        } while (isSolved())
+    }
+
+    private fun newGame() {
+        queue.clear()
+        turning = null
+        shuffle()
+        moves = 0
+        solved = false
+        started = true
+        shine = 0f
+    }
+
+    private fun best() = prefs.getInt("best", 0)
+
+    private fun win() {
+        solved = true
+        queue.clear()
+        shine = 0.9f
+        val record = best() == 0 || moves &lt; best()
+        if (record) prefs.edit().putInt("best", moves).apply()
+        status.text = "Solved in $moves moves." + if (record) " A new best!" else ""
+        Sound.play(Tone(523.0, 120, Wave.TRIANGLE, 0.1), Tone(659.0, 120, Wave.TRIANGLE, 0.1, delayMs = 120),
+            Tone(784.0, 220, Wave.TRIANGLE, 0.1, delayMs = 240))
+        update()
+    }
+
+    private fun update() {
+        if (!this::status.isInitialized) return
+        if (!solved) status.text = "Make each face one color."
+        stats.text = "Moves: $moves   ·   Best: ${if (best() == 0) "–" else best()}"
+    }
+
+    // A drag on a sticker: find the axis along the sticker that is most like
+    // the drag on the screen, and turn round normal x that axis.
+    private fun turnByDrag(cubie: Cubie, side: Int, dx: Float, dy: Float) {
+        if (turning != null || queue.isNotEmpty() || solved) return
+        val normal = round(apply(toDouble(cubie.rot), NORMALS[side].map { it.toDouble() }.toDoubleArray()))
+        var bestAxis = -1
+        var bestMatch = 0.0
+        for (axis in 0 until 3) {
+            if (normal[axis] != 0) continue
+            val along = DoubleArray(3).also { it[axis] = 1.0 }
+            val screen = apply(view, along)
+            val length = max(1e-6, hypot(screen[0], screen[1]))
+            val match = (screen[0] * dx + screen[1] * dy) / length / hypot(dx.toDouble(), dy.toDouble())
+            if (bestAxis &lt; 0 || abs(match) &gt; abs(bestMatch)) { bestAxis = axis; bestMatch = match }
+        }
+        val tangent = IntArray(3).also { it[bestAxis] = sign(bestMatch).toInt() }
+        val turnAxis = intArrayOf(normal[1] * tangent[2] - normal[2] * tangent[1], normal[2] * tangent[0] - normal[0] * tangent[2],
+            normal[0] * tangent[1] - normal[1] * tangent[0])
+        val axis = turnAxis.indexOfFirst { it != 0 }
+        if (axis &gt;= 0 &amp;&amp; !solved) queue += Turn(axis, cubie.pos[axis], turnAxis[axis])
+    }
+
+    // --- Drawing ---------------------------------------------------------------
+
+    inner class CubeView(context: Context) : CanvasView(context, W, H) {
+        private val faces = mutableListOf&lt;Face&gt;()
+        private var lastX = 0f
+        private var lastY = 0f
+        private var startX = 0f
+        private var startY = 0f
+        private var dragCubie: Cubie? = null
+        private var dragSide = -1
+        private var dragDone = false
+
+        init { grabTouch = true }
+
+        override fun update(dt: Float) {
+            shine = max(0f, shine - dt)
+            if (turning == null &amp;&amp; queue.isNotEmpty()) {
+                turning = queue.removeAt(0)
+                turnTime = 0f
+                Sound.play(Tone(220.0, 50, Wave.NOISE, 0.04))
+            }
+            val t = turning ?: return
+            turnTime += dt
+            if (turnTime &gt;= TURN_TIME) {
+                applyTurn(t.axis, t.layer, t.direction)
+                turning = null
+                moves++
+                if (isSolved()) win() else this@MainActivity.update()
+            }
+        }
+
+        // A point of the model to the screen, with perspective.
+        private fun project(p: DoubleArray): FloatArray {
+            val v = apply(view, p)
+            val s = SCALE * CAMERA / (CAMERA - v[2])
+            return floatArrayOf((W / 2 + v[0] * s).toFloat(), (H / 2 + v[1] * s).toFloat())
+        }
+
+        private fun corners(c: DoubleArray, u: DoubleArray, w: DoubleArray, size: Double): Array&lt;FloatArray&gt; {
+            val signs = arrayOf(intArrayOf(-1, -1), intArrayOf(1, -1), intArrayOf(1, 1), intArrayOf(-1, 1))
+            return Array(4) { k -&gt;
+                val su = signs[k][0] * size
+                val sw = signs[k][1] * size
+                project(doubleArrayOf(c[0] + u[0] * su + w[0] * sw, c[1] + u[1] * su + w[1] * sw, c[2] + u[2] * su + w[2] * sw))
+            }
+        }
+
+        private fun collect() {
+            faces.clear()
+            val t = turning
+            val extra = if (t != null) {
+                val p = min(1f, turnTime / TURN_TIME)
+                val eased = 1 - (1 - p).toDouble().pow(3)
+                rotation(t.axis, t.direction * eased * PI / 2)
+            } else null
+            for (c in cubies) {
+                var rot = toDouble(c.rot)
+                var pos = toDouble(c.pos)
+                if (t != null &amp;&amp; extra != null &amp;&amp; c.pos[t.axis] == t.layer) {
+                    rot = multiply(extra, rot)
+                    pos = apply(extra, pos)
+                }
+                for (i in 0 until 6) {
+                    val n = apply(rot, NORMALS[i].map { it.toDouble() }.toDoubleArray())
+                    // Only the sides that face the eye can be seen.
+                    val facing = apply(view, n)
+                    val center = doubleArrayOf(pos[0] + n[0] * 0.5, pos[1] + n[1] * 0.5, pos[2] + n[2] * 0.5)
+                    val eye = apply(view, center)
+                    if (facing[0] * -eye[0] + facing[1] * -eye[1] + facing[2] * (CAMERA - eye[2]) &lt;= 0) continue
+                    val a = (i / 2 + 1) % 3
+                    val b = (i / 2 + 2) % 3
+                    val u = apply(rot, DoubleArray(3).also { it[a] = 1.0 })
+                    val w = apply(rot, DoubleArray(3).also { it[b] = 1.0 })
+                    faces += Face(corners(center, u, w, 0.5), corners(center, u, w, 0.42), eye[2], c, i,
+                        if (c.sticker[i]) COLORS[i] else null)
+                }
+            }
+            faces.sortBy { it.depth }
+        }
+
+        private fun polygon(ctx: Ctx, points: Array&lt;FloatArray&gt;) {
+            ctx.beginPath()
+            ctx.moveTo(points[0][0], points[0][1])
+            for (k in 1 until 4) ctx.lineTo(points[k][0], points[k][1])
+            ctx.closePath()
+        }
+
+        override fun draw(ctx: Ctx) {
+            val bg = ctx.createRadialGradient(W / 2, H * 0.4f, 10, W / 2, H * 0.4f, W * 0.75f)
+            bg.addColorStop(0, "#3a4350")
+            bg.addColorStop(1, "#15181d")
+            ctx.fillStyle = bg
+            ctx.beginPath()
+            ctx.roundRect(0, 0, W, H, 14)
+            ctx.fill()
+            collect()
+            ctx.lineJoin = "round"
+            for (f in faces) {
+                polygon(ctx, f.body)
+                ctx.fillStyle = "#111111"
+                ctx.fill()
+                ctx.strokeStyle = "#111111"
+                ctx.lineWidth = 2
+                ctx.stroke()
+                val color = f.color ?: continue
+                polygon(ctx, f.sticker)
+                ctx.fillStyle = color
+                ctx.fill()
+                if (shine &gt; 0) {
+                    ctx.fillStyle = "rgba(255, 255, 255, ${0.4f * sin(shine / 0.9f * PI.toFloat())})"
+                    ctx.fill()
+                }
+            }
+        }
+
+        // The nearest side under the finger: a sticker, or null for the background.
+        private fun faceAt(x: Float, y: Float): Face? {
+            for (i in faces.indices.reversed()) {
+                val f = faces[i]
+                val path = Path()
+                path.moveTo(f.body[0][0], f.body[0][1])
+                for (k in 1 until 4) path.lineTo(f.body[k][0], f.body[k][1])
+                path.close()
+                val bounds = RectF()
+                path.computeBounds(bounds, true)
+                val region = Region()
+                region.setPath(path, Region(bounds.left.toInt() - 1, bounds.top.toInt() - 1, bounds.right.toInt() + 1, bounds.bottom.toInt() + 1))
+                if (region.contains(x.roundToInt(), y.roundToInt())) return if (f.color != null) f else null
+            }
+            return null
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    val f = faceAt(x, y)
+                    dragCubie = f?.cubie
+                    dragSide = f?.side ?: -1
+                    lastX = x; startX = x
+                    lastY = y; startY = y
+                    dragDone = false
+                }
+                MotionEvent.ACTION_MOVE -&gt; {
+                    val cubie = dragCubie
+                    if (cubie != null) {
+                        val dx = x - startX
+                        val dy = y - startY
+                        if (!dragDone &amp;&amp; hypot(dx, dy) &gt; DRAG_TO_TURN) {
+                            dragDone = true
+                            turnByDrag(cubie, dragSide, dx, dy)
+                        }
+                        return
+                    }
+                    // Right turns round the screen's y axis, down round its x axis.
+                    val dx = x - lastX
+                    val dy = y - lastY
+                    lastX = x
+                    lastY = y
+                    view = straighten(multiply(rotation(1, dx * SPIN_SPEED), multiply(rotation(0, -dy * SPIN_SPEED), view)))
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val W = 440f
+        const val H = 380f
+        const val SCALE = 62.0            // pixels for one cubie at the middle depth
+        const val CAMERA = 9.0            // how far the eye is, in cubies: less is more perspective
+        const val SHUFFLE_TURNS = 25
+        const val TURN_TIME = 0.2f
+        const val DRAG_TO_TURN = 12f
+        const val SPIN_SPEED = 0.01
+
+        // The six sides: the direction each one faces, and its sticker color.
+        val NORMALS = arrayOf(intArrayOf(1, 0, 0), intArrayOf(-1, 0, 0), intArrayOf(0, 1, 0), intArrayOf(0, -1, 0),
+            intArrayOf(0, 0, 1), intArrayOf(0, 0, -1))
+        val COLORS = arrayOf("#c41e3a", "#ff7f1a", "#ffd500", "#ffffff", "#009b48", "#0046ad")
+
+        fun rotation(axis: Int, angle: Double): Array&lt;DoubleArray&gt; {
+            val c = cos(angle)
+            val s = sin(angle)
+            return when (axis) {
+                0 -&gt; arrayOf(doubleArrayOf(1.0, 0.0, 0.0), doubleArrayOf(0.0, c, -s), doubleArrayOf(0.0, s, c))
+                1 -&gt; arrayOf(doubleArrayOf(c, 0.0, s), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(-s, 0.0, c))
+                else -&gt; arrayOf(doubleArrayOf(c, -s, 0.0), doubleArrayOf(s, c, 0.0), doubleArrayOf(0.0, 0.0, 1.0))
+            }
+        }
+
+        fun multiply(a: Array&lt;DoubleArray&gt;, b: Array&lt;DoubleArray&gt;) =
+            Array(3) { i -&gt; DoubleArray(3) { j -&gt; a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] } }
+
+        fun apply(m: Array&lt;DoubleArray&gt;, v: DoubleArray) =
+            DoubleArray(3) { i -&gt; m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] }
+
+        fun toDouble(m: Array&lt;IntArray&gt;) = Array(3) { i -&gt; DoubleArray(3) { j -&gt; m[i][j].toDouble() } }
+        fun toDouble(v: IntArray) = DoubleArray(3) { v[it].toDouble() }
+        fun round(m: Array&lt;DoubleArray&gt;) = Array(3) { i -&gt; IntArray(3) { j -&gt; m[i][j].roundToInt() } }
+        fun round(v: DoubleArray) = IntArray(3) { v[it].roundToInt() }
+
+        fun startView() = multiply(rotation(0, -0.45), rotation(1, -0.6))
+
+        // Many small rotations make the view a little crooked: make its rows
+        // square to each other and of length 1 again.
+        fun straighten(m: Array&lt;DoubleArray&gt;): Array&lt;DoubleArray&gt; {
+            val la = sqrt(m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2])
+            val a = DoubleArray(3) { m[0][it] / la }
+            val d = m[1][0] * a[0] + m[1][1] * a[1] + m[1][2] * a[2]
+            val b0 = DoubleArray(3) { m[1][it] - d * a[it] }
+            val lb = sqrt(b0[0] * b0[0] + b0[1] * b0[1] + b0[2] * b0[2])
+            val b = DoubleArray(3) { b0[it] / lb }
+            val c = doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            return arrayOf(a, b, c)
+        }
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add an Undo button that turns the last layer back.</li>
+    <li>Add a 2 × 2 × 2 cube.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/magic-cube/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/magic-cube/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

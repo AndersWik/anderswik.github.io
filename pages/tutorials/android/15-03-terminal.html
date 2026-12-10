@@ -1,0 +1,323 @@
+---
+layout: default
+title: "Terminal"
+permalink: /tutorials/android/terminal/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, code rain, characters, columns, streams, fade, Gaussian, exp, light band, monospace, fillText, shadowBlur, Saver.kt, SharedPreferences, settings, katakana, binary]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Terminal</h1>
+<p>This is a screensaver. Columns of green characters fall down a black screen, as the output of a very fast terminal. Each column has one stream of characters. The head of the stream falls, and the characters behind it fade. In some columns, a band of light moves down through the stream, and makes the characters almost white.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/terminal/app.webp" alt="Terminal" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.terminal</code> and the app name <strong>Terminal</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.terminal</code>.</p>
+
+  <h2>Step 2: The settings</h2>
+  <p>These lists hold the characters:</p>
+<pre><code class="language-kotlin">val CHARACTERS = listOf("01", "ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")</code></pre>
+  <p>The default is binary, only 0 and 1. The two other sets are katakana with digits, and letters with digits. This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    card.addView(row(Gravity.CENTER,
+        select(SIZES, prefs.getInt("size", 1)) { prefs.edit().putInt("size", it).apply(); showPage() }.margins(0, 0, 6, 0),
+        select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+        select(CHARACTER_NAMES, prefs.getInt("chars", 0)) { prefs.edit().putInt("chars", it).apply(); showPage() },
+    ).margins(0, 14, 0, 0))
+}</code></pre>
+  <p>The settings are the size of the characters, the speed and the set of characters. <code>SharedPreferences</code> keeps them for the next time. The dream reads the same settings.</p>
+
+  <h2>Step 3: The columns</h2>
+  <p>This class is a column:</p>
+<pre><code class="language-kotlin">// One column: its characters, one for each row, and one stream.
+private class Column(val x: Float, var chars: CharArray) {
+    var head = 0f
+    var speed = 0f
+    var length = 0
+    var lastRow = -1
+    var light: Float? = null    // where the light is in the stream, or null for no light
+}</code></pre>
+  <p>Each column has one character for each row of the screen. The stream is a part of the column. <code>head</code> is the row of the head of the stream, and <code>length</code> is the number of characters in it. This function makes the columns for a size:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    val count = ceil(w / size).toInt()
+    rows = ceil(h / size).toInt()
+    columns.clear()
+    for (i in 0 until count) {
+        val c = Column(i * size + size / 2f, CharArray(rows) { randomCharacter() })
+        newStream(c)
+        // At the start, put the streams anywhere, so the screen is full at once.
+        c.head = Random.nextFloat() * (rows + c.length)
+        columns += c
+    }
+}</code></pre>
+  <p>At the start, the code puts the streams at random positions, so the screen is full immediately. This function starts a new stream:</p>
+<pre><code class="language-kotlin">// A new stream for a column: a random length and speed. Some streams have a
+// light in them. A stream starts above the screen, after a short random
+// wait, so the columns do not all start together.
+private fun newStream(c: Column) {
+    c.length = 25 + Random.nextInt(101)
+    c.speed = 6 + Random.nextFloat() * 12
+    c.head = -Random.nextFloat() * rows * 0.15f
+    c.light = if (Random.nextFloat() &lt; LIGHT_SHARE) -LIGHT_WIDTH * 2 else null
+}</code></pre>
+  <p>A stream has a random length from 25 to 125 characters and a random speed. It starts a little above the screen, after a short random wait. For this reason, the columns do not start together. Three streams in ten have a light.</p>
+
+  <h2>Step 4: Fall</h2>
+  <p>This function moves the streams:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    for (c in columns) {
+        c.head += c.speed * speed * dt
+        // When the head goes into a new row, that row gets a new character.
+        val row = floor(c.head).toInt()
+        if (row != c.lastRow &amp;&amp; row in 0 until rows) c.chars[row] = randomCharacter()
+        c.lastRow = row
+        // Now and then a character in the stream changes.
+        if (Random.nextFloat() &lt; dt * 4 &amp;&amp; rows &gt; 0) c.chars[Random.nextInt(rows)] = randomCharacter()
+        // The light moves from the tail to the head, faster than the stream,
+        // and then starts again at the tail.
+        c.light?.let {
+            var l = it + c.speed * speed * 2.5f * dt
+            if (l &gt; c.length + LIGHT_WIDTH * 2) l = -LIGHT_WIDTH * 2
+            c.light = l
+        }
+        // When all the stream is below the screen, a new stream starts.
+        if (c.head - c.length &gt; rows) newStream(c)
+    }
+}</code></pre>
+  <ul>
+    <li>The head moves down at the speed of the stream.</li>
+    <li>When the head goes into a new row, that row receives a new character.</li>
+    <li>Now and then a random character in the column changes.</li>
+    <li>The light moves from the tail to the head, 2.5 times as fast as the stream. Then it starts again at the tail.</li>
+    <li>When all the stream is below the screen, a new stream starts.</li>
+  </ul>
+
+  <h2>Step 5: The light</h2>
+  <p>This function gives the light on a character:</p>
+<pre><code class="language-kotlin">// How bright the light makes a character: 1 in the middle of the light,
+// less at each side. The position counts from the tail.
+private fun lightAt(c: Column, position: Float): Float {
+    val l = c.light ?: return 0f
+    val distance = position - l
+    return exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH))
+}</code></pre>
+  <p>The light is a Gaussian curve. It is 1 in the middle of the light, and becomes smaller on the two sides. <code>LIGHT_WIDTH</code> sets how wide the curve is. This function mixes green and white:</p>
+<pre><code class="language-kotlin">// A color between green (0) and almost white (1).
+private fun mix(amount: Float, alpha: Float): String {
+    val c = IntArray(3) { (GREEN[it] + (WHITE[it] - GREEN[it]) * amount).roundToInt() }
+    return "rgba(${c[0]},${c[1]},${c[2]},$alpha)"
+}</code></pre>
+  <p>0 gives terminal green, and 1 gives almost white. A value between them gives a color between them.</p>
+
+  <h2>Step 6: Draw the streams</h2>
+  <p>This function draws the screen:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    ctx.fillStyle = "#000000"
+    ctx.fillRect(0, 0, w, h)
+    ctx.font = "${size}px monospace"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "top"
+    ctx.shadowColor = "rgba(160, 255, 180, 0.9)"
+    for (c in columns) {
+        val head = floor(c.head).toInt()
+        // k is the distance from the head: 0 is the head, length - 1 the tail.
+        for (k in 0 until c.length) {
+            val row = head - k
+            if (row &lt; 0) break
+            if (row &gt;= rows) continue
+            val fade = 1 - k / c.length.toFloat()
+            var light = lightAt(c, (c.length - k).toFloat())
+            if (k == 0) light = max(light, 0.35f)        // the head is a little brighter
+            ctx.fillStyle = mix(light, max(fade, light))
+            ctx.shadowBlur = if (light &gt; 0.5f) size * 0.6f else 0f
+            ctx.fillText(c.chars[row].toString(), c.x, row * size)
+        }
+    }
+    ctx.shadowBlur = 0
+}</code></pre>
+  <p><code>k</code> is the distance from the head. The characters near the tail fade, with a lower alpha. A character in the light is whiter, and glows with <code>shadowBlur</code>. The head is always a little brighter.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Make sure that the preview shows streams of 0 and 1 that fall.</li>
+    <li>Select Katakana. Make sure that the characters change.</li>
+    <li>Look at a column for some seconds. Make sure that a light sometimes moves down through the stream.</li>
+    <li>Tap Start screensaver. Make sure that the streams fill the screen.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/terminal/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.terminal
+
+// Terminal: a screensaver. Columns of green characters fall down a black
+// screen, like the output of a very fast terminal.
+//
+// Each column has one stream of characters. The head of the stream falls, and
+// the characters behind it fade. Streams have different lengths and speeds.
+// In some columns a band of light moves down through the stream, faster than
+// the stream itself, and makes the characters almost white.
+
+import android.content.SharedPreferences
+import android.view.Gravity
+import android.widget.LinearLayout
+import kotlin.math.ceil
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Terminal"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Columns of characters fall from the top of the screen. In some columns, a light moves down through the characters.",
+        "Start screensaver shows it on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Rain(prefs)
+
+    override fun settings(card: LinearLayout) {
+        card.addView(row(Gravity.CENTER,
+            select(SIZES, prefs.getInt("size", 1)) { prefs.edit().putInt("size", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            select(CHARACTER_NAMES, prefs.getInt("chars", 0)) { prefs.edit().putInt("chars", it).apply(); showPage() },
+        ).margins(0, 14, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Rain(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Rain(prefs: SharedPreferences) : SaverScene() {
+    // One column: its characters, one for each row, and one stream.
+    private class Column(val x: Float, var chars: CharArray) {
+        var head = 0f
+        var speed = 0f
+        var length = 0
+        var lastRow = -1
+        var light: Float? = null    // where the light is in the stream, or null for no light
+    }
+
+    private val size = SIZE_VALUES[prefs.getInt("size", 1)]
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val set = CHARACTERS[prefs.getInt("chars", 0)]
+    private var rows = 0
+    private val columns = mutableListOf&lt;Column&gt;()
+
+    private fun randomCharacter() = set[Random.nextInt(set.length)]
+
+    // A new stream for a column: a random length and speed. Some streams have a
+    // light in them. A stream starts above the screen, after a short random
+    // wait, so the columns do not all start together.
+    private fun newStream(c: Column) {
+        c.length = 25 + Random.nextInt(101)
+        c.speed = 6 + Random.nextFloat() * 12
+        c.head = -Random.nextFloat() * rows * 0.15f
+        c.light = if (Random.nextFloat() &lt; LIGHT_SHARE) -LIGHT_WIDTH * 2 else null
+    }
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        val count = ceil(w / size).toInt()
+        rows = ceil(h / size).toInt()
+        columns.clear()
+        for (i in 0 until count) {
+            val c = Column(i * size + size / 2f, CharArray(rows) { randomCharacter() })
+            newStream(c)
+            // At the start, put the streams anywhere, so the screen is full at once.
+            c.head = Random.nextFloat() * (rows + c.length)
+            columns += c
+        }
+    }
+
+    override fun update(dt: Float, time: Float) {
+        for (c in columns) {
+            c.head += c.speed * speed * dt
+            // When the head goes into a new row, that row gets a new character.
+            val row = floor(c.head).toInt()
+            if (row != c.lastRow &amp;&amp; row in 0 until rows) c.chars[row] = randomCharacter()
+            c.lastRow = row
+            // Now and then a character in the stream changes.
+            if (Random.nextFloat() &lt; dt * 4 &amp;&amp; rows &gt; 0) c.chars[Random.nextInt(rows)] = randomCharacter()
+            // The light moves from the tail to the head, faster than the stream,
+            // and then starts again at the tail.
+            c.light?.let {
+                var l = it + c.speed * speed * 2.5f * dt
+                if (l &gt; c.length + LIGHT_WIDTH * 2) l = -LIGHT_WIDTH * 2
+                c.light = l
+            }
+            // When all the stream is below the screen, a new stream starts.
+            if (c.head - c.length &gt; rows) newStream(c)
+        }
+    }
+
+    // How bright the light makes a character: 1 in the middle of the light,
+    // less at each side. The position counts from the tail.
+    private fun lightAt(c: Column, position: Float): Float {
+        val l = c.light ?: return 0f
+        val distance = position - l
+        return exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH))
+    }
+
+    // A color between green (0) and almost white (1).
+    private fun mix(amount: Float, alpha: Float): String {
+        val c = IntArray(3) { (GREEN[it] + (WHITE[it] - GREEN[it]) * amount).roundToInt() }
+        return "rgba(${c[0]},${c[1]},${c[2]},$alpha)"
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        ctx.fillStyle = "#000000"
+        ctx.fillRect(0, 0, w, h)
+        ctx.font = "${size}px monospace"
+        ctx.textAlign = "center"
+        ctx.textBaseline = "top"
+        ctx.shadowColor = "rgba(160, 255, 180, 0.9)"
+        for (c in columns) {
+            val head = floor(c.head).toInt()
+            // k is the distance from the head: 0 is the head, length - 1 the tail.
+            for (k in 0 until c.length) {
+                val row = head - k
+                if (row &lt; 0) break
+                if (row &gt;= rows) continue
+                val fade = 1 - k / c.length.toFloat()
+                var light = lightAt(c, (c.length - k).toFloat())
+                if (k == 0) light = max(light, 0.35f)        // the head is a little brighter
+                ctx.fillStyle = mix(light, max(fade, light))
+                ctx.shadowBlur = if (light &gt; 0.5f) size * 0.6f else 0f
+                ctx.fillText(c.chars[row].toString(), c.x, row * size)
+            }
+        }
+        ctx.shadowBlur = 0
+    }
+}
+
+val CHARACTERS = listOf("01", "ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+val CHARACTER_NAMES = listOf("Binary", "Katakana", "Letters")
+val SIZES = listOf("Small", "Normal", "Large")
+val SIZE_VALUES = listOf(14, 20, 28)
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.6f, 1f, 1.6f)
+val GREEN = intArrayOf(0, 255, 70)          // terminal green
+val WHITE = intArrayOf(225, 255, 230)       // almost white, with a little green
+const val LIGHT_SHARE = 0.3f                // a light moves through about 3 columns in 10
+const val LIGHT_WIDTH = 2f                  // how many characters the light covers</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a setting for the color, for example amber or blue.</li>
+    <li>Write a word in the middle of the screen with the characters that fall.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/terminal/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/terminal/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

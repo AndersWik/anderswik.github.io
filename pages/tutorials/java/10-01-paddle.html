@@ -1,0 +1,633 @@
+---
+layout: default
+title: "Paddle"
+permalink: /tutorials/java/paddle/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "pong", "paddle", "ball", "bounce", "angle", "computer player", "fixed time step", "key bindings", "keys held down", "HashSet", "block font", "Map.ofEntries", "CanvasView", "Ctx", "shadowBlur", "menu on the canvas"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Paddle</h1>
+<p>Hit the ball back with your paddle. When the ball goes past the other player, you receive a point. The first player with five points wins. Play against the computer, or against a friend on the same keyboard.</p>
+  <p>The game looks like the arcade game from 1972. It has a square ball, a net of squares, scores made of blocks and a short blip at each hit. The code draws the menu on the canvas, as in the web version.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/paddle/menu.webp" alt="The menu of Paddle" width="345" height="235" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/paddle/game.webp" alt="Paddle running" width="345" height="235" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>paddle</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Paddle.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a> and <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Paddle</code></pre>
+
+  <h2>Step 2: The players and the ball</h2>
+  <p>These constants set the size and the speed of each part:</p>
+<pre><code class="language-java">static final double BOARD_W = 800, BOARD_H = 400;
+static final double STEP = 1 / 60.0;        // one update step, in seconds
+static final int WIN_SCORE = 5;
+static final double PADDLE_WIDTH = 10, PADDLE_HEIGHT = 80, PADDLE_SPEED = 6, COMPUTER_SPEED = 4;
+static final double BALL_RADIUS = 8, START_SPEED = 5, SPEED_UP = 0.4, MAX_SPEED = 12;
+static final int SERVE_TIME = 60;           // steps to wait before a serve
+static final String GLOW = "rgba(255, 255, 255, 0.7)";   // the soft light round everything, like an old TV
+static final List&lt;String&gt; MENU_ITEMS = List.of("1 player", "2 players", "Controls");</code></pre>
+  <p>This class is a player:</p>
+<pre><code class="language-java">static final class Player {
+    final double x;
+    double y;
+    int score;
+
+    Player(double x) { this.x = x; }
+}</code></pre>
+  <p>A player has a fixed x, the position of the paddle, a y that moves, and a score. These fields hold the ball:</p>
+<pre><code class="language-java">private double ballX, ballY, ballDx, ballDy;
+private int serveTimer = 0;</code></pre>
+  <p>The ball has a position and a speed in x and in y. The speed is in pixels for each step. This method serves the ball:</p>
+<pre><code class="language-java">// Put the ball in the middle. After a short wait it goes towards
+// direction (1 = right, -1 = left), at a random angle up to 30 degrees.
+private void serve(int direction) {
+    ballX = BOARD_W / 2;
+    ballY = BOARD_H / 2;
+    double angle = (Math.random() - 0.5) * Math.PI / 3;
+    ballDx = direction * START_SPEED * Math.cos(angle);
+    ballDy = START_SPEED * Math.sin(angle);
+    serveTimer = SERVE_TIME;
+}</code></pre>
+  <p>The ball starts in the middle. It waits 60 steps, one second, and then it goes at a random angle of up to 30 degrees.</p>
+
+  <h2>Step 3: The bounce</h2>
+  <p>This method finds if the ball touches a paddle:</p>
+<pre><code class="language-java">// Does the ball touch a paddle?
+private boolean ballTouches(Player p) {
+    double nearestX = clamp(ballX, p.x, p.x + PADDLE_WIDTH), nearestY = clamp(ballY, p.y, p.y + PADDLE_HEIGHT);
+    return Math.hypot(ballX - nearestX, ballY - nearestY) &lt; BALL_RADIUS;
+}</code></pre>
+  <p>The paddle is a rectangle. The point of the rectangle nearest to the ball is the middle of the ball, clamped into the rectangle. If the distance to that point is less than the radius, the ball touches the paddle. This method sends the ball back:</p>
+<pre><code class="language-java">// Send the ball back. Where it hits the paddle decides the angle: the
+// middle sends it straight, the ends at up to 50 degrees.
+private void bounceOff(Player p, int direction) {
+    double hit = clamp((ballY - p.y) / PADDLE_HEIGHT, 0, 1);
+    double angle = (hit - 0.5) * 2 * Math.toRadians(50);
+    double speed = Math.min(MAX_SPEED, Math.hypot(ballDx, ballDy) + SPEED_UP);
+    ballDx = direction * speed * Math.cos(angle);
+    ballDy = speed * Math.sin(angle);
+    beep(460, 40);
+}</code></pre>
+  <p>The point where the ball hits the paddle sets the angle. The middle of the paddle sends the ball straight. The ends send it at up to 50 degrees. Each hit makes the ball a little faster, up to <code>MAX_SPEED</code>.</p>
+
+  <h2>Step 4: The computer player</h2>
+  <p>This method moves the computer paddle:</p>
+<pre><code class="language-java">// The computer follows the ball once it is past the first third of the
+// table and coming its way. Otherwise it goes back to the middle.
+private void moveComputer(Player p) {
+    boolean coming = ballDx &gt; 0 &amp;&amp; ballX &gt; BOARD_W / 3;
+    double target = coming ? ballY : BOARD_H / 2;
+    double middle = p.y + PADDLE_HEIGHT / 2;
+    if (target &lt; middle - 10) p.y -= COMPUTER_SPEED;
+    else if (target &gt; middle + 10) p.y += COMPUTER_SPEED;
+}</code></pre>
+  <p>The computer follows the ball when the ball comes to it and is past the first third of the table. If not, the paddle goes back to the middle. The computer paddle is slower than the ball at its fastest. For this reason, you can win.</p>
+
+  <h2>Step 5: A step</h2>
+  <p>This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    if (twoPlayers) {
+        movePlayer(left, held(KeyEvent.VK_W), held(KeyEvent.VK_S));
+        movePlayer(right, held(KeyEvent.VK_UP), held(KeyEvent.VK_DOWN));
+    } else {
+        movePlayer(left, held(KeyEvent.VK_W, KeyEvent.VK_UP), held(KeyEvent.VK_S, KeyEvent.VK_DOWN));
+        moveComputer(right);
+    }
+    left.y = clamp(left.y, 0, BOARD_H - PADDLE_HEIGHT);
+    right.y = clamp(right.y, 0, BOARD_H - PADDLE_HEIGHT);
+    if (serveTimer &gt; 0) {
+        serveTimer--;
+        return;
+    }
+    ballX += ballDx;
+    ballY += ballDy;
+    // Top and bottom: turn the ball away from the wall, if it is going into it.
+    if ((ballY &lt; BALL_RADIUS &amp;&amp; ballDy &lt; 0) || (ballY &gt; BOARD_H - BALL_RADIUS &amp;&amp; ballDy &gt; 0)) {
+        ballDy = -ballDy;
+        beep(230, 30);
+    }
+    // Paddles: only a ball on its way towards the paddle, and still in front of it, bounces.
+    if (ballDx &lt; 0 &amp;&amp; ballX &gt; left.x &amp;&amp; ballTouches(left)) bounceOff(left, 1);
+    else if (ballDx &gt; 0 &amp;&amp; ballX &lt; right.x + PADDLE_WIDTH &amp;&amp; ballTouches(right)) bounceOff(right, -1);
+    // Out at one side: a point to the other player. The next serve goes
+    // towards the player who lost the point.
+    if (ballX &lt; -BALL_RADIUS) {
+        right.score++;
+        beep(490, 250);
+        serve(-1);
+    } else if (ballX &gt; BOARD_W + BALL_RADIUS) {
+        left.score++;
+        beep(490, 250);
+        serve(1);
+    }
+    if (left.score == WIN_SCORE || right.score == WIN_SCORE) screen = "gameOver";
+}</code></pre>
+  <p>The code moves the paddles, and then the ball. The top wall and the bottom wall turn the ball only when it goes into them. If not, a ball that is in the wall can turn many times. A paddle sends the ball back only when the ball goes to the paddle and is in front of it. When the ball goes out at one side, the other player receives a point. The next serve goes to the player who lost the point.</p>
+  <p>This method in the view runs the steps:</p>
+<pre><code class="language-java">// Run one update per 1/60 second, so the game has the same speed on
+// every screen.
+@Override protected void update(double dt) {
+    leftover += Math.min(dt, 0.25);
+    while (leftover &gt;= STEP) {
+        if (screen.equals("playing")) Paddle.this.update();
+        leftover -= STEP;
+    }
+}</code></pre>
+  <p>The view runs one step each 1/60 second, as in <a href="/tutorials/java/plinko/">Plinko</a>. For this reason, the game has the same speed on each computer.</p>
+
+  <h2>Step 6: Keys held down</h2>
+  <p>This method in the view receives the keys:</p>
+<pre><code class="language-java">@Override protected void onKey(int code, boolean down) {
+    if (down) {
+        if (!keys.contains(code)) press(code);
+        keys.add(code);
+    } else {
+        keys.remove(code);
+    }
+}</code></pre>
+  <p>The set <code>keys</code> holds the keys that are down now. The paddles move while you hold a key. For this reason, the step looks in the set and does not wait for the repeats of the key. This method finds if a key is down:</p>
+<pre><code class="language-java">private boolean held(int... codes) {
+    for (int c : codes) if (keys.contains(c)) return true;
+    return false;
+}</code></pre>
+  <p>A key push also goes to <code>press</code>, one time only. This method changes the screens:</p>
+<pre><code class="language-java">private void press(int key) {
+    if (key == KeyEvent.VK_M) sound = !sound;
+    switch (screen) {
+        case "menu" -&gt; {
+            if (key == KeyEvent.VK_UP) menuIndex = (menuIndex + MENU_ITEMS.size() - 1) % MENU_ITEMS.size();
+            else if (key == KeyEvent.VK_DOWN) menuIndex = (menuIndex + 1) % MENU_ITEMS.size();
+            else if (key == KeyEvent.VK_ENTER) {
+                String item = MENU_ITEMS.get(menuIndex);
+                if (item.equals("Controls")) screen = "controls";
+                else newGame(item.equals("2 players"));
+            } else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+        }
+        case "controls" -&gt; { if (key == KeyEvent.VK_ESCAPE) screen = "menu"; }
+        case "playing" -&gt; {
+            if (key == KeyEvent.VK_P) screen = "paused";
+            else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+        }
+        case "paused" -&gt; {
+            if (key == KeyEvent.VK_P) screen = "playing";
+            else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+        }
+        case "gameOver" -&gt; {
+            if (key == KeyEvent.VK_ENTER) newGame(twoPlayers);
+            else if (key == KeyEvent.VK_ESCAPE) {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+        default -&gt; { }
+    }
+}</code></pre>
+  <p>The game has five screens, <code>menu</code>, <code>controls</code>, <code>playing</code>, <code>paused</code> and <code>gameOver</code>. A <code>switch</code> on the screen gives each key its work.</p>
+
+  <h2>Step 7: Draw the game</h2>
+  <p>This map holds the digits and letters, made of blocks:</p>
+<pre><code class="language-java">// Letters and digits made of blocks: 1 is a block, 0 is empty.
+static final Map&lt;Character, String[]&gt; BLOCK_FONT = Map.ofEntries(
+    Map.entry('0', new String[]{"111", "101", "101", "101", "111"}),
+    Map.entry('1', new String[]{"001", "001", "001", "001", "001"}),
+    Map.entry('2', new String[]{"111", "001", "111", "100", "111"}),
+    Map.entry('3', new String[]{"111", "001", "111", "001", "111"}),
+    Map.entry('4', new String[]{"101", "101", "111", "001", "001"}),
+    Map.entry('5', new String[]{"111", "100", "111", "001", "111"}),
+    Map.entry('6', new String[]{"111", "100", "111", "101", "111"}),
+    Map.entry('7', new String[]{"111", "001", "001", "001", "001"}),
+    Map.entry('8', new String[]{"111", "101", "111", "101", "111"}),
+    Map.entry('9', new String[]{"111", "101", "111", "001", "111"}),
+    Map.entry('P', new String[]{"1110", "1001", "1110", "1000", "1000"}),
+    Map.entry('A', new String[]{"0110", "1001", "1111", "1001", "1001"}),
+    Map.entry('D', new String[]{"1110", "1001", "1001", "1001", "1110"}),
+    Map.entry('E', new String[]{"1111", "1000", "1110", "1000", "1111"}),
+    Map.entry('L', new String[]{"1000", "1000", "1000", "1000", "1111"}));</code></pre>
+  <p>Each letter is five lines of text. A 1 is a block, and a 0 is empty. This method draws a text with the blocks:</p>
+<pre><code class="language-java">// Text made of blocks, centered on x, with its top at y.
+private void blocks(Ctx ctx, String text, double x, double y, double block) {
+    double width = -block;
+    for (char letter : text.toCharArray()) width += (BLOCK_FONT.get(letter)[0].length() + 1) * block;
+    double at = x - width / 2;
+    ctx.fillStyle("white");
+    for (char letter : text.toCharArray()) {
+        String[] glyph = BLOCK_FONT.get(letter);
+        for (int r = 0; r &lt; glyph.length; r++) {
+            for (int c = 0; c &lt; glyph[r].length(); c++) {
+                if (glyph[r].charAt(c) == '1') ctx.fillRect(at + c * block, y + r * block, block, block);
+            }
+        }
+        at += (glyph[0].length() + 1) * block;
+    }
+}</code></pre>
+  <p>The first loop adds the width of each letter and one empty column. The second loop draws each block of each letter, from the left. This method draws the table:</p>
+<pre><code class="language-java">private void world(Ctx ctx) {
+    ctx.fillStyle("black");
+    ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+    // Everything white glows a little, like on an old TV.
+    ctx.shadowColor(GLOW);
+    ctx.shadowBlur(8);
+    // The net in the middle: a line of squares.
+    ctx.fillStyle("rgba(255, 255, 255, 0.5)");
+    for (double y = 6; y &lt; BOARD_H; y += 24) ctx.fillRect(BOARD_W / 2 - 3, y, 6, 12);
+    if (gameStarted) {
+        blocks(ctx, String.valueOf(left.score), BOARD_W / 4, 24, 10);
+        blocks(ctx, String.valueOf(right.score), BOARD_W * 3 / 4, 24, 10);
+        ctx.fillStyle("white");
+        ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+        ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+        // The ball is a square, as in the arcade game from 1972.
+        ctx.fillRect(ballX - BALL_RADIUS, ballY - BALL_RADIUS, BALL_RADIUS * 2, BALL_RADIUS * 2);
+    }
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p><code>shadowBlur</code> gives the white parts a soft light, as on an old TV. This method draws the menu:</p>
+<pre><code class="language-java">// The chosen item is white, with an arrow; the others are grey.
+private void menu(Ctx ctx) {
+    ctx.fillStyle("black");
+    ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+    ctx.shadowColor(GLOW);
+    ctx.shadowBlur(8);
+    blocks(ctx, "PADDLE", BOARD_W / 2, 60, 14);
+    for (int i = 0; i &lt; MENU_ITEMS.size(); i++) {
+        boolean chosen = i == menuIndex;
+        text(ctx, (chosen ? "&gt; " : "  ") + MENU_ITEMS.get(i) + "  ", BOARD_W / 2, 205 + i * 40, 24, chosen ? null : "#777777");
+    }
+    text(ctx, "Arrow keys and Enter to choose", BOARD_W / 2, BOARD_H - 44, 16, "#999999");
+    String soundText = "M: sound " + (sound ? "on" : "off");
+    text(ctx, gameStarted ? "Esc: back to the game   " + soundText : soundText, BOARD_W / 2, BOARD_H - 20, 16, "#999999");
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The chosen item is white, with an arrow. The other items are grey.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Select 1 player. Make sure that the ball waits one second, and then starts.</li>
+    <li>Hit the ball with the end of the paddle. Make sure that it goes back at a steep angle.</li>
+    <li>Hit the ball many times. Make sure that it becomes faster.</li>
+    <li>Select 2 players. Make sure that W and S move the left paddle, and the arrow keys move the right paddle.</li>
+    <li>Push M. Make sure that the blips stop.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Paddle.java</strong></p>
+<pre><code class="language-java">// Paddle: hit the ball back with your paddle. If it gets past the other
+// player, you get a point. First to five wins. Play against the computer, or
+// against a friend on the same keyboard.
+//
+//   1 player    W / S or arrow up / down
+//   2 players   left: W / S, right: arrow up / down
+//   P / Esc     pause / menu
+//   M           sound on / off
+//
+// It looks like the arcade game from 1972: a square ball, a net of squares,
+// scores made of blocks, and a short blip at every hit. The menu is drawn on
+// the canvas, as in the web version.
+
+import java.awt.event.KeyEvent;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.swing.*;
+
+public class Paddle {
+    static final double BOARD_W = 800, BOARD_H = 400;
+    static final double STEP = 1 / 60.0;        // one update step, in seconds
+    static final int WIN_SCORE = 5;
+    static final double PADDLE_WIDTH = 10, PADDLE_HEIGHT = 80, PADDLE_SPEED = 6, COMPUTER_SPEED = 4;
+    static final double BALL_RADIUS = 8, START_SPEED = 5, SPEED_UP = 0.4, MAX_SPEED = 12;
+    static final int SERVE_TIME = 60;           // steps to wait before a serve
+    static final String GLOW = "rgba(255, 255, 255, 0.7)";   // the soft light round everything, like an old TV
+    static final List&lt;String&gt; MENU_ITEMS = List.of("1 player", "2 players", "Controls");
+
+    // Letters and digits made of blocks: 1 is a block, 0 is empty.
+    static final Map&lt;Character, String[]&gt; BLOCK_FONT = Map.ofEntries(
+        Map.entry('0', new String[]{"111", "101", "101", "101", "111"}),
+        Map.entry('1', new String[]{"001", "001", "001", "001", "001"}),
+        Map.entry('2', new String[]{"111", "001", "111", "100", "111"}),
+        Map.entry('3', new String[]{"111", "001", "111", "001", "111"}),
+        Map.entry('4', new String[]{"101", "101", "111", "001", "001"}),
+        Map.entry('5', new String[]{"111", "100", "111", "001", "111"}),
+        Map.entry('6', new String[]{"111", "100", "111", "101", "111"}),
+        Map.entry('7', new String[]{"111", "001", "001", "001", "001"}),
+        Map.entry('8', new String[]{"111", "101", "111", "101", "111"}),
+        Map.entry('9', new String[]{"111", "101", "111", "001", "111"}),
+        Map.entry('P', new String[]{"1110", "1001", "1110", "1000", "1000"}),
+        Map.entry('A', new String[]{"0110", "1001", "1111", "1001", "1001"}),
+        Map.entry('D', new String[]{"1110", "1001", "1001", "1001", "1110"}),
+        Map.entry('E', new String[]{"1111", "1000", "1110", "1000", "1111"}),
+        Map.entry('L', new String[]{"1000", "1000", "1000", "1000", "1111"}));
+
+    static final class Player {
+        final double x;
+        double y;
+        int score;
+
+        Player(double x) { this.x = x; }
+    }
+
+    private final JFrame frame = Ui.frame("Paddle");
+    private String screen = "menu";     // menu, controls, playing, paused, gameOver
+    private int menuIndex = 0;
+    private boolean gameStarted = false, twoPlayers = false, sound = true;
+    private final Player left = new Player(20), right = new Player(BOARD_W - 20 - PADDLE_WIDTH);
+    private double ballX, ballY, ballDx, ballDy;
+    private int serveTimer = 0;
+    private final Set&lt;Integer&gt; keys = new HashSet&lt;&gt;();   // keys held down right now
+
+    public Paddle() {
+        frame.setSize(880, 600);   // a wide window for the wide table
+        Ui.Page page = Ui.page(Ui.BG, false, false);
+        page.card().add(Ui.title("Paddle"));
+        Table table = new Table();
+        page.card().add(table);
+        page.card().add(Ui.gap(10));
+        page.card().add(Ui.text("W / S or ↑ / ↓ move  ·  P pause  ·  Esc menu  ·  M sound", 14, Ui.MUTED));
+        Ui.show(frame, page.root());
+        table.startLoop();
+        SwingUtilities.invokeLater(table::requestFocusInWindow);
+    }
+
+    // --- Starting ----------------------------------------------------------------
+
+    private void newGame(boolean withTwoPlayers) {
+        twoPlayers = withTwoPlayers;
+        left.score = 0;
+        right.score = 0;
+        left.y = (BOARD_H - PADDLE_HEIGHT) / 2;
+        right.y = (BOARD_H - PADDLE_HEIGHT) / 2;
+        gameStarted = true;
+        serve(Math.random() &lt; 0.5 ? 1 : -1);
+        screen = "playing";
+    }
+
+    // Put the ball in the middle. After a short wait it goes towards
+    // direction (1 = right, -1 = left), at a random angle up to 30 degrees.
+    private void serve(int direction) {
+        ballX = BOARD_W / 2;
+        ballY = BOARD_H / 2;
+        double angle = (Math.random() - 0.5) * Math.PI / 3;
+        ballDx = direction * START_SPEED * Math.cos(angle);
+        ballDy = START_SPEED * Math.sin(angle);
+        serveTimer = SERVE_TIME;
+    }
+
+    // A short square-wave beep, the sound of the old arcade machines.
+    private void beep(double freq, int ms) {
+        if (sound) Sound.play(Sound.Tone.of(freq, ms, Sound.Wave.SQUARE, 0.08));
+    }
+
+    // --- Update --------------------------------------------------------------------
+
+    static double clamp(double v, double min, double max) { return Math.min(max, Math.max(min, v)); }
+
+    // Does the ball touch a paddle?
+    private boolean ballTouches(Player p) {
+        double nearestX = clamp(ballX, p.x, p.x + PADDLE_WIDTH), nearestY = clamp(ballY, p.y, p.y + PADDLE_HEIGHT);
+        return Math.hypot(ballX - nearestX, ballY - nearestY) &lt; BALL_RADIUS;
+    }
+
+    // Send the ball back. Where it hits the paddle decides the angle: the
+    // middle sends it straight, the ends at up to 50 degrees.
+    private void bounceOff(Player p, int direction) {
+        double hit = clamp((ballY - p.y) / PADDLE_HEIGHT, 0, 1);
+        double angle = (hit - 0.5) * 2 * Math.toRadians(50);
+        double speed = Math.min(MAX_SPEED, Math.hypot(ballDx, ballDy) + SPEED_UP);
+        ballDx = direction * speed * Math.cos(angle);
+        ballDy = speed * Math.sin(angle);
+        beep(460, 40);
+    }
+
+    private boolean held(int... codes) {
+        for (int c : codes) if (keys.contains(c)) return true;
+        return false;
+    }
+
+    private void movePlayer(Player p, boolean up, boolean down) {
+        if (up) p.y -= PADDLE_SPEED;
+        if (down) p.y += PADDLE_SPEED;
+    }
+
+    // The computer follows the ball once it is past the first third of the
+    // table and coming its way. Otherwise it goes back to the middle.
+    private void moveComputer(Player p) {
+        boolean coming = ballDx &gt; 0 &amp;&amp; ballX &gt; BOARD_W / 3;
+        double target = coming ? ballY : BOARD_H / 2;
+        double middle = p.y + PADDLE_HEIGHT / 2;
+        if (target &lt; middle - 10) p.y -= COMPUTER_SPEED;
+        else if (target &gt; middle + 10) p.y += COMPUTER_SPEED;
+    }
+
+    private void update() {
+        if (twoPlayers) {
+            movePlayer(left, held(KeyEvent.VK_W), held(KeyEvent.VK_S));
+            movePlayer(right, held(KeyEvent.VK_UP), held(KeyEvent.VK_DOWN));
+        } else {
+            movePlayer(left, held(KeyEvent.VK_W, KeyEvent.VK_UP), held(KeyEvent.VK_S, KeyEvent.VK_DOWN));
+            moveComputer(right);
+        }
+        left.y = clamp(left.y, 0, BOARD_H - PADDLE_HEIGHT);
+        right.y = clamp(right.y, 0, BOARD_H - PADDLE_HEIGHT);
+        if (serveTimer &gt; 0) {
+            serveTimer--;
+            return;
+        }
+        ballX += ballDx;
+        ballY += ballDy;
+        // Top and bottom: turn the ball away from the wall, if it is going into it.
+        if ((ballY &lt; BALL_RADIUS &amp;&amp; ballDy &lt; 0) || (ballY &gt; BOARD_H - BALL_RADIUS &amp;&amp; ballDy &gt; 0)) {
+            ballDy = -ballDy;
+            beep(230, 30);
+        }
+        // Paddles: only a ball on its way towards the paddle, and still in front of it, bounces.
+        if (ballDx &lt; 0 &amp;&amp; ballX &gt; left.x &amp;&amp; ballTouches(left)) bounceOff(left, 1);
+        else if (ballDx &gt; 0 &amp;&amp; ballX &lt; right.x + PADDLE_WIDTH &amp;&amp; ballTouches(right)) bounceOff(right, -1);
+        // Out at one side: a point to the other player. The next serve goes
+        // towards the player who lost the point.
+        if (ballX &lt; -BALL_RADIUS) {
+            right.score++;
+            beep(490, 250);
+            serve(-1);
+        } else if (ballX &gt; BOARD_W + BALL_RADIUS) {
+            left.score++;
+            beep(490, 250);
+            serve(1);
+        }
+        if (left.score == WIN_SCORE || right.score == WIN_SCORE) screen = "gameOver";
+    }
+
+    private String winnerText() {
+        if (!twoPlayers) return left.score == WIN_SCORE ? "You win!" : "The computer wins";
+        return left.score == WIN_SCORE ? "Left player wins!" : "Right player wins!";
+    }
+
+    // --- Keys ------------------------------------------------------------------------
+
+    private void press(int key) {
+        if (key == KeyEvent.VK_M) sound = !sound;
+        switch (screen) {
+            case "menu" -&gt; {
+                if (key == KeyEvent.VK_UP) menuIndex = (menuIndex + MENU_ITEMS.size() - 1) % MENU_ITEMS.size();
+                else if (key == KeyEvent.VK_DOWN) menuIndex = (menuIndex + 1) % MENU_ITEMS.size();
+                else if (key == KeyEvent.VK_ENTER) {
+                    String item = MENU_ITEMS.get(menuIndex);
+                    if (item.equals("Controls")) screen = "controls";
+                    else newGame(item.equals("2 players"));
+                } else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+            }
+            case "controls" -&gt; { if (key == KeyEvent.VK_ESCAPE) screen = "menu"; }
+            case "playing" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "paused";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "paused" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "playing";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "gameOver" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame(twoPlayers);
+                else if (key == KeyEvent.VK_ESCAPE) {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+            }
+            default -&gt; { }
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    final class Table extends CanvasView {
+        private double leftover = 0;
+
+        Table() {
+            super(BOARD_W, BOARD_H);
+        }
+
+        // Run one update per 1/60 second, so the game has the same speed on
+        // every screen.
+        @Override protected void update(double dt) {
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                if (screen.equals("playing")) Paddle.this.update();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onKey(int code, boolean down) {
+            if (down) {
+                if (!keys.contains(code)) press(code);
+                keys.add(code);
+            } else {
+                keys.remove(code);
+            }
+        }
+
+        // Text in capitals, in a plain typewriter font, like an arcade screen.
+        // Only white text glows: on grey text the glow would look blurry.
+        private void text(Ctx ctx, String text, double x, double y, int size, String color) {
+            ctx.shadowBlur(color == null ? 8 : 0);
+            ctx.fillStyle(color == null ? "white" : color);
+            ctx.font("bold " + size + "px monospace");
+            ctx.textAlign("center");
+            ctx.fillText(text.toUpperCase(), x, y);
+        }
+
+        // Text made of blocks, centered on x, with its top at y.
+        private void blocks(Ctx ctx, String text, double x, double y, double block) {
+            double width = -block;
+            for (char letter : text.toCharArray()) width += (BLOCK_FONT.get(letter)[0].length() + 1) * block;
+            double at = x - width / 2;
+            ctx.fillStyle("white");
+            for (char letter : text.toCharArray()) {
+                String[] glyph = BLOCK_FONT.get(letter);
+                for (int r = 0; r &lt; glyph.length; r++) {
+                    for (int c = 0; c &lt; glyph[r].length(); c++) {
+                        if (glyph[r].charAt(c) == '1') ctx.fillRect(at + c * block, y + r * block, block, block);
+                    }
+                }
+                at += (glyph[0].length() + 1) * block;
+            }
+        }
+
+        private void world(Ctx ctx) {
+            ctx.fillStyle("black");
+            ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            // Everything white glows a little, like on an old TV.
+            ctx.shadowColor(GLOW);
+            ctx.shadowBlur(8);
+            // The net in the middle: a line of squares.
+            ctx.fillStyle("rgba(255, 255, 255, 0.5)");
+            for (double y = 6; y &lt; BOARD_H; y += 24) ctx.fillRect(BOARD_W / 2 - 3, y, 6, 12);
+            if (gameStarted) {
+                blocks(ctx, String.valueOf(left.score), BOARD_W / 4, 24, 10);
+                blocks(ctx, String.valueOf(right.score), BOARD_W * 3 / 4, 24, 10);
+                ctx.fillStyle("white");
+                ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+                ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+                // The ball is a square, as in the arcade game from 1972.
+                ctx.fillRect(ballX - BALL_RADIUS, ballY - BALL_RADIUS, BALL_RADIUS * 2, BALL_RADIUS * 2);
+            }
+            ctx.shadowBlur(0);
+        }
+
+        private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.85)");
+            ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            ctx.shadowColor(GLOW);
+            text(ctx, title, BOARD_W / 2, BOARD_H / 2 - 50, 36, null);
+            for (int i = 0; i &lt; lines.size(); i++) text(ctx, lines.get(i), BOARD_W / 2, BOARD_H / 2 + i * 30, 18, "#bbbbbb");
+            ctx.shadowBlur(0);
+        }
+
+        // The chosen item is white, with an arrow; the others are grey.
+        private void menu(Ctx ctx) {
+            ctx.fillStyle("black");
+            ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            ctx.shadowColor(GLOW);
+            ctx.shadowBlur(8);
+            blocks(ctx, "PADDLE", BOARD_W / 2, 60, 14);
+            for (int i = 0; i &lt; MENU_ITEMS.size(); i++) {
+                boolean chosen = i == menuIndex;
+                text(ctx, (chosen ? "&gt; " : "  ") + MENU_ITEMS.get(i) + "  ", BOARD_W / 2, 205 + i * 40, 24, chosen ? null : "#777777");
+            }
+            text(ctx, "Arrow keys and Enter to choose", BOARD_W / 2, BOARD_H - 44, 16, "#999999");
+            String soundText = "M: sound " + (sound ? "on" : "off");
+            text(ctx, gameStarted ? "Esc: back to the game   " + soundText : soundText, BOARD_W / 2, BOARD_H - 20, 16, "#999999");
+            ctx.shadowBlur(0);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            world(ctx);
+            switch (screen) {
+                case "menu" -&gt; menu(ctx);
+                case "controls" -&gt; message(ctx, "Controls", List.of("1 player: W / S or arrow up / down",
+                    "2 players: left W / S, right arrow up / down", "Pause: P      Menu: Esc", "Sound on / off: M", "", "Esc: back"));
+                case "paused" -&gt; message(ctx, "Pause", List.of("Press P to go on"));
+                case "gameOver" -&gt; message(ctx, winnerText(), List.of(left.score + " - " + right.score, "Press Enter to play again",
+                    "Press Esc for the menu"));
+                default -&gt; { }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(Paddle::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Make the paddles smaller after each point.</li>
+    <li>Add a second ball after ten hits.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/paddle/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

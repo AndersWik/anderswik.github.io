@@ -1,0 +1,1076 @@
+---
+layout: default
+title: "Cluster Pop"
+permalink: /tutorials/java/cluster-pop/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "puzzle shooter", "bubble shooter", "hex grid", "hexagons", "neighbours", "flood fill", "breadth-first search", "falling pieces", "bounce off walls", "small steps", "atan2", "wildcard", "rocks", "danger meter", "themes", "sprites", "Preferences", "Game.java", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Cluster Pop</h1>
+<p>This is a puzzle shooter. Pieces hang from the ceiling in a grid of hexagons. Shoot pieces from the launcher at the bottom. When three or more pieces of the same type touch, they pop. The pieces that do not hang from the ceiling then fall.</p>
+  <p>Each shot that pops nothing fills the danger meter. When the meter is full, the ceiling moves down one row.</p>
+  <p>The game has two themes, Ocean and Space. Only the pictures and the background change. The pieces of the same type have the same color in the two themes. For this reason, a change of theme in a game is fair.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/cluster-pop/menu.webp" alt="The menu of Cluster Pop" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/cluster-pop/game.webp" alt="Cluster Pop running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>cluster-pop</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/ClusterPop.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a> and <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>The app also reads <code>ocean_0.png</code>, <code>ocean_1.png</code>, <code>ocean_2.png</code>, <code>ocean_3.png</code>, <code>ocean_4.png</code>, <code>ocean_5.png</code>, <code>ocean_6.png</code>, <code>ocean_7.png</code>, <code>space_0.png</code>, <code>space_1.png</code>, <code>space_2.png</code>, <code>space_3.png</code>, <code>space_4.png</code>, <code>space_5.png</code>, <code>space_6.png</code>, <code>space_7.png</code> from <code>res/</code>. This is a folder next to <code>src</code>. When the app runs, this folder is on the class path.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res ClusterPop</code></pre>
+
+  <h2>Step 2: A grid of hexagons</h2>
+  <p>These constants set the size of the grid:</p>
+<pre><code class="language-java">static final double R = 20;                       // the radius of a piece
+static final int COLS = 10;                       // pieces on an even row; odd rows have 9
+static final double ROW_H = R * Math.sqrt(3);     // rows of hexagons overlap</code></pre>
+  <p>The rows of hexagons overlap. The distance between two rows is the radius times the square root of 3. These methods give the position of a cell:</p>
+<pre><code class="language-java">static int colsIn(int row) { return row % 2 == 0 ? COLS : COLS - 1; }</code></pre>
+<pre><code class="language-java">static double cellX(int row, int col) { return R + col * 2 * R + (row % 2 == 1 ? R : 0); }</code></pre>
+<pre><code class="language-java">private double cellY(int row) { return R + (row + ceiling) * ROW_H; }</code></pre>
+  <p>The odd rows move half a piece to the right, and have one piece less. <code>ceiling</code> is the number of rows that the ceiling moved down. This method finds the six cells next to a cell:</p>
+{% raw %}<pre><code class="language-java">// The six cells next to a cell. Odd rows are moved half a piece to the right.
+static List&lt;int[]&gt; neighbours(int row, int col) {
+    int shift = row % 2 == 1 ? 1 : 0;
+    int[][] all = {{row, col - 1}, {row, col + 1}, {row - 1, col - 1 + shift}, {row - 1, col + shift},
+        {row + 1, col - 1 + shift}, {row + 1, col + shift}};
+    List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+    for (int[] c : all) if (c[0] &gt;= 0 &amp;&amp; c[1] &gt;= 0 &amp;&amp; c[1] &lt; colsIn(c[0])) list.add(c);
+    return list;
+}</code></pre>{% endraw %}
+  <p>A cell has two neighbours in its row, two in the row above and two in the row below. On an odd row, the cells above and below move one column to the right. The method removes the cells that are off the grid.</p>
+
+  <h2>Step 3: A level</h2>
+  <p>This method makes a level:</p>
+<pre><code class="language-java">// A new level: rows of random pieces. A piece often has the same type as
+// the piece to its left or above it, so there are groups to aim at.
+private void makeLevel() {
+    grid.clear();
+    ceiling = 0;
+    danger = 0;
+    dangerMax = Math.max(4, 8 - level / 3);
+    int rows = Math.min(4 + level, 9);
+    int types = Math.min(6, 3 + (level + 1) / 2);
+    double rockChance = level &lt; 3 ? 0 : Math.min(0.12, 0.03 * (level - 2));
+    for (int row = 0; row &lt; rows; row++) {
+        for (int col = 0; col &lt; colsIn(row); col++) {
+            int type = random.nextInt(types);
+            int left = get(row, col - 1), above = get(row - 1, col);
+            if (left != EMPTY &amp;&amp; left &lt; ROCK &amp;&amp; random.nextDouble() &lt; 0.3) type = left;
+            else if (above != EMPTY &amp;&amp; above &lt; ROCK &amp;&amp; random.nextDouble() &lt; 0.3) type = above;
+            if (random.nextDouble() &lt; rockChance) type = ROCK;
+            set(row, col, type);
+        }
+    }
+    current = randomType();
+    next = randomType();
+    shot = null;
+    state = "aim";
+    updateHud();
+}</code></pre>
+  <ul>
+    <li>Each level has more rows and more types, up to 9 rows and 6 types.</li>
+    <li>A piece often has the same type as the piece to its left or above it. For this reason, the level has groups to aim at.</li>
+    <li>From level 3, some pieces are rocks. A rock does not pop, but it can fall.</li>
+  </ul>
+  <p>This method selects the type of the next piece:</p>
+<pre><code class="language-java">private int randomType() {
+    List&lt;Integer&gt; types = typesOnBoard();
+    if (level &gt;= 2 &amp;&amp; random.nextDouble() &lt; 1 / 15.0) return WILD;
+    if (types.isEmpty()) return 0;
+    return types.get(random.nextInt(types.size()));
+}</code></pre>
+  <p>The launcher receives only types that are on the board. For this reason, each piece can make a group. From level 2, one piece in 15 is a wildcard.</p>
+
+  <h2>Step 4: The shot</h2>
+  <p>This method aims at the mouse:</p>
+<pre><code class="language-java">private void aimAt(double x, double y) {
+    double a = Math.atan2(LAUNCH_Y - y, x - LAUNCH_X);
+    if (a &lt; 0) a = x &lt; LAUNCH_X ? MAX_ANGLE : MIN_ANGLE;
+    angle = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, a));
+}</code></pre>
+  <p><code>atan2</code> gives the angle from the launcher to the mouse. The angle stays between 8 and 172 degrees, so the shot always goes up. This method moves the shot:</p>
+<pre><code class="language-java">// Move a piece by small steps, so it cannot jump through another piece.
+// Returns null, {-1, -1} for the ceiling, or the {row, col} it hit.
+private int[] step(double[] p, double dt) {
+    int steps = (int) Math.ceil(Math.hypot(p[2], p[3]) * dt / (R / 3));
+    for (int i = 0; i &lt; steps; i++) {
+        p[0] += p[2] * dt / steps;
+        p[1] += p[3] * dt / steps;
+        // The side walls bounce the piece back.
+        if (p[0] &lt; R) { p[0] = 2 * R - p[0]; p[2] = -p[2]; }
+        if (p[0] &gt; W - R) { p[0] = 2 * (W - R) - p[0]; p[2] = -p[2]; }
+        if (p[1] - R &lt;= ceiling * ROW_H) return new int[]{-1, -1};
+        for (int row = 0; row &lt; grid.size(); row++) {
+            int[] cells = grid.get(row);
+            for (int col = 0; col &lt; cells.length; col++) {
+                // A little less than two radii, so a shot can pass close to a piece.
+                if (cells[col] != EMPTY &amp;&amp; Math.hypot(p[0] - cellX(row, col), p[1] - cellY(row)) &lt; R * 1.7) return new int[]{row, col};
+            }
+        }
+    }
+    return null;
+}</code></pre>
+  <p>The shot moves in small steps of a third of the radius. For this reason, it cannot jump through a piece. The side walls send it back. The shot stops at the ceiling, or near a piece. The distance is a little less than two radii, so a shot can go near a piece.</p>
+
+  <h2>Step 5: Land the shot</h2>
+  <p>This method finds the cell where the shot lands:</p>
+<pre><code class="language-java">// The empty cell nearest to where the shot stopped. A cell must be on the
+// top row, or next to a piece, so that it hangs from something.
+private int[] nearestCell(double x, double y) {
+    int[] best = null;
+    double bestDistance = 0;
+    for (int row = 0; row &lt;= grid.size(); row++) {
+        for (int col = 0; col &lt; colsIn(row); col++) {
+            if (get(row, col) != EMPTY) continue;
+            boolean touches = row == 0;
+            for (int[] c : neighbours(row, col)) if (get(c[0], c[1]) != EMPTY) touches = true;
+            if (!touches) continue;
+            double distance = Math.hypot(x - cellX(row, col), y - cellY(row));
+            if (best == null || distance &lt; bestDistance) {
+                best = new int[]{row, col};
+                bestDistance = distance;
+            }
+        }
+    }
+    return best;
+}</code></pre>
+  <p>The cell must be empty, and on the top row or next to a piece. Then the piece hangs from something. This method lands the shot:</p>
+<pre><code class="language-java">private void land(int[] hit) {
+    int[] cell = nearestCell(shot[0], shot[1]);
+    int type = (int) shot[4];
+    shot = null;
+    // A wildcard becomes the type that it hit, or the most common type next to it.
+    if (type == WILD) {
+        int hitType = hit[0] &gt;= 0 ? get(hit[0], hit[1]) : EMPTY;
+        type = hitType != EMPTY &amp;&amp; hitType &lt; ROCK ? hitType : commonNeighbour(cell[0], cell[1]);
+    }
+    set(cell[0], cell[1], type);
+
+    List&lt;int[]&gt; group = sameType(cell[0], cell[1]);
+    if (group.size() &gt;= 3) {
+        for (int[] c : group) {
+            popping.add(new double[]{cellX(c[0], c[1]), cellY(c[0]), get(c[0], c[1]), 0});
+            grid.get(c[0])[c[1]] = EMPTY;
+        }
+        int dropped = dropLoose(false);
+        score += group.size() * 10 + dropped * 20;
+        danger = Math.max(0, danger - 2);
+        Sound.play(Sound.Tone.of(880, 90, Sound.Wave.SINE, 0.1).to(1320), Sound.Tone.of(1320, 90, Sound.Wave.SINE, 0.08).delay(60));
+    } else {
+        danger++;
+        Sound.play(Sound.Tone.of(260, 60, Sound.Wave.TRIANGLE, 0.06));
+        if (danger &gt;= dangerMax) {
+            danger = 0;
+            ceiling++;
+            Sound.play(Sound.Tone.of(120, 300, Sound.Wave.SAWTOOTH, 0.1).to(70));
+        }
+    }
+    while (!grid.isEmpty() &amp;&amp; java.util.Arrays.stream(grid.get(grid.size() - 1)).allMatch(t -&gt; t == EMPTY)) grid.remove(grid.size() - 1);
+    List&lt;Integer&gt; types = typesOnBoard();
+    if (current &lt; ROCK &amp;&amp; !types.contains(current)) current = randomType();
+    if (next &lt; ROCK &amp;&amp; !types.contains(next)) next = randomType();
+
+    if (types.isEmpty()) {
+        // All the pieces that can pop are gone: the rocks that are left fall.
+        int rocks = dropLoose(true);
+        score += rocks * 20 + 500 + level * 100;
+        state = "clear";
+        Sound.play(Sound.Tone.of(523, 120, Sound.Wave.TRIANGLE, 0.1), Sound.Tone.of(659, 120, Sound.Wave.TRIANGLE, 0.1).delay(120),
+            Sound.Tone.of(784, 240, Sound.Wave.TRIANGLE, 0.1).delay(240));
+    } else if (tooLow()) {
+        state = "over";
+        Sound.play(Sound.Tone.of(300, 500, Sound.Wave.SAWTOOTH, 0.12).to(60));
+    } else {
+        state = "aim";
+    }
+    if (score &gt; prefs.getInt("best", 0)) prefs.putInt("best", score);
+    updateHud();
+}</code></pre>
+  <ol>
+    <li>A wildcard becomes the type that it hit, or the most common type next to it.</li>
+    <li>If the group of the same type has three or more pieces, they pop. Then the loose pieces fall.</li>
+    <li>If not, the danger meter goes up. When it is full, the ceiling moves down.</li>
+    <li>When no pieces that can pop are on the board, the level is complete.</li>
+    <li>When a piece goes below the line, the game is over.</li>
+  </ol>
+
+  <h2>Step 6: Flood fills</h2>
+  <p>This method finds the group of the same type:</p>
+<pre><code class="language-java">// All the pieces of the same type that touch this one, and the ones that
+// touch them, and so on: a flood fill.
+private List&lt;int[]&gt; sameType(int row, int col) {
+    int type = get(row, col);
+    Set&lt;String&gt; seen = new HashSet&lt;&gt;(List.of(row + "," + col));
+    List&lt;int[]&gt; group = new ArrayList&lt;&gt;(List.of(new int[]{row, col}));
+    for (int i = 0; i &lt; group.size(); i++) {
+        for (int[] c : neighbours(group.get(i)[0], group.get(i)[1])) {
+            if (get(c[0], c[1]) == type &amp;&amp; seen.add(c[0] + "," + c[1])) group.add(c);
+        }
+    }
+    return group;
+}</code></pre>
+  <p>This is a flood fill. The list starts with one piece. The loop adds the neighbours of the same type of each piece in the list. The set <code>seen</code> makes sure that each piece goes in the list one time. This method drops the loose pieces:</p>
+<pre><code class="language-java">// The pieces that do not hang from the ceiling fall (all of them, with
+// all = true). A flood fill from the top row finds the pieces that hang.
+private int dropLoose(boolean all) {
+    Set&lt;String&gt; hanging = new HashSet&lt;&gt;();
+    List&lt;int[]&gt; queue = new ArrayList&lt;&gt;();
+    if (!all &amp;&amp; !grid.isEmpty()) {
+        int[] top = grid.get(0);
+        for (int col = 0; col &lt; top.length; col++) {
+            if (top[col] != EMPTY) {
+                hanging.add("0," + col);
+                queue.add(new int[]{0, col});
+            }
+        }
+    }
+    for (int i = 0; i &lt; queue.size(); i++) {
+        for (int[] c : neighbours(queue.get(i)[0], queue.get(i)[1])) {
+            if (get(c[0], c[1]) != EMPTY &amp;&amp; hanging.add(c[0] + "," + c[1])) queue.add(c);
+        }
+    }
+    int dropped = 0;
+    for (int row = 0; row &lt; grid.size(); row++) {
+        int[] cells = grid.get(row);
+        for (int col = 0; col &lt; cells.length; col++) {
+            if (cells[col] != EMPTY &amp;&amp; !hanging.contains(row + "," + col)) {
+                falling.add(new double[]{cellX(row, col), cellY(row), -60 - random.nextDouble() * 80, cells[col]});
+                cells[col] = EMPTY;
+                dropped++;
+            }
+        }
+    }
+    return dropped;
+}</code></pre>
+  <p>A second flood fill starts at all the pieces on the top row. It finds all the pieces that hang from the ceiling. All the other pieces fall. When the level is complete, the rocks also fall, with <code>all</code> set to <code>true</code>.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Shoot a piece into a group of two of the same type. Make sure that the three pop.</li>
+    <li>Pop the pieces that hold a group. Make sure that the group falls and gives 20 points for each piece.</li>
+    <li>Shoot at a wall. Make sure that the piece bounces.</li>
+    <li>Miss many times. Make sure that the ceiling moves down when the danger meter is full.</li>
+    <li>Click Theme. Make sure that the pieces have the same colors in the new theme.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/ClusterPop.java</strong></p>
+{% raw %}<pre><code class="language-java">// Cluster Pop: a puzzle shooter. Pieces hang from the ceiling in a grid of
+// hexagons. Shoot pieces from the launcher at the bottom. Three or more of the
+// same type that touch pop, and the pieces that no longer hang from the
+// ceiling fall. Each shot that pops nothing fills the danger meter, and when
+// it is full, the ceiling moves down a row.
+//
+// Two themes, Ocean and Space, with the same game: only the pictures and the
+// moving background change. The pieces of the same type have the same color
+// in both themes, so a switch in the middle of a game is fair.
+
+import java.awt.*;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import javax.swing.*;
+
+public class ClusterPop extends Game {
+    // The board is 400 x 600 units, as on the web.
+    static final double W = 400, H = 600;
+    static final double R = 20;                       // the radius of a piece
+    static final int COLS = 10;                       // pieces on an even row; odd rows have 9
+    static final double ROW_H = R * Math.sqrt(3);     // rows of hexagons overlap
+    static final double LAUNCH_X = W / 2, LAUNCH_Y = 556;
+    static final double DEADLINE = 500;               // a piece below this line ends the game
+    static final double SHOT_SPEED = 900;             // units a second
+    static final double MIN_ANGLE = Math.toRadians(8), MAX_ANGLE = Math.PI - MIN_ANGLE;
+    static final int EMPTY = -1, ROCK = 6, WILD = 7;  // types 0 to 5 are normal pieces
+    static final String[] TYPE_COLORS = {"#ff5a6e", "#ff9a3c", "#ffd84a", "#5fd38a", "#4aa8ff", "#b479ff"};
+
+    private final Random random = new Random();
+    private final List&lt;int[]&gt; grid = new ArrayList&lt;&gt;();   // grid.get(row)[col]: a type, or EMPTY
+    private int ceiling = 0, level = 1, score = 0, danger = 0, dangerMax = 7, current = 0, next = 0;
+    private double angle = Math.PI / 2;
+    private double[] shot = null;                         // x, y, vx, vy, type
+    private final List&lt;double[]&gt; popping = new ArrayList&lt;&gt;();   // x, y, type, age
+    private final List&lt;double[]&gt; falling = new ArrayList&lt;&gt;();   // x, y, vy, type
+    private String state = "aim";                        // aim, flying, clear or over
+    private boolean started = false, leftDown = false, rightDown = false;
+    private String theme;
+    private final Map&lt;String, BufferedImage[]&gt; sprites = new HashMap&lt;&gt;();
+    private Scene scene;
+    private JLabel hud;
+    private DangerBar dangerBar;
+    private Ui.Button themeButton;
+
+    public ClusterPop() {
+        super("Cluster Pop");
+        theme = prefs.get("theme", "ocean");
+        for (String name : new String[]{"ocean", "space"}) {
+            BufferedImage[] list = new BufferedImage[8];
+            for (int i = 0; i &lt; 8; i++) list[i] = Ui.image(name + "_" + i + ".png");
+            sprites.put(name, list);
+        }
+        scene = theme.equals("ocean") ? new Ocean() : new Space();
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !state.equals("over"); }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected JComponent buildGame() {
+        if (!started) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Cluster Pop"));
+        hud = Ui.label("", 15, Ui.TEXT, false);
+        card.add(hud);
+        card.add(Ui.gap(6));
+        Board board = new Board();
+        card.add(board);
+        card.add(Ui.gap(8));
+        dangerBar = new DangerBar();
+        card.add(dangerBar);
+        card.add(Ui.gap(10));
+        themeButton = Ui.button("", Ui.Style.OUTLINE, () -&gt; {
+            setTheme(theme.equals("ocean") ? "space" : "ocean");
+            board.requestFocusInWindow();
+        });
+        card.add(Ui.inline(10, themeButton, Ui.button("New game", Ui.Style.DARK, () -&gt; {
+            newGame();
+            board.requestFocusInWindow();
+        })));
+        card.add(Ui.gap(8));
+        card.add(Ui.text("Aim with the mouse and click to shoot. On the keyboard: ← → to aim, Space to shoot.", 14, Ui.MUTED));
+        card.add(Ui.gap(12));
+        card.add(Ui.rules(List.of(
+            "Shoot pieces at the pieces that hang from the top. When three or more of the same type touch, they pop.",
+            "Pieces that no longer hang from the top fall, and give double points.",
+            "A shot bounces off the side walls, so you can shoot round other pieces.",
+            "The grey rocks never pop. They only fall when the pieces that hold them are gone.",
+            "The whirlpool, or the black hole in space, is a wildcard. It becomes the type of piece that it hits.",
+            "Each shot that pops nothing fills the danger meter. When it is full, the ceiling moves down one row. A pop makes the meter lower.",
+            "If a piece goes below the line near the launcher, the game is over. Clear all the pieces to go to the next level.",
+            "The theme button changes between the ocean and space. The game stays the same."), "How to play"));
+        updateHud();
+        board.startLoop();
+        SwingUtilities.invokeLater(board::requestFocusInWindow);
+        return page.root();
+    }
+
+    private void setTheme(String name) {
+        theme = name;
+        prefs.put("theme", name);
+        scene = name.equals("ocean") ? new Ocean() : new Space();
+        updateHud();
+    }
+
+    // --- The grid ------------------------------------------------------------------
+
+    static int colsIn(int row) { return row % 2 == 0 ? COLS : COLS - 1; }
+
+    static double cellX(int row, int col) { return R + col * 2 * R + (row % 2 == 1 ? R : 0); }
+
+    private double cellY(int row) { return R + (row + ceiling) * ROW_H; }
+
+    // The six cells next to a cell. Odd rows are moved half a piece to the right.
+    static List&lt;int[]&gt; neighbours(int row, int col) {
+        int shift = row % 2 == 1 ? 1 : 0;
+        int[][] all = {{row, col - 1}, {row, col + 1}, {row - 1, col - 1 + shift}, {row - 1, col + shift},
+            {row + 1, col - 1 + shift}, {row + 1, col + shift}};
+        List&lt;int[]&gt; list = new ArrayList&lt;&gt;();
+        for (int[] c : all) if (c[0] &gt;= 0 &amp;&amp; c[1] &gt;= 0 &amp;&amp; c[1] &lt; colsIn(c[0])) list.add(c);
+        return list;
+    }
+
+    private int get(int row, int col) {
+        if (row &lt; 0 || row &gt;= grid.size() || col &lt; 0 || col &gt;= colsIn(row)) return EMPTY;
+        return grid.get(row)[col];
+    }
+
+    private void set(int row, int col, int type) {
+        while (grid.size() &lt;= row) {
+            int[] cells = new int[colsIn(grid.size())];
+            java.util.Arrays.fill(cells, EMPTY);
+            grid.add(cells);
+        }
+        grid.get(row)[col] = type;
+    }
+
+    private interface PieceVisitor { void visit(int row, int col, int type); }
+
+    private void eachPiece(PieceVisitor v) {
+        for (int row = 0; row &lt; grid.size(); row++) {
+            int[] cells = grid.get(row);
+            for (int col = 0; col &lt; cells.length; col++) if (cells[col] != EMPTY) v.visit(row, col, cells[col]);
+        }
+    }
+
+    // The normal types on the board. The launcher only gets these, so you
+    // never have a piece that cannot match.
+    private List&lt;Integer&gt; typesOnBoard() {
+        Set&lt;Integer&gt; found = new HashSet&lt;&gt;();
+        eachPiece((row, col, type) -&gt; { if (type &lt; ROCK) found.add(type); });
+        return new ArrayList&lt;&gt;(found);
+    }
+
+    // --- Levels --------------------------------------------------------------------
+
+    // A new level: rows of random pieces. A piece often has the same type as
+    // the piece to its left or above it, so there are groups to aim at.
+    private void makeLevel() {
+        grid.clear();
+        ceiling = 0;
+        danger = 0;
+        dangerMax = Math.max(4, 8 - level / 3);
+        int rows = Math.min(4 + level, 9);
+        int types = Math.min(6, 3 + (level + 1) / 2);
+        double rockChance = level &lt; 3 ? 0 : Math.min(0.12, 0.03 * (level - 2));
+        for (int row = 0; row &lt; rows; row++) {
+            for (int col = 0; col &lt; colsIn(row); col++) {
+                int type = random.nextInt(types);
+                int left = get(row, col - 1), above = get(row - 1, col);
+                if (left != EMPTY &amp;&amp; left &lt; ROCK &amp;&amp; random.nextDouble() &lt; 0.3) type = left;
+                else if (above != EMPTY &amp;&amp; above &lt; ROCK &amp;&amp; random.nextDouble() &lt; 0.3) type = above;
+                if (random.nextDouble() &lt; rockChance) type = ROCK;
+                set(row, col, type);
+            }
+        }
+        current = randomType();
+        next = randomType();
+        shot = null;
+        state = "aim";
+        updateHud();
+    }
+
+    private int randomType() {
+        List&lt;Integer&gt; types = typesOnBoard();
+        if (level &gt;= 2 &amp;&amp; random.nextDouble() &lt; 1 / 15.0) return WILD;
+        if (types.isEmpty()) return 0;
+        return types.get(random.nextInt(types.size()));
+    }
+
+    private void newGame() {
+        level = 1;
+        score = 0;
+        popping.clear();
+        falling.clear();
+        started = true;
+        makeLevel();
+    }
+
+    // --- Shooting ------------------------------------------------------------------
+
+    private void shoot() {
+        if (!state.equals("aim")) return;
+        shot = new double[]{LAUNCH_X, LAUNCH_Y, Math.cos(angle) * SHOT_SPEED, -Math.sin(angle) * SHOT_SPEED, current};
+        current = next;
+        next = randomType();
+        state = "flying";
+        Sound.play(Sound.Tone.of(700, 70, Sound.Wave.TRIANGLE, 0.06).to(400));
+    }
+
+    // Move a piece by small steps, so it cannot jump through another piece.
+    // Returns null, {-1, -1} for the ceiling, or the {row, col} it hit.
+    private int[] step(double[] p, double dt) {
+        int steps = (int) Math.ceil(Math.hypot(p[2], p[3]) * dt / (R / 3));
+        for (int i = 0; i &lt; steps; i++) {
+            p[0] += p[2] * dt / steps;
+            p[1] += p[3] * dt / steps;
+            // The side walls bounce the piece back.
+            if (p[0] &lt; R) { p[0] = 2 * R - p[0]; p[2] = -p[2]; }
+            if (p[0] &gt; W - R) { p[0] = 2 * (W - R) - p[0]; p[2] = -p[2]; }
+            if (p[1] - R &lt;= ceiling * ROW_H) return new int[]{-1, -1};
+            for (int row = 0; row &lt; grid.size(); row++) {
+                int[] cells = grid.get(row);
+                for (int col = 0; col &lt; cells.length; col++) {
+                    // A little less than two radii, so a shot can pass close to a piece.
+                    if (cells[col] != EMPTY &amp;&amp; Math.hypot(p[0] - cellX(row, col), p[1] - cellY(row)) &lt; R * 1.7) return new int[]{row, col};
+                }
+            }
+        }
+        return null;
+    }
+
+    // The empty cell nearest to where the shot stopped. A cell must be on the
+    // top row, or next to a piece, so that it hangs from something.
+    private int[] nearestCell(double x, double y) {
+        int[] best = null;
+        double bestDistance = 0;
+        for (int row = 0; row &lt;= grid.size(); row++) {
+            for (int col = 0; col &lt; colsIn(row); col++) {
+                if (get(row, col) != EMPTY) continue;
+                boolean touches = row == 0;
+                for (int[] c : neighbours(row, col)) if (get(c[0], c[1]) != EMPTY) touches = true;
+                if (!touches) continue;
+                double distance = Math.hypot(x - cellX(row, col), y - cellY(row));
+                if (best == null || distance &lt; bestDistance) {
+                    best = new int[]{row, col};
+                    bestDistance = distance;
+                }
+            }
+        }
+        return best;
+    }
+
+    private void land(int[] hit) {
+        int[] cell = nearestCell(shot[0], shot[1]);
+        int type = (int) shot[4];
+        shot = null;
+        // A wildcard becomes the type that it hit, or the most common type next to it.
+        if (type == WILD) {
+            int hitType = hit[0] &gt;= 0 ? get(hit[0], hit[1]) : EMPTY;
+            type = hitType != EMPTY &amp;&amp; hitType &lt; ROCK ? hitType : commonNeighbour(cell[0], cell[1]);
+        }
+        set(cell[0], cell[1], type);
+
+        List&lt;int[]&gt; group = sameType(cell[0], cell[1]);
+        if (group.size() &gt;= 3) {
+            for (int[] c : group) {
+                popping.add(new double[]{cellX(c[0], c[1]), cellY(c[0]), get(c[0], c[1]), 0});
+                grid.get(c[0])[c[1]] = EMPTY;
+            }
+            int dropped = dropLoose(false);
+            score += group.size() * 10 + dropped * 20;
+            danger = Math.max(0, danger - 2);
+            Sound.play(Sound.Tone.of(880, 90, Sound.Wave.SINE, 0.1).to(1320), Sound.Tone.of(1320, 90, Sound.Wave.SINE, 0.08).delay(60));
+        } else {
+            danger++;
+            Sound.play(Sound.Tone.of(260, 60, Sound.Wave.TRIANGLE, 0.06));
+            if (danger &gt;= dangerMax) {
+                danger = 0;
+                ceiling++;
+                Sound.play(Sound.Tone.of(120, 300, Sound.Wave.SAWTOOTH, 0.1).to(70));
+            }
+        }
+        while (!grid.isEmpty() &amp;&amp; java.util.Arrays.stream(grid.get(grid.size() - 1)).allMatch(t -&gt; t == EMPTY)) grid.remove(grid.size() - 1);
+        List&lt;Integer&gt; types = typesOnBoard();
+        if (current &lt; ROCK &amp;&amp; !types.contains(current)) current = randomType();
+        if (next &lt; ROCK &amp;&amp; !types.contains(next)) next = randomType();
+
+        if (types.isEmpty()) {
+            // All the pieces that can pop are gone: the rocks that are left fall.
+            int rocks = dropLoose(true);
+            score += rocks * 20 + 500 + level * 100;
+            state = "clear";
+            Sound.play(Sound.Tone.of(523, 120, Sound.Wave.TRIANGLE, 0.1), Sound.Tone.of(659, 120, Sound.Wave.TRIANGLE, 0.1).delay(120),
+                Sound.Tone.of(784, 240, Sound.Wave.TRIANGLE, 0.1).delay(240));
+        } else if (tooLow()) {
+            state = "over";
+            Sound.play(Sound.Tone.of(300, 500, Sound.Wave.SAWTOOTH, 0.12).to(60));
+        } else {
+            state = "aim";
+        }
+        if (score &gt; prefs.getInt("best", 0)) prefs.putInt("best", score);
+        updateHud();
+    }
+
+    private int commonNeighbour(int row, int col) {
+        Map&lt;Integer, Integer&gt; count = new HashMap&lt;&gt;();
+        for (int[] c : neighbours(row, col)) {
+            int type = get(c[0], c[1]);
+            if (type != EMPTY &amp;&amp; type &lt; ROCK) count.merge(type, 1, Integer::sum);
+        }
+        if (count.isEmpty()) {
+            List&lt;Integer&gt; types = typesOnBoard();
+            return types.isEmpty() ? 0 : types.get(0);
+        }
+        return count.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+    }
+
+    // All the pieces of the same type that touch this one, and the ones that
+    // touch them, and so on: a flood fill.
+    private List&lt;int[]&gt; sameType(int row, int col) {
+        int type = get(row, col);
+        Set&lt;String&gt; seen = new HashSet&lt;&gt;(List.of(row + "," + col));
+        List&lt;int[]&gt; group = new ArrayList&lt;&gt;(List.of(new int[]{row, col}));
+        for (int i = 0; i &lt; group.size(); i++) {
+            for (int[] c : neighbours(group.get(i)[0], group.get(i)[1])) {
+                if (get(c[0], c[1]) == type &amp;&amp; seen.add(c[0] + "," + c[1])) group.add(c);
+            }
+        }
+        return group;
+    }
+
+    // The pieces that do not hang from the ceiling fall (all of them, with
+    // all = true). A flood fill from the top row finds the pieces that hang.
+    private int dropLoose(boolean all) {
+        Set&lt;String&gt; hanging = new HashSet&lt;&gt;();
+        List&lt;int[]&gt; queue = new ArrayList&lt;&gt;();
+        if (!all &amp;&amp; !grid.isEmpty()) {
+            int[] top = grid.get(0);
+            for (int col = 0; col &lt; top.length; col++) {
+                if (top[col] != EMPTY) {
+                    hanging.add("0," + col);
+                    queue.add(new int[]{0, col});
+                }
+            }
+        }
+        for (int i = 0; i &lt; queue.size(); i++) {
+            for (int[] c : neighbours(queue.get(i)[0], queue.get(i)[1])) {
+                if (get(c[0], c[1]) != EMPTY &amp;&amp; hanging.add(c[0] + "," + c[1])) queue.add(c);
+            }
+        }
+        int dropped = 0;
+        for (int row = 0; row &lt; grid.size(); row++) {
+            int[] cells = grid.get(row);
+            for (int col = 0; col &lt; cells.length; col++) {
+                if (cells[col] != EMPTY &amp;&amp; !hanging.contains(row + "," + col)) {
+                    falling.add(new double[]{cellX(row, col), cellY(row), -60 - random.nextDouble() * 80, cells[col]});
+                    cells[col] = EMPTY;
+                    dropped++;
+                }
+            }
+        }
+        return dropped;
+    }
+
+    private boolean tooLow() {
+        for (int row = 0; row &lt; grid.size(); row++) {
+            for (int type : grid.get(row)) if (type != EMPTY &amp;&amp; cellY(row) + R &gt; DEADLINE) return true;
+        }
+        return false;
+    }
+
+    private void updateHud() {
+        if (hud == null) return;
+        hud.setText("Level " + level + "      Score " + score + "      Best " + prefs.getInt("best", 0));
+        themeButton.setText("Theme: " + (theme.equals("ocean") ? "Ocean" : "Space"));
+        dangerBar.repaint();
+    }
+
+    // --- The board -----------------------------------------------------------------
+
+    final class Board extends CanvasView {
+        private double time = 0;
+
+        Board() {
+            super(W, H);
+        }
+
+        @Override protected void update(double dt) {
+            time += dt;
+            if (leftDown) angle = Math.min(MAX_ANGLE, angle + 1.6 * dt);
+            if (rightDown) angle = Math.max(MIN_ANGLE, angle - 1.6 * dt);
+            if (state.equals("flying") &amp;&amp; shot != null) {
+                int[] hit = step(shot, dt);
+                if (hit != null) land(hit);
+            }
+            for (double[] p : popping) p[3] += dt;
+            popping.removeIf(p -&gt; p[3] &gt;= 0.25);
+            for (double[] p : falling) {
+                p[2] += 1400 * dt;
+                p[1] += p[2] * dt;
+            }
+            falling.removeIf(p -&gt; p[1] &gt; H + R * 2);
+            scene.update(dt, time);
+        }
+
+        private void aimAt(double x, double y) {
+            double a = Math.atan2(LAUNCH_Y - y, x - LAUNCH_X);
+            if (a &lt; 0) a = x &lt; LAUNCH_X ? MAX_ANGLE : MIN_ANGLE;
+            angle = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, a));
+        }
+
+        private void next() {
+            if (state.equals("clear")) {
+                level++;
+                makeLevel();
+            } else if (state.equals("over")) {
+                newGame();
+            }
+        }
+
+        @Override protected void onHover(double x, double y) { aimAt(x, y); }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == DOWN &amp;&amp; (state.equals("clear") || state.equals("over"))) {
+                next();
+                return;
+            }
+            if (action == UP) shoot();
+            else aimAt(x, y);
+        }
+
+        @Override protected void onKey(int code, boolean down) {
+            if (code == KeyEvent.VK_LEFT) leftDown = down;
+            if (code == KeyEvent.VK_RIGHT) rightDown = down;
+            if (down &amp;&amp; (code == KeyEvent.VK_SPACE || code == KeyEvent.VK_UP)) {
+                if (state.equals("aim")) shoot();
+                else next();
+            }
+        }
+
+        private void drawPiece(Ctx ctx, int type, double x, double y, double scale) {
+            double r = R * scale;
+            // A soft disc in the color of the type, so the types are easy to see.
+            if (type &lt; ROCK) {
+                Ctx.Gradient glow = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+                glow.addColorStop(0, "rgba(255, 255, 255, 0.55)");
+                glow.addColorStop(1, TYPE_COLORS[type] + "99");
+                ctx.fillStyle(glow);
+                ctx.beginPath();
+                ctx.arc(x, y, r * 0.96, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle(TYPE_COLORS[type]);
+                ctx.lineWidth(1.5);
+                ctx.stroke();
+            }
+            BufferedImage sprite = sprites.get(theme)[type];
+            double size = r * (type &lt; ROCK ? 1.6 : 2);
+            if (sprite != null) ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+        }
+
+        private void drawCeiling(Ctx ctx) {
+            boolean ocean = theme.equals("ocean");
+            String edge = ocean ? "#5c8a8f" : "#9a90c8";
+            double bottom = ceiling * ROW_H;
+            if (bottom &lt;= 0) {
+                ctx.fillStyle(edge);
+                ctx.fillRect(0, 0, W, 3);
+                return;
+            }
+            Ctx.Gradient g = ctx.createLinearGradient(0, 0, 0, bottom);
+            g.addColorStop(0, ocean ? "#13262c" : "#1f1c33");
+            g.addColorStop(1, ocean ? "#2b4a52" : "#4a4660");
+            ctx.fillStyle(g);
+            ctx.fillRect(0, 0, W, bottom);
+            ctx.fillStyle(edge);
+            ctx.fillRect(0, bottom - 3, W, 3);
+            for (double x = 20; x &lt; W; x += 40) {
+                ctx.beginPath();
+                ctx.arc(x, bottom - 10, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // The path of the shot, with bounces, as a row of dots.
+        private void drawGuide(Ctx ctx) {
+            double[] ghost = {LAUNCH_X, LAUNCH_Y, Math.cos(angle) * SHOT_SPEED, -Math.sin(angle) * SHOT_SPEED, 0};
+            ctx.fillStyle("rgba(255, 255, 255, 0.75)");
+            for (int i = 0; i &lt; 26; i++) {
+                if (step(ghost, 18 / SHOT_SPEED) != null) break;
+                if (i &gt; 1) {
+                    ctx.beginPath();
+                    ctx.arc(ghost[0], ghost[1], 2.2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        private void drawLauncher(Ctx ctx) {
+            ctx.save();
+            ctx.translate(LAUNCH_X, LAUNCH_Y);
+            ctx.rotate(-angle);
+            ctx.fillStyle("rgba(255, 255, 255, 0.85)");
+            ctx.fillRect(0, -6, R * 2.2, 12);
+            ctx.restore();
+            ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+            ctx.beginPath();
+            ctx.arc(LAUNCH_X, LAUNCH_Y, R + 6, 0, Math.PI * 2);
+            ctx.fill();
+            if (state.equals("aim")) drawPiece(ctx, current, LAUNCH_X, LAUNCH_Y, 1);
+            ctx.fillStyle("rgba(255, 255, 255, 0.85)");
+            ctx.font("bold 12px Arial");
+            ctx.textAlign("center");
+            ctx.fillText("Next", 50, LAUNCH_Y - 26);
+            drawPiece(ctx, next, 50, LAUNCH_Y, 0.75);
+        }
+
+        private void message(Ctx ctx, String title, String text) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.55)");
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle("#ffffff");
+            ctx.textAlign("center");
+            ctx.font("bold 32px Ubuntu, Arial");
+            ctx.fillText(title, W / 2, H / 2 - 10);
+            ctx.font("16px Arial");
+            ctx.fillText(text, W / 2, H / 2 + 24);
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            scene.draw(ctx, time);
+            drawCeiling(ctx);
+            ctx.strokeStyle("rgba(255, 255, 255, 0.35)");
+            ctx.setLineDash(8, 8);
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.moveTo(0, DEADLINE);
+            ctx.lineTo(W, DEADLINE);
+            ctx.stroke();
+            ctx.setLineDash();
+            eachPiece((row, col, type) -&gt; drawPiece(ctx, type, cellX(row, col), cellY(row), 1));
+            for (double[] p : popping) {
+                ctx.globalAlpha(1 - p[3] / 0.25);
+                drawPiece(ctx, (int) p[2], p[0], p[1], 1 + p[3] * 2);
+            }
+            ctx.globalAlpha(1);
+            for (double[] p : falling) drawPiece(ctx, (int) p[3], p[0], p[1], 1);
+            if (state.equals("aim")) drawGuide(ctx);
+            if (shot != null) drawPiece(ctx, (int) shot[4], shot[0], shot[1], 1);
+            drawLauncher(ctx);
+            if (state.equals("clear")) message(ctx, "Level " + level + " clear!", "Click for the next level");
+            if (state.equals("over")) message(ctx, "Game over", "Click to play again");
+        }
+    }
+
+    // The danger meter: green, then yellow, then red as it fills.
+    final class DangerBar extends JComponent {
+        DangerBar() {
+            setAlignmentX(Component.CENTER_ALIGNMENT);
+        }
+
+        @Override public Dimension getPreferredSize() { return new Dimension(400, 22); }
+
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, 22); }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0);
+            g.setColor(Ui.TEXT);
+            g.setFont(Ui.font(14));
+            g.drawString("Danger", 0, 16);
+            int x = 64, w = getWidth() - x, h = 12;
+            g.setColor(new Color(0xe4e4e4));
+            g.fillRoundRect(x, 5, w, h, h, h);
+            int fill = (int) (w * danger / (double) dangerMax);
+            if (fill &gt; 0) {
+                g.setPaint(new LinearGradientPaint(x, 0, x + w, 0, new float[]{0, 0.6f, 1},
+                    new Color[]{new Color(0x4ec97a), new Color(0xe5c04b), new Color(0xff5f56)}));
+                g.fillRoundRect(x, 5, fill, h, h, h);
+            }
+        }
+    }
+
+    // --- The backgrounds -------------------------------------------------------------
+
+    private abstract static class Scene {
+        abstract void update(double dt, double time);
+
+        abstract void draw(Ctx ctx, double time);
+    }
+
+    // From the Ocean theme: an underwater gradient with light rays from the
+    // surface, and bubbles that rise and drift left and right. Bigger bubbles
+    // rise faster, and their shape wobbles a little.
+    private final class Ocean extends Scene {
+        private final List&lt;double[]&gt; bubbles = new ArrayList&lt;&gt;();   // x, y, r, speed, amp, freq, phase, aspect
+
+        Ocean() {
+            for (int i = 0; i &lt; 30; i++) bubbles.add(make(random.nextDouble() * H, random.nextDouble() * W, 22));
+        }
+
+        private double[] make(double y, double x, double maxR) {
+            double r = 2 + Math.pow(random.nextDouble(), 2.4) * maxR;
+            return new double[]{x, y, r, 22 + r * 2.6 + random.nextDouble() * 14, 4 + random.nextDouble() * 12 + r * 0.4,
+                0.6 + random.nextDouble() * 1.3, random.nextDouble() * Math.PI * 2, 0.82 + random.nextDouble() * 0.36};
+        }
+
+        @Override void update(double dt, double time) {
+            List&lt;double[]&gt; fresh = new ArrayList&lt;&gt;();
+            for (double[] b : bubbles) {
+                b[1] -= b[3] * dt;
+                if (b[1] &lt; -b[2] * 3) {
+                    // A bubble that leaves at the top starts again at the bottom,
+                    // sometimes as a small group.
+                    double y = H + 30 + random.nextDouble() * 60;
+                    if (random.nextDouble() &lt; 0.15) {
+                        double x = random.nextDouble() * W;
+                        for (int i = 0; i &lt; 3 + random.nextInt(3); i++) fresh.add(make(y + i * 14, x + (random.nextDouble() - 0.5) * 30, 7));
+                    } else {
+                        fresh.add(make(y, random.nextDouble() * W, 22));
+                    }
+                } else {
+                    fresh.add(b);
+                }
+            }
+            bubbles.clear();
+            bubbles.addAll(fresh.subList(0, Math.min(fresh.size(), 34)));
+        }
+
+        @Override void draw(Ctx ctx, double t) {
+            Ctx.Gradient sea = ctx.createLinearGradient(0, 0, 0, H);
+            sea.addColorStop(0, "#1fb0d6");
+            sea.addColorStop(0.4, "#0b74a0");
+            sea.addColorStop(1, "#03253d");
+            ctx.fillStyle(sea);
+            ctx.fillRect(0, 0, W, H);
+            // Soft light rays from the surface, which sway slowly.
+            for (int i = 0; i &lt; 6; i++) {
+                double top = W * (0.05 + i * 0.18) + Math.sin(t * 0.25 + i * 1.7) * W * 0.04;
+                double spread = W * (0.05 + (i % 3) * 0.025);
+                Ctx.Gradient ray = ctx.createLinearGradient(0, 0, 0, H * 0.85);
+                ray.addColorStop(0, "rgba(255,255,255,0.13)");
+                ray.addColorStop(1, "rgba(255,255,255,0)");
+                ctx.fillStyle(ray);
+                ctx.beginPath();
+                ctx.moveTo(top - spread * 0.3, 0);
+                ctx.lineTo(top + spread * 0.3, 0);
+                ctx.lineTo(top + spread * 1.6 + W * 0.08, H * 0.85);
+                ctx.lineTo(top - spread * 0.4 + W * 0.08, H * 0.85);
+                ctx.closePath();
+                ctx.fill();
+            }
+            for (double[] b : bubbles) {
+                double x = b[0] + Math.sin(t * b[5] + b[6]) * b[4];
+                double wobble = Math.sin(t * 4.2 + b[6]) * 0.07;
+                double rx = b[2] * b[7] * (1 + wobble), ry = b[2] / b[7] * (1 - wobble);
+                Ctx.Gradient fill = ctx.createRadialGradient(x - rx * 0.3, b[1] - ry * 0.3, 0, x, b[1], Math.max(rx, ry));
+                fill.addColorStop(0, "rgba(255,255,255,0.04)");
+                fill.addColorStop(0.75, "rgba(170,235,255,0.10)");
+                fill.addColorStop(1, "rgba(230,250,255,0.38)");
+                ctx.beginPath();
+                ctx.ellipse(x, b[1], rx, ry, 0, 0, Math.PI * 2);
+                ctx.fillStyle(fill);
+                ctx.fill();
+                ctx.lineWidth(Math.max(0.8, b[2] * 0.07));
+                ctx.strokeStyle("rgba(235,252,255,0.55)");
+                ctx.stroke();
+                // A bright spot where the light hits it.
+                ctx.beginPath();
+                ctx.ellipse(x - rx * 0.38, b[1] - ry * 0.42, rx * 0.26, ry * 0.15, -0.6, 0, Math.PI * 2);
+                ctx.fillStyle("rgba(255,255,255,0.75)");
+                ctx.fill();
+            }
+        }
+    }
+
+    // From the Space theme: a purple to blue sky with soft nebulae and stars
+    // that twinkle, while four-pointed stars fall slowly at an angle. Nearer
+    // stars are bigger and faster. Now and then a shooting star goes across.
+    private final class Space extends Scene {
+        static final double ANGLE = Math.toRadians(30);
+        final double dirX = -Math.sin(ANGLE), dirY = Math.cos(ANGLE);
+        final String[] colors = {"#ffffff", "#fff4c2", "#c9f6ff", "#ffd1f4"};
+        private final List&lt;double[]&gt; dots = new ArrayList&lt;&gt;();      // x, y, r, phase
+        private final List&lt;double[]&gt; fallers = new ArrayList&lt;&gt;();   // x, y, size, speed, rot, spin, color, phase
+        private double[] shooter = null;                            // x, y, age
+        private double nextShooter = 2;
+
+        Space() {
+            for (int i = 0; i &lt; 48; i++) dots.add(new double[]{random.nextDouble() * W, random.nextDouble() * H, 0.4 + random.nextDouble() * 1.1,
+                random.nextDouble() * Math.PI * 2});
+            for (int i = 0; i &lt; 25; i++) fallers.add(faller(random.nextDouble() * W, random.nextDouble() * H));
+        }
+
+        private double[] faller(double x, double y) {
+            double depth = random.nextDouble();
+            return new double[]{x, y, 3 + depth * depth * 11, 18 + depth * 70, random.nextDouble() * Math.PI, (random.nextDouble() - 0.5) * 0.8,
+                random.nextInt(colors.length), random.nextDouble() * Math.PI * 2};
+        }
+
+        @Override void update(double dt, double time) {
+            for (int i = 0; i &lt; fallers.size(); i++) {
+                double[] f = fallers.get(i);
+                f[0] += dirX * f[3] * dt;
+                f[1] += dirY * f[3] * dt;
+                f[4] += f[5] * dt;
+                if (f[1] &gt; H + 20 || f[0] &lt; -20) {
+                    // A star that leaves starts again at the top or the right edge.
+                    fallers.set(i, random.nextDouble() &lt; W / (W + H) ? faller(random.nextDouble() * (W + H * 0.6), -20)
+                        : faller(W + 20, random.nextDouble() * H));
+                }
+            }
+            nextShooter -= dt;
+            if (shooter == null &amp;&amp; nextShooter &lt;= 0) {
+                shooter = new double[]{W * (0.3 + random.nextDouble() * 0.8), -10 + random.nextDouble() * H * 0.3, 0};
+                nextShooter = 3 + random.nextDouble() * 5;
+            }
+            if (shooter != null) {
+                shooter[2] += dt;
+                double speed = Math.max(W, H) * 1.1;
+                shooter[0] += dirX * speed * dt;
+                shooter[1] += dirY * speed * dt;
+                if (shooter[2] &gt; 0.9) shooter = null;
+            }
+        }
+
+        private void sparkle(Ctx ctx, double x, double y, double s, double rot) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rot);
+            ctx.beginPath();
+            ctx.moveTo(0, -s);
+            ctx.quadraticCurveTo(s * 0.12, -s * 0.12, s, 0);
+            ctx.quadraticCurveTo(s * 0.12, s * 0.12, 0, s);
+            ctx.quadraticCurveTo(-s * 0.12, s * 0.12, -s, 0);
+            ctx.quadraticCurveTo(-s * 0.12, -s * 0.12, 0, -s);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        @Override void draw(Ctx ctx, double t) {
+            Ctx.Gradient g = ctx.createLinearGradient(0, 0, W * 0.3, H);
+            g.addColorStop(0, "#3b1470");
+            g.addColorStop(0.5, "#24216f");
+            g.addColorStop(1, "#0a1b52");
+            ctx.fillStyle(g);
+            ctx.fillRect(0, 0, W, H);
+            double m = Math.max(W, H);
+            double[][] nebulae = {{W * 0.2, H * 0.25, m * 0.45}, {W * 0.85, H * 0.6, m * 0.5}, {W * 0.45, H * 0.95, m * 0.4}};
+            String[] tints = {"rgba(255,90,217,0.18)", "rgba(63,160,255,0.16)", "rgba(150,80,255,0.16)"};
+            for (int i = 0; i &lt; 3; i++) {
+                Ctx.Gradient n = ctx.createRadialGradient(nebulae[i][0], nebulae[i][1], 0, nebulae[i][0], nebulae[i][1], nebulae[i][2]);
+                n.addColorStop(0, tints[i]);
+                n.addColorStop(1, "rgba(0,0,0,0)");
+                ctx.fillStyle(n);
+                ctx.fillRect(0, 0, W, H);
+            }
+            ctx.fillStyle("#ffffff");
+            for (double[] d : dots) {
+                ctx.globalAlpha(0.35 + 0.65 * Math.abs(Math.sin(t * 0.8 + d[3])));
+                ctx.beginPath();
+                ctx.arc(d[0], d[1], d[2], 0, Math.PI * 2);
+                ctx.fill();
+            }
+            for (double[] f : fallers) {
+                // A soft glow, then the sharp four-pointed star.
+                Ctx.Gradient glow = ctx.createRadialGradient(f[0], f[1], 0, f[0], f[1], f[2] * 1.8);
+                glow.addColorStop(0, "rgba(255,255,255,0.35)");
+                glow.addColorStop(1, "rgba(255,255,255,0)");
+                ctx.globalAlpha(0.7 + 0.3 * Math.sin(t * 3 + f[7]));
+                ctx.fillStyle(glow);
+                ctx.fillRect(f[0] - f[2] * 2, f[1] - f[2] * 2, f[2] * 4, f[2] * 4);
+                ctx.fillStyle(colors[(int) f[6]]);
+                sparkle(ctx, f[0], f[1], f[2], f[4]);
+            }
+            if (shooter != null) {
+                double length = 160;
+                Ctx.Gradient tail = ctx.createLinearGradient(shooter[0], shooter[1], shooter[0] - dirX * length, shooter[1] - dirY * length);
+                tail.addColorStop(0, "rgba(255,255,255,0.95)");
+                tail.addColorStop(1, "rgba(255,255,255,0)");
+                ctx.globalAlpha(Math.max(0, 1 - shooter[2] / 0.9));
+                ctx.strokeStyle(tail);
+                ctx.lineWidth(2);
+                ctx.lineCap("round");
+                ctx.beginPath();
+                ctx.moveTo(shooter[0], shooter[1]);
+                ctx.lineTo(shooter[0] - dirX * length, shooter[1] - dirY * length);
+                ctx.stroke();
+                ctx.lineCap("butt");
+            }
+            ctx.globalAlpha(1);
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new ClusterPop().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a bomb piece that pops all the pieces near it.</li>
+    <li>Show the path of the shot, with its bounce, as a dotted line.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/cluster-pop/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/cluster-pop/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

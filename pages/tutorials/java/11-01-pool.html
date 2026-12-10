@@ -1,0 +1,843 @@
+---
+layout: default
+title: "Pool"
+permalink: /tutorials/java/pool/
+chapter: "11"
+chapter_title: "Table sport"
+keywords: ["java", "swing", "pool", "8-ball", "billiards", "physics", "elastic collision", "equal masses", "normal vector", "dot product", "friction", "cushions", "half steps", "pockets", "aim line", "ray and circle", "streams", "allMatch", "Game.java", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Pool</h1>
+<p>This is a game of 8-ball for one player. The first ball that you pot sets your group, solids (1 to 7) or stripes (9 to 15). Pot all the balls of your group, and then the black 8. If you pot the 8 too early, you lose.</p>
+  <p>Aim with the mouse. A line shows where the white ball goes. Hold the button to increase the power, and release it to shoot. The cue stick moves back as the power increases.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/pool/menu.webp" alt="The menu of Pool" width="345" height="282" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/pool/game.webp" alt="Pool running" width="345" height="282" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>pool</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Pool.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a> and <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Pool</code></pre>
+
+  <h2>Step 2: The balls</h2>
+  <p>This class is a ball:</p>
+<pre><code class="language-java">static final class Ball {
+    final int number;
+    double x, y, vx, vy;
+    boolean potted;
+
+    Ball(int number, double x, double y) {
+        this.number = number;
+        this.x = x;
+        this.y = y;
+    }
+}</code></pre>
+  <p>This method puts the balls on the table:</p>
+<pre><code class="language-java">private void newGame() {
+    balls.clear();
+    balls.add(new Ball(0, CUE_X, CUE_Y));
+    // The rack: a triangle of 15 balls, the 8 in the middle of the third row.
+    int index = 0;
+    for (int row = 0; row &lt; 5; row++) {
+        for (int col = 0; col &lt;= row; col++) {
+            double x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1), y = TABLE_H / 2 + (col - row / 2.0) * (BALL_RADIUS * 2 + 1);
+            balls.add(new Ball(RACK[index++], x, y));
+        }
+    }
+    group = null;
+    score = 0;
+    shots = 0;
+    potted.clear();
+    charging = false;
+    power = 0;
+    started = true;
+    screen = "playing";
+    showScore();
+}</code></pre>
+  <p>The rack is a triangle of 15 balls in 5 rows. The rows are 0.87 of a diameter apart, the height of an equal triangle. The array <code>RACK</code> puts the 8 in the middle of the third row.</p>
+
+  <h2>Step 3: Shoot</h2>
+  <p>This method shoots the white ball:</p>
+<pre><code class="language-java">// The white ball goes towards the mouse, as fast as the power.
+private void shoot() {
+    Ball cue = cueBall();
+    double dx = mouseX - cue.x, dy = mouseY - cue.y, distance = Math.hypot(dx, dy);
+    if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+        cue.vx = dx / distance * power * MAX_SPEED;
+        cue.vy = dy / distance * power * MAX_SPEED;
+        shots++;
+        tone(900, 500, 0.05, Sound.Wave.TRIANGLE, 0.1 + power * 0.2, 0);   // the tip of the cue
+        showScore();
+    }
+    charging = false;
+    power = 0;
+}</code></pre>
+  <p>The white ball goes to the mouse. The code divides the vector to the mouse by its length, and multiplies it by the power and the maximum speed. This method receives the mouse:</p>
+<pre><code class="language-java">@Override protected void onPointer(int action, double x, double y, int id) {
+    mouseX = x;
+    mouseY = y;
+    if (action == DOWN) {
+        requestFocusInWindow();
+        if (screen.equals("paused")) screen = "playing";
+        else if (screen.equals("won") || screen.equals("gameOver")) newGame();
+        else if (allStopped() &amp;&amp; !cueBall().potted) {
+            charging = true;
+            power = 0;
+        }
+    } else if (action == UP) {
+        if (charging &amp;&amp; screen.equals("playing")) shoot();
+        charging = false;
+        power = 0;
+    }
+}</code></pre>
+  <p>A push starts to increase the power, but only when all the balls stopped. A release shoots. The power goes from 0 to 1 in 90 steps.</p>
+
+  <h2>Step 4: Two balls that hit</h2>
+  <p>This method makes two balls hit:</p>
+<pre><code class="language-java">// Two balls that touch: move them apart, and swap the part of their
+// speeds along the line between their centers (equal masses).
+private void collide(Ball a, Ball b) {
+    double dx = b.x - a.x, dy = b.y - a.y, distance = Math.hypot(dx, dy);
+    if (distance == 0 || distance &gt;= BALL_RADIUS * 2) return;
+    double nx = dx / distance, ny = dy / distance, overlap = (BALL_RADIUS * 2 - distance) / 2;
+    a.x -= nx * overlap;
+    a.y -= ny * overlap;
+    b.x += nx * overlap;
+    b.y += ny * overlap;
+    double closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+    if (closing &lt;= 0) return;   // already moving apart
+    tone(2200, 1500, 0.04, Sound.Wave.TRIANGLE, Math.min(0.35, closing * 0.04), 0);
+    a.vx -= closing * nx;
+    a.vy -= closing * ny;
+    b.vx += closing * nx;
+    b.vy += closing * ny;
+}</code></pre>
+  <ol>
+    <li>The vector <code>nx, ny</code> is the line between the two middles, with a length of 1.</li>
+    <li>The code moves the balls apart, half the overlap each.</li>
+    <li><code>closing</code> is the dot product of the difference of the speeds and the line. This is how fast the balls come near each other.</li>
+    <li>If the balls move apart, the code stops.</li>
+    <li>If not, the balls change the part of their speeds along the line. This is correct for two balls with the same mass.</li>
+  </ol>
+  <p>This method bounces a ball off the cushions:</p>
+<pre><code class="language-java">private void bounceOffCushions(Ball b) {
+    double hit = 0;
+    if (b.x &lt; BALL_RADIUS) {
+        b.x = BALL_RADIUS;
+        hit = Math.max(hit, -b.vx);
+        b.vx = Math.abs(b.vx);
+    } else if (b.x &gt; TABLE_W - BALL_RADIUS) {
+        b.x = TABLE_W - BALL_RADIUS;
+        hit = Math.max(hit, b.vx);
+        b.vx = -Math.abs(b.vx);
+    }
+    if (b.y &lt; BALL_RADIUS) {
+        b.y = BALL_RADIUS;
+        hit = Math.max(hit, -b.vy);
+        b.vy = Math.abs(b.vy);
+    } else if (b.y &gt; TABLE_H - BALL_RADIUS) {
+        b.y = TABLE_H - BALL_RADIUS;
+        hit = Math.max(hit, b.vy);
+        b.vy = -Math.abs(b.vy);
+    }
+    if (hit &gt; 0.5) tone(140, 90, 0.08, Sound.Wave.SINE, Math.min(0.3, hit * 0.03), 0);
+}</code></pre>
+  <p>The code puts the ball back on the table, and turns the speed into the table. The speed into the cushion sets how loud the thud is.</p>
+
+  <h2>Step 5: A step</h2>
+  <p>This method does one step:</p>
+<pre><code class="language-java">private void update() {
+    if (charging) power = Math.min(1, power + 1.0 / CHARGE_STEPS);
+    List&lt;Ball&gt; moving = balls.stream().filter(b -&gt; !b.potted).toList();
+    for (int half = 0; half &lt; 2; half++) {
+        for (Ball b : moving) {
+            b.x += b.vx / 2;
+            b.y += b.vy / 2;
+            bounceOffCushions(b);
+        }
+        for (int i = 0; i &lt; moving.size(); i++) for (int j = i + 1; j &lt; moving.size(); j++) collide(moving.get(i), moving.get(j));
+    }
+    for (Ball b : moving) {
+        b.vx *= FRICTION;
+        b.vy *= FRICTION;
+        if (Math.hypot(b.vx, b.vy) &lt; 0.05) {
+            b.vx = 0;
+            b.vy = 0;
+        }
+        if (screen.equals("playing")) checkPockets(b);
+    }
+    // A potted white ball comes back on its spot when everything has stopped.
+    if (cueBall().potted &amp;&amp; allStopped()) {
+        cueBall().potted = false;
+        cueBall().x = CUE_X;
+        cueBall().y = CUE_Y;
+    }
+}</code></pre>
+  <p>The balls move in two half steps. For this reason, two fast balls cannot go through each other. After each half step, the code examines each pair of balls one time. Friction keeps 98.5% of the speed in each step. A very slow ball stops. If the white ball goes into a pocket, it returns to its spot when all the balls stop.</p>
+
+  <h2>Step 6: The pockets</h2>
+  <p>This method finds if a ball goes into a pocket:</p>
+<pre><code class="language-java">private void checkPockets(Ball b) {
+    boolean in = false;
+    for (double[] p : POCKETS) if (Math.hypot(b.x - p[0], b.y - p[1]) &lt; POCKET_RADIUS) in = true;
+    if (!in) return;
+    b.potted = true;
+    b.vx = 0;
+    b.vy = 0;
+    tone(320, 110, 0.25, Sound.Wave.SINE, 0.3, 0);   // the clunk of a ball dropping in
+    if (b.number == 0) {
+        score = Math.max(0, score - 1);
+        tone(150, 140, 0.4, Sound.Wave.SQUARE, 0.08, 0.15);
+    } else if (b.number == 8) {
+        if (group != null &amp;&amp; ballsLeft(group) == 0) {
+            score += 10;
+            message = "You potted the 8 in " + shots + " shots!";
+            screen = "won";
+            double[] notes = {523, 659, 784, 1047};
+            for (int i = 0; i &lt; 4; i++) tone(notes[i], notes[i], i == 3 ? 0.6 : 0.15, Sound.Wave.TRIANGLE, 0.25, 0.3 + i * 0.15);
+        } else {
+            message = "The 8 went in too early.";
+            screen = "gameOver";
+        }
+    } else {
+        potted.add(b.number);
+        if (group == null) group = groupOf(b.number);   // the first ball decides
+        if (groupOf(b.number).equals(group)) score++;
+    }
+    showScore();
+}</code></pre>
+  <ul>
+    <li>The white ball costs one point.</li>
+    <li>The 8 wins if all the balls of your group are in the pockets. If not, you lose.</li>
+    <li>The first ball that you pot sets your group. Each ball of your group gives one point.</li>
+  </ul>
+  <p>This method counts the balls of a group on the table:</p>
+<pre><code class="language-java">private long ballsLeft(String whichGroup) {
+    return balls.stream().filter(b -&gt; !b.potted &amp;&amp; whichGroup.equals(groupOf(b.number))).count();
+}</code></pre>
+
+  <h2>Step 7: The aim line</h2>
+  <p>This method finds where the white ball stops:</p>
+<pre><code class="language-java">// Where the white ball goes: to the first ball it would touch, or to a cushion.
+private double[] aim(Ball cue, double nx, double ny) {
+    double distance = Double.MAX_VALUE;
+    if (nx &gt; 0) distance = Math.min(distance, (TABLE_W - BALL_RADIUS - cue.x) / nx);
+    else if (nx &lt; 0) distance = Math.min(distance, (BALL_RADIUS - cue.x) / nx);
+    if (ny &gt; 0) distance = Math.min(distance, (TABLE_H - BALL_RADIUS - cue.y) / ny);
+    else if (ny &lt; 0) distance = Math.min(distance, (BALL_RADIUS - cue.y) / ny);
+    int target = -1;
+    double reach = BALL_RADIUS * 2;
+    for (int i = 1; i &lt; balls.size(); i++) {
+        Ball b = balls.get(i);
+        if (b.potted) continue;
+        double fx = b.x - cue.x, fy = b.y - cue.y, along = fx * nx + fy * ny, beside = fx * fx + fy * fy - along * along;
+        if (along &lt;= 0 || beside &gt; reach * reach) continue;
+        double touch = along - Math.sqrt(reach * reach - beside);
+        if (touch &lt; distance) {
+            distance = touch;
+            target = i;
+        }
+    }
+    return new double[]{distance, target};
+}</code></pre>
+  <p>The code first finds the distance to the cushion in the direction of the aim. Then, for each ball, <code>along</code> is the distance along the aim, and <code>beside</code> is the square of the distance to the side. If the side distance is less than two radii, the white ball touches that ball. The Pythagorean theorem gives the distance to the touch. The nearest touch wins.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Hold the button for one second. Make sure that the cue moves back and the power bar fills.</li>
+    <li>Shoot into the rack. Make sure that the balls spread and slowly stop.</li>
+    <li>Pot a stripe first. Make sure that your group becomes Stripes.</li>
+    <li>Pot the white ball. Make sure that it returns to its spot when all the balls stop.</li>
+    <li>Pot the 8 too early. Make sure that you lose.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Pool.java</strong></p>
+{% raw %}<pre><code class="language-java">// Pool: a game of 8-ball for one player. The first ball you pot decides your
+// group: solids (1-7) or stripes (9-15). Pot all of your group, then the black
+// 8. Pot the 8 too early and you lose.
+//
+//   mouse        aim (the line shows where the white ball goes)
+//   hold button  build up power
+//   let go       shoot
+//   P            pause
+//
+// Green felt, shiny balls, and a cue stick that pulls back as you build up
+// power. The physics runs in two half steps of 1/120 second, so fast balls do
+// not pass through each other.
+
+import java.awt.*;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.*;
+
+public class Pool extends Game {
+    static final double TABLE_W = 800, TABLE_H = 400;
+    static final double STEP = 1 / 60.0;
+    static final double BALL_RADIUS = 10, POCKET_RADIUS = 22;
+    static final double FRICTION = 0.985;      // speed kept each step
+    static final double MAX_SPEED = 14;        // pixels a step at full power
+    static final int CHARGE_STEPS = 90;        // steps to build up full power
+    static final double CUE_X = 200, CUE_Y = 200;
+    static final int[] RACK = {1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 15, 7};
+    static final String[] COLORS = {"white", "#f2c500", "#1f4fd1", "#d42020", "#6a2c91", "#f07c00", "#138a36", "#7a1f1f", "black"};
+    static final double[][] POCKETS = {{0, 0}, {TABLE_W / 2, 0}, {TABLE_W, 0}, {0, TABLE_H}, {TABLE_W / 2, TABLE_H}, {TABLE_W, TABLE_H}};
+
+    static final class Ball {
+        final int number;
+        double x, y, vx, vy;
+        boolean potted;
+
+        Ball(int number, double x, double y) {
+            this.number = number;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    private String screen = "playing";   // playing, paused, won, gameOver
+    private boolean started = false, charging = false;
+    private final List&lt;Ball&gt; balls = new ArrayList&lt;&gt;();
+    private String group = null;          // null, "solids" or "stripes"
+    private int score = 0, shots = 0;
+    private String message = "";          // why the game ended
+    private double mouseX = TABLE_W / 2, mouseY = TABLE_H / 2, power = 0;
+    private final List&lt;Integer&gt; potted = new ArrayList&lt;&gt;();
+    private JLabel scoreLabel;
+    private PottedView pottedView;
+
+    public Pool() {
+        super("Pool");
+        frame.setSize(880, 720);
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; (screen.equals("playing") || screen.equals("paused")); }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected void onLeaveGame() { if (screen.equals("playing")) screen = "paused"; }
+
+    @Override protected JComponent buildGame() {
+        if (!started) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Pool"));
+        Table table = new Table();
+        card.add(table);
+        card.add(Ui.gap(10));
+        scoreLabel = Ui.label("", 16, Ui.TEXT, false);
+        card.add(scoreLabel);
+        card.add(Ui.gap(6));
+        pottedView = new PottedView();
+        card.add(pottedView);
+        card.add(Ui.gap(10));
+        card.add(Ui.button("New game", Ui.Style.DARK, () -&gt; {
+            newGame();
+            table.requestFocusInWindow();
+        }));
+        card.add(Ui.gap(12));
+        card.add(Ui.rules(List.of(
+            "Aim with the mouse: the dotted line shows where the white ball goes, and the little line where the ball it hits goes.",
+            "Hold the mouse button to build up power, and let go to shoot.",
+            "The first ball you pot decides your group: solids (1 to 7) or stripes (9 to 15).",
+            "Pot all of your group, then the black 8. Pot the 8 too early and you lose.",
+            "Potting the white ball costs a point. P pauses."), "How to play"));
+        showScore();
+        table.startLoop();
+        SwingUtilities.invokeLater(table::requestFocusInWindow);
+        return page.root();
+    }
+
+    // --- The game ----------------------------------------------------------------
+
+    private void newGame() {
+        balls.clear();
+        balls.add(new Ball(0, CUE_X, CUE_Y));
+        // The rack: a triangle of 15 balls, the 8 in the middle of the third row.
+        int index = 0;
+        for (int row = 0; row &lt; 5; row++) {
+            for (int col = 0; col &lt;= row; col++) {
+                double x = 580 + row * (BALL_RADIUS * 2 * 0.87 + 1), y = TABLE_H / 2 + (col - row / 2.0) * (BALL_RADIUS * 2 + 1);
+                balls.add(new Ball(RACK[index++], x, y));
+            }
+        }
+        group = null;
+        score = 0;
+        shots = 0;
+        potted.clear();
+        charging = false;
+        power = 0;
+        started = true;
+        screen = "playing";
+        showScore();
+    }
+
+    private void tone(double from, double to, double seconds, Sound.Wave wave, double loudness, double delay) {
+        if (loudness &gt;= 0.005) Sound.play(Sound.Tone.of(from, (int) (seconds * 1000), wave, loudness).to(to).delay((int) (delay * 1000)));
+    }
+
+    private Ball cueBall() { return balls.get(0); }
+
+    static String groupOf(int number) {
+        if (number &gt;= 1 &amp;&amp; number &lt;= 7) return "solids";
+        if (number &gt;= 9) return "stripes";
+        return null;   // the white ball and the 8
+    }
+
+    private boolean allStopped() { return balls.stream().allMatch(b -&gt; b.potted || (b.vx == 0 &amp;&amp; b.vy == 0)); }
+
+    private long ballsLeft(String whichGroup) {
+        return balls.stream().filter(b -&gt; !b.potted &amp;&amp; whichGroup.equals(groupOf(b.number))).count();
+    }
+
+    // The white ball goes towards the mouse, as fast as the power.
+    private void shoot() {
+        Ball cue = cueBall();
+        double dx = mouseX - cue.x, dy = mouseY - cue.y, distance = Math.hypot(dx, dy);
+        if (distance &gt; 0 &amp;&amp; power &gt; 0) {
+            cue.vx = dx / distance * power * MAX_SPEED;
+            cue.vy = dy / distance * power * MAX_SPEED;
+            shots++;
+            tone(900, 500, 0.05, Sound.Wave.TRIANGLE, 0.1 + power * 0.2, 0);   // the tip of the cue
+            showScore();
+        }
+        charging = false;
+        power = 0;
+    }
+
+    private void bounceOffCushions(Ball b) {
+        double hit = 0;
+        if (b.x &lt; BALL_RADIUS) {
+            b.x = BALL_RADIUS;
+            hit = Math.max(hit, -b.vx);
+            b.vx = Math.abs(b.vx);
+        } else if (b.x &gt; TABLE_W - BALL_RADIUS) {
+            b.x = TABLE_W - BALL_RADIUS;
+            hit = Math.max(hit, b.vx);
+            b.vx = -Math.abs(b.vx);
+        }
+        if (b.y &lt; BALL_RADIUS) {
+            b.y = BALL_RADIUS;
+            hit = Math.max(hit, -b.vy);
+            b.vy = Math.abs(b.vy);
+        } else if (b.y &gt; TABLE_H - BALL_RADIUS) {
+            b.y = TABLE_H - BALL_RADIUS;
+            hit = Math.max(hit, b.vy);
+            b.vy = -Math.abs(b.vy);
+        }
+        if (hit &gt; 0.5) tone(140, 90, 0.08, Sound.Wave.SINE, Math.min(0.3, hit * 0.03), 0);
+    }
+
+    // Two balls that touch: move them apart, and swap the part of their
+    // speeds along the line between their centers (equal masses).
+    private void collide(Ball a, Ball b) {
+        double dx = b.x - a.x, dy = b.y - a.y, distance = Math.hypot(dx, dy);
+        if (distance == 0 || distance &gt;= BALL_RADIUS * 2) return;
+        double nx = dx / distance, ny = dy / distance, overlap = (BALL_RADIUS * 2 - distance) / 2;
+        a.x -= nx * overlap;
+        a.y -= ny * overlap;
+        b.x += nx * overlap;
+        b.y += ny * overlap;
+        double closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (closing &lt;= 0) return;   // already moving apart
+        tone(2200, 1500, 0.04, Sound.Wave.TRIANGLE, Math.min(0.35, closing * 0.04), 0);
+        a.vx -= closing * nx;
+        a.vy -= closing * ny;
+        b.vx += closing * nx;
+        b.vy += closing * ny;
+    }
+
+    private void checkPockets(Ball b) {
+        boolean in = false;
+        for (double[] p : POCKETS) if (Math.hypot(b.x - p[0], b.y - p[1]) &lt; POCKET_RADIUS) in = true;
+        if (!in) return;
+        b.potted = true;
+        b.vx = 0;
+        b.vy = 0;
+        tone(320, 110, 0.25, Sound.Wave.SINE, 0.3, 0);   // the clunk of a ball dropping in
+        if (b.number == 0) {
+            score = Math.max(0, score - 1);
+            tone(150, 140, 0.4, Sound.Wave.SQUARE, 0.08, 0.15);
+        } else if (b.number == 8) {
+            if (group != null &amp;&amp; ballsLeft(group) == 0) {
+                score += 10;
+                message = "You potted the 8 in " + shots + " shots!";
+                screen = "won";
+                double[] notes = {523, 659, 784, 1047};
+                for (int i = 0; i &lt; 4; i++) tone(notes[i], notes[i], i == 3 ? 0.6 : 0.15, Sound.Wave.TRIANGLE, 0.25, 0.3 + i * 0.15);
+            } else {
+                message = "The 8 went in too early.";
+                screen = "gameOver";
+            }
+        } else {
+            potted.add(b.number);
+            if (group == null) group = groupOf(b.number);   // the first ball decides
+            if (groupOf(b.number).equals(group)) score++;
+        }
+        showScore();
+    }
+
+    private void update() {
+        if (charging) power = Math.min(1, power + 1.0 / CHARGE_STEPS);
+        List&lt;Ball&gt; moving = balls.stream().filter(b -&gt; !b.potted).toList();
+        for (int half = 0; half &lt; 2; half++) {
+            for (Ball b : moving) {
+                b.x += b.vx / 2;
+                b.y += b.vy / 2;
+                bounceOffCushions(b);
+            }
+            for (int i = 0; i &lt; moving.size(); i++) for (int j = i + 1; j &lt; moving.size(); j++) collide(moving.get(i), moving.get(j));
+        }
+        for (Ball b : moving) {
+            b.vx *= FRICTION;
+            b.vy *= FRICTION;
+            if (Math.hypot(b.vx, b.vy) &lt; 0.05) {
+                b.vx = 0;
+                b.vy = 0;
+            }
+            if (screen.equals("playing")) checkPockets(b);
+        }
+        // A potted white ball comes back on its spot when everything has stopped.
+        if (cueBall().potted &amp;&amp; allStopped()) {
+            cueBall().potted = false;
+            cueBall().x = CUE_X;
+            cueBall().y = CUE_Y;
+        }
+    }
+
+    private void showScore() {
+        if (scoreLabel == null) return;
+        String g = group == null ? "Pot any ball" : group.equals("solids") ? "Solids" : "Stripes";
+        scoreLabel.setText("Score " + score + "      Shots " + shots + "      Group: " + g);
+        pottedView.repaint();
+    }
+
+    static String colorOf(int number) { return COLORS[number &gt; 8 ? number - 8 : number]; }
+
+    // --- The table ---------------------------------------------------------------
+
+    final class Table extends CanvasView {
+        private double leftover = 0;
+
+        Table() {
+            super(TABLE_W, TABLE_H);
+        }
+
+        @Override protected void update(double dt) {
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                if (screen.equals("playing")) Pool.this.update();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onHover(double x, double y) {
+            mouseX = x;
+            mouseY = y;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            mouseX = x;
+            mouseY = y;
+            if (action == DOWN) {
+                requestFocusInWindow();
+                if (screen.equals("paused")) screen = "playing";
+                else if (screen.equals("won") || screen.equals("gameOver")) newGame();
+                else if (allStopped() &amp;&amp; !cueBall().potted) {
+                    charging = true;
+                    power = 0;
+                }
+            } else if (action == UP) {
+                if (charging &amp;&amp; screen.equals("playing")) shoot();
+                charging = false;
+                power = 0;
+            }
+        }
+
+        @Override protected void onKey(int code, boolean down) {
+            if (!down) return;
+            if (code == KeyEvent.VK_P) {
+                if (screen.equals("playing")) screen = "paused";
+                else if (screen.equals("paused")) screen = "playing";
+            } else if (code == KeyEvent.VK_ENTER &amp;&amp; (screen.equals("won") || screen.equals("gameOver"))) newGame();
+        }
+
+        private void text(Ctx ctx, String text, double x, double y, int size, String color) {
+            ctx.fillStyle(color);
+            ctx.font("bold " + size + "px Ubuntu, Arial");
+            ctx.textAlign("center");
+            ctx.fillText(text, x, y);
+        }
+
+        // A shiny ball with a shadow. Stripes are white with a colored band.
+        private void ball(Ctx ctx, Ball b) {
+            double x = b.x, y = b.y, r = BALL_RADIUS;
+            String color = colorOf(b.number);
+            ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+            ctx.beginPath();
+            ctx.arc(x + 2.5, y + 3, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle(b.number &gt;= 9 || b.number == 0 ? "#f7f3e8" : color);
+            ctx.fill();
+            if (b.number &gt;= 9) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(x - r, y - r / 2, r * 2, r);
+                ctx.clip();
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fillStyle(color);
+                ctx.fill();
+                ctx.restore();
+            }
+            if (b.number &gt; 0) {
+                ctx.fillStyle("#f7f3e8");
+                ctx.beginPath();
+                ctx.arc(x, y, r * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("#111111");
+                ctx.font("bold 7px Arial");
+                ctx.textAlign("center");
+                ctx.textBaseline("middle");
+                ctx.fillText(String.valueOf(b.number), x, y + 0.5);
+                ctx.textBaseline("alphabetic");
+            }
+            Ctx.Gradient shine = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, 0, x, y, r);
+            shine.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+            shine.addColorStop(0.3, "rgba(255, 255, 255, 0.1)");
+            shine.addColorStop(1, "rgba(0, 0, 0, 0.3)");
+            ctx.fillStyle(shine);
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        private void table(Ctx ctx) {
+            Ctx.Gradient felt = ctx.createRadialGradient(TABLE_W / 2, TABLE_H / 2, 60, TABLE_W / 2, TABLE_H / 2, TABLE_W * 0.6);
+            felt.addColorStop(0, "#2f8a5b");
+            felt.addColorStop(1, "#1b5a3a");
+            ctx.fillStyle(felt);
+            ctx.fillRect(0, 0, TABLE_W, TABLE_H);
+            // The cushions throw a little shadow on the felt.
+            double[][] bands = {{0, 0, TABLE_W, 10, 0, 0, 0, 10}, {0, TABLE_H - 10, TABLE_W, 10, 0, TABLE_H, 0, TABLE_H - 10},
+                {0, 0, 10, TABLE_H, 0, 0, 10, 0}, {TABLE_W - 10, 0, 10, TABLE_H, TABLE_W, 0, TABLE_W - 10, 0}};
+            for (double[] c : bands) {
+                Ctx.Gradient band = ctx.createLinearGradient(c[4], c[5], c[6], c[7]);
+                band.addColorStop(0, "rgba(0, 0, 0, 0.45)");
+                band.addColorStop(1, "rgba(0, 0, 0, 0)");
+                ctx.fillStyle(band);
+                ctx.fillRect(c[0], c[1], c[2], c[3]);
+            }
+            // The head string and the foot spot.
+            ctx.strokeStyle("rgba(255, 255, 255, 0.12)");
+            ctx.lineWidth(1);
+            ctx.beginPath();
+            ctx.moveTo(CUE_X, 12);
+            ctx.lineTo(CUE_X, TABLE_H - 12);
+            ctx.stroke();
+            ctx.fillStyle("rgba(255, 255, 255, 0.25)");
+            ctx.beginPath();
+            ctx.arc(580, TABLE_H / 2, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            for (double[] p : POCKETS) {
+                Ctx.Gradient hole = ctx.createRadialGradient(p[0], p[1], 4, p[0], p[1], POCKET_RADIUS);
+                hole.addColorStop(0, "#000000");
+                hole.addColorStop(0.75, "#0b0b0b");
+                hole.addColorStop(1, "#2a1a10");
+                ctx.fillStyle(hole);
+                ctx.beginPath();
+                ctx.arc(p[0], p[1], POCKET_RADIUS, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle("#5a3a22");
+                ctx.lineWidth(3);
+                ctx.stroke();
+            }
+        }
+
+        // Where the white ball goes: to the first ball it would touch, or to a cushion.
+        private double[] aim(Ball cue, double nx, double ny) {
+            double distance = Double.MAX_VALUE;
+            if (nx &gt; 0) distance = Math.min(distance, (TABLE_W - BALL_RADIUS - cue.x) / nx);
+            else if (nx &lt; 0) distance = Math.min(distance, (BALL_RADIUS - cue.x) / nx);
+            if (ny &gt; 0) distance = Math.min(distance, (TABLE_H - BALL_RADIUS - cue.y) / ny);
+            else if (ny &lt; 0) distance = Math.min(distance, (BALL_RADIUS - cue.y) / ny);
+            int target = -1;
+            double reach = BALL_RADIUS * 2;
+            for (int i = 1; i &lt; balls.size(); i++) {
+                Ball b = balls.get(i);
+                if (b.potted) continue;
+                double fx = b.x - cue.x, fy = b.y - cue.y, along = fx * nx + fy * ny, beside = fx * fx + fy * fy - along * along;
+                if (along &lt;= 0 || beside &gt; reach * reach) continue;
+                double touch = along - Math.sqrt(reach * reach - beside);
+                if (touch &lt; distance) {
+                    distance = touch;
+                    target = i;
+                }
+            }
+            return new double[]{distance, target};
+        }
+
+        private void drawAim(Ctx ctx, Ball cue, double nx, double ny) {
+            double[] result = aim(cue, nx, ny);
+            double gx = cue.x + nx * result[0], gy = cue.y + ny * result[0];
+            ctx.strokeStyle("rgba(255, 255, 255, 0.55)");
+            ctx.lineWidth(1.5);
+            ctx.setLineDash(4, 6);
+            ctx.beginPath();
+            ctx.moveTo(cue.x, cue.y);
+            ctx.lineTo(gx, gy);
+            ctx.stroke();
+            ctx.setLineDash();
+            // A ghost ball where the white ball will touch.
+            ctx.beginPath();
+            ctx.arc(gx, gy, BALL_RADIUS, 0, Math.PI * 2);
+            ctx.stroke();
+            if (result[1] &gt;= 0) {
+                // The way the ball it hits goes: along the line between the centers.
+                Ball t = balls.get((int) result[1]);
+                double tx = t.x - gx, ty = t.y - gy, length = Math.max(1e-9, Math.hypot(tx, ty));
+                ctx.strokeStyle("rgba(255, 230, 150, 0.8)");
+                ctx.beginPath();
+                ctx.moveTo(t.x, t.y);
+                ctx.lineTo(t.x + tx / length * 45, t.y + ty / length * 45);
+                ctx.stroke();
+            }
+        }
+
+        // The cue: it pulls back from the ball as the power builds up.
+        private void cue(Ctx ctx, Ball cue, double nx, double ny) {
+            double gap = BALL_RADIUS + 6 + power * 50;
+            double tipX = cue.x - nx * gap, tipY = cue.y - ny * gap, buttX = tipX - nx * 320, buttY = tipY - ny * 320;
+            ctx.lineCap("round");
+            ctx.strokeStyle("rgba(0, 0, 0, 0.3)");
+            ctx.lineWidth(7);
+            ctx.beginPath();
+            ctx.moveTo(tipX + 4, tipY + 5);
+            ctx.lineTo(buttX + 4, buttY + 5);
+            ctx.stroke();
+            Ctx.Gradient wood = ctx.createLinearGradient(tipX, tipY, buttX, buttY);
+            wood.addColorStop(0, "#f1dcae");
+            wood.addColorStop(0.6, "#c89a5a");
+            wood.addColorStop(0.62, "#3b2414");
+            wood.addColorStop(1, "#24160c");
+            ctx.strokeStyle(wood);
+            ctx.lineWidth(6);
+            ctx.beginPath();
+            ctx.moveTo(tipX - nx * 6, tipY - ny * 6);
+            ctx.lineTo(buttX, buttY);
+            ctx.stroke();
+            ctx.lineWidth(5);
+            ctx.strokeStyle("#f7f3e8");
+            ctx.beginPath();
+            ctx.moveTo(tipX - nx * 2, tipY - ny * 2);
+            ctx.lineTo(tipX - nx * 6, tipY - ny * 6);
+            ctx.stroke();
+            ctx.strokeStyle("#3a6fb0");
+            ctx.beginPath();
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tipX - nx * 2, tipY - ny * 2);
+            ctx.stroke();
+            ctx.lineCap("butt");
+        }
+
+        private void powerBar(Ctx ctx) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+            ctx.beginPath();
+            ctx.roundRect(24, TABLE_H - 32, 160, 12, 6);
+            ctx.fill();
+            if (power &gt; 0) {
+                Ctx.Gradient bar = ctx.createLinearGradient(24, 0, 184, 0);
+                bar.addColorStop(0, "#7ddc6a");
+                bar.addColorStop(0.6, "#f2c500");
+                bar.addColorStop(1, "#e53935");
+                ctx.fillStyle(bar);
+                ctx.beginPath();
+                ctx.roundRect(24, TABLE_H - 32, 160 * power, 12, 6);
+                ctx.fill();
+            }
+            ctx.fillStyle("rgba(255, 255, 255, 0.7)");
+            ctx.font("bold 12px Ubuntu, Arial");
+            ctx.textAlign("left");
+            ctx.fillText("Power", 24, TABLE_H - 38);
+        }
+
+        private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+            ctx.fillStyle("rgba(10, 30, 20, 0.7)");
+            ctx.fillRect(0, 0, TABLE_W, TABLE_H);
+            text(ctx, title, TABLE_W / 2, TABLE_H / 2 - 50, 40, "#e8b455");
+            for (int i = 0; i &lt; lines.size(); i++) text(ctx, lines.get(i), TABLE_W / 2, TABLE_H / 2 + i * 28, 17, "rgba(255, 255, 255, 0.9)");
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            table(ctx);
+            for (Ball b : balls) if (!b.potted) ball(ctx, b);
+            switch (screen) {
+                case "playing" -&gt; {
+                    Ball cue = cueBall();
+                    if (allStopped() &amp;&amp; !cue.potted) {
+                        double dx = mouseX - cue.x, dy = mouseY - cue.y, distance = Math.max(1e-9, Math.hypot(dx, dy));
+                        drawAim(ctx, cue, dx / distance, dy / distance);
+                        cue(ctx, cue, dx / distance, dy / distance);
+                        powerBar(ctx);
+                    }
+                }
+                case "paused" -&gt; message(ctx, "Pause", List.of("Click or press P to go on"));
+                case "won" -&gt; message(ctx, "You win!", List.of(message, "Score: " + score, "Click to play again"));
+                case "gameOver" -&gt; message(ctx, "Game over", List.of(message, "Click to play again"));
+                default -&gt; { }
+            }
+        }
+    }
+
+    // The balls you have potted, in order, as small chips.
+    final class PottedView extends JComponent {
+        PottedView() {
+            setAlignmentX(Component.CENTER_ALIGNMENT);
+        }
+
+        @Override public Dimension getPreferredSize() { return new Dimension(400, 30); }
+
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, 30); }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Ui.smooth(g0);
+            int size = 24, gap = 4, x = (getWidth() - potted.size() * (size + gap)) / 2;
+            for (int number : potted) {
+                Color color = Ctx.Css.color(colorOf(number));
+                g.setColor(number &gt;= 9 ? new Color(0xf7f3e8) : color);
+                g.fillOval(x, 2, size, size);
+                if (number &gt;= 9) {
+                    g.setColor(color);
+                    g.fillRect(x + 1, 2 + size / 4, size - 2, size / 2);
+                }
+                g.setColor(new Color(0xf7f3e8));
+                g.fillOval(x + size / 4, 2 + size / 4, size / 2, size / 2);
+                g.setColor(Color.BLACK);
+                g.setFont(Ui.font(9, true));
+                Ui.centerText(g, String.valueOf(number), x + size / 2.0, 2 + size / 2.0);
+                g.setColor(new Color(0, 0, 0, 80));
+                g.drawOval(x, 2, size, size);
+                x += size + gap;
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Pool().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a computer player that takes turns with you.</li>
+    <li>Add spin, with a click above or below the middle of the white ball.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/pool/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/pool/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

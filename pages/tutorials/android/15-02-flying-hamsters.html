@@ -1,0 +1,614 @@
+---
+layout: default
+title: "Flying Hamsters"
+permalink: /tutorials/android/flying-hamsters/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, screen saver, Saver.kt, scene, depth, painter's algorithm, wrap around, hamster ball, layers, back and front, legs that run, sin, ellipse, SharedPreferences, settings]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Flying Hamsters</h1>
+<p>This is a screensaver. Syrian hamsters run in clear hamster balls that fly across a night sky. Seeds and pieces of carrot fly with them. The hamsters far away are smaller and slower. The code draws them first, so the near hamsters fly in front. For this reason, the sky looks deep.</p>
+  <p>The app is almost the same as <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It uses the same screensaver kit, <code>Saver.kt</code>, and the same flight. It is also a screen saver for the phone. Only the drawings are different. That tutorial explains the kit and the screen saver of the phone.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/flying-hamsters/app.webp" alt="Flying Hamsters" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.flyinghamsters</code> and the app name <strong>Flying Hamsters</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.flyinghamsters</code>.</p>
+
+  <h2>Step 2: The app and the dream</h2>
+  <p>These classes make the app and the screen saver of the phone:</p>
+<pre><code class="language-kotlin">class MainActivity : SaverActivity() {
+    override val saverName = "Flying Hamsters"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Start screensaver shows the hamsters on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Hamsters(prefs)</code></pre>
+<pre><code class="language-kotlin">/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Hamsters(getSharedPreferences("app", MODE_PRIVATE))
+}</code></pre>
+  <p>The two classes make the same scene, <code>Hamsters</code>, with the same settings. Add the <code>service</code> for the dream to the manifest, as in <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    val box = CheckBox(this).apply {
+        text = "Treats"
+        isChecked = prefs.getBoolean("treats", true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("treats", on).apply(); showPage() }
+    }
+    card.addView(row(Gravity.CENTER,
+        select(COUNTS, COUNTS.indexOf(prefs.getInt("count", 12).toString()).coerceAtLeast(0)) {
+            prefs.edit().putInt("count", COUNTS[it].toInt()).apply(); showPage()
+        }.margins(0, 0, 6, 0),
+        select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+        box,
+    ).margins(0, 14, 0, 0))
+}</code></pre>
+  <p>The settings are the number of hamsters, the speed, and the treats. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 3: The flyers</h2>
+  <p>This class is a hamster or a treat:</p>
+<pre><code class="language-kotlin">class Flyer(val main: Boolean, var x: Double, var y: Double) {
+    var depth = 0.45 + Random.nextDouble() * 0.55        // 1 is near, smaller is far away
+    var phase = Random.nextDouble() * Math.PI * 2        // where in its bob it is
+    var spin = (Random.nextDouble() - 0.5) * 2           // an item turns as it flies
+    var color = BALLS[Random.nextInt(BALLS.size)]
+    var treat = listOf("sunflower", "pumpkin", "carrot")[Random.nextInt(3)]
+}</code></pre>
+  <p>The depth is from 0.45, far away, to 1, near. The phase is where the flyer is in its bob and its run. This function makes the flyers for a size:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    scale = minOf(w, h) / 430.0
+    stars.clear()
+    repeat(STAR_COUNT) { stars += doubleArrayOf(Random.nextDouble() * w, Random.nextDouble() * h, 0.4 + Random.nextDouble() * 1.2, Random.nextDouble() * 6.3) }
+    flyers.clear()
+    repeat(count) { flyers += Flyer(true, Random.nextDouble() * w, Random.nextDouble() * h) }
+    if (withItems) repeat(Math.round(count * 0.6).toInt()) { flyers += Flyer(false, Random.nextDouble() * w, Random.nextDouble() * h) }
+    // Far away first, so the near flyers are drawn in front of them.
+    flyers.sortBy { it.depth }
+}</code></pre>
+  <p>The code sorts the flyers by depth, far away first. For this reason, the near flyers are in front. This is the painter's algorithm.</p>
+
+  <h2>Step 4: Fly</h2>
+  <p>This function moves the flyers:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    val s0 = BASE_SPEED * scale * speed
+    for (f in flyers) {
+        val s = s0 * f.depth * (if (f.main) 1.0 else 0.85)
+        f.x += DIR_X * s * dt
+        f.y += DIR_Y * s * dt
+        f.phase += dt * (2 + speed)
+        wrap(f)
+    }
+}</code></pre>
+  <p>All the flyers go down and to the left. A far flyer is slower. This function moves a flyer back on the screen:</p>
+<pre><code class="language-kotlin">// A flyer that leaves at the left or the bottom comes back at the top or
+// the right, at a random place, so they never fly in a fixed pattern.
+private fun wrap(f: Flyer) {
+    val margin = 90 * scale
+    if (f.x &gt; -margin &amp;&amp; f.y &lt; h + margin) return
+    if (Random.nextDouble() &lt; w / (w + h)) {
+        f.x = Random.nextDouble() * (w + margin)
+        f.y = -margin
+    } else {
+        f.x = w + margin
+        f.y = Random.nextDouble() * h - margin
+    }
+}</code></pre>
+  <p>A flyer that goes out at the left or the bottom comes in again at the top or the right, at a random place. For this reason, the flyers never fly in a fixed pattern.</p>
+
+  <h2>Step 5: A hamster in a ball</h2>
+  <p>This function draws a hamster in its ball:</p>
+<pre><code class="language-kotlin">private fun drawHamster(ctx: Ctx, f: Flyer, time: Double) {
+    val bob = Math.sin(f.phase) * 4
+    val run = f.phase * 5;                        // the legs move fast
+    ctx.save()
+    ctx.translate(f.x, f.y + bob * scale)
+    ctx.scale(scale * f.depth * 0.85, scale * f.depth * 0.85)
+
+    // A soft shadow far behind, so it seems to float.
+    ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+    ctx.beginPath()
+    ctx.ellipse(8, 72, 40, 7, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // The back of the ball: a light tint of its color.
+    ctx.fillStyle = tint(f.color, 0.16)
+    ctx.beginPath()
+    ctx.arc(0, 0, 58, 0, Math.PI * 2)
+    ctx.fill()
+
+    // The hamster sits low in the ball and leans forward as it runs.
+    ctx.save()
+    ctx.translate(2, 16 + Math.abs(Math.sin(run)) * -2)
+    ctx.rotate(-0.08)
+    drawHamsterBody(ctx, run)
+    ctx.restore()
+
+    // The front of the ball: air slots that turn as the ball rolls, a rim
+    // and a shine.
+    val roll = -f.phase * 1.6
+    ctx.strokeStyle = tint(f.color, 0.55)
+    ctx.lineWidth = 3
+    ctx.lineCap = "round"
+    for (i in 0 until 8) {
+        val angle = roll + (i / 8.0) * Math.PI * 2
+        ctx.beginPath()
+        ctx.arc(0, 0, 50, angle, angle + 0.28)
+        ctx.stroke()
+    }
+    ctx.lineCap = "butt"
+    ctx.strokeStyle = tint(f.color, 0.85)
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(0, 0, 58, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.6)"
+    ctx.lineWidth = 5
+    ctx.lineCap = "round"
+    ctx.beginPath()
+    ctx.arc(0, 0, 47, Math.PI * 1.08, Math.PI * 1.38)
+    ctx.stroke()
+    ctx.lineCap = "butt"
+
+    ctx.restore()
+}</code></pre>
+  <p>The code draws the ball in two layers, with the hamster between them:</p>
+  <ol>
+    <li>The back of the ball is a light tint of its color.</li>
+    <li>The hamster sits low in the ball, and leans forward as it runs.</li>
+    <li>The front of the ball has eight air slots, a rim and a shine. The slots turn with the phase, so the ball rolls.</li>
+  </ol>
+  <p>This function draws the hamster:</p>
+<pre><code class="language-kotlin">// The hamster itself, facing left: golden fur with a cream belly and the
+// full cheeks of a Syrian hamster.
+private fun drawHamsterBody(ctx: Ctx, run: Double) {
+    val fur = "#d98c3a"
+    val cream = "#f7e6c8"
+    val pink = "#f0a3a3"
+    val step = Math.sin(run) * 7
+
+    // The legs on the far side, a little darker, behind the body.
+    ctx.fillStyle = "#d98585"
+    ctx.beginPath()
+    ctx.ellipse(-14 - step, 27, 5, 3.5, 0, 0, Math.PI * 2)
+    ctx.ellipse(18 + step, 27, 5.5, 3.5, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Body: round, darker along the back.
+    val body = ctx.createLinearGradient(0, -22, 0, 24)
+    body.addColorStop(0, "#b8702b")
+    body.addColorStop(0.45, fur)
+    body.addColorStop(1, "#e7a85a")
+    ctx.fillStyle = body
+    ctx.beginPath()
+    ctx.ellipse(6, 4, 32, 24, 0, 0, Math.PI * 2)
+    ctx.fill()
+    // A short tail, hardly visible.
+    ctx.fillStyle = pink
+    ctx.beginPath()
+    ctx.ellipse(37, 6, 3.5, 2.5, 0.3, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = cream
+    ctx.beginPath()
+    ctx.ellipse(2, 16, 23, 11, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Head, with the cheek pouches.
+    ctx.fillStyle = fur
+    ctx.beginPath()
+    ctx.arc(-22, -4, 19, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = cream
+    ctx.beginPath()
+    ctx.ellipse(-28, 6, 13, 10, -0.2, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(-37, 0, 7, 6, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Ears: round, with pink inside.
+    for ((x, y) in listOf(Pair(-10, -21), Pair(-25, -22))) {
+        ctx.fillStyle = "#c27a32"
+        ctx.beginPath()
+        ctx.arc(x, y, 7, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = pink
+        ctx.beginPath()
+        ctx.arc(x - 0.5, y + 0.5, 4, 0, Math.PI * 2)
+        ctx.fill()
+    }
+
+    // Eye, with a small light in it, and the nose.
+    ctx.fillStyle = "#1c1210"
+    ctx.beginPath()
+    ctx.arc(-30, -8, 3.6, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = "#ffffff"
+    ctx.beginPath()
+    ctx.arc(-31.2, -9.3, 1.2, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = "#e57f8a"
+    ctx.beginPath()
+    ctx.arc(-43, -2, 2.4, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Whiskers.
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.7)"
+    ctx.lineWidth = 0.8
+    ctx.beginPath()
+    for (dy in listOf(-4, 0, 4)) {
+        ctx.moveTo(-40, -1)
+        ctx.lineTo(-54, -1 + dy * 1.6)
+    }
+    ctx.stroke()
+
+    // The legs on the near side, in front, moving the other way.
+    ctx.fillStyle = pink
+    ctx.beginPath()
+    ctx.ellipse(-18 + step, 28, 5, 3.5, 0, 0, Math.PI * 2)
+    ctx.ellipse(14 - step, 28, 5.5, 3.5, 0, 0, Math.PI * 2)
+    ctx.fill()
+}</code></pre>
+  <p><code>step</code> is <code>sin</code> of the run. The legs on the far side move with <code>-step</code>, and the legs on the near side move with <code>+step</code>. For this reason, the legs move in turns, as when a hamster runs. The cream cheeks show the full cheek pouches of a Syrian hamster.</p>
+
+  <h2>Step 6: Test the app</h2>
+  <ul>
+    <li>Make sure that the hamsters in the preview run and the balls roll.</li>
+    <li>Tap Start screensaver. Make sure that the hamsters fill the screen.</li>
+    <li>Push Back. Make sure that the page shows again.</li>
+    <li>Turn off the treats. Make sure that only hamsters fly.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/flyinghamsters/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.flyinghamsters
+
+// Flying Hamsters: a screensaver. Syrian hamsters run in clear hamster balls
+// that fly across a night sky, with seeds and carrot among them. The hamsters
+// far away are smaller, slower and drawn first, so the near ones fly in
+// front: that makes the sky look deep.
+
+import android.content.SharedPreferences
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Flying Hamsters"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Start screensaver shows the hamsters on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Hamsters(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Treats"
+            isChecked = prefs.getBoolean("treats", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("treats", on).apply(); showPage() }
+        }
+        card.addView(row(Gravity.CENTER,
+            select(COUNTS, COUNTS.indexOf(prefs.getInt("count", 12).toString()).coerceAtLeast(0)) {
+                prefs.edit().putInt("count", COUNTS[it].toInt()).apply(); showPage()
+            }.margins(0, 0, 6, 0),
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            box,
+        ).margins(0, 14, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Hamsters(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Flyer(val main: Boolean, var x: Double, var y: Double) {
+    var depth = 0.45 + Random.nextDouble() * 0.55        // 1 is near, smaller is far away
+    var phase = Random.nextDouble() * Math.PI * 2        // where in its bob it is
+    var spin = (Random.nextDouble() - 0.5) * 2           // an item turns as it flies
+    var color = BALLS[Random.nextInt(BALLS.size)]
+    var treat = listOf("sunflower", "pumpkin", "carrot")[Random.nextInt(3)]
+}
+
+class Hamsters(prefs: SharedPreferences) : SaverScene() {
+    private val count = prefs.getInt("count", 12)
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val withItems = prefs.getBoolean("treats", true)
+    private var scale = 1.0
+    private val stars = mutableListOf&lt;DoubleArray&gt;()      // x, y, r, phase
+    private val flyers = mutableListOf&lt;Flyer&gt;()
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        scale = minOf(w, h) / 430.0
+        stars.clear()
+        repeat(STAR_COUNT) { stars += doubleArrayOf(Random.nextDouble() * w, Random.nextDouble() * h, 0.4 + Random.nextDouble() * 1.2, Random.nextDouble() * 6.3) }
+        flyers.clear()
+        repeat(count) { flyers += Flyer(true, Random.nextDouble() * w, Random.nextDouble() * h) }
+        if (withItems) repeat(Math.round(count * 0.6).toInt()) { flyers += Flyer(false, Random.nextDouble() * w, Random.nextDouble() * h) }
+        // Far away first, so the near flyers are drawn in front of them.
+        flyers.sortBy { it.depth }
+    }
+
+    // A flyer that leaves at the left or the bottom comes back at the top or
+    // the right, at a random place, so they never fly in a fixed pattern.
+    private fun wrap(f: Flyer) {
+        val margin = 90 * scale
+        if (f.x &gt; -margin &amp;&amp; f.y &lt; h + margin) return
+        if (Random.nextDouble() &lt; w / (w + h)) {
+            f.x = Random.nextDouble() * (w + margin)
+            f.y = -margin
+        } else {
+            f.x = w + margin
+            f.y = Random.nextDouble() * h - margin
+        }
+    }
+
+    override fun update(dt: Float, time: Float) {
+        val s0 = BASE_SPEED * scale * speed
+        for (f in flyers) {
+            val s = s0 * f.depth * (if (f.main) 1.0 else 0.85)
+            f.x += DIR_X * s * dt
+            f.y += DIR_Y * s * dt
+            f.phase += dt * (2 + speed)
+            wrap(f)
+        }
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val sky = ctx.createLinearGradient(0, 0, 0, h)
+        sky.addColorStop(0, "#050a1f")
+        sky.addColorStop(1, "#1b2b5e")
+        ctx.fillStyle = sky
+        ctx.fillRect(0, 0, w, h)
+        ctx.fillStyle = "#ffffff"
+        for (star in stars) {
+            // Each star twinkles slowly at its own pace.
+            ctx.globalAlpha = 0.45 + 0.4 * Math.sin(time * 1.3 + star[3])
+            ctx.beginPath()
+            ctx.arc(star[0], star[1], star[2], 0, Math.PI * 2)
+            ctx.fill()
+        }
+        ctx.globalAlpha = 1
+        for (f in flyers) {
+            if (f.main) drawHamster(ctx, f, time.toDouble()) else drawTreat(ctx, f)
+        }
+    }
+
+    // A color from the list, with this opacity.
+    private fun tint(hex: String, alpha: Double): String {
+        val n = hex.substring(1).toInt(16)
+        return "rgba(${n shr 16},${(n shr 8) and 255},${n and 255},$alpha)"
+    }
+
+    private fun drawHamster(ctx: Ctx, f: Flyer, time: Double) {
+        val bob = Math.sin(f.phase) * 4
+        val run = f.phase * 5;                        // the legs move fast
+        ctx.save()
+        ctx.translate(f.x, f.y + bob * scale)
+        ctx.scale(scale * f.depth * 0.85, scale * f.depth * 0.85)
+
+        // A soft shadow far behind, so it seems to float.
+        ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+        ctx.beginPath()
+        ctx.ellipse(8, 72, 40, 7, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // The back of the ball: a light tint of its color.
+        ctx.fillStyle = tint(f.color, 0.16)
+        ctx.beginPath()
+        ctx.arc(0, 0, 58, 0, Math.PI * 2)
+        ctx.fill()
+
+        // The hamster sits low in the ball and leans forward as it runs.
+        ctx.save()
+        ctx.translate(2, 16 + Math.abs(Math.sin(run)) * -2)
+        ctx.rotate(-0.08)
+        drawHamsterBody(ctx, run)
+        ctx.restore()
+
+        // The front of the ball: air slots that turn as the ball rolls, a rim
+        // and a shine.
+        val roll = -f.phase * 1.6
+        ctx.strokeStyle = tint(f.color, 0.55)
+        ctx.lineWidth = 3
+        ctx.lineCap = "round"
+        for (i in 0 until 8) {
+            val angle = roll + (i / 8.0) * Math.PI * 2
+            ctx.beginPath()
+            ctx.arc(0, 0, 50, angle, angle + 0.28)
+            ctx.stroke()
+        }
+        ctx.lineCap = "butt"
+        ctx.strokeStyle = tint(f.color, 0.85)
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.arc(0, 0, 58, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.6)"
+        ctx.lineWidth = 5
+        ctx.lineCap = "round"
+        ctx.beginPath()
+        ctx.arc(0, 0, 47, Math.PI * 1.08, Math.PI * 1.38)
+        ctx.stroke()
+        ctx.lineCap = "butt"
+
+        ctx.restore()
+    }
+
+    // The hamster itself, facing left: golden fur with a cream belly and the
+    // full cheeks of a Syrian hamster.
+    private fun drawHamsterBody(ctx: Ctx, run: Double) {
+        val fur = "#d98c3a"
+        val cream = "#f7e6c8"
+        val pink = "#f0a3a3"
+        val step = Math.sin(run) * 7
+
+        // The legs on the far side, a little darker, behind the body.
+        ctx.fillStyle = "#d98585"
+        ctx.beginPath()
+        ctx.ellipse(-14 - step, 27, 5, 3.5, 0, 0, Math.PI * 2)
+        ctx.ellipse(18 + step, 27, 5.5, 3.5, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Body: round, darker along the back.
+        val body = ctx.createLinearGradient(0, -22, 0, 24)
+        body.addColorStop(0, "#b8702b")
+        body.addColorStop(0.45, fur)
+        body.addColorStop(1, "#e7a85a")
+        ctx.fillStyle = body
+        ctx.beginPath()
+        ctx.ellipse(6, 4, 32, 24, 0, 0, Math.PI * 2)
+        ctx.fill()
+        // A short tail, hardly visible.
+        ctx.fillStyle = pink
+        ctx.beginPath()
+        ctx.ellipse(37, 6, 3.5, 2.5, 0.3, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = cream
+        ctx.beginPath()
+        ctx.ellipse(2, 16, 23, 11, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Head, with the cheek pouches.
+        ctx.fillStyle = fur
+        ctx.beginPath()
+        ctx.arc(-22, -4, 19, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = cream
+        ctx.beginPath()
+        ctx.ellipse(-28, 6, 13, 10, -0.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.ellipse(-37, 0, 7, 6, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Ears: round, with pink inside.
+        for ((x, y) in listOf(Pair(-10, -21), Pair(-25, -22))) {
+            ctx.fillStyle = "#c27a32"
+            ctx.beginPath()
+            ctx.arc(x, y, 7, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.fillStyle = pink
+            ctx.beginPath()
+            ctx.arc(x - 0.5, y + 0.5, 4, 0, Math.PI * 2)
+            ctx.fill()
+        }
+
+        // Eye, with a small light in it, and the nose.
+        ctx.fillStyle = "#1c1210"
+        ctx.beginPath()
+        ctx.arc(-30, -8, 3.6, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = "#ffffff"
+        ctx.beginPath()
+        ctx.arc(-31.2, -9.3, 1.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = "#e57f8a"
+        ctx.beginPath()
+        ctx.arc(-43, -2, 2.4, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Whiskers.
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.7)"
+        ctx.lineWidth = 0.8
+        ctx.beginPath()
+        for (dy in listOf(-4, 0, 4)) {
+            ctx.moveTo(-40, -1)
+            ctx.lineTo(-54, -1 + dy * 1.6)
+        }
+        ctx.stroke()
+
+        // The legs on the near side, in front, moving the other way.
+        ctx.fillStyle = pink
+        ctx.beginPath()
+        ctx.ellipse(-18 + step, 28, 5, 3.5, 0, 0, Math.PI * 2)
+        ctx.ellipse(14 - step, 28, 5.5, 3.5, 0, 0, Math.PI * 2)
+        ctx.fill()
+    }
+
+    // A treat, turning slowly: a sunflower seed, a pumpkin seed or a slice of carrot.
+    private fun drawTreat(ctx: Ctx, f: Flyer) {
+        ctx.save()
+        ctx.translate(f.x, f.y)
+        ctx.scale(scale * f.depth * 0.8, scale * f.depth * 0.8)
+        ctx.rotate(f.phase * f.spin * 0.3)
+        if (f.treat == "carrot") {
+            ctx.fillStyle = "#f07f22"
+            ctx.beginPath()
+            ctx.arc(0, 0, 13, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.strokeStyle = "#f8a24c"
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.arc(0, 0, 8, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.fillStyle = "#fbc27c"
+            ctx.beginPath()
+            ctx.arc(0, 0, 3, 0, Math.PI * 2)
+            ctx.fill()
+        } else if (f.treat == "pumpkin") {
+            ctx.fillStyle = "#e9e3c4"
+            seedPath(ctx, 10.0, 17.0)
+            ctx.fill()
+            ctx.fillStyle = "#9fbf6a"
+            seedPath(ctx, 7.0, 13.0)
+            ctx.fill()
+        } else {
+            // A sunflower seed: black, with grey stripes along it.
+            ctx.fillStyle = "#26231f"
+            seedPath(ctx, 8.0, 18.0)
+            ctx.fill()
+            ctx.save()
+            seedPath(ctx, 8.0, 18.0)
+            ctx.clip()
+            ctx.strokeStyle = "#c9c4b8"
+            ctx.lineWidth = 1
+            for (x in listOf(-3.5, 3.5)) {
+                ctx.beginPath()
+                ctx.moveTo(x * 0.5, -15)
+                ctx.lineTo(x, 15)
+                ctx.stroke()
+            }
+            ctx.restore()
+        }
+        ctx.restore()
+    }
+
+    // A seed shape: round at the bottom and pointed at the top.
+    private fun seedPath(ctx: Ctx, halfWidth: Double, halfLength: Double) {
+        ctx.beginPath()
+        ctx.moveTo(0, -halfLength)
+        ctx.bezierCurveTo(halfWidth, -halfLength * 0.4, halfWidth * 1.1, halfLength, 0, halfLength)
+        ctx.bezierCurveTo(-halfWidth * 1.1, halfLength, -halfWidth, -halfLength * 0.4, 0, -halfLength)
+        ctx.closePath()
+    }
+
+
+}
+
+const val DIR_X = -1.0                    // down and to the left
+const val DIR_Y = 0.55
+const val BASE_SPEED = 110.0              // pixels a second for a near flyer, on a 430 pixel screen
+const val STAR_COUNT = 90
+val BALLS = listOf("#7fd3ff", "#ff9ad5", "#a8f07a", "#ffd36b", "#c3a6ff", "#ffffff")
+val COUNTS = listOf("6", "12", "20", "30")
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.6, 1.0, 1.6)</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Make some hamsters run the other way in their balls.</li>
+    <li>Add a hamster that eats a seed when the two touch.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/flying-hamsters/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/flying-hamsters/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

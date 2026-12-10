@@ -1,0 +1,682 @@
+---
+layout: default
+title: "Magic Cube"
+permalink: /tutorials/java/magic-cube/
+chapter: "12"
+chapter_title: "Trivia and puzzle games"
+keywords: ["java", "swing", "magic cube", "3x3x3", "3D", "rotation matrix", "matrix multiplication", "vectors", "perspective", "projection", "back-face culling", "painter's algorithm", "sort by depth", "cross product", "Gram-Schmidt", "drag", "animation", "easing", "queue", "Game.java", "CanvasView"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Magic Cube</h1>
+<p>This is a 3 × 3 × 3 cube puzzle. Turn the layers until each face has one color. Drag on the background to spin the cube. Drag on a sticker to turn its layer. You can also use the keys U, D, L, R, F and B. With Shift, the layer turns the other way.</p>
+  <p>The web version uses CSS to draw the 3D. Java has no 3D in Swing. For this reason, this app draws the 3D itself. It turns the corners of each side with the view, makes far parts smaller, and draws the sides from the back to the front.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/magic-cube/menu.webp" alt="The menu of Magic Cube" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/magic-cube/game.webp" alt="Magic Cube running" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>magic-cube</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/MagicCube.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/blackjack/"><code>Game.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a> and <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res MagicCube</code></pre>
+
+  <h2>Step 2: The model</h2>
+  <p>This class is one small cube, a cubie:</p>
+{% raw %}<pre><code class="language-java">static final class Cubie {
+    int[] pos;
+    int[][] rot;
+    final boolean[] sticker = new boolean[6];
+
+    Cubie(int x, int y, int z) {
+        pos = new int[]{x, y, z};
+        rot = new int[][]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (int i = 0; i &lt; 6; i++) sticker[i] = NORMALS[i][0] * x + NORMALS[i][1] * y + NORMALS[i][2] * z == 1;
+    }
+}</code></pre>{% endraw %}
+  <p>The cube is 26 cubies. Each cubie has a position, with x, y and z from -1 to 1, and a 3 × 3 rotation. The axes are the axes of the screen. x goes to the right, y goes down and z comes to you. A cubie has a sticker on each side that faces out at the start. These arrays give the six sides:</p>
+{% raw %}<pre><code class="language-java">// The six sides: the direction each one faces, and its sticker color.
+static final int[][] NORMALS = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};</code></pre>{% endraw %}
+<pre><code class="language-java">static final String[] COLORS = {"#c41e3a", "#ff7f1a", "#ffd500", "#ffffff", "#009b48", "#0046ad"};</code></pre>
+
+  <h2>Step 3: Matrices</h2>
+  <p>This method makes a rotation matrix:</p>
+{% raw %}<pre><code class="language-java">static double[][] rotation(int axis, double angle) {
+    double c = Math.cos(angle), s = Math.sin(angle);
+    if (axis == 0) return new double[][]{{1, 0, 0}, {0, c, -s}, {0, s, c}};
+    if (axis == 1) return new double[][]{{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+    return new double[][]{{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
+}</code></pre>{% endraw %}
+  <p>A rotation about one axis changes the two other coordinates with <code>cos</code> and <code>sin</code> of the angle. These methods multiply two matrices, and a matrix and a vector:</p>
+<pre><code class="language-java">static double[][] multiply(double[][] a, double[][] b) {
+    double[][] m = new double[3][3];
+    for (int i = 0; i &lt; 3; i++) for (int j = 0; j &lt; 3; j++) m[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+    return m;
+}</code></pre>
+<pre><code class="language-java">static double[] apply(double[][] m, double[] v) {
+    return new double[]{m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]};
+}</code></pre>
+  <p>A matrix times a vector turns the vector. A matrix times a matrix gives one matrix that does the two rotations.</p>
+
+  <h2>Step 4: Turn a layer</h2>
+  <p>This method turns a layer a quarter turn:</p>
+<pre><code class="language-java">// One quarter turn of a layer, in the model. Rounding keeps it exact.
+private void applyTurn(int axis, int layer, int direction) {
+    int[][] turn = round(rotation(axis, direction * Math.PI / 2));
+    double[][] t = toDouble(turn);
+    for (Cubie c : cubies) {
+        if (c.pos[axis] != layer) continue;
+        c.pos = round(apply(t, toDouble(c.pos)));
+        c.rot = round(multiply(t, toDouble(c.rot)));
+    }
+}</code></pre>
+  <p>The layer is all the cubies with the same coordinate on the axis. The rotation turns the position and the rotation of each cubie in the layer. The code rounds the values to integers after each turn. A quarter turn gives only 0, 1 and -1. For this reason, the small errors of <code>cos</code> and <code>sin</code> never add up. This method finds if each face has one color:</p>
+<pre><code class="language-java">// Solved: all the stickers that face the same way have the same color.
+private boolean isSolved() {
+    Map&lt;String, Integer&gt; colors = new java.util.HashMap&lt;&gt;();
+    for (Cubie c : cubies) {
+        for (int i = 0; i &lt; 6; i++) {
+            if (!c.sticker[i]) continue;
+            String facing = java.util.Arrays.toString(round(apply(toDouble(c.rot), toDouble(NORMALS[i]))));
+            Integer had = colors.putIfAbsent(facing, i);
+            if (had != null &amp;&amp; had != i) return false;
+        }
+    }
+    return true;
+}</code></pre>
+  <p>The rotation of a cubie turns each of its stickers to a new direction. The puzzle is complete when all the stickers in one direction have the same color. This method shuffles the cube:</p>
+<pre><code class="language-java">// Start solved and make random turns of the outer layers. Never two
+// turns round the same axis after each other: they could cancel.
+private void shuffle() {
+    do {
+        makeCube();
+        int previous = -1;
+        for (int i = 0; i &lt; SHUFFLE_TURNS; i++) {
+            int axis;
+            do axis = random.nextInt(3); while (axis == previous);
+            applyTurn(axis, random.nextBoolean() ? 1 : -1, random.nextBoolean() ? 1 : -1);
+            previous = axis;
+        }
+    } while (isSolved());
+}</code></pre>
+  <p>The code makes 25 random turns of the outer layers. Two turns in a row are never about the same axis. If not, two turns can cancel.</p>
+
+  <h2>Step 5: Draw in 3D</h2>
+  <p>This method puts a point of the model on the screen:</p>
+<pre><code class="language-java">// A point of the model to the screen, with perspective.
+private double[] project(double[] p) {
+    double[] v = apply(view, p);
+    double s = SCALE * CAMERA / (CAMERA - v[2]);
+    return new double[]{W / 2 + v[0] * s, H / 2 + v[1] * s, v[2]};
+}</code></pre>
+  <p>The view matrix turns the point. Then the perspective divides by the distance to the eye. A far point comes nearer to the middle of the screen, so far parts are smaller. This method collects the sides to draw:</p>
+<pre><code class="language-java">private void collect() {
+    faces.clear();
+    double[][] extra = null;
+    if (turning != null) {
+        double p = Math.min(1, turnTime / TURN_TIME);
+        double eased = 1 - Math.pow(1 - p, 3);
+        extra = rotation(turning.axis(), turning.direction() * eased * Math.PI / 2);
+    }
+    for (Cubie c : cubies) {
+        double[][] rot = toDouble(c.rot);
+        double[] pos = toDouble(c.pos);
+        if (extra != null &amp;&amp; c.pos[turning.axis()] == turning.layer()) {
+            rot = multiply(extra, rot);
+            pos = apply(extra, pos);
+        }
+        for (int i = 0; i &lt; 6; i++) {
+            double[] n = apply(rot, toDouble(NORMALS[i]));
+            // Only the sides that face the eye can be seen.
+            double[] facing = apply(view, n);
+            double[] center = {pos[0] + n[0] * 0.5, pos[1] + n[1] * 0.5, pos[2] + n[2] * 0.5};
+            double[] eye = apply(view, center);
+            if (facing[0] * -eye[0] + facing[1] * -eye[1] + facing[2] * (CAMERA - eye[2]) &lt;= 0) continue;
+            // Two directions along the side.
+            int a = (i / 2 + 1) % 3, b = (i / 2 + 2) % 3;
+            double[] u = apply(rot, axis(a)), w = apply(rot, axis(b));
+            faces.add(new Face(corners(center, u, w, 0.5), corners(center, u, w, 0.42), eye[2], c, i,
+                c.sticker[i] ? COLORS[i] : null));
+        }
+    }
+    faces.sort(Comparator.comparingDouble(Face::depth));
+}</code></pre>
+  <ol>
+    <li>During a turn, the layer turns by a part of a quarter turn. The easing makes the turn start fast and stop slowly.</li>
+    <li>For each side of each cubie, the code finds the direction of the side.</li>
+    <li>If the side does not face the eye, the code does not draw it. This is back-face culling.</li>
+    <li>The code finds the four corners of the side, and the four corners of a smaller sticker.</li>
+    <li>It sorts the sides by depth, from the back to the front. Then the near sides cover the far sides. This is the painter's algorithm.</li>
+  </ol>
+
+  <h2>Step 6: Turn with a drag</h2>
+  <p>This method turns a layer from a drag on a sticker:</p>
+<pre><code class="language-java">// A drag on a sticker: find the axis along the sticker that is most like
+// the drag on the screen, and turn round normal x that axis.
+private void turnByDrag(Cubie cubie, int side, double dx, double dy) {
+    if (turning != null || !queue.isEmpty() || solved) return;
+    int[] normal = round(apply(toDouble(cubie.rot), toDouble(NORMALS[side])));
+    int bestAxis = -1;
+    double bestMatch = 0;
+    for (int axis = 0; axis &lt; 3; axis++) {
+        if (normal[axis] != 0) continue;
+        double[] along = new double[3];
+        along[axis] = 1;
+        double[] screen = apply(view, along);
+        double length = Math.max(1e-6, Math.hypot(screen[0], screen[1]));
+        double match = (screen[0] * dx + screen[1] * dy) / length / Math.hypot(dx, dy);
+        if (bestAxis &lt; 0 || Math.abs(match) &gt; Math.abs(bestMatch)) {
+            bestAxis = axis;
+            bestMatch = match;
+        }
+    }
+    int[] tangent = new int[3];
+    tangent[bestAxis] = (int) Math.signum(bestMatch);
+    int[] turnAxis = {normal[1] * tangent[2] - normal[2] * tangent[1], normal[2] * tangent[0] - normal[0] * tangent[2],
+        normal[0] * tangent[1] - normal[1] * tangent[0]};
+    for (int axis = 0; axis &lt; 3; axis++) {
+        if (turnAxis[axis] != 0) {
+            queueTurn(axis, cubie.pos[axis], turnAxis[axis]);
+            return;
+        }
+    }
+}</code></pre>
+  <p>The code finds the direction of the sticker, the normal. Then it looks at the two axes along the sticker. The axis whose direction on the screen is most similar to the drag wins. The layer turns about the cross product of the normal and that axis. For this reason, the sticker moves in the direction of the drag.</p>
+  <p>This method keeps the view correct:</p>
+<pre><code class="language-java">// Many small rotations make the view a little crooked: make its rows
+// square to each other and of length 1 again.
+static double[][] straighten(double[][] m) {
+    double[] a = m[0].clone();
+    double la = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    for (int i = 0; i &lt; 3; i++) a[i] /= la;
+    double d = m[1][0] * a[0] + m[1][1] * a[1] + m[1][2] * a[2];
+    double[] b = {m[1][0] - d * a[0], m[1][1] - d * a[1], m[1][2] - d * a[2]};
+    double lb = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    for (int i = 0; i &lt; 3; i++) b[i] /= lb;
+    double[] c = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    return new double[][]{a, b, c};
+}</code></pre>
+  <p>Each spin multiplies the view by a small rotation. The small errors add up, and the cube becomes crooked. The code makes the rows of the matrix a length of 1 and at right angles again. The third row is the cross product of the first two rows.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Drag on the background. Make sure that the cube spins.</li>
+    <li>Push R. Make sure that the right layer turns clockwise as you look at it from the right.</li>
+    <li>Push R four times. Make sure that the cube is the same as before.</li>
+    <li>Drag a sticker on the front face up. Make sure that its column moves up.</li>
+    <li>Spin the cube for a long time. Make sure that it does not become crooked.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/MagicCube.java</strong></p>
+{% raw %}<pre><code class="language-java">// Magic Cube: a 3 x 3 x 3 cube puzzle. Turn the layers until each face has
+// one color. Drag on the background to spin the cube, drag on a sticker to
+// turn its layer, or use the keys U, D, L, R, F and B (Shift: the other way).
+//
+// The model is the same as in the web version: 26 small cubes ("cubies"),
+// each with a position (x, y and z from -1 to 1) and a 3 x 3 rotation. The
+// axes are those of the screen: x to the right, y down, z towards you.
+//
+// The web version lets the browser draw the 3D with CSS. Here the app draws
+// it itself: it turns the corners of each side with the view, makes far
+// things smaller (perspective), and draws the sides from the back to the
+// front, so the near ones cover the far ones.
+
+import java.awt.event.KeyEvent;
+import java.awt.geom.Path2D;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import javax.swing.*;
+
+public class MagicCube extends Game {
+    static final double W = 440, H = 380;
+    static final double SCALE = 62;             // pixels for one cubie at the middle depth
+    static final double CAMERA = 9;             // how far the eye is, in cubies: less is more perspective
+    static final int SHUFFLE_TURNS = 25;
+    static final double TURN_TIME = 0.2;
+    static final double DRAG_TO_TURN = 12;
+    static final double SPIN_SPEED = 0.01;
+
+    // The six sides: the direction each one faces, and its sticker color.
+    static final int[][] NORMALS = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static final String[] COLORS = {"#c41e3a", "#ff7f1a", "#ffd500", "#ffffff", "#009b48", "#0046ad"};
+
+    // The face turns on the keyboard: axis, layer, direction (1 is clockwise
+    // as you look at the face from the outside).
+    static final Map&lt;Integer, int[]&gt; KEYS = Map.of(
+        KeyEvent.VK_R, new int[]{0, 1, 1}, KeyEvent.VK_L, new int[]{0, -1, -1},
+        KeyEvent.VK_D, new int[]{1, 1, 1}, KeyEvent.VK_U, new int[]{1, -1, -1},
+        KeyEvent.VK_F, new int[]{2, 1, 1}, KeyEvent.VK_B, new int[]{2, -1, -1});
+
+    static final class Cubie {
+        int[] pos;
+        int[][] rot;
+        final boolean[] sticker = new boolean[6];
+
+        Cubie(int x, int y, int z) {
+            pos = new int[]{x, y, z};
+            rot = new int[][]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+            for (int i = 0; i &lt; 6; i++) sticker[i] = NORMALS[i][0] * x + NORMALS[i][1] * y + NORMALS[i][2] * z == 1;
+        }
+    }
+
+    record Turn(int axis, int layer, int direction) {}
+
+    private final Random random = new Random();
+    private final List&lt;Cubie&gt; cubies = new ArrayList&lt;&gt;();
+    private double[][] view = startView();
+    private Turn turning = null;
+    private double turnTime = 0;
+    private final List&lt;Turn&gt; queue = new ArrayList&lt;&gt;();
+    private int moves = 0;
+    private boolean solved = false, started = false;
+    private double shine = 0;
+    private JLabel status, stats;
+    private CubeView cubeView;
+
+    public MagicCube() {
+        super("Magic Cube");
+    }
+
+    @Override protected boolean canContinue() { return started &amp;&amp; !solved; }
+
+    @Override protected void onNewGame() { newGame(); }
+
+    @Override protected JComponent buildGame() {
+        if (!started) newGame();
+        Ui.Page page = Ui.page();
+        JPanel card = page.card();
+        card.add(Ui.title("Magic Cube"));
+        cubeView = new CubeView();
+        card.add(cubeView);
+        card.add(Ui.gap(12));
+        status = Ui.label("", 16, Ui.TEXT, true);
+        stats = Ui.label("", 15, Ui.MUTED, false);
+        card.add(status);
+        card.add(stats);
+        card.add(Ui.gap(10));
+        card.add(Ui.inline(10,
+            Ui.button("New game", Ui.Style.DARK, () -&gt; {
+                newGame();
+                update();
+            }),
+            Ui.button("Reset view", Ui.Style.OUTLINE, () -&gt; view = startView())));
+        card.add(Ui.gap(16));
+        card.add(Ui.rules(List.of(
+            "Make each face of the cube one color.",
+            "Drag on the background to spin the whole cube and see all the sides.",
+            "Drag on a sticker to turn its layer. The layer turns in the direction that you drag.",
+            "U, D, L, R, F and B turn a face clockwise: U is white (up), D yellow (down), L orange (left), R red (right), "
+                + "F green (front) and B blue (back). Hold Shift to turn the other way.",
+            "Each new game starts solved and makes 25 random turns. For this reason, each cube can be solved.",
+            "Your best game, with the fewest moves, is saved."), "How to play"));
+        update();
+        cubeView.startLoop();
+        SwingUtilities.invokeLater(cubeView::requestFocusInWindow);
+        return page.root();
+    }
+
+    // --- Matrices ----------------------------------------------------------------
+
+    static double[][] rotation(int axis, double angle) {
+        double c = Math.cos(angle), s = Math.sin(angle);
+        if (axis == 0) return new double[][]{{1, 0, 0}, {0, c, -s}, {0, s, c}};
+        if (axis == 1) return new double[][]{{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+        return new double[][]{{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
+    }
+
+    static double[][] multiply(double[][] a, double[][] b) {
+        double[][] m = new double[3][3];
+        for (int i = 0; i &lt; 3; i++) for (int j = 0; j &lt; 3; j++) m[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        return m;
+    }
+
+    static double[] apply(double[][] m, double[] v) {
+        return new double[]{m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]};
+    }
+
+    static double[][] toDouble(int[][] m) {
+        double[][] d = new double[3][3];
+        for (int i = 0; i &lt; 3; i++) for (int j = 0; j &lt; 3; j++) d[i][j] = m[i][j];
+        return d;
+    }
+
+    static double[] toDouble(int[] v) { return new double[]{v[0], v[1], v[2]}; }
+
+    static int[][] round(double[][] m) {
+        int[][] r = new int[3][3];
+        for (int i = 0; i &lt; 3; i++) for (int j = 0; j &lt; 3; j++) r[i][j] = (int) Math.round(m[i][j]);
+        return r;
+    }
+
+    static int[] round(double[] v) { return new int[]{(int) Math.round(v[0]), (int) Math.round(v[1]), (int) Math.round(v[2])}; }
+
+    static double[][] startView() { return multiply(rotation(0, -0.45), rotation(1, -0.6)); }
+
+    // Many small rotations make the view a little crooked: make its rows
+    // square to each other and of length 1 again.
+    static double[][] straighten(double[][] m) {
+        double[] a = m[0].clone();
+        double la = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        for (int i = 0; i &lt; 3; i++) a[i] /= la;
+        double d = m[1][0] * a[0] + m[1][1] * a[1] + m[1][2] * a[2];
+        double[] b = {m[1][0] - d * a[0], m[1][1] - d * a[1], m[1][2] - d * a[2]};
+        double lb = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+        for (int i = 0; i &lt; 3; i++) b[i] /= lb;
+        double[] c = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        return new double[][]{a, b, c};
+    }
+
+    // --- The cube ----------------------------------------------------------------
+
+    private void makeCube() {
+        cubies.clear();
+        for (int x = -1; x &lt;= 1; x++) for (int y = -1; y &lt;= 1; y++) for (int z = -1; z &lt;= 1; z++) {
+            if (x != 0 || y != 0 || z != 0) cubies.add(new Cubie(x, y, z));
+        }
+    }
+
+    // One quarter turn of a layer, in the model. Rounding keeps it exact.
+    private void applyTurn(int axis, int layer, int direction) {
+        int[][] turn = round(rotation(axis, direction * Math.PI / 2));
+        double[][] t = toDouble(turn);
+        for (Cubie c : cubies) {
+            if (c.pos[axis] != layer) continue;
+            c.pos = round(apply(t, toDouble(c.pos)));
+            c.rot = round(multiply(t, toDouble(c.rot)));
+        }
+    }
+
+    // Solved: all the stickers that face the same way have the same color.
+    private boolean isSolved() {
+        Map&lt;String, Integer&gt; colors = new java.util.HashMap&lt;&gt;();
+        for (Cubie c : cubies) {
+            for (int i = 0; i &lt; 6; i++) {
+                if (!c.sticker[i]) continue;
+                String facing = java.util.Arrays.toString(round(apply(toDouble(c.rot), toDouble(NORMALS[i]))));
+                Integer had = colors.putIfAbsent(facing, i);
+                if (had != null &amp;&amp; had != i) return false;
+            }
+        }
+        return true;
+    }
+
+    // Start solved and make random turns of the outer layers. Never two
+    // turns round the same axis after each other: they could cancel.
+    private void shuffle() {
+        do {
+            makeCube();
+            int previous = -1;
+            for (int i = 0; i &lt; SHUFFLE_TURNS; i++) {
+                int axis;
+                do axis = random.nextInt(3); while (axis == previous);
+                applyTurn(axis, random.nextBoolean() ? 1 : -1, random.nextBoolean() ? 1 : -1);
+                previous = axis;
+            }
+        } while (isSolved());
+    }
+
+    private void newGame() {
+        queue.clear();
+        turning = null;
+        shuffle();
+        moves = 0;
+        solved = false;
+        started = true;
+        shine = 0;
+    }
+
+    private void queueTurn(int axis, int layer, int direction) {
+        if (solved) return;
+        queue.add(new Turn(axis, layer, direction));
+    }
+
+    private int best() { return prefs.getInt("best", 0); }
+
+    private void win() {
+        solved = true;
+        queue.clear();
+        shine = 0.9;
+        boolean record = best() == 0 || moves &lt; best();
+        if (record) prefs.putInt("best", moves);
+        status.setText("Solved in " + moves + " moves." + (record ? " A new best!" : ""));
+        Sound.play(Sound.Tone.of(523, 120, Sound.Wave.TRIANGLE, 0.1), Sound.Tone.of(659, 120, Sound.Wave.TRIANGLE, 0.1).delay(120),
+            Sound.Tone.of(784, 220, Sound.Wave.TRIANGLE, 0.1).delay(240));
+        update();
+    }
+
+    private void update() {
+        if (status == null) return;
+        if (!solved) status.setText("Make each face one color.");
+        stats.setText("Moves: " + moves + "   ·   Best: " + (best() == 0 ? "–" : best()));
+    }
+
+    // A drag on a sticker: find the axis along the sticker that is most like
+    // the drag on the screen, and turn round normal x that axis.
+    private void turnByDrag(Cubie cubie, int side, double dx, double dy) {
+        if (turning != null || !queue.isEmpty() || solved) return;
+        int[] normal = round(apply(toDouble(cubie.rot), toDouble(NORMALS[side])));
+        int bestAxis = -1;
+        double bestMatch = 0;
+        for (int axis = 0; axis &lt; 3; axis++) {
+            if (normal[axis] != 0) continue;
+            double[] along = new double[3];
+            along[axis] = 1;
+            double[] screen = apply(view, along);
+            double length = Math.max(1e-6, Math.hypot(screen[0], screen[1]));
+            double match = (screen[0] * dx + screen[1] * dy) / length / Math.hypot(dx, dy);
+            if (bestAxis &lt; 0 || Math.abs(match) &gt; Math.abs(bestMatch)) {
+                bestAxis = axis;
+                bestMatch = match;
+            }
+        }
+        int[] tangent = new int[3];
+        tangent[bestAxis] = (int) Math.signum(bestMatch);
+        int[] turnAxis = {normal[1] * tangent[2] - normal[2] * tangent[1], normal[2] * tangent[0] - normal[0] * tangent[2],
+            normal[0] * tangent[1] - normal[1] * tangent[0]};
+        for (int axis = 0; axis &lt; 3; axis++) {
+            if (turnAxis[axis] != 0) {
+                queueTurn(axis, cubie.pos[axis], turnAxis[axis]);
+                return;
+            }
+        }
+    }
+
+    // --- Drawing -----------------------------------------------------------------
+
+    // One side of a cubie, ready to draw: its corners on the screen, its depth.
+    record Face(double[][] body, double[][] sticker, double depth, Cubie cubie, int side, String color) {}
+
+    final class CubeView extends CanvasView {
+        private final List&lt;Face&gt; faces = new ArrayList&lt;&gt;();
+        private double lastX, lastY, startX, startY;
+        private Cubie dragCubie = null;
+        private int dragSide = -1;
+        private boolean dragDone = false, dragging = false;
+
+        CubeView() {
+            super(W, H);
+        }
+
+        @Override protected void update(double dt) {
+            shine = Math.max(0, shine - dt);
+            if (turning == null &amp;&amp; !queue.isEmpty()) {
+                turning = queue.remove(0);
+                turnTime = 0;
+                Sound.play(Sound.Tone.of(220, 50, Sound.Wave.NOISE, 0.04));
+            }
+            if (turning != null) {
+                turnTime += dt;
+                if (turnTime &gt;= TURN_TIME) {
+                    applyTurn(turning.axis(), turning.layer(), turning.direction());
+                    turning = null;
+                    moves++;
+                    if (isSolved()) win();
+                    else MagicCube.this.update();
+                }
+            }
+        }
+
+        // A point of the model to the screen, with perspective.
+        private double[] project(double[] p) {
+            double[] v = apply(view, p);
+            double s = SCALE * CAMERA / (CAMERA - v[2]);
+            return new double[]{W / 2 + v[0] * s, H / 2 + v[1] * s, v[2]};
+        }
+
+        private void collect() {
+            faces.clear();
+            double[][] extra = null;
+            if (turning != null) {
+                double p = Math.min(1, turnTime / TURN_TIME);
+                double eased = 1 - Math.pow(1 - p, 3);
+                extra = rotation(turning.axis(), turning.direction() * eased * Math.PI / 2);
+            }
+            for (Cubie c : cubies) {
+                double[][] rot = toDouble(c.rot);
+                double[] pos = toDouble(c.pos);
+                if (extra != null &amp;&amp; c.pos[turning.axis()] == turning.layer()) {
+                    rot = multiply(extra, rot);
+                    pos = apply(extra, pos);
+                }
+                for (int i = 0; i &lt; 6; i++) {
+                    double[] n = apply(rot, toDouble(NORMALS[i]));
+                    // Only the sides that face the eye can be seen.
+                    double[] facing = apply(view, n);
+                    double[] center = {pos[0] + n[0] * 0.5, pos[1] + n[1] * 0.5, pos[2] + n[2] * 0.5};
+                    double[] eye = apply(view, center);
+                    if (facing[0] * -eye[0] + facing[1] * -eye[1] + facing[2] * (CAMERA - eye[2]) &lt;= 0) continue;
+                    // Two directions along the side.
+                    int a = (i / 2 + 1) % 3, b = (i / 2 + 2) % 3;
+                    double[] u = apply(rot, axis(a)), w = apply(rot, axis(b));
+                    faces.add(new Face(corners(center, u, w, 0.5), corners(center, u, w, 0.42), eye[2], c, i,
+                        c.sticker[i] ? COLORS[i] : null));
+                }
+            }
+            faces.sort(Comparator.comparingDouble(Face::depth));
+        }
+
+        private double[] axis(int a) {
+            double[] v = new double[3];
+            v[a] = 1;
+            return v;
+        }
+
+        private double[][] corners(double[] c, double[] u, double[] w, double size) {
+            double[][] points = new double[4][];
+            int[][] signs = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+            for (int k = 0; k &lt; 4; k++) {
+                double su = signs[k][0] * size, sw = signs[k][1] * size;
+                points[k] = project(new double[]{c[0] + u[0] * su + w[0] * sw, c[1] + u[1] * su + w[1] * sw, c[2] + u[2] * su + w[2] * sw});
+            }
+            return points;
+        }
+
+        private void polygon(Ctx ctx, double[][] points) {
+            ctx.beginPath();
+            ctx.moveTo(points[0][0], points[0][1]);
+            for (int k = 1; k &lt; 4; k++) ctx.lineTo(points[k][0], points[k][1]);
+            ctx.closePath();
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            Ctx.Gradient bg = ctx.createRadialGradient(W / 2, H * 0.4, 10, W / 2, H * 0.4, W * 0.75);
+            bg.addColorStop(0, "#3a4350");
+            bg.addColorStop(1, "#15181d");
+            ctx.fillStyle(bg);
+            ctx.beginPath();
+            ctx.roundRect(0, 0, W, H, 14);
+            ctx.fill();
+            collect();
+            ctx.lineJoin("round");
+            for (Face f : faces) {
+                polygon(ctx, f.body());
+                ctx.fillStyle("#111111");
+                ctx.fill();
+                ctx.strokeStyle("#111111");
+                ctx.lineWidth(2);
+                ctx.stroke();
+                if (f.color() != null) {
+                    polygon(ctx, f.sticker());
+                    ctx.fillStyle(f.color());
+                    ctx.fill();
+                    if (shine &gt; 0) {
+                        ctx.fillStyle("rgba(255, 255, 255, " + (0.4 * Math.sin(shine / 0.9 * Math.PI)) + ")");
+                        ctx.fill();
+                    }
+                }
+            }
+        }
+
+        // The nearest sticker under the mouse, or null.
+        private Face stickerAt(double x, double y) {
+            for (int i = faces.size() - 1; i &gt;= 0; i--) {
+                Face f = faces.get(i);
+                Path2D.Double path = new Path2D.Double();
+                path.moveTo(f.body()[0][0], f.body()[0][1]);
+                for (int k = 1; k &lt; 4; k++) path.lineTo(f.body()[k][0], f.body()[k][1]);
+                path.closePath();
+                if (path.contains(x, y)) return f.color() != null ? f : null;
+            }
+            return null;
+        }
+
+        @Override protected void onPointer(int action, double x, double y, int id) {
+            if (action == DOWN) {
+                Face f = stickerAt(x, y);
+                dragCubie = f == null ? null : f.cubie();
+                dragSide = f == null ? -1 : f.side();
+                lastX = startX = x;
+                lastY = startY = y;
+                dragDone = false;
+                dragging = true;
+            } else if (action == MOVE &amp;&amp; dragging) {
+                if (dragCubie != null) {
+                    double dx = x - startX, dy = y - startY;
+                    if (!dragDone &amp;&amp; Math.hypot(dx, dy) &gt; DRAG_TO_TURN) {
+                        dragDone = true;
+                        turnByDrag(dragCubie, dragSide, dx, dy);
+                    }
+                    return;
+                }
+                // Right turns round the screen's y axis, down round its x axis.
+                double dx = x - lastX, dy = y - lastY;
+                lastX = x;
+                lastY = y;
+                view = straighten(multiply(rotation(1, dx * SPIN_SPEED), multiply(rotation(0, -dy * SPIN_SPEED), view)));
+            } else {
+                dragging = false;
+            }
+        }
+
+        private boolean shift = false;
+
+        @Override protected void onKey(int code, boolean down) {
+            if (code == KeyEvent.VK_SHIFT) {
+                shift = down;
+                return;
+            }
+            int[] turn = KEYS.get(code);
+            if (down &amp;&amp; turn != null) queueTurn(turn[0], turn[1], shift ? -turn[2] : turn[2]);
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new MagicCube().showMenu());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add an Undo button that turns the last layer back.</li>
+    <li>Add a 2 × 2 × 2 cube.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/magic-cube/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/magic-cube/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,579 @@
+---
+layout: default
+title: "City Defense"
+permalink: /tutorials/java/city-defense/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "missile command", "missiles", "explosions", "straight line", "unit vector", "hypot", "removeIf", "mouse", "crosshair", "onHover", "levels", "bonus", "Arcade.java", "glow", "sparks"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>City Defense</h1>
+<p>Enemy missiles fall to your cities. Click to fire a rocket from the launcher. The rocket explodes where you clicked. The explosion destroys each enemy missile that flies into it. Save as many cities as possible. The game has five levels, each with more missiles that are faster.</p>
+  <p>The game looks like an old arcade game, with thin lines that glow on a night with stars. It uses the arcade kit from <a href="/tutorials/java/rock-blaster/">Rock Blaster</a>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/city-defense/menu.webp" alt="The menu of City Defense" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/city-defense/game.webp" alt="City Defense running" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>city-defense</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/CityDefense.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/rock-blaster/"><code>Arcade.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res CityDefense</code></pre>
+
+  <h2>Step 2: A missile</h2>
+  <p>This class is a missile, or one of your rockets:</p>
+<pre><code class="language-java">// A missile flies in a straight line from where it started to its target,
+// and leaves a trail.
+static final class Missile {
+    final double startX, startY, targetX, targetY, dx, dy;
+    double x, y;
+
+    Missile(double x, double y, double targetX, double targetY, double speed) {
+        double distance = Math.hypot(targetX - x, targetY - y);
+        startX = this.x = x;
+        startY = this.y = y;
+        this.targetX = targetX;
+        this.targetY = targetY;
+        dx = (targetX - x) / distance * speed;
+        dy = (targetY - y) / distance * speed;
+    }
+
+    // One step. True when it has got to its target.
+    boolean fly() {
+        x += dx;
+        y += dy;
+        return Math.hypot(targetX - x, targetY - y) &lt;= Math.hypot(dx, dy);
+    }
+}</code></pre>
+  <p>A missile flies in a straight line from its start to its target. The code divides the vector to the target by its length. This gives a vector with a length of 1 in the same direction. Then it multiplies that vector by the speed. In each step, <code>fly</code> adds the speed to the position. The missile is at the target when the distance to the target is less than one step.</p>
+  <p>This class is an explosion:</p>
+<pre><code class="language-java">static final class Explosion {
+    final double x, y;
+    double radius = 1;
+    boolean growing = true;
+
+    Explosion(double x, double y) {
+        this.x = x;
+        this.y = y;
+    }
+}</code></pre>
+  <p>An explosion becomes larger up to <code>EXPLOSION_SIZE</code>, and then smaller until it goes away.</p>
+
+  <h2>Step 3: Missiles and rockets</h2>
+  <p>This method adds an enemy missile:</p>
+<pre><code class="language-java">// An enemy missile from a random place at the top, to a city that still stands.
+private void spawnEnemy() {
+    List&lt;Integer&gt; standing = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; alive.length; i++) if (alive[i]) standing.add(i);
+    int target = standing.get(random.nextInt(standing.size()));
+    enemies.add(new Missile(random.nextDouble() * w, 0, CITY_X[target], GROUND, 0.4 + level * 0.15));
+    enemiesLeft--;
+}</code></pre>
+  <p>The missile starts at a random place at the top. Its target is a random city that still stands. On each level, the missiles are a little faster. This method fires a rocket:</p>
+<pre><code class="language-java">// A rocket from the launcher to where you clicked; not into the ground.
+private void fire(double x, double y) {
+    rockets.add(new Missile(LAUNCHER_X, GROUND - 20, x, Math.min(y, GROUND - 30), ROCKET_SPEED));
+    tone(300, 900, 0.25, Sound.Wave.SAWTOOTH, 0.04);
+}</code></pre>
+  <p>The rocket flies from the launcher to the click. If you click below the ground line, the target goes up to 30 pixels above the ground.</p>
+
+  <h2>Step 4: A step</h2>
+  <p>This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    if (--spawnTimer &lt;= 0 &amp;&amp; enemiesLeft &gt; 0) {
+        spawnEnemy();
+        spawnTimer = SPAWN_TIME;
+    }
+    rockets.removeIf(r -&gt; {
+        if (!r.fly()) return false;
+        explosions.add(new Explosion(r.targetX, r.targetY));
+        bang(900, 0.6);
+        return true;
+    });
+    explosions.removeIf(e -&gt; {
+        e.radius += e.growing ? 1.5 : -1;
+        if (e.radius &gt;= EXPLOSION_SIZE) e.growing = false;
+        return e.radius &lt;= 0;
+    });
+    enemies.removeIf(m -&gt; {
+        for (Explosion e : explosions) {
+            if (Math.hypot(m.x - e.x, m.y - e.y) &lt; e.radius) {
+                score += 25;
+                return true;
+            }
+        }
+        if (!m.fly()) return false;
+        for (int i = 0; i &lt; CITY_X.length; i++) if (CITY_X[i] == m.targetX &amp;&amp; alive[i]) cityHit(i);
+        return true;
+    });
+    moveSparks(0.05, 0.02);
+    int citiesLeft = 0;
+    for (boolean a : alive) if (a) citiesLeft++;
+    if (citiesLeft == 0) {
+        screen = "gameOver";
+    } else if (enemiesLeft == 0 &amp;&amp; enemies.isEmpty()) {
+        bonus = citiesLeft * 100;
+        score += bonus;
+        screen = level == LAST_LEVEL ? "won" : "levelDone";
+        fanfare();
+    }
+}</code></pre>
+  <ul>
+    <li>A new enemy missile comes each 60 steps, one each second, until the level has no more missiles.</li>
+    <li>A rocket at its target becomes an explosion.</li>
+    <li>An enemy missile in an explosion goes away, and gives 25 points.</li>
+    <li>An enemy missile at its target destroys the city.</li>
+    <li>When no city stands, the game is over. When no missiles come, each city that stands gives 100 points.</li>
+  </ul>
+  <p>This method destroys a city:</p>
+<pre><code class="language-java">private void cityHit(int i) {
+    alive[i] = false;
+    bang(300, 1);
+    for (int k = 0; k &lt; 20; k++) {
+        double angle = -Math.PI * (0.15 + random.nextDouble() * 0.7);   // upwards
+        double speed = 1 + random.nextDouble() * 2.5;
+        sparks.add(new Spark(CITY_X[i], GROUND - 10, Math.cos(angle) * speed, Math.sin(angle) * speed, "rgb(255, 170, 90)"));
+    }
+}</code></pre>
+  <p>The sparks go up, at angles between 27 and 153 degrees from the right. The gravity in <code>moveSparks</code> pulls them down again.</p>
+
+  <h2>Step 5: The mouse</h2>
+  <p>These methods receive the mouse:</p>
+<pre><code class="language-java">@Override protected void onHover(double x, double y) {
+    mouseX = x;
+    mouseY = y;
+}</code></pre>
+<pre><code class="language-java">@Override protected void onPointer(int action, double x, double y, int id) {
+    mouseX = x;
+    mouseY = y;
+    if (action != DOWN) return;
+    requestFocusInWindow();
+    if (screen.equals("playing")) fire(x, y);
+    else if (!screen.equals("paused")) next();
+}</code></pre>
+  <p><code>onHover</code> keeps the position of the mouse for the crosshair. A click fires a rocket in the game. On the menu and on the messages, a click goes to the next screen.</p>
+
+  <h2>Step 6: Draw the game</h2>
+  <p>This method draws a missile:</p>
+<pre><code class="language-java">private void missile(Ctx ctx, Missile m, String color) {
+    glow(ctx, color);
+    ctx.strokeStyle(color);
+    ctx.lineWidth(2);
+    ctx.beginPath();
+    ctx.moveTo(m.startX, m.startY);
+    ctx.lineTo(m.x, m.y);
+    ctx.stroke();
+    ctx.fillStyle("white");
+    ctx.fillRect(m.x - 1.5, m.y - 1.5, 3, 3);
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The trail is a line from the start to the missile. This method draws an explosion:</p>
+<pre><code class="language-java">// An explosion flickers through white, yellow, orange and red.
+private void explosion(Ctx ctx, Explosion e, int index) {
+    String color = FLASH[(int) ((System.currentTimeMillis() / 60 + index) % FLASH.length)];
+    ctx.shadowColor(color);
+    ctx.shadowBlur(20);
+    ctx.fillStyle(color);
+    ctx.globalAlpha(0.85);
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha(1);
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The color of an explosion changes each 60 ms, through white, yellow, orange and red. The index makes each explosion start at a different color. This method draws a city:</p>
+{% raw %}<pre><code class="language-java">// A city: three buildings with lit windows. A city that was hit is a heap of rubble.
+private void city(Ctx ctx, double x, boolean standing) {
+    double[][] buildings = {{-20, 15, 12}, {-6, 25, 12}, {8, 18, 12}};   // left, height, width
+    if (standing) {
+        glow(ctx, "rgba(120, 220, 255, 0.8)");
+        ctx.strokeStyle("#78dcff");
+        ctx.lineWidth(2);
+        for (double[] b : buildings) ctx.strokeRect(x + b[0], GROUND - b[1], b[2], b[1]);
+        ctx.shadowBlur(0);
+        ctx.fillStyle("#ffee88");
+        for (double[] b : buildings) for (double y = GROUND - b[1] + 5; y &lt; GROUND - 4; y += 7) ctx.fillRect(x + b[0] + 4, y, 4, 3);
+    } else {
+        glow(ctx, "rgba(255, 80, 60, 0.6)");
+        ctx.strokeStyle("#a04030");
+        ctx.lineWidth(2);
+        ctx.beginPath();
+        ctx.moveTo(x - 22, GROUND);
+        ctx.lineTo(x - 14, GROUND - 6);
+        ctx.lineTo(x - 6, GROUND - 3);
+        ctx.lineTo(x + 2, GROUND - 9);
+        ctx.lineTo(x + 12, GROUND - 4);
+        ctx.lineTo(x + 22, GROUND);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+}</code></pre>{% endraw %}
+  <p>A city is three buildings with yellow windows. A destroyed city is a red line of rubble.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Click in the air. Make sure that a rocket flies to the click and explodes.</li>
+    <li>Explode a rocket near a missile. Make sure that the missile goes away and the score goes up by 25.</li>
+    <li>Do not stop a missile. Make sure that its city becomes rubble.</li>
+    <li>Complete a level. Make sure that each city that stands gives 100 points.</li>
+    <li>Push P. Make sure that all the missiles stop.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/CityDefense.java</strong></p>
+{% raw %}<pre><code class="language-java">// City Defense: enemy missiles fall towards your cities. Click to fire a rocket
+// from the launcher. It explodes where you clicked, and the explosion destroys
+// every enemy missile that flies into it. Save as many cities as you can. Five
+// levels, each with more and faster missiles.
+//
+//   click     fire
+//   P / Esc   pause / menu
+//   M         sound on / off
+//
+// It looks like an old arcade game: thin glowing lines on a starry night, with
+// flickering explosions.
+
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+
+public class CityDefense extends Arcade {
+    static final int LAST_LEVEL = 5, SPAWN_TIME = 60;
+    static final double GROUND = 450, LAUNCHER_X = 400, ROCKET_SPEED = 6, EXPLOSION_SIZE = 40;
+    static final double[] CITY_X = {100, 200, 300, 500, 600, 700};
+    static final String[] FLASH = {"#ffffff", "#ffee55", "#ffaa33", "#ff5533"};
+
+    // A missile flies in a straight line from where it started to its target,
+    // and leaves a trail.
+    static final class Missile {
+        final double startX, startY, targetX, targetY, dx, dy;
+        double x, y;
+
+        Missile(double x, double y, double targetX, double targetY, double speed) {
+            double distance = Math.hypot(targetX - x, targetY - y);
+            startX = this.x = x;
+            startY = this.y = y;
+            this.targetX = targetX;
+            this.targetY = targetY;
+            dx = (targetX - x) / distance * speed;
+            dy = (targetY - y) / distance * speed;
+        }
+
+        // One step. True when it has got to its target.
+        boolean fly() {
+            x += dx;
+            y += dy;
+            return Math.hypot(targetX - x, targetY - y) &lt;= Math.hypot(dx, dy);
+        }
+    }
+
+    static final class Explosion {
+        final double x, y;
+        double radius = 1;
+        boolean growing = true;
+
+        Explosion(double x, double y) {
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    private String screen = "menu";   // menu, playing, paused, levelDone, won, gameOver
+    private boolean gameStarted = false;
+    private int level = 1, score = 0, bonus = 0, enemiesLeft = 0, spawnTimer = 0;
+    private final boolean[] alive = new boolean[CITY_X.length];
+    private final List&lt;Missile&gt; rockets = new ArrayList&lt;&gt;(), enemies = new ArrayList&lt;&gt;();
+    private final List&lt;Explosion&gt; explosions = new ArrayList&lt;&gt;();
+    private double mouseX = -1, mouseY = -1;   // where the mouse is, for the crosshair
+
+    public CityDefense() {
+        super(800, 500, 90, 1);
+    }
+
+    private void newGame() {
+        score = 0;
+        level = 1;
+        gameStarted = true;
+        startLevel();
+    }
+
+    private void startLevel() {
+        java.util.Arrays.fill(alive, true);
+        rockets.clear();
+        enemies.clear();
+        explosions.clear();
+        sparks.clear();
+        enemiesLeft = 15 + level * 5;
+        spawnTimer = SPAWN_TIME;
+        screen = "playing";
+    }
+
+    // An enemy missile from a random place at the top, to a city that still stands.
+    private void spawnEnemy() {
+        List&lt;Integer&gt; standing = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; alive.length; i++) if (alive[i]) standing.add(i);
+        int target = standing.get(random.nextInt(standing.size()));
+        enemies.add(new Missile(random.nextDouble() * w, 0, CITY_X[target], GROUND, 0.4 + level * 0.15));
+        enemiesLeft--;
+    }
+
+    // A rocket from the launcher to where you clicked; not into the ground.
+    private void fire(double x, double y) {
+        rockets.add(new Missile(LAUNCHER_X, GROUND - 20, x, Math.min(y, GROUND - 30), ROCKET_SPEED));
+        tone(300, 900, 0.25, Sound.Wave.SAWTOOTH, 0.04);
+    }
+
+    private void cityHit(int i) {
+        alive[i] = false;
+        bang(300, 1);
+        for (int k = 0; k &lt; 20; k++) {
+            double angle = -Math.PI * (0.15 + random.nextDouble() * 0.7);   // upwards
+            double speed = 1 + random.nextDouble() * 2.5;
+            sparks.add(new Spark(CITY_X[i], GROUND - 10, Math.cos(angle) * speed, Math.sin(angle) * speed, "rgb(255, 170, 90)"));
+        }
+    }
+
+    private void update() {
+        if (--spawnTimer &lt;= 0 &amp;&amp; enemiesLeft &gt; 0) {
+            spawnEnemy();
+            spawnTimer = SPAWN_TIME;
+        }
+        rockets.removeIf(r -&gt; {
+            if (!r.fly()) return false;
+            explosions.add(new Explosion(r.targetX, r.targetY));
+            bang(900, 0.6);
+            return true;
+        });
+        explosions.removeIf(e -&gt; {
+            e.radius += e.growing ? 1.5 : -1;
+            if (e.radius &gt;= EXPLOSION_SIZE) e.growing = false;
+            return e.radius &lt;= 0;
+        });
+        enemies.removeIf(m -&gt; {
+            for (Explosion e : explosions) {
+                if (Math.hypot(m.x - e.x, m.y - e.y) &lt; e.radius) {
+                    score += 25;
+                    return true;
+                }
+            }
+            if (!m.fly()) return false;
+            for (int i = 0; i &lt; CITY_X.length; i++) if (CITY_X[i] == m.targetX &amp;&amp; alive[i]) cityHit(i);
+            return true;
+        });
+        moveSparks(0.05, 0.02);
+        int citiesLeft = 0;
+        for (boolean a : alive) if (a) citiesLeft++;
+        if (citiesLeft == 0) {
+            screen = "gameOver";
+        } else if (enemiesLeft == 0 &amp;&amp; enemies.isEmpty()) {
+            bonus = citiesLeft * 100;
+            score += bonus;
+            screen = level == LAST_LEVEL ? "won" : "levelDone";
+            fanfare();
+        }
+    }
+
+    @Override protected void step() {
+        if (screen.equals("playing")) update();
+    }
+
+    // Enter, or a click on the menu and the messages, goes on.
+    private void next() {
+        switch (screen) {
+            case "menu" -&gt; newGame();
+            case "levelDone" -&gt; {
+                level++;
+                startLevel();
+            }
+            case "won", "gameOver" -&gt; newGame();
+            default -&gt; { }
+        }
+    }
+
+    @Override protected void press(int key) {
+        if (key == KeyEvent.VK_ENTER) next();
+        else if (key == KeyEvent.VK_P) {
+            if (screen.equals("playing")) screen = "paused";
+            else if (screen.equals("paused")) screen = "playing";
+        } else if (key == KeyEvent.VK_ESCAPE) {
+            switch (screen) {
+                case "menu" -&gt; { if (gameStarted) screen = "paused"; }
+                case "won", "gameOver" -&gt; {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+                default -&gt; screen = "menu";
+            }
+        }
+    }
+
+    @Override protected void onHover(double x, double y) {
+        mouseX = x;
+        mouseY = y;
+    }
+
+    @Override protected void onPointer(int action, double x, double y, int id) {
+        mouseX = x;
+        mouseY = y;
+        if (action != DOWN) return;
+        requestFocusInWindow();
+        if (screen.equals("playing")) fire(x, y);
+        else if (!screen.equals("paused")) next();
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    private void missile(Ctx ctx, Missile m, String color) {
+        glow(ctx, color);
+        ctx.strokeStyle(color);
+        ctx.lineWidth(2);
+        ctx.beginPath();
+        ctx.moveTo(m.startX, m.startY);
+        ctx.lineTo(m.x, m.y);
+        ctx.stroke();
+        ctx.fillStyle("white");
+        ctx.fillRect(m.x - 1.5, m.y - 1.5, 3, 3);
+        ctx.shadowBlur(0);
+    }
+
+    // A small cross where your rocket will explode.
+    private void target(Ctx ctx, Missile r) {
+        glow(ctx, "#55ddff");
+        ctx.strokeStyle("#55ddff");
+        ctx.lineWidth(2);
+        ctx.beginPath();
+        ctx.moveTo(r.targetX - 5, r.targetY - 5);
+        ctx.lineTo(r.targetX + 5, r.targetY + 5);
+        ctx.moveTo(r.targetX + 5, r.targetY - 5);
+        ctx.lineTo(r.targetX - 5, r.targetY + 5);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    // A city: three buildings with lit windows. A city that was hit is a heap of rubble.
+    private void city(Ctx ctx, double x, boolean standing) {
+        double[][] buildings = {{-20, 15, 12}, {-6, 25, 12}, {8, 18, 12}};   // left, height, width
+        if (standing) {
+            glow(ctx, "rgba(120, 220, 255, 0.8)");
+            ctx.strokeStyle("#78dcff");
+            ctx.lineWidth(2);
+            for (double[] b : buildings) ctx.strokeRect(x + b[0], GROUND - b[1], b[2], b[1]);
+            ctx.shadowBlur(0);
+            ctx.fillStyle("#ffee88");
+            for (double[] b : buildings) for (double y = GROUND - b[1] + 5; y &lt; GROUND - 4; y += 7) ctx.fillRect(x + b[0] + 4, y, 4, 3);
+        } else {
+            glow(ctx, "rgba(255, 80, 60, 0.6)");
+            ctx.strokeStyle("#a04030");
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.moveTo(x - 22, GROUND);
+            ctx.lineTo(x - 14, GROUND - 6);
+            ctx.lineTo(x - 6, GROUND - 3);
+            ctx.lineTo(x + 2, GROUND - 9);
+            ctx.lineTo(x + 12, GROUND - 4);
+            ctx.lineTo(x + 22, GROUND);
+            ctx.stroke();
+            ctx.shadowBlur(0);
+        }
+    }
+
+    // The ground, with the launcher: a mound with a flat top in the middle.
+    private void ground(Ctx ctx) {
+        ctx.fillStyle("#0a0f24");
+        ctx.fillRect(0, GROUND, w, h - GROUND);
+        glow(ctx, "rgba(70, 120, 255, 0.9)");
+        ctx.strokeStyle("#4a7dff");
+        ctx.lineWidth(2);
+        ctx.beginPath();
+        ctx.moveTo(0, GROUND);
+        ctx.lineTo(LAUNCHER_X - 30, GROUND);
+        ctx.lineTo(LAUNCHER_X - 12, GROUND - 22);
+        ctx.lineTo(LAUNCHER_X + 12, GROUND - 22);
+        ctx.lineTo(LAUNCHER_X + 30, GROUND);
+        ctx.lineTo(w, GROUND);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    // An explosion flickers through white, yellow, orange and red.
+    private void explosion(Ctx ctx, Explosion e, int index) {
+        String color = FLASH[(int) ((System.currentTimeMillis() / 60 + index) % FLASH.length)];
+        ctx.shadowColor(color);
+        ctx.shadowBlur(20);
+        ctx.fillStyle(color);
+        ctx.globalAlpha(0.85);
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha(1);
+        ctx.shadowBlur(0);
+    }
+
+    private void crosshair(Ctx ctx) {
+        if (mouseX &lt; 0) return;
+        glow(ctx, "white");
+        ctx.strokeStyle("white");
+        ctx.lineWidth(1.5);
+        ctx.beginPath();
+        ctx.moveTo(mouseX - 10, mouseY);
+        ctx.lineTo(mouseX - 3, mouseY);
+        ctx.moveTo(mouseX + 3, mouseY);
+        ctx.lineTo(mouseX + 10, mouseY);
+        ctx.moveTo(mouseX, mouseY - 10);
+        ctx.lineTo(mouseX, mouseY - 3);
+        ctx.moveTo(mouseX, mouseY + 3);
+        ctx.lineTo(mouseX, mouseY + 10);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    private void message(Ctx ctx, String title, List&lt;String&gt; lines) { message(ctx, title, lines, 0.65, h / 2 - 60); }
+
+    @Override protected void draw(Ctx ctx) {
+        space(ctx);
+        ground(ctx);
+        if (screen.equals("menu")) {
+            for (double x : CITY_X) city(ctx, x, true);
+            text(ctx, "City Defense", w / 2, 150, 52, null);
+            text(ctx, "Click to fire. Save your cities!", w / 2, 205, 18, "#bbbbbb");
+            if ((System.currentTimeMillis() / 500) % 2 == 0) text(ctx, "&gt; Press Enter or click to start", w / 2, 275, 22, null);
+            text(ctx, (gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), w / 2, 330, 15, "#999999");
+            crosshair(ctx);
+            return;
+        }
+        for (int i = 0; i &lt; CITY_X.length; i++) city(ctx, CITY_X[i], alive[i]);
+        for (Missile r : rockets) {
+            missile(ctx, r, "#55ddff");
+            target(ctx, r);
+        }
+        for (Missile m : enemies) missile(ctx, m, "#ff4433");
+        for (int i = 0; i &lt; explosions.size(); i++) explosion(ctx, explosions.get(i), i);
+        drawSparks(ctx);
+        text(ctx, "Score " + score, 16, 28, 18, null, "left");
+        text(ctx, "Level " + level, 16, 50, 15, "#999999", "left");
+        text(ctx, "Incoming " + (enemiesLeft + enemies.size()), w - 16, 28, 15, "#ff7766", "right");
+        switch (screen) {
+            case "paused" -&gt; message(ctx, "Pause", List.of("Press P to go on"));
+            case "levelDone" -&gt; message(ctx, "Level " + level + " done!", List.of("Cities saved: " + bonus + " points", "Press Enter or click for the next level"));
+            case "won" -&gt; message(ctx, "You win!", List.of("Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+            case "gameOver" -&gt; message(ctx, "The end", List.of("All your cities are gone", "Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+            default -&gt; { }
+        }
+        crosshair(ctx);
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; Arcade.open("City Defense", new CityDefense(), "Click to fire  ·  P pause  ·  Esc menu  ·  M sound", 880, 700));
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Give the launcher a limit of 30 rockets for each level.</li>
+    <li>Add missiles that split into three when they are halfway down.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/city-defense/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/city-defense/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

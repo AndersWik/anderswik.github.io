@@ -1,0 +1,678 @@
+---
+layout: default
+title: "Invasion"
+permalink: /tutorials/java/invasion/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "space invaders", "formation", "sprites", "pixel art", "Map.of", "boxes", "overlap", "shields", "march", "beat", "streams", "anyMatch", "removeIf", "power-ups", "lives", "Arcade.java"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Invasion</h1>
+<p>A formation of aliens moves from side to side. Each time that it touches an edge, it moves one row down. Shoot all the aliens before they come down to you. Stay behind the shields, and catch the power-ups that some aliens drop. The game has five levels, each a little faster.</p>
+  <p>The arcade games of the late 1970s gave the idea. The aliens are pictures made of pixels. They move their legs as they march, to a beat of four low notes. The game uses the arcade kit from <a href="/tutorials/java/rock-blaster/">Rock Blaster</a>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/invasion/menu.webp" alt="The menu of Invasion" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/invasion/game.webp" alt="Invasion running" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>invasion</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Invasion.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/rock-blaster/"><code>Arcade.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Invasion</code></pre>
+
+  <h2>Step 2: Pictures in pixels</h2>
+  <p>This map holds the pictures:</p>
+<pre><code class="language-java">// The pictures, in pixels: 1 is lit, 0 is dark. Every alien has two
+// pictures, legs one way and the other, and swaps them at every step.
+static final Map&lt;String, String[][]&gt; SPRITES = Map.of(
+    "eye", new String[][]{
+        {"000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "010000010"},
+        {"000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "100000001"}},
+    "beetle", new String[][]{
+        {"00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "10100000101", "01000000010"},
+        {"00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "01010001010", "10000000001"}},
+    "jelly", new String[][]{
+        {"000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "010010010010", "100100100100", "010010010010"},
+        {"000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "001001001001", "010010010010", "001001001001"}},
+    "cannon", new String[][]{
+        {"0000001000000", "0000011100000", "0000111110000", "0001101011000", "0111111111110", "1111111111111", "1101100011011", "1000000000001"}},
+    "boom", new String[][]{
+        {"10001010001", "01000000010", "00100100100", "10010001001", "00100100100", "01000000010", "10001010001"}});</code></pre>
+  <p>Each picture is lines of text. A 1 is a pixel that is on, and a 0 is a pixel that is off. Each alien has two pictures, with the legs in two positions. This method draws a picture:</p>
+<pre><code class="language-java">// Draw a picture from SPRITES, stretched to fill the box: every 1 is a small rectangle.
+private void sprite(Ctx ctx, String[] picture, double x, double y, double width, double height, String color) {
+    double cw = width / picture[0].length(), ch = height / picture.length;
+    // One path of all the pixels, filled once, so the glow is drawn once.
+    glow(ctx, color);
+    ctx.fillStyle(color);
+    ctx.beginPath();
+    for (int r = 0; r &lt; picture.length; r++) {
+        for (int c = 0; c &lt; picture[r].length(); c++) {
+            if (picture[r].charAt(c) == '1') ctx.rect(x + c * cw, y + r * ch, cw + 0.3, ch + 0.3);
+        }
+    }
+    ctx.fill();
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The code stretches the picture to fill the box. Each 1 becomes a small rectangle. All the rectangles go into one path, and the code fills the path one time. For this reason, the glow comes one time, and does not make the picture unclear.</p>
+
+  <h2>Step 3: Boxes</h2>
+  <p>This class is the base of all the parts that can hit something:</p>
+<pre><code class="language-java">// Everything that can hit something is a box.
+static class Box {
+    double x, y, width, height;
+
+    Box(double x, double y, double width, double height) {
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.height = height;
+    }
+
+    boolean overlaps(Box b) { return x &lt; b.x + b.width &amp;&amp; x + width &gt; b.x &amp;&amp; y &lt; b.y + b.height &amp;&amp; y + height &gt; b.y; }
+}</code></pre>
+  <p>Two boxes overlap if each box starts before the other box ends, in x and in y. This method starts a level:</p>
+<pre><code class="language-java">private void startLevel() {
+    player = new Box(w / 2 - 25, h - 30, 50, 20);
+    aliens.clear();
+    for (int row = 0; row &lt; ROWS; row++) {
+        for (int col = 0; col &lt; COLUMNS; col++) aliens.add(new Alien(100 + col * 60, 50 + row * 40, ROW_KINDS[row]));
+    }
+    alienSpeed = 0.5 + level * 0.3;
+    // Four shields, each 10 x 5 blocks of 8 x 8 pixels, shaped like an arch:
+    // no blocks in the top corners, and a notch at the bottom in the middle.
+    shields.clear();
+    for (double left : new double[]{120, 280, 440, 600}) {
+        for (int row = 0; row &lt; 5; row++) {
+            for (int col = 0; col &lt; 10; col++) {
+                boolean corner = row == 0 &amp;&amp; (col == 0 || col == 9);
+                boolean notch = row &gt;= 3 &amp;&amp; col &gt;= 3 &amp;&amp; col &lt;= 6;
+                if (!corner &amp;&amp; !notch) shields.add(new Box(left + col * 8, 400 + row * 8, 8, 8));
+            }
+        }
+    }
+    bullets.clear();
+    alienBullets.clear();
+    powerUps.clear();
+    booms.clear();
+    sparks.clear();
+    marchTimer = hurtTime = speedTime = rapidTime = safeTime = shotTimer = 0;
+    screen = "playing";
+}</code></pre>
+  <p>The formation is 5 rows of 8 aliens. Each shield is blocks of 8 × 8 pixels, in the shape of an arch. The top corners and a notch at the bottom have no blocks. A bullet or an alien removes one block at a time. This method removes a block:</p>
+<pre><code class="language-java">// Remove the first shield block that thing touches. True if there was one.
+private boolean hitShield(Box thing) {
+    for (Box block : shields) {
+        if (thing.overlaps(block)) {
+            shields.remove(block);
+            return true;
+        }
+    }
+    return false;
+}</code></pre>
+
+  <h2>Step 4: The formation</h2>
+  <p>This method moves the aliens:</p>
+<pre><code class="language-java">// The aliens move together. If any of them would go past an edge, they all
+// turn around and move down a row instead.
+private void moveAliens() {
+    boolean atEdge = aliens.stream().anyMatch(a -&gt; a.x + alienSpeed &lt; 0 || a.x + alienSpeed + a.width &gt; w);
+    for (Alien a : aliens) {
+        if (atEdge) a.y += DROP;
+        else a.x += alienSpeed;
+        hitShield(a);   // aliens crush the shields they fly through
+    }
+    if (atEdge) alienSpeed = -alienSpeed;
+    // A random alien shoots now and then. More often on later levels.
+    if (!aliens.isEmpty() &amp;&amp; random.nextDouble() &lt; 0.01 + level * 0.005) {
+        Alien shooter = aliens.get(random.nextInt(aliens.size()));
+        alienBullets.add(newBullet(shooter.x + shooter.width / 2, shooter.y + shooter.height));
+    }
+}</code></pre>
+  <p>All the aliens move together. If one of them can go past an edge, they all move down one row, and turn. <code>anyMatch</code> gives <code>true</code> if one alien in the stream is at the edge. A random alien shoots now and then, more often on higher levels. This method kills an alien:</p>
+<pre><code class="language-java">private void killAlien(Alien a) {
+    aliens.remove(a);
+    score += 10;
+    booms.add(new Boom(a));
+    burst(a.x + a.width / 2, a.y + a.height / 2, 8, "white", 0.5, 2.5);
+    bang(1400, 0.25);
+    alienSpeed *= 1.03;   // fewer aliens move faster
+    if (random.nextDouble() &lt; 0.1) powerUps.add(new Drop(a.x + 12, a.y, POWER_UPS.get(random.nextInt(POWER_UPS.size()))));
+}</code></pre>
+  <p>Each alien that you kill makes the others 3% faster. For this reason, the last aliens are very fast.</p>
+
+  <h2>Step 5: The march</h2>
+  <p>This method plays the beat:</p>
+<pre><code class="language-java">// The march: a beat whenever the aliens take a step. Fewer aliens march
+// faster, so the beat gets faster too, and the aliens move their legs.
+private void march() {
+    if (--marchTimer &gt; 0) return;
+    marchTimer = Math.max(6, (int) Math.round(aliens.size() * 1.2));
+    frame = 1 - frame;
+    double note = MARCH_NOTES[marchBeat % MARCH_NOTES.length];
+    marchBeat++;
+    tone(note, note, 0.09, Sound.Wave.SQUARE, 0.08);
+}</code></pre>
+  <p>The time between two beats is 1.2 steps for each alien that still flies, but a minimum of 6 steps. Fewer aliens give a faster beat. At each beat, <code>frame</code> changes between 0 and 1, and the aliens move their legs.</p>
+
+  <h2>Step 6: A step</h2>
+  <p>This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    movePlayer();
+    moveAliens();
+    march();
+    speedTime--;
+    hurtTime--;
+    rapidTime--;
+    safeTime--;
+    // Your bullets: they stop at a shield, or kill the first alien they hit.
+    bullets.removeIf(b -&gt; {
+        b.y -= BULLET_SPEED;
+        if (b.y + b.height &lt; 0 || hitShield(b)) return true;
+        for (Alien a : aliens) {
+            if (b.overlaps(a)) {
+                killAlien(a);
+                return true;
+            }
+        }
+        return false;
+    });
+    alienBullets.removeIf(b -&gt; {
+        b.y += ALIEN_BULLET_SPEED;
+        if (b.y &gt; h || hitShield(b)) return true;
+        if (b.overlaps(player)) {
+            if (safeTime &lt;= 0) {
+                lives--;
+                safeTime = SAFE_TIME;
+                hurtTime = 15;
+                burst(player.x + player.width / 2, player.y + player.height / 2, 20, GREEN, 0.5, 2.5);
+                bang(400, 0.8);
+            }
+            return true;
+        }
+        return false;
+    });
+    powerUps.removeIf(p -&gt; {
+        p.y += 2;
+        if (p.overlaps(player)) {
+            pickUp(p.kind.type());
+            return true;
+        }
+        return p.y &gt;= h;
+    });
+    // The aliens win if they get down to your ship.
+    boolean landed = aliens.stream().anyMatch(a -&gt; a.y + a.height &gt;= player.y);
+    if (lives &lt;= 0 || landed) {
+        screen = "gameOver";
+    } else if (aliens.isEmpty()) {
+        screen = level == LAST_LEVEL ? "won" : "levelDone";
+        fanfare();
+    }
+}</code></pre>
+  <p>Your bullets stop at a shield, or kill the first alien that they hit. When an alien bullet hits you, you lose a life. Then for 120 steps, 2 seconds, no bullet can hurt you. When the aliens come down to your cannon, the game is over.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Hold the space bar. Make sure that the cannon shoots and the aliens move their legs to the beat.</li>
+    <li>Shoot a shield. Make sure that one block goes away.</li>
+    <li>Kill many aliens. Make sure that the others march faster, and the beat becomes faster.</li>
+    <li>Do not move. Make sure that a hit takes one life, and the next bullet in 2 seconds does not.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Invasion.java</strong></p>
+<pre><code class="language-java">// Invasion: a formation of aliens moves from side to side, and one row down
+// every time it reaches an edge. Shoot them all before they get down to you.
+// Hide behind the shields, and catch the power-ups some aliens drop. Five
+// levels, each a little faster.
+//
+//   Arrow left/right   move
+//   Space              shoot (hold it down)
+//   P / Esc            pause / menu
+//   M                  sound on / off
+//
+// Inspired by the arcade games of the late 1970s: aliens in pixels that move
+// their legs as they march, to a beat of four low notes.
+
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+public class Invasion extends Arcade {
+    static final int LAST_LEVEL = 5, START_LIVES = 3, ROWS = 5, COLUMNS = 8;
+    static final double ALIEN_WIDTH = 40, ALIEN_HEIGHT = 20, DROP = 15;   // how far the aliens move down at an edge
+    static final double BULLET_SPEED = 7, ALIEN_BULLET_SPEED = 3, PLAYER_SPEED = 5, FAST_PLAYER_SPEED = 9;
+    static final int SHOT_TIME = 20, FAST_SHOT_TIME = 7;   // steps between shots, normal and with rapid fire
+    static final int POWER_UP_TIME = 600;                    // steps a power-up lasts (10 seconds)
+    static final int SAFE_TIME = 120;                        // steps you can't be hit after a hit
+    static final String GREEN = "#33ff66";                   // the cannon, the shields and the ground
+    static final double[] MARCH_NOTES = {110, 98, 92, 82};   // the four notes of the march
+    static final List&lt;String&gt; MENU_ITEMS = List.of("Start", "Controls", "Power-ups");
+
+    record Kind(String type, String color, String letter, String text) {}
+
+    static final List&lt;Kind&gt; POWER_UPS = List.of(
+        new Kind("speed", "#ffee33", "S", "Faster ship for 10 seconds"),
+        new Kind("rapid", "#ff44cc", "R", "Rapid fire for 10 seconds"),
+        new Kind("life", "#33ff66", "+", "An extra life"));
+
+    // The pictures, in pixels: 1 is lit, 0 is dark. Every alien has two
+    // pictures, legs one way and the other, and swaps them at every step.
+    static final Map&lt;String, String[][]&gt; SPRITES = Map.of(
+        "eye", new String[][]{
+            {"000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "010000010"},
+            {"000111000", "001111100", "011000110", "110010011", "110010011", "011000110", "001111100", "100000001"}},
+        "beetle", new String[][]{
+            {"00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "10100000101", "01000000010"},
+            {"00011111000", "00111011100", "01111011110", "11011011011", "11111011111", "01111011110", "01010001010", "10000000001"}},
+        "jelly", new String[][]{
+            {"000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "010010010010", "100100100100", "010010010010"},
+            {"000111111000", "011111111110", "110011110011", "111111111111", "011111111110", "001001001001", "010010010010", "001001001001"}},
+        "cannon", new String[][]{
+            {"0000001000000", "0000011100000", "0000111110000", "0001101011000", "0111111111110", "1111111111111", "1101100011011", "1000000000001"}},
+        "boom", new String[][]{
+            {"10001010001", "01000000010", "00100100100", "10010001001", "00100100100", "01000000010", "10001010001"}});
+    static final String[] ROW_KINDS = {"eye", "beetle", "beetle", "jelly", "jelly"};   // top row to bottom
+
+    // Everything that can hit something is a box.
+    static class Box {
+        double x, y, width, height;
+
+        Box(double x, double y, double width, double height) {
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+        }
+
+        boolean overlaps(Box b) { return x &lt; b.x + b.width &amp;&amp; x + width &gt; b.x &amp;&amp; y &lt; b.y + b.height &amp;&amp; y + height &gt; b.y; }
+    }
+
+    static final class Alien extends Box {
+        final String kind;
+
+        Alien(double x, double y, String kind) {
+            super(x, y, ALIEN_WIDTH, ALIEN_HEIGHT);
+            this.kind = kind;
+        }
+    }
+
+    static final class Drop extends Box {
+        final Kind kind;
+
+        Drop(double x, double y, Kind kind) {
+            super(x, y, 15, 15);
+            this.kind = kind;
+        }
+    }
+
+    static final class Boom extends Box {
+        int time = 15;
+
+        Boom(Box a) { super(a.x, a.y, a.width, a.height); }
+    }
+
+    private String screen = "menu";   // menu, controls, powerUps, playing, paused, levelDone, won, gameOver
+    private int menuIndex = 0, level = 1, score = 0, lives = START_LIVES;
+    private boolean gameStarted = false;
+    private Box player = new Box(0, 0, 50, 20);
+    private final List&lt;Alien&gt; aliens = new ArrayList&lt;&gt;();
+    private double alienSpeed = 0;            // pixels a step; negative is to the left
+    private final List&lt;Box&gt; bullets = new ArrayList&lt;&gt;(), alienBullets = new ArrayList&lt;&gt;(), shields = new ArrayList&lt;&gt;();
+    private final List&lt;Drop&gt; powerUps = new ArrayList&lt;&gt;();
+    private final List&lt;Boom&gt; booms = new ArrayList&lt;&gt;();
+    private int shotTimer = 0, speedTime = 0, rapidTime = 0, safeTime = 0, marchTimer = 0, marchBeat = 0, frame = 0, hurtTime = 0;
+
+    public Invasion() {
+        super(800, 500, 70, 0.6);
+    }
+
+    // --- Starting ----------------------------------------------------------------
+
+    private void newGame() {
+        level = 1;
+        score = 0;
+        lives = START_LIVES;
+        gameStarted = true;
+        startLevel();
+    }
+
+    private void startLevel() {
+        player = new Box(w / 2 - 25, h - 30, 50, 20);
+        aliens.clear();
+        for (int row = 0; row &lt; ROWS; row++) {
+            for (int col = 0; col &lt; COLUMNS; col++) aliens.add(new Alien(100 + col * 60, 50 + row * 40, ROW_KINDS[row]));
+        }
+        alienSpeed = 0.5 + level * 0.3;
+        // Four shields, each 10 x 5 blocks of 8 x 8 pixels, shaped like an arch:
+        // no blocks in the top corners, and a notch at the bottom in the middle.
+        shields.clear();
+        for (double left : new double[]{120, 280, 440, 600}) {
+            for (int row = 0; row &lt; 5; row++) {
+                for (int col = 0; col &lt; 10; col++) {
+                    boolean corner = row == 0 &amp;&amp; (col == 0 || col == 9);
+                    boolean notch = row &gt;= 3 &amp;&amp; col &gt;= 3 &amp;&amp; col &lt;= 6;
+                    if (!corner &amp;&amp; !notch) shields.add(new Box(left + col * 8, 400 + row * 8, 8, 8));
+                }
+            }
+        }
+        bullets.clear();
+        alienBullets.clear();
+        powerUps.clear();
+        booms.clear();
+        sparks.clear();
+        marchTimer = hurtTime = speedTime = rapidTime = safeTime = shotTimer = 0;
+        screen = "playing";
+    }
+
+    // The march: a beat whenever the aliens take a step. Fewer aliens march
+    // faster, so the beat gets faster too, and the aliens move their legs.
+    private void march() {
+        if (--marchTimer &gt; 0) return;
+        marchTimer = Math.max(6, (int) Math.round(aliens.size() * 1.2));
+        frame = 1 - frame;
+        double note = MARCH_NOTES[marchBeat % MARCH_NOTES.length];
+        marchBeat++;
+        tone(note, note, 0.09, Sound.Wave.SQUARE, 0.08);
+    }
+
+    // Remove the first shield block that thing touches. True if there was one.
+    private boolean hitShield(Box thing) {
+        for (Box block : shields) {
+            if (thing.overlaps(block)) {
+                shields.remove(block);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Box newBullet(double x, double y) { return new Box(x - 2, y, 4, 10); }
+
+    // --- Update --------------------------------------------------------------------
+
+    private void movePlayer() {
+        double speed = speedTime &gt; 0 ? FAST_PLAYER_SPEED : PLAYER_SPEED;
+        if (held(KeyEvent.VK_LEFT)) player.x -= speed;
+        if (held(KeyEvent.VK_RIGHT)) player.x += speed;
+        player.x = Math.max(0, Math.min(w - player.width, player.x));
+        shotTimer--;
+        if (held(KeyEvent.VK_SPACE) &amp;&amp; shotTimer &lt;= 0) {
+            bullets.add(newBullet(player.x + player.width / 2, player.y));
+            shotTimer = rapidTime &gt; 0 ? FAST_SHOT_TIME : SHOT_TIME;
+            tone(1100, 300, 0.1, Sound.Wave.SQUARE, 0.035);
+        }
+    }
+
+    // The aliens move together. If any of them would go past an edge, they all
+    // turn around and move down a row instead.
+    private void moveAliens() {
+        boolean atEdge = aliens.stream().anyMatch(a -&gt; a.x + alienSpeed &lt; 0 || a.x + alienSpeed + a.width &gt; w);
+        for (Alien a : aliens) {
+            if (atEdge) a.y += DROP;
+            else a.x += alienSpeed;
+            hitShield(a);   // aliens crush the shields they fly through
+        }
+        if (atEdge) alienSpeed = -alienSpeed;
+        // A random alien shoots now and then. More often on later levels.
+        if (!aliens.isEmpty() &amp;&amp; random.nextDouble() &lt; 0.01 + level * 0.005) {
+            Alien shooter = aliens.get(random.nextInt(aliens.size()));
+            alienBullets.add(newBullet(shooter.x + shooter.width / 2, shooter.y + shooter.height));
+        }
+    }
+
+    private void killAlien(Alien a) {
+        aliens.remove(a);
+        score += 10;
+        booms.add(new Boom(a));
+        burst(a.x + a.width / 2, a.y + a.height / 2, 8, "white", 0.5, 2.5);
+        bang(1400, 0.25);
+        alienSpeed *= 1.03;   // fewer aliens move faster
+        if (random.nextDouble() &lt; 0.1) powerUps.add(new Drop(a.x + 12, a.y, POWER_UPS.get(random.nextInt(POWER_UPS.size()))));
+    }
+
+    private void pickUp(String type) {
+        tone(400, 1200, 0.25, Sound.Wave.TRIANGLE, 0.2);
+        switch (type) {
+            case "speed" -&gt; speedTime = POWER_UP_TIME;
+            case "rapid" -&gt; rapidTime = POWER_UP_TIME;
+            default -&gt; lives++;
+        }
+    }
+
+    private void update() {
+        movePlayer();
+        moveAliens();
+        march();
+        speedTime--;
+        hurtTime--;
+        rapidTime--;
+        safeTime--;
+        // Your bullets: they stop at a shield, or kill the first alien they hit.
+        bullets.removeIf(b -&gt; {
+            b.y -= BULLET_SPEED;
+            if (b.y + b.height &lt; 0 || hitShield(b)) return true;
+            for (Alien a : aliens) {
+                if (b.overlaps(a)) {
+                    killAlien(a);
+                    return true;
+                }
+            }
+            return false;
+        });
+        alienBullets.removeIf(b -&gt; {
+            b.y += ALIEN_BULLET_SPEED;
+            if (b.y &gt; h || hitShield(b)) return true;
+            if (b.overlaps(player)) {
+                if (safeTime &lt;= 0) {
+                    lives--;
+                    safeTime = SAFE_TIME;
+                    hurtTime = 15;
+                    burst(player.x + player.width / 2, player.y + player.height / 2, 20, GREEN, 0.5, 2.5);
+                    bang(400, 0.8);
+                }
+                return true;
+            }
+            return false;
+        });
+        powerUps.removeIf(p -&gt; {
+            p.y += 2;
+            if (p.overlaps(player)) {
+                pickUp(p.kind.type());
+                return true;
+            }
+            return p.y &gt;= h;
+        });
+        // The aliens win if they get down to your ship.
+        boolean landed = aliens.stream().anyMatch(a -&gt; a.y + a.height &gt;= player.y);
+        if (lives &lt;= 0 || landed) {
+            screen = "gameOver";
+        } else if (aliens.isEmpty()) {
+            screen = level == LAST_LEVEL ? "won" : "levelDone";
+            fanfare();
+        }
+    }
+
+    @Override protected void step() {
+        if (screen.equals("playing")) update();
+        if (!screen.equals("paused")) {
+            moveSparks(0, 0.03);
+            for (Boom b : booms) b.time--;
+            booms.removeIf(b -&gt; b.time &lt;= 0);
+        }
+    }
+
+    @Override protected void press(int key) {
+        switch (screen) {
+            case "menu" -&gt; {
+                menuIndex = menuMove(key, menuIndex, MENU_ITEMS.size());
+                if (key == KeyEvent.VK_ENTER) {
+                    String item = MENU_ITEMS.get(menuIndex);
+                    if (item.equals("Start")) newGame();
+                    else screen = item.equals("Controls") ? "controls" : "powerUps";
+                } else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+            }
+            case "controls", "powerUps" -&gt; { if (key == KeyEvent.VK_ESCAPE) screen = "menu"; }
+            case "playing" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "paused";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "paused" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "playing";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "levelDone" -&gt; {
+                if (key == KeyEvent.VK_ENTER) {
+                    level++;
+                    startLevel();
+                }
+            }
+            case "won", "gameOver" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame();
+                else if (key == KeyEvent.VK_ESCAPE) {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+            }
+            default -&gt; { }
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    // Draw a picture from SPRITES, stretched to fill the box: every 1 is a small rectangle.
+    private void sprite(Ctx ctx, String[] picture, double x, double y, double width, double height, String color) {
+        double cw = width / picture[0].length(), ch = height / picture.length;
+        // One path of all the pixels, filled once, so the glow is drawn once.
+        glow(ctx, color);
+        ctx.fillStyle(color);
+        ctx.beginPath();
+        for (int r = 0; r &lt; picture.length; r++) {
+            for (int c = 0; c &lt; picture[r].length(); c++) {
+                if (picture[r].charAt(c) == '1') ctx.rect(x + c * cw, y + r * ch, cw + 0.3, ch + 0.3);
+            }
+        }
+        ctx.fill();
+        ctx.shadowBlur(0);
+    }
+
+    // An alien is 3 pixels wide for every column of its picture, so they don't touch.
+    private void alien(Ctx ctx, Alien a) {
+        String[] picture = SPRITES.get(a.kind)[frame];
+        double width = picture[0].length() * 3;
+        sprite(ctx, picture, a.x + (a.width - width) / 2, a.y, width, a.height, "white");
+    }
+
+    // An alien bullet wiggles: a zigzag that moves as it falls.
+    private void alienBullet(Ctx ctx, Box b) {
+        glow(ctx, "white");
+        ctx.strokeStyle("white");
+        ctx.lineWidth(2);
+        ctx.beginPath();
+        for (int i = 0; i &lt;= 4; i++) {
+            double side = ((i + (int) Math.floor(b.y / 6)) % 2) * 4 - 2;
+            double x = b.x + b.width / 2 + side, y = b.y + i * b.height / 4;
+            if (i == 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    private void hud(Ctx ctx) {
+        text(ctx, "Score " + score, 16, 26, 18, null, "left");
+        text(ctx, "Level " + level, w / 2, 26, 16, "#999999");
+        // The lives: a little cannon for each.
+        for (int i = 0; i &lt; lives; i++) sprite(ctx, SPRITES.get("cannon")[0], w - 40 - i * 32, 12, 26, 14, GREEN);
+        // Seconds left of a power-up, in its own color.
+        double y = 50;
+        if (speedTime &gt; 0) {
+            text(ctx, "speed " + (int) Math.ceil(speedTime / 60.0), w - 16, y, 15, POWER_UPS.get(0).color(), "right");
+            y += 20;
+        }
+        if (rapidTime &gt; 0) text(ctx, "rapid " + (int) Math.ceil(rapidTime / 60.0), w - 16, y, 15, POWER_UPS.get(1).color(), "right");
+    }
+
+    private void world(Ctx ctx) {
+        space(ctx);
+        if (!gameStarted) return;
+        // The ground, a green line under the cannon.
+        ctx.fillStyle(GREEN);
+        ctx.fillRect(0, h - 6, w, 2);
+        // After a hit the cannon blinks: red and green every 6 steps.
+        boolean blink = safeTime &gt; 0 &amp;&amp; (safeTime / 6) % 2 == 0;
+        sprite(ctx, SPRITES.get("cannon")[0], player.x, player.y, player.width, player.height, blink ? "#ff4444" : GREEN);
+        for (Alien a : aliens) alien(ctx, a);
+        for (Boom b : booms) sprite(ctx, SPRITES.get("boom")[0], b.x + 2, b.y, 36, b.height, "white");
+        ctx.fillStyle(GREEN);
+        for (Box block : shields) ctx.fillRect(block.x, block.y, block.width, block.height);
+        glow(ctx, "white");
+        ctx.fillStyle("white");
+        for (Box b : bullets) ctx.fillRect(b.x + 1, b.y, 2, b.height);
+        ctx.shadowBlur(0);
+        for (Box b : alienBullets) alienBullet(ctx, b);
+        for (Drop p : powerUps) powerUp(ctx, p.kind.color(), p.kind.letter(), p.x + p.width / 2, p.y + p.height / 2, 10);
+        drawSparks(ctx);
+        if (hurtTime &gt; 0) hurt(ctx);
+        hud(ctx);
+    }
+
+    private void message(Ctx ctx, String title, List&lt;String&gt; lines) { message(ctx, title, lines, 0.7, h / 2 - 50); }
+
+    // The menu: the title, the three kinds of aliens, and the choices.
+    private void menu(Ctx ctx) {
+        ctx.fillStyle("rgba(0, 0, 0, 0.75)");
+        ctx.fillRect(0, 0, w, h);
+        text(ctx, "Invasion", w / 2, 110, 52, null);
+        int menuFrame = (steps / 40) % 2;
+        String[] kinds = {"eye", "beetle", "jelly"};
+        for (int i = 0; i &lt; 3; i++) {
+            String[] picture = SPRITES.get(kinds[i])[menuFrame];
+            double width = picture[0].length() * 3;
+            sprite(ctx, picture, w / 2 - 90 + i * 90 - width / 2, 150, width, 20, "white");
+        }
+        menuItems(ctx, MENU_ITEMS, menuIndex, 245, 42, 24);
+        text(ctx, "Arrow keys and Enter to choose", w / 2, h - 50, 16, "#999999");
+        text(ctx, (gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), w / 2, h - 25, 16, "#999999");
+    }
+
+    @Override protected void draw(Ctx ctx) {
+        world(ctx);
+        switch (screen) {
+            case "menu" -&gt; menu(ctx);
+            case "controls" -&gt; message(ctx, "Controls", List.of("Move: arrow left / right", "Shoot: Space", "Pause: P      Menu: Esc",
+                "Sound: M", "", "Esc: back"));
+            case "powerUps" -&gt; {
+                message(ctx, "Power-ups", List.of());
+                for (int i = 0; i &lt; POWER_UPS.size(); i++) {
+                    double y = h / 2 + i * 40;
+                    Kind k = POWER_UPS.get(i);
+                    powerUp(ctx, k.color(), k.letter(), w / 2 - 180, y - 6, 12);
+                    text(ctx, k.text(), w / 2 - 150, y, 18, null, "left");
+                }
+                text(ctx, "Esc: back", w / 2, h - 25, 16, "#999999");
+            }
+            case "paused" -&gt; message(ctx, "Pause", List.of("Press P to go on"));
+            case "levelDone" -&gt; message(ctx, "Level " + level + " done!", List.of("Press Enter for the next level"));
+            case "won" -&gt; message(ctx, "You win!", List.of("Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+            case "gameOver" -&gt; message(ctx, "Game over", List.of("Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+            default -&gt; { }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; Arcade.open("Invasion", new Invasion(), "← → move  ·  Space shoot  ·  P pause  ·  Esc menu  ·  M sound", 880, 700));
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a mystery ship that crosses the top and gives 100 points.</li>
+    <li>Keep the damaged shields from one level to the next.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/invasion/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
