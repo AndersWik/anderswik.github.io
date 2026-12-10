@@ -1,0 +1,355 @@
+---
+layout: default
+title: "Terminal"
+permalink: /tutorials/java/terminal/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: ["java", "swing", "screensaver", "code rain", "characters", "columns", "streams", "fade", "Gaussian", "Math.exp", "light band", "monospace", "fillText", "shadowBlur", "Saver.java", "Preferences", "settings", "katakana", "binary"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Terminal</h1>
+<p>This is a screensaver. Columns of green characters fall down a black screen, as the output of a very fast terminal. Each column has one stream of characters. The head of the stream falls, and the characters behind it fade. In some columns, a band of light moves down through the stream, and makes the characters almost white.</p>
+  <p>The app uses the screensaver kit, <code>Saver.java</code>, from <a href="/tutorials/java/flying-blenders/">Flying Blenders</a>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/terminal/app.webp" alt="Terminal" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>terminal</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Terminal.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/flying-blenders/"><code>Saver.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Terminal</code></pre>
+
+  <h2>Step 2: The settings</h2>
+  <p>These arrays hold the characters:</p>
+<pre><code class="language-java">static final String[] CHARACTERS = {
+    "01",
+    "ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+};</code></pre>
+  <p>The default is binary, only 0 and 1. The two other sets are katakana with digits, and letters with digits. This method shows the page with the settings:</p>
+<pre><code class="language-java">private void show() {
+    JComponent settings = Ui.inline(10,
+        Ui.label("Size", 15, Ui.TEXT, false), Ui.select(SIZES, prefs.getInt("size", 1), i -&gt; {
+            prefs.putInt("size", i);
+            show();
+        }),
+        Ui.label("Speed", 15, Ui.TEXT, false), Ui.select(SPEEDS, prefs.getInt("speed", 1), i -&gt; {
+            prefs.putInt("speed", i);
+            show();
+        }),
+        Ui.select(CHARACTER_NAMES, prefs.getInt("chars", 0), i -&gt; {
+            prefs.putInt("chars", i);
+            show();
+        }));
+    Saver.page(frame, "Terminal", Rain::new, settings, List.of(
+        "A screensaver fills the screen with something to look at while you are away from the computer.",
+        "Columns of characters fall from the top of the screen. In some columns, a light moves down through the characters.",
+        "Start screensaver shows it on all the screen, and hides the mouse pointer.",
+        "Move the mouse, press a key or click, and the screensaver stops.",
+        "The settings are saved for the next time."));
+}</code></pre>
+  <p>The settings are the size of the characters, the speed and the set of characters. <code>Preferences</code> keeps them for the next time.</p>
+
+  <h2>Step 3: The columns</h2>
+  <p>This class is a column:</p>
+<pre><code class="language-java">// One column: its characters, one for each row, and one stream.
+final class Column {
+    double x, head, speed;
+    int length, lastRow = -1;
+    Double light;          // where the light is in the stream, or null for no light
+    char[] chars;
+}</code></pre>
+  <p>Each column has one character for each row of the screen. The stream is a part of the column. <code>head</code> is the row of the head of the stream, and <code>length</code> is the number of characters in it. This method makes the columns for a size:</p>
+<pre><code class="language-java">@Override public void resize(double width, double height) {
+    super.resize(width, height);
+    int count = (int) Math.ceil(w / size);
+    rows = (int) Math.ceil(h / size);
+    columns.clear();
+    for (int i = 0; i &lt; count; i++) {
+        Column c = new Column();
+        c.x = i * size + size / 2.0;
+        c.chars = new char[rows];
+        for (int r = 0; r &lt; rows; r++) c.chars[r] = randomCharacter();
+        newStream(c);
+        // At the start, put the streams anywhere, so the screen is full at once.
+        c.head = random.nextDouble() * (rows + c.length);
+        columns.add(c);
+    }
+}</code></pre>
+  <p>At the start, the code puts the streams at random positions, so the screen is full immediately. This method starts a new stream:</p>
+<pre><code class="language-java">// A new stream for a column: a random length and speed. Some streams
+// have a light in them. A stream starts above the screen, after a short
+// random wait, so the columns do not all start together.
+void newStream(Column c) {
+    c.length = 25 + random.nextInt(101);
+    c.speed = 6 + random.nextDouble() * 12;
+    c.head = -random.nextDouble() * rows * 0.15;
+    c.light = random.nextDouble() &lt; LIGHT_SHARE ? -LIGHT_WIDTH * 2 : null;
+}</code></pre>
+  <p>A stream has a random length from 25 to 125 characters and a random speed. It starts a little above the screen, after a short random wait. For this reason, the columns do not start together. Three streams in ten have a light.</p>
+
+  <h2>Step 4: Fall</h2>
+  <p>This method moves the streams:</p>
+<pre><code class="language-java">@Override public void update(double dt, double time) {
+    for (Column c : columns) {
+        c.head += c.speed * speed * dt;
+        // When the head goes into a new row, that row gets a new character.
+        int row = (int) Math.floor(c.head);
+        if (row != c.lastRow &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; rows) c.chars[row] = randomCharacter();
+        c.lastRow = row;
+        // Now and then a character in the stream changes.
+        if (random.nextDouble() &lt; dt * 4) c.chars[random.nextInt(rows)] = randomCharacter();
+        // The light moves from the tail to the head, faster than the
+        // stream, and then starts again at the tail.
+        if (c.light != null) {
+            c.light += c.speed * speed * 2.5 * dt;
+            if (c.light &gt; c.length + LIGHT_WIDTH * 2) c.light = -LIGHT_WIDTH * 2;
+        }
+        // When all the stream is below the screen, a new stream starts.
+        if (c.head - c.length &gt; rows) newStream(c);
+    }
+}</code></pre>
+  <ul>
+    <li>The head moves down at the speed of the stream.</li>
+    <li>When the head goes into a new row, that row receives a new character.</li>
+    <li>Now and then a random character in the column changes.</li>
+    <li>The light moves from the tail to the head, 2.5 times as fast as the stream. Then it starts again at the tail.</li>
+    <li>When all the stream is below the screen, a new stream starts.</li>
+  </ul>
+
+  <h2>Step 5: The light</h2>
+  <p>This method gives the light on a character:</p>
+<pre><code class="language-java">// How bright the light makes a character: 1 in the middle of the
+// light, less at each side. The position counts from the tail.
+double lightAt(Column c, double position) {
+    if (c.light == null) return 0;
+    double distance = position - c.light;
+    return Math.exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH));
+}</code></pre>
+  <p>The light is a Gaussian curve. It is 1 in the middle of the light, and becomes smaller on the two sides. <code>LIGHT_WIDTH</code> sets how wide the curve is. This method mixes green and white:</p>
+<pre><code class="language-java">// A color between green (0) and almost white (1).
+String mix(double amount, double alpha) {
+    int[] c = new int[3];
+    for (int i = 0; i &lt; 3; i++) c[i] = (int) Math.round(GREEN[i] + (WHITE[i] - GREEN[i]) * amount);
+    return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + alpha + ")";
+}</code></pre>
+  <p>0 gives terminal green, and 1 gives almost white. A value between them gives a color between them.</p>
+
+  <h2>Step 6: Draw the streams</h2>
+  <p>This method draws the screen:</p>
+<pre><code class="language-java">@Override public void draw(Ctx ctx, double time) {
+    ctx.fillStyle("#000000");
+    ctx.fillRect(0, 0, w, h);
+    ctx.font(size + "px monospace");
+    ctx.textAlign("center");
+    ctx.textBaseline("top");
+    ctx.shadowColor("rgba(160, 255, 180, 0.9)");
+    for (Column c : columns) {
+        int head = (int) Math.floor(c.head);
+        // k is the distance from the head: 0 is the head, length - 1 the tail.
+        for (int k = 0; k &lt; c.length; k++) {
+            int row = head - k;
+            if (row &lt; 0) break;
+            if (row &gt;= rows) continue;
+            double fade = 1 - k / (double) c.length;
+            double light = lightAt(c, c.length - k);
+            if (k == 0) light = Math.max(light, 0.35);     // the head is a little brighter
+            ctx.fillStyle(mix(light, Math.max(fade, light)));
+            ctx.shadowBlur(light &gt; 0.5 ? size * 0.6 : 0);
+            ctx.fillText(String.valueOf(c.chars[row]), c.x, row * size);
+        }
+    }
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p><code>k</code> is the distance from the head. The characters near the tail fade, with a lower alpha. A character in the light is whiter, and glows with <code>shadowBlur</code>. The head is always a little brighter.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Make sure that the preview shows streams of 0 and 1 that fall.</li>
+    <li>Select Katakana. Make sure that the characters change.</li>
+    <li>Look at a column for some seconds. Make sure that a light sometimes moves down through the stream.</li>
+    <li>Click Start screensaver. Make sure that the streams fill the screen.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Terminal.java</strong></p>
+<pre><code class="language-java">// Terminal: a screensaver. Columns of green characters fall down a black
+// screen, like the output of a very fast terminal.
+//
+// Each column has one stream of characters. The head of the stream falls, and
+// the characters behind it fade. Streams have different lengths and speeds.
+// In some columns a band of light moves down through the stream, faster than
+// the stream itself, and makes the characters almost white.
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+
+public class Terminal {
+    static final String[] CHARACTERS = {
+        "01",
+        "ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    };
+    static final List&lt;String&gt; CHARACTER_NAMES = List.of("Binary", "Katakana", "Letters");
+    static final List&lt;String&gt; SIZES = List.of("Small", "Normal", "Large");
+    static final int[] SIZE_VALUES = {14, 20, 28};
+    static final List&lt;String&gt; SPEEDS = List.of("Slow", "Normal", "Fast");
+    static final double[] SPEED_VALUES = {0.6, 1, 1.6};
+    static final int[] GREEN = {0, 255, 70};       // terminal green
+    static final int[] WHITE = {225, 255, 230};    // almost white, with a little green
+    static final double LIGHT_SHARE = 0.3;         // a light moves through about 3 columns in 10
+    static final double LIGHT_WIDTH = 2;           // how many characters the light covers
+
+    private final JFrame frame = Ui.frame("Terminal");
+    private final Preferences prefs = Ui.prefs(Terminal.class);
+    private final Random random = new Random();
+
+    public Terminal() {
+        show();
+    }
+
+    private void show() {
+        JComponent settings = Ui.inline(10,
+            Ui.label("Size", 15, Ui.TEXT, false), Ui.select(SIZES, prefs.getInt("size", 1), i -&gt; {
+                prefs.putInt("size", i);
+                show();
+            }),
+            Ui.label("Speed", 15, Ui.TEXT, false), Ui.select(SPEEDS, prefs.getInt("speed", 1), i -&gt; {
+                prefs.putInt("speed", i);
+                show();
+            }),
+            Ui.select(CHARACTER_NAMES, prefs.getInt("chars", 0), i -&gt; {
+                prefs.putInt("chars", i);
+                show();
+            }));
+        Saver.page(frame, "Terminal", Rain::new, settings, List.of(
+            "A screensaver fills the screen with something to look at while you are away from the computer.",
+            "Columns of characters fall from the top of the screen. In some columns, a light moves down through the characters.",
+            "Start screensaver shows it on all the screen, and hides the mouse pointer.",
+            "Move the mouse, press a key or click, and the screensaver stops.",
+            "The settings are saved for the next time."));
+    }
+
+    // One column: its characters, one for each row, and one stream.
+    final class Column {
+        double x, head, speed;
+        int length, lastRow = -1;
+        Double light;          // where the light is in the stream, or null for no light
+        char[] chars;
+    }
+
+    final class Rain extends Saver.Scene {
+        final int size = SIZE_VALUES[prefs.getInt("size", 1)];
+        final double speed = SPEED_VALUES[prefs.getInt("speed", 1)];
+        final String set = CHARACTERS[prefs.getInt("chars", 0)];
+        int rows = 0;
+        final List&lt;Column&gt; columns = new ArrayList&lt;&gt;();
+
+        char randomCharacter() { return set.charAt(random.nextInt(set.length())); }
+
+        // A new stream for a column: a random length and speed. Some streams
+        // have a light in them. A stream starts above the screen, after a short
+        // random wait, so the columns do not all start together.
+        void newStream(Column c) {
+            c.length = 25 + random.nextInt(101);
+            c.speed = 6 + random.nextDouble() * 12;
+            c.head = -random.nextDouble() * rows * 0.15;
+            c.light = random.nextDouble() &lt; LIGHT_SHARE ? -LIGHT_WIDTH * 2 : null;
+        }
+
+        @Override public void resize(double width, double height) {
+            super.resize(width, height);
+            int count = (int) Math.ceil(w / size);
+            rows = (int) Math.ceil(h / size);
+            columns.clear();
+            for (int i = 0; i &lt; count; i++) {
+                Column c = new Column();
+                c.x = i * size + size / 2.0;
+                c.chars = new char[rows];
+                for (int r = 0; r &lt; rows; r++) c.chars[r] = randomCharacter();
+                newStream(c);
+                // At the start, put the streams anywhere, so the screen is full at once.
+                c.head = random.nextDouble() * (rows + c.length);
+                columns.add(c);
+            }
+        }
+
+        @Override public void update(double dt, double time) {
+            for (Column c : columns) {
+                c.head += c.speed * speed * dt;
+                // When the head goes into a new row, that row gets a new character.
+                int row = (int) Math.floor(c.head);
+                if (row != c.lastRow &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; rows) c.chars[row] = randomCharacter();
+                c.lastRow = row;
+                // Now and then a character in the stream changes.
+                if (random.nextDouble() &lt; dt * 4) c.chars[random.nextInt(rows)] = randomCharacter();
+                // The light moves from the tail to the head, faster than the
+                // stream, and then starts again at the tail.
+                if (c.light != null) {
+                    c.light += c.speed * speed * 2.5 * dt;
+                    if (c.light &gt; c.length + LIGHT_WIDTH * 2) c.light = -LIGHT_WIDTH * 2;
+                }
+                // When all the stream is below the screen, a new stream starts.
+                if (c.head - c.length &gt; rows) newStream(c);
+            }
+        }
+
+        // How bright the light makes a character: 1 in the middle of the
+        // light, less at each side. The position counts from the tail.
+        double lightAt(Column c, double position) {
+            if (c.light == null) return 0;
+            double distance = position - c.light;
+            return Math.exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH));
+        }
+
+        // A color between green (0) and almost white (1).
+        String mix(double amount, double alpha) {
+            int[] c = new int[3];
+            for (int i = 0; i &lt; 3; i++) c[i] = (int) Math.round(GREEN[i] + (WHITE[i] - GREEN[i]) * amount);
+            return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + alpha + ")";
+        }
+
+        @Override public void draw(Ctx ctx, double time) {
+            ctx.fillStyle("#000000");
+            ctx.fillRect(0, 0, w, h);
+            ctx.font(size + "px monospace");
+            ctx.textAlign("center");
+            ctx.textBaseline("top");
+            ctx.shadowColor("rgba(160, 255, 180, 0.9)");
+            for (Column c : columns) {
+                int head = (int) Math.floor(c.head);
+                // k is the distance from the head: 0 is the head, length - 1 the tail.
+                for (int k = 0; k &lt; c.length; k++) {
+                    int row = head - k;
+                    if (row &lt; 0) break;
+                    if (row &gt;= rows) continue;
+                    double fade = 1 - k / (double) c.length;
+                    double light = lightAt(c, c.length - k);
+                    if (k == 0) light = Math.max(light, 0.35);     // the head is a little brighter
+                    ctx.fillStyle(mix(light, Math.max(fade, light)));
+                    ctx.shadowBlur(light &gt; 0.5 ? size * 0.6 : 0);
+                    ctx.fillText(String.valueOf(c.chars[row]), c.x, row * size);
+                }
+            }
+            ctx.shadowBlur(0);
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(Terminal::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a setting for the color, for example amber or blue.</li>
+    <li>Write a word in the middle of the screen with the characters that fall.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/terminal/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/terminal/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

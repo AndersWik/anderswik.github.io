@@ -1,0 +1,593 @@
+---
+layout: default
+title: "City Defense"
+permalink: /tutorials/android/city-defense/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [kotlin, android, arcade, missile command, missiles, explosions, straight line, unit vector, hypot, removeAll, tap, landscape, onMeasure, fixed time step, glow, sparks, CanvasView, Ctx]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>City Defense</h1>
+<p>Enemy missiles fall to your cities. Tap to fire a rocket from the launcher. The rocket explodes where you tapped. The explosion destroys each enemy missile that flies into it. Save as many cities as possible. The game has five levels, each with more missiles that are faster.</p>
+  <p>The game looks like an old arcade game, with thin lines that glow on a night with stars. The phone shows it on its side, because the board is wide.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/city-defense/menu.webp" alt="The menu of City Defense" width="540" height="243" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/city-defense/game.webp" alt="City Defense running" width="540" height="243" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.citydefense</code> and the app name <strong>City Defense</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a> and <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.citydefense</code>.</p>
+<p>The game is wide. In the manifest, set <code>android:screenOrientation="landscape"</code> on the activity, so that the phone shows it on its side.</p>
+
+  <h2>Step 2: A missile</h2>
+  <p>This class is a missile, or one of your rockets:</p>
+<pre><code class="language-kotlin">// A missile flies in a straight line from where it started to its target,
+// and leaves a trail.
+private class Missile(x: Float, y: Float, val targetX: Float, val targetY: Float, speed: Float) {
+    val startX = x
+    val startY = y
+    var x = x
+    var y = y
+    private val distance = hypot(targetX - x, targetY - y)
+    val dx = (targetX - x) / distance * speed
+    val dy = (targetY - y) / distance * speed
+
+    // One step. True when it has got to its target.
+    fun fly(): Boolean {
+        x += dx
+        y += dy
+        return hypot(targetX - x, targetY - y) &lt;= hypot(dx, dy)
+    }
+}</code></pre>
+  <p>A missile flies in a straight line from its start to its target. The code divides the vector to the target by its length. This gives a vector with a length of 1 in the same direction. Then it multiplies that vector by the speed. In each step, <code>fly</code> adds the speed to the position. The missile is at the target when the distance to the target is less than one step.</p>
+  <p>This class is an explosion:</p>
+<pre><code class="language-kotlin">private class Explosion(val x: Float, val y: Float, var radius: Float = 1f, var growing: Boolean = true)</code></pre>
+  <p>An explosion becomes larger up to <code>EXPLOSION_SIZE</code>, and then smaller until it goes away.</p>
+
+  <h2>Step 3: Missiles and rockets</h2>
+  <p>This function adds an enemy missile:</p>
+<pre><code class="language-kotlin">// An enemy missile from a random place at the top, to a city that still stands.
+private fun spawnEnemy() {
+    val standing = alive.indices.filter { alive[it] }
+    val target = standing[Random.nextInt(standing.size)]
+    enemies += Missile(Random.nextFloat() * W, 0f, CITY_X[target], GROUND, 0.4f + level * 0.15f)
+    enemiesLeft--
+}</code></pre>
+  <p>The missile starts at a random place at the top. Its target is a random city that still stands. On each level, the missiles are a little faster. This function fires a rocket:</p>
+<pre><code class="language-kotlin">// A rocket from the launcher to where you tapped; not into the ground.
+private fun fire(x: Float, y: Float) {
+    rockets += Missile(LAUNCHER_X, GROUND - 20, x, min(y, GROUND - 30), ROCKET_SPEED)
+    tone(300.0, 900.0, 250, Wave.SAWTOOTH, 0.04)
+}</code></pre>
+  <p>The rocket flies from the launcher to the tap. If you tap below the ground line, the target goes up to 30 units above the ground.</p>
+
+  <h2>Step 4: A step</h2>
+  <p>This function does one step of the game:</p>
+<pre><code class="language-kotlin">private fun update() {
+    if (--spawnTimer &lt;= 0 &amp;&amp; enemiesLeft &gt; 0) {
+        spawnEnemy()
+        spawnTimer = SPAWN_TIME
+    }
+    rockets.removeAll { r -&gt;
+        if (!r.fly()) return@removeAll false
+        explosions += Explosion(r.targetX, r.targetY)
+        bang(900.0, 600)
+        true
+    }
+    explosions.removeAll { e -&gt;
+        e.radius += if (e.growing) 1.5f else -1f
+        if (e.radius &gt;= EXPLOSION_SIZE) e.growing = false
+        e.radius &lt;= 0
+    }
+    enemies.removeAll { m -&gt;
+        if (explosions.any { hypot(m.x - it.x, m.y - it.y) &lt; it.radius }) {
+            score += 25
+            return@removeAll true
+        }
+        if (!m.fly()) return@removeAll false
+        for (i in CITY_X.indices) if (CITY_X[i] == m.targetX &amp;&amp; alive[i]) cityHit(i)
+        true
+    }
+    for (s in sparks) {
+        s.x += s.dx
+        s.y += s.dy
+        s.dy += 0.05f
+        s.life -= 0.02f
+    }
+    sparks.removeAll { it.life &lt;= 0 }
+    val citiesLeft = alive.count { it }
+    if (citiesLeft == 0) {
+        screen = "gameOver"
+    } else if (enemiesLeft == 0 &amp;&amp; enemies.isEmpty()) {
+        bonus = citiesLeft * 100
+        score += bonus
+        screen = if (level == LAST_LEVEL) "won" else "levelDone"
+        listOf(523.0, 659.0, 784.0).forEachIndexed { i, note -&gt; tone(note, note, 150, Wave.SQUARE, 0.05, i * 120) }
+    }
+}</code></pre>
+  <ul>
+    <li>A new enemy missile comes each 60 steps, one each second, until the level has no more missiles.</li>
+    <li>A rocket at its target becomes an explosion.</li>
+    <li>An enemy missile in an explosion goes away, and gives 25 points.</li>
+    <li>An enemy missile at its target destroys the city.</li>
+    <li>When no city stands, the game is over. When no missiles come, each city that stands gives 100 points.</li>
+  </ul>
+  <p>This function in the board runs the steps:</p>
+<pre><code class="language-kotlin">// Run one update per 1/60 second, so the game has the same speed on every phone.
+override fun update(dt: Float) {
+    leftover += min(dt, 0.25f)
+    while (leftover &gt;= STEP) {
+        if (screen == "playing") this@MainActivity.update()
+        leftover -= STEP
+    }
+    for (s in stars) s[3] = (s[3] + (Random.nextFloat() - 0.5f) * 0.05f).coerceIn(0.1f, 1f)
+}</code></pre>
+  <p>The board runs one step each 1/60 second. For this reason, the game has the same speed on each phone.</p>
+
+  <h2>Step 5: A wide board</h2>
+  <p>This function sets the height of the board:</p>
+<pre><code class="language-kotlin">// In landscape a board as wide as the screen is taller than the
+// screen: make it lower, and the drawing stays in the middle.
+override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    val most = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+    if (measuredHeight &gt; most) setMeasuredDimension(measuredWidth, most)
+}</code></pre>
+  <p>The canvas kit makes the board as wide as the screen, and keeps its proportions. On a phone on its side, the board is then taller than the screen. The code makes the board a maximum of 60% of the height of the screen. The kit draws the game in the middle of the board, at the largest size that fits.</p>
+
+  <h2>Step 6: Taps</h2>
+  <p>This function receives a tap:</p>
+<pre><code class="language-kotlin">// A tap fires; on a message, it goes on.
+override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    if (action != MotionEvent.ACTION_DOWN) return
+    when (screen) {
+        "playing" -&gt; fire(x, y)
+        "paused" -&gt; screen = "playing"
+        "levelDone" -&gt; { level++; startLevel() }
+        else -&gt; newGame()
+    }
+}</code></pre>
+  <p>A tap fires a rocket in the game. On a message, a tap goes to the next screen. These functions pause the game:</p>
+<pre><code class="language-kotlin">override fun onLeaveGame() {
+    if (screen == "playing") screen = "paused"
+}</code></pre>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    if (screen == "playing") screen = "paused"
+}</code></pre>
+  <p>When you go to the menu, or the app goes to the background, the game pauses.</p>
+
+  <h2>Step 7: Draw the game</h2>
+  <p>This function draws a missile:</p>
+<pre><code class="language-kotlin">private fun missile(ctx: Ctx, m: Missile, color: String) {
+    glow(ctx, color)
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(m.startX, m.startY)
+    ctx.lineTo(m.x, m.y)
+    ctx.stroke()
+    ctx.fillStyle = "white"
+    ctx.fillRect(m.x - 1.5f, m.y - 1.5f, 3, 3)
+    ctx.shadowBlur = 0
+}</code></pre>
+  <p>The trail is a line from the start to the missile. This function draws a city:</p>
+<pre><code class="language-kotlin">// A city: three buildings with lit windows. A city that was hit is a heap of rubble.
+private fun city(ctx: Ctx, x: Float, standing: Boolean) {
+    val buildings = listOf(floatArrayOf(-20f, 15f, 12f), floatArrayOf(-6f, 25f, 12f), floatArrayOf(8f, 18f, 12f))
+    if (standing) {
+        glow(ctx, "rgba(120, 220, 255, 0.8)")
+        ctx.strokeStyle = "#78dcff"
+        ctx.lineWidth = 2
+        for (b in buildings) ctx.strokeRect(x + b[0], GROUND - b[1], b[2], b[1])
+        ctx.shadowBlur = 0
+        ctx.fillStyle = "#ffee88"
+        for (b in buildings) {
+            var y = GROUND - b[1] + 5
+            while (y &lt; GROUND - 4) { ctx.fillRect(x + b[0] + 4, y, 4, 3); y += 7 }
+        }
+    } else {
+        glow(ctx, "rgba(255, 80, 60, 0.6)")
+        ctx.strokeStyle = "#a04030"
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.moveTo(x - 22, GROUND)
+        ctx.lineTo(x - 14, GROUND - 6)
+        ctx.lineTo(x - 6, GROUND - 3)
+        ctx.lineTo(x + 2, GROUND - 9)
+        ctx.lineTo(x + 12, GROUND - 4)
+        ctx.lineTo(x + 22, GROUND)
+        ctx.stroke()
+        ctx.shadowBlur = 0
+    }
+}</code></pre>
+  <p>A city is three buildings with yellow windows. A destroyed city is a red line of rubble.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Tap in the air. Make sure that a rocket flies to the tap and explodes.</li>
+    <li>Explode a rocket near a missile. Make sure that the missile goes away and the score goes up by 25.</li>
+    <li>Do not stop a missile. Make sure that its city becomes rubble.</li>
+    <li>Complete a level. Make sure that each city that stands gives 100 points.</li>
+    <li>Go to the home screen and back. Make sure that the game stops until you tap.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/citydefense/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.citydefense
+
+// City Defense: enemy missiles fall towards your cities. Tap to fire a rocket
+// from the launcher. It explodes where you tapped, and the explosion destroys
+// every enemy missile that flies into it. Save as many cities as you can. Five
+// levels, each with more and faster missiles.
+//
+// It looks like an old arcade game: thin glowing lines on a starry night, with
+// flickering explosions. The game runs in fixed steps of 1/60 second, as the
+// web version, and is drawn on a canvas of 800 x 500.
+
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    // A missile flies in a straight line from where it started to its target,
+    // and leaves a trail.
+    private class Missile(x: Float, y: Float, val targetX: Float, val targetY: Float, speed: Float) {
+        val startX = x
+        val startY = y
+        var x = x
+        var y = y
+        private val distance = hypot(targetX - x, targetY - y)
+        val dx = (targetX - x) / distance * speed
+        val dy = (targetY - y) / distance * speed
+
+        // One step. True when it has got to its target.
+        fun fly(): Boolean {
+            x += dx
+            y += dy
+            return hypot(targetX - x, targetY - y) &lt;= hypot(dx, dy)
+        }
+    }
+
+    private class Explosion(val x: Float, val y: Float, var radius: Float = 1f, var growing: Boolean = true)
+    private class Spark(var x: Float, var y: Float, val dx: Float, var dy: Float, var life: Float = 1f)
+
+    private var screen = "playing"   // playing, paused, levelDone, won, gameOver
+    private var started = false
+    private var level = 1
+    private var score = 0
+    private var bonus = 0
+    private var enemiesLeft = 0
+    private var spawnTimer = 0
+    private val alive = BooleanArray(CITY_X.size)
+    private val rockets = mutableListOf&lt;Missile&gt;()
+    private val enemies = mutableListOf&lt;Missile&gt;()
+    private val explosions = mutableListOf&lt;Explosion&gt;()
+    private val sparks = mutableListOf&lt;Spark&gt;()
+    private val stars = List(90) { floatArrayOf(Random.nextFloat() * W, Random.nextFloat() * (GROUND - 60), Random.nextFloat() * 1.5f, Random.nextFloat()) }
+
+    override val canContinue get() = started &amp;&amp; screen != "gameOver" &amp;&amp; screen != "won"
+
+    override fun onNewGame() = newGame()
+
+    override fun onLeaveGame() {
+        if (screen == "playing") screen = "paused"
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (screen == "playing") screen = "paused"
+    }
+
+    override fun buildGame(): View {
+        if (!started) newGame()
+        val (page, card) = page()
+        card.addView(title("City Defense"))
+        val board = Board(this)
+        card.addView(board, lp())
+        card.addView(rules(listOf(
+            "Enemy missiles fall towards your six cities.",
+            "Tap where a rocket should explode. The explosion destroys every missile that flies into it.",
+            "Every missile you stop is 25 points, and every city you save is 100 points at the end of a level.",
+            "Five levels, each with more and faster missiles. When all your cities are gone, the game is over.",
+            "Press Back to pause the game.",
+        )).margins(0, 16, 0, 0))
+        board.startLoop()
+        return page
+    }
+
+    private fun newGame() {
+        score = 0
+        level = 1
+        started = true
+        startLevel()
+    }
+
+    private fun startLevel() {
+        alive.fill(true)
+        rockets.clear()
+        enemies.clear()
+        explosions.clear()
+        sparks.clear()
+        enemiesLeft = 15 + level * 5
+        spawnTimer = SPAWN_TIME
+        screen = "playing"
+    }
+
+    private fun tone(from: Double, to: Double, ms: Int, wave: Wave, volume: Double, delayMs: Int = 0) =
+        Sound.play(Tone(from, ms, wave, volume, toFreq = to, delayMs = delayMs))
+
+    private fun bang(pitch: Double, ms: Int) = Sound.play(Tone(pitch, ms, Wave.NOISE, 0.3))
+
+    // An enemy missile from a random place at the top, to a city that still stands.
+    private fun spawnEnemy() {
+        val standing = alive.indices.filter { alive[it] }
+        val target = standing[Random.nextInt(standing.size)]
+        enemies += Missile(Random.nextFloat() * W, 0f, CITY_X[target], GROUND, 0.4f + level * 0.15f)
+        enemiesLeft--
+    }
+
+    // A rocket from the launcher to where you tapped; not into the ground.
+    private fun fire(x: Float, y: Float) {
+        rockets += Missile(LAUNCHER_X, GROUND - 20, x, min(y, GROUND - 30), ROCKET_SPEED)
+        tone(300.0, 900.0, 250, Wave.SAWTOOTH, 0.04)
+    }
+
+    private fun cityHit(i: Int) {
+        alive[i] = false
+        bang(300.0, 1000)
+        repeat(20) {
+            val angle = -PI.toFloat() * (0.15f + Random.nextFloat() * 0.7f)   // upwards
+            val speed = 1 + Random.nextFloat() * 2.5f
+            sparks += Spark(CITY_X[i], GROUND - 10, cos(angle) * speed, sin(angle) * speed)
+        }
+    }
+
+    private fun update() {
+        if (--spawnTimer &lt;= 0 &amp;&amp; enemiesLeft &gt; 0) {
+            spawnEnemy()
+            spawnTimer = SPAWN_TIME
+        }
+        rockets.removeAll { r -&gt;
+            if (!r.fly()) return@removeAll false
+            explosions += Explosion(r.targetX, r.targetY)
+            bang(900.0, 600)
+            true
+        }
+        explosions.removeAll { e -&gt;
+            e.radius += if (e.growing) 1.5f else -1f
+            if (e.radius &gt;= EXPLOSION_SIZE) e.growing = false
+            e.radius &lt;= 0
+        }
+        enemies.removeAll { m -&gt;
+            if (explosions.any { hypot(m.x - it.x, m.y - it.y) &lt; it.radius }) {
+                score += 25
+                return@removeAll true
+            }
+            if (!m.fly()) return@removeAll false
+            for (i in CITY_X.indices) if (CITY_X[i] == m.targetX &amp;&amp; alive[i]) cityHit(i)
+            true
+        }
+        for (s in sparks) {
+            s.x += s.dx
+            s.y += s.dy
+            s.dy += 0.05f
+            s.life -= 0.02f
+        }
+        sparks.removeAll { it.life &lt;= 0 }
+        val citiesLeft = alive.count { it }
+        if (citiesLeft == 0) {
+            screen = "gameOver"
+        } else if (enemiesLeft == 0 &amp;&amp; enemies.isEmpty()) {
+            bonus = citiesLeft * 100
+            score += bonus
+            screen = if (level == LAST_LEVEL) "won" else "levelDone"
+            listOf(523.0, 659.0, 784.0).forEachIndexed { i, note -&gt; tone(note, note, 150, Wave.SQUARE, 0.05, i * 120) }
+        }
+    }
+
+    inner class Board(context: Context) : CanvasView(context, W, H) {
+        // In landscape a board as wide as the screen is taller than the
+        // screen: make it lower, and the drawing stays in the middle.
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val most = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+            if (measuredHeight &gt; most) setMeasuredDimension(measuredWidth, most)
+        }
+
+        private var leftover = 0f
+
+        // Run one update per 1/60 second, so the game has the same speed on every phone.
+        override fun update(dt: Float) {
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP) {
+                if (screen == "playing") this@MainActivity.update()
+                leftover -= STEP
+            }
+            for (s in stars) s[3] = (s[3] + (Random.nextFloat() - 0.5f) * 0.05f).coerceIn(0.1f, 1f)
+        }
+
+        // A tap fires; on a message, it goes on.
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            if (action != MotionEvent.ACTION_DOWN) return
+            when (screen) {
+                "playing" -&gt; fire(x, y)
+                "paused" -&gt; screen = "playing"
+                "levelDone" -&gt; { level++; startLevel() }
+                else -&gt; newGame()
+            }
+        }
+
+        // Text in capitals, in a plain typewriter font, like an arcade screen.
+        // Only white text glows: on colored or grey text the glow looks blurry.
+        private fun text(ctx: Ctx, text: String, x: Float, y: Float, size: Int, color: String? = null, align: String = "center") {
+            ctx.shadowColor = "rgba(255, 255, 255, 0.7)"
+            ctx.shadowBlur = if (color == null) GLOW else 0f
+            ctx.fillStyle = color ?: "white"
+            ctx.font = "bold ${size}px monospace"
+            ctx.textAlign = align
+            ctx.fillText(text.uppercase(), x, y)
+            ctx.shadowBlur = 0
+        }
+
+        private fun glow(ctx: Ctx, color: String) {
+            ctx.shadowColor = color
+            ctx.shadowBlur = GLOW
+        }
+
+        private fun missile(ctx: Ctx, m: Missile, color: String) {
+            glow(ctx, color)
+            ctx.strokeStyle = color
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(m.startX, m.startY)
+            ctx.lineTo(m.x, m.y)
+            ctx.stroke()
+            ctx.fillStyle = "white"
+            ctx.fillRect(m.x - 1.5f, m.y - 1.5f, 3, 3)
+            ctx.shadowBlur = 0
+        }
+
+        // A small cross where your rocket will explode.
+        private fun target(ctx: Ctx, r: Missile) {
+            glow(ctx, "#55ddff")
+            ctx.strokeStyle = "#55ddff"
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(r.targetX - 5, r.targetY - 5)
+            ctx.lineTo(r.targetX + 5, r.targetY + 5)
+            ctx.moveTo(r.targetX + 5, r.targetY - 5)
+            ctx.lineTo(r.targetX - 5, r.targetY + 5)
+            ctx.stroke()
+            ctx.shadowBlur = 0
+        }
+
+        // A city: three buildings with lit windows. A city that was hit is a heap of rubble.
+        private fun city(ctx: Ctx, x: Float, standing: Boolean) {
+            val buildings = listOf(floatArrayOf(-20f, 15f, 12f), floatArrayOf(-6f, 25f, 12f), floatArrayOf(8f, 18f, 12f))
+            if (standing) {
+                glow(ctx, "rgba(120, 220, 255, 0.8)")
+                ctx.strokeStyle = "#78dcff"
+                ctx.lineWidth = 2
+                for (b in buildings) ctx.strokeRect(x + b[0], GROUND - b[1], b[2], b[1])
+                ctx.shadowBlur = 0
+                ctx.fillStyle = "#ffee88"
+                for (b in buildings) {
+                    var y = GROUND - b[1] + 5
+                    while (y &lt; GROUND - 4) { ctx.fillRect(x + b[0] + 4, y, 4, 3); y += 7 }
+                }
+            } else {
+                glow(ctx, "rgba(255, 80, 60, 0.6)")
+                ctx.strokeStyle = "#a04030"
+                ctx.lineWidth = 2
+                ctx.beginPath()
+                ctx.moveTo(x - 22, GROUND)
+                ctx.lineTo(x - 14, GROUND - 6)
+                ctx.lineTo(x - 6, GROUND - 3)
+                ctx.lineTo(x + 2, GROUND - 9)
+                ctx.lineTo(x + 12, GROUND - 4)
+                ctx.lineTo(x + 22, GROUND)
+                ctx.stroke()
+                ctx.shadowBlur = 0
+            }
+        }
+
+        // The ground, with the launcher: a mound with a flat top in the middle.
+        private fun ground(ctx: Ctx) {
+            ctx.fillStyle = "#0a0f24"
+            ctx.fillRect(0, GROUND, W, H - GROUND)
+            glow(ctx, "rgba(70, 120, 255, 0.9)")
+            ctx.strokeStyle = "#4a7dff"
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(0, GROUND)
+            ctx.lineTo(LAUNCHER_X - 30, GROUND)
+            ctx.lineTo(LAUNCHER_X - 12, GROUND - 22)
+            ctx.lineTo(LAUNCHER_X + 12, GROUND - 22)
+            ctx.lineTo(LAUNCHER_X + 30, GROUND)
+            ctx.lineTo(W, GROUND)
+            ctx.stroke()
+            ctx.shadowBlur = 0
+        }
+
+        private fun message(ctx: Ctx, title: String, lines: List&lt;String&gt;) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.65)"
+            ctx.fillRect(0, 0, W, H)
+            text(ctx, title, W / 2, H / 2 - 60, 40)
+            lines.forEachIndexed { i, line -&gt; text(ctx, line, W / 2, H / 2 + i * 30, 18, "#bbbbbb") }
+        }
+
+        override fun draw(ctx: Ctx) {
+            ctx.fillStyle = "black"
+            ctx.fillRect(0, 0, W, H)
+            for (s in stars) {
+                ctx.fillStyle = "rgba(255, 255, 255, ${s[3]})"
+                ctx.beginPath()
+                ctx.arc(s[0], s[1], s[2], 0, PI * 2)
+                ctx.fill()
+            }
+            ground(ctx)
+            for (i in CITY_X.indices) city(ctx, CITY_X[i], alive[i])
+            for (r in rockets) { missile(ctx, r, "#55ddff"); target(ctx, r) }
+            for (m in enemies) missile(ctx, m, "#ff4433")
+            // An explosion flickers through white, yellow, orange and red.
+            explosions.forEachIndexed { i, e -&gt;
+                val color = FLASH[((System.currentTimeMillis() / 60 + i) % FLASH.size).toInt()]
+                ctx.shadowColor = color
+                ctx.shadowBlur = 20
+                ctx.fillStyle = color
+                ctx.globalAlpha = 0.85f
+                ctx.beginPath()
+                ctx.arc(e.x, e.y, e.radius, 0, PI * 2)
+                ctx.fill()
+                ctx.globalAlpha = 1
+                ctx.shadowBlur = 0
+            }
+            for (s in sparks) {
+                ctx.fillStyle = "rgba(255, 170, 90, ${s.life.coerceIn(0f, 1f)})"
+                ctx.fillRect(s.x - 1.5f, s.y - 1.5f, 3, 3)
+            }
+            text(ctx, "Score $score", 16f, 28f, 18, align = "left")
+            text(ctx, "Level $level", 16f, 50f, 15, "#999999", "left")
+            text(ctx, "Incoming ${enemiesLeft + enemies.size}", W - 16, 28f, 15, "#ff7766", "right")
+            when (screen) {
+                "paused" -&gt; message(ctx, "Pause", listOf("Tap to go on"))
+                "levelDone" -&gt; message(ctx, "Level $level done!", listOf("Cities saved: $bonus points", "Tap for the next level"))
+                "won" -&gt; message(ctx, "You win!", listOf("Score: $score", "Tap to play again"))
+                "gameOver" -&gt; message(ctx, "The end", listOf("All your cities are gone", "Score: $score", "Tap to play again"))
+            }
+        }
+    }
+
+    companion object {
+        const val STEP = 1f / 60
+        const val W = 800f
+        const val H = 500f
+        const val LAST_LEVEL = 5
+        const val SPAWN_TIME = 60
+        const val GROUND = 450f
+        const val LAUNCHER_X = 400f
+        const val ROCKET_SPEED = 6f
+        const val EXPLOSION_SIZE = 40f
+        const val GLOW = 8f
+        val CITY_X = floatArrayOf(100f, 200f, 300f, 500f, 600f, 700f)
+        val FLASH = listOf("#ffffff", "#ffee55", "#ffaa33", "#ff5533")
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Give the launcher a limit of 30 rockets for each level.</li>
+    <li>Add missiles that split into three when they are halfway down.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/city-defense/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/city-defense/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

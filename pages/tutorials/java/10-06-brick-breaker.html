@@ -1,0 +1,828 @@
+---
+layout: default
+title: "Brick Breaker"
+permalink: /tutorials/java/brick-breaker/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "breakout", "ball", "paddle", "bricks", "bounce", "circle and rectangle", "power-ups", "record", "removeIf", "trail", "sparks", "levels", "fixed time step", "CanvasView", "Ctx", "glow"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Brick Breaker</h1>
+<p>Bounce the ball with the paddle, and break all the bricks. Some bricks drop a power-up. Catch it with the paddle. The game has five levels, with one more row of bricks on each level. When you lose all the balls, the game is over.</p>
+  <p>The game looks like an old arcade game. It has a wall of bricks in rainbow rows, lines that glow on black, and a blip at each hit.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/brick-breaker/menu.webp" alt="The menu of Brick Breaker" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/brick-breaker/game.webp" alt="Brick Breaker running" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>brick-breaker</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/BrickBreaker.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a> and <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res BrickBreaker</code></pre>
+
+  <h2>Step 2: The bricks and the balls</h2>
+  <p>These records and classes hold the parts of the game:</p>
+<pre><code class="language-java">record Kind(String type, String color, String letter, String text) {}</code></pre>
+<pre><code class="language-java">static final class Ball {
+    double x, y, dx, dy;
+    boolean launched;
+    final List&lt;double[]&gt; trail = new ArrayList&lt;&gt;();
+}</code></pre>
+<pre><code class="language-java">record Brick(double x, double y, int row) {}</code></pre>
+<pre><code class="language-java">static final class Drop {
+    double x, y;
+    final Kind kind;
+
+    Drop(double x, double y, Kind kind) { this.x = x; this.y = y; this.kind = kind; }
+}</code></pre>
+  <p>A <code>Kind</code> is a type of power-up, with its color and its letter. A <code>Drop</code> is a power-up that falls. A ball can have more balls next to it, so the game keeps a list of balls. This list holds the power-ups:</p>
+<pre><code class="language-java">static final List&lt;Kind&gt; POWER_UPS = List.of(
+    new Kind("ball", "#ffffff", "B", "An extra ball"),
+    new Kind("grow", "#33ccff", "W", "A wider paddle"),
+    new Kind("slow", "#ffee33", "S", "Slower balls"),
+    new Kind("cannons", "#ff4444", "C", "Cannons: Space shoots"),
+    new Kind("up", "#33ff66", "U", "All balls go up"));</code></pre>
+  <p>This method starts a level:</p>
+<pre><code class="language-java">private void startLevel() {
+    paddleX = BOARD_W / 2 - 50;
+    paddleY = BOARD_H - 20;
+    paddleWidth = 100;
+    cannons = false;
+    balls = new ArrayList&lt;&gt;(List.of(newBall()));
+    powerUps.clear();
+    bullets.clear();
+    sparks.clear();
+    // One more row of bricks on each level, centered on the screen.
+    bricks.clear();
+    int rows = 4 + level;
+    double left = (BOARD_W - COLUMNS * (BRICK_WIDTH + BRICK_GAP) + BRICK_GAP) / 2;
+    for (int row = 0; row &lt; rows; row++) {
+        for (int col = 0; col &lt; COLUMNS; col++) bricks.add(new Brick(left + col * (BRICK_WIDTH + BRICK_GAP), 50 + row * (BRICK_HEIGHT + BRICK_GAP), row));
+    }
+    screen = "playing";
+}</code></pre>
+  <p>Each level has 4 rows of bricks plus the number of the level. The code puts the wall in the middle of the board. This method makes a ball:</p>
+<pre><code class="language-java">// A ball that sits on the paddle until Space launches it.
+private Ball newBall() {
+    Ball b = new Ball();
+    b.x = paddleX + paddleWidth / 2;
+    b.y = paddleY - BALL_RADIUS;
+    return b;
+}</code></pre>
+  <p>A new ball sits on the paddle until you push the space bar.</p>
+
+  <h2>Step 3: Move a ball</h2>
+  <p>This method finds if a ball touches a rectangle:</p>
+<pre><code class="language-java">// Does a circle touch a rectangle? Find the point of the rectangle that is
+// closest to the center of the circle, and see if it is inside the circle.
+static boolean circleTouchesRect(Ball b, double x, double y, double width, double height) {
+    double nearestX = clamp(b.x, x, x + width), nearestY = clamp(b.y, y, y + height);
+    return Math.hypot(b.x - nearestX, b.y - nearestY) &lt; BALL_RADIUS;
+}</code></pre>
+  <p>The point of the rectangle nearest to the ball is the middle of the ball, clamped into the rectangle. If the distance to that point is less than the radius, they touch. This method moves a ball:</p>
+<pre><code class="language-java">private void moveBall(Ball b) {
+    if (!b.launched) {
+        // Ride on the paddle.
+        b.x = paddleX + paddleWidth / 2;
+        b.y = paddleY - BALL_RADIUS;
+        return;
+    }
+    // The last few places the ball was, for its trail.
+    b.trail.add(new double[]{b.x, b.y});
+    if (b.trail.size() &gt; 6) b.trail.remove(0);
+    b.x += b.dx;
+    b.y += b.dy;
+    // Walls: turn the ball away from the wall, only if it is going into it.
+    if ((b.x &lt; BALL_RADIUS &amp;&amp; b.dx &lt; 0) || (b.x &gt; BOARD_W - BALL_RADIUS &amp;&amp; b.dx &gt; 0)) {
+        b.dx = -b.dx;
+        blip(220, 0.03);
+    }
+    if (b.y &lt; BALL_RADIUS &amp;&amp; b.dy &lt; 0) {
+        b.dy = -b.dy;
+        blip(220, 0.03);
+    }
+    // Paddle: where it hits decides the new direction: the middle sends it
+    // straight up, the ends out at 45 degrees.
+    if (b.dy &gt; 0 &amp;&amp; b.y &lt; paddleY &amp;&amp; circleTouchesRect(b, paddleX, paddleY, paddleWidth, 10)) {
+        double hit = clamp((b.x - paddleX) / paddleWidth, 0, 1);
+        double angle = (hit - 0.5) * Math.PI / 2, speed = Math.hypot(b.dx, b.dy);
+        b.dx = speed * Math.sin(angle);
+        b.dy = -speed * Math.cos(angle);
+        blip(330, 0.05);
+    }
+    // Bricks: at most one per step. If the ball's center is beside the
+    // brick it hit the side, so it turns sideways; otherwise up or down.
+    for (Brick brick : bricks) {
+        if (circleTouchesRect(b, brick.x(), brick.y(), BRICK_WIDTH, BRICK_HEIGHT)) {
+            if (b.x &lt; brick.x() || b.x &gt; brick.x() + BRICK_WIDTH) b.dx = -b.dx;
+            else b.dy = -b.dy;
+            breakBrick(brick);
+            break;
+        }
+    }
+}</code></pre>
+  <ul>
+    <li>The walls turn the ball only when the ball goes into them.</li>
+    <li>The point where the ball hits the paddle sets the new direction. The middle sends it straight up, and the ends send it out at 45 degrees.</li>
+    <li>The ball breaks a maximum of one brick in each step. If the middle of the ball is next to the brick, the ball hit the side. Then it turns to the side. If not, it goes the other way in y.</li>
+    <li>The last six positions of the ball make a trail.</li>
+  </ul>
+
+  <h2>Step 4: Break a brick</h2>
+  <p>This method breaks a brick:</p>
+<pre><code class="language-java">private void breakBrick(Brick brick) {
+    bricks.remove(brick);
+    score += 10;
+    // Sparks in the brick's color, and a blip: higher for higher rows.
+    String color = ROW_COLORS[brick.row() % ROW_COLORS.length];
+    burst(brick.x() + BRICK_WIDTH / 2, brick.y() + BRICK_HEIGHT / 2, 10, color);
+    blip(1000 - brick.row() * 70, 0.06);
+    if (random.nextDouble() &lt; POWER_UP_CHANCE) powerUps.add(new Drop(brick.x() + BRICK_WIDTH / 2, brick.y(), POWER_UPS.get(random.nextInt(POWER_UPS.size()))));
+}</code></pre>
+  <p>A brick gives 10 points, sparks in its color and a blip. The blip is higher for a higher row. One brick in five drops a power-up. This method catches a power-up:</p>
+<pre><code class="language-java">private void pickUp(String type) {
+    tone(400, 1200, 0.25, Sound.Wave.TRIANGLE, 0.2, 0);
+    switch (type) {
+        case "ball" -&gt; balls.add(newBall());
+        case "grow" -&gt; paddleWidth = Math.min(200, paddleWidth + 20);
+        case "slow" -&gt; {
+            for (Ball b : balls) {
+                // Slower, but never slower than 3 pixels per step.
+                double speed = Math.hypot(b.dx, b.dy);
+                double factor = Math.max(0.8, 3 / (speed == 0 ? 3 : speed));
+                b.dx *= factor;
+                b.dy *= factor;
+            }
+        }
+        case "cannons" -&gt; cannons = true;
+        case "up" -&gt; { for (Ball b : balls) b.dy = -Math.abs(b.dy); }
+        default -&gt; { }
+    }
+}</code></pre>
+  <p>The power-up "slow" makes each ball 20% slower, but never slower than 3 pixels for each step.</p>
+
+  <h2>Step 5: A step</h2>
+  <p>This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    if (keys.contains(KeyEvent.VK_LEFT)) paddleX -= PADDLE_SPEED;
+    if (keys.contains(KeyEvent.VK_RIGHT)) paddleX += PADDLE_SPEED;
+    paddleX = clamp(paddleX, 0, BOARD_W - paddleWidth);
+    for (Ball b : new ArrayList&lt;&gt;(balls)) moveBall(b);
+    balls.removeIf(b -&gt; {
+        if (b.y - BALL_RADIUS &lt; BOARD_H) return false;
+        tone(400, 80, 0.5, Sound.Wave.TRIANGLE, 0.2, 0);   // gone below the bottom: a falling tone
+        return true;
+    });
+    bullets.removeIf(bullet -&gt; {
+        bullet[1] -= 6;
+        for (Brick brick : bricks) {
+            if (bullet[0] &gt;= brick.x() &amp;&amp; bullet[0] &lt;= brick.x() + BRICK_WIDTH &amp;&amp; bullet[1] &gt;= brick.y() &amp;&amp; bullet[1] &lt;= brick.y() + BRICK_HEIGHT) {
+                breakBrick(brick);
+                return true;
+            }
+        }
+        return bullet[1] &lt;= 0;
+    });
+    powerUps.removeIf(p -&gt; {
+        p.y += 2;
+        if (p.y + 20 &gt;= paddleY &amp;&amp; p.y &lt;= paddleY + 10 &amp;&amp; p.x &gt;= paddleX &amp;&amp; p.x &lt;= paddleX + paddleWidth) {
+            pickUp(p.kind.type());
+            return true;
+        }
+        return p.y &gt;= BOARD_H;
+    });
+    if (bricks.isEmpty()) {
+        screen = level == LAST_LEVEL ? "won" : "levelDone";
+        // Three notes going up: well done!
+        double[] notes = {523, 659, 784};
+        for (int i = 0; i &lt; 3; i++) tone(notes[i], notes[i], 0.15, Sound.Wave.SQUARE, 0.05, i * 0.12);
+    } else if (balls.isEmpty()) {
+        screen = "gameOver";
+    }
+}</code></pre>
+  <p><code>removeIf</code> moves each part and removes it in the same loop. The lambda moves the part, and gives <code>true</code> when the part must go. A ball goes when it falls below the board. A bullet goes when it hits a brick or the top. A power-up goes when the paddle catches it or it falls below the board. </p>
+  <p>When there are no bricks, the level is complete. When there are no balls, the game is over. This method launches the balls:</p>
+<pre><code class="language-java">// Space: launch the balls on the paddle, and fire the cannons.
+private void pressSpace() {
+    for (Ball b : balls) {
+        if (!b.launched) {
+            b.launched = true;
+            b.dx = 4;
+            b.dy = -4;
+        }
+    }
+    if (cannons) {
+        bullets.add(new double[]{paddleX + 12, paddleY - 10});
+        bullets.add(new double[]{paddleX + paddleWidth - 12, paddleY - 10});
+        tone(900, 200, 0.12, Sound.Wave.SQUARE, 0.04, 0);
+    }
+}</code></pre>
+  <p>The space bar launches each ball on the paddle. With the cannons, it also fires two bullets.</p>
+
+  <h2>Step 6: Draw the game</h2>
+  <p>This method draws a brick:</p>
+<pre><code class="language-java">// A brick: a glowing outline in its row's color, filled a little.
+private void brick(Ctx ctx, double x, double y, int row, double w, double h) {
+    String color = ROW_COLORS[row % ROW_COLORS.length];
+    ctx.globalAlpha(0.25);
+    ctx.fillStyle(color);
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha(1);
+    glow(ctx, color);
+    ctx.strokeStyle(color);
+    ctx.lineWidth(2);
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>A brick is an outline that glows in the color of its row, with a light fill. This method draws a ball:</p>
+<pre><code class="language-java">// A ball: a fading trail of where it was, then the bright ball.
+private void ball(Ctx ctx, Ball b) {
+    for (int i = 0; i &lt; b.trail.size(); i++) {
+        double[] spot = b.trail.get(i);
+        ctx.fillStyle("rgba(255, 255, 255, " + (i + 1) * 0.04 + ")");
+        ctx.beginPath();
+        ctx.arc(spot[0], spot[1], BALL_RADIUS * (0.5 + i * 0.08), 0, Math.PI * 2);
+        ctx.fill();
+    }
+    glow(ctx, "white");
+    ctx.fillStyle("white");
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, BALL_RADIUS - 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The trail is circles at the last positions of the ball. Older positions are smaller and fainter.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Push the space bar. Make sure that the ball goes up from the paddle.</li>
+    <li>Hit the ball with the end of the paddle. Make sure that it goes out at an angle.</li>
+    <li>Catch a power-up with the letter C. Make sure that the space bar fires two bullets.</li>
+    <li>Break all the bricks. Make sure that the next level has one more row.</li>
+    <li>Lose all the balls. Make sure that the game is over.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/BrickBreaker.java</strong></p>
+{% raw %}<pre><code class="language-java">// Brick Breaker: bounce the ball with the paddle and break all the bricks.
+// Some bricks drop a power-up; catch it with the paddle. Five levels, with
+// one more row of bricks on each. Lose every ball and it's game over.
+//
+//   Arrow left/right   move the paddle
+//   Space              launch the ball (and fire, with cannons)
+//   P / Esc            pause / menu
+//   M                  sound on / off
+//
+// It looks like an old arcade game: a wall of bricks in rainbow rows, glowing
+// lines on black, and a blip at every hit. The menu is drawn on the canvas, as
+// in the web version.
+
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import javax.swing.*;
+
+public class BrickBreaker {
+    static final double BOARD_W = 800, BOARD_H = 500;
+    static final double STEP = 1 / 60.0;
+    static final int LAST_LEVEL = 5, COLUMNS = 8;
+    static final double BRICK_WIDTH = 75, BRICK_HEIGHT = 20, BRICK_GAP = 10, BALL_RADIUS = 10, PADDLE_SPEED = 7;
+    static final double POWER_UP_CHANCE = 0.2;   // 20% of bricks drop a power-up
+    static final double GLOW = 8;                // how far the light spreads round the lines
+    // The color of each row of bricks, top to bottom, like a rainbow.
+    static final String[] ROW_COLORS = {"#ff4d4d", "#ff9933", "#ffdd33", "#66ee66", "#33ccff", "#9977ff", "#ff66cc", "#dddddd", "#66ffcc"};
+    static final List&lt;String&gt; MENU_ITEMS = List.of("Start", "Controls", "Power-ups");
+
+    record Kind(String type, String color, String letter, String text) {}
+
+    static final List&lt;Kind&gt; POWER_UPS = List.of(
+        new Kind("ball", "#ffffff", "B", "An extra ball"),
+        new Kind("grow", "#33ccff", "W", "A wider paddle"),
+        new Kind("slow", "#ffee33", "S", "Slower balls"),
+        new Kind("cannons", "#ff4444", "C", "Cannons: Space shoots"),
+        new Kind("up", "#33ff66", "U", "All balls go up"));
+
+    static final class Ball {
+        double x, y, dx, dy;
+        boolean launched;
+        final List&lt;double[]&gt; trail = new ArrayList&lt;&gt;();
+    }
+
+    record Brick(double x, double y, int row) {}
+
+    static final class Drop {
+        double x, y;
+        final Kind kind;
+
+        Drop(double x, double y, Kind kind) { this.x = x; this.y = y; this.kind = kind; }
+    }
+
+    static final class Spark {
+        double x, y, dx, dy, life = 1;
+        final String color;
+
+        Spark(double x, double y, double dx, double dy, String color) { this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.color = color; }
+    }
+
+    private final JFrame frame = Ui.frame("Brick Breaker");
+    private final Random random = new Random();
+    private String screen = "menu";   // menu, controls, powerUps, playing, paused, levelDone, won, gameOver
+    private int menuIndex = 0, score = 0, level = 1, steps = 0;
+    private boolean gameStarted = false, sound = true;
+    private double paddleX, paddleY, paddleWidth;
+    private boolean cannons;
+    private List&lt;Ball&gt; balls = new ArrayList&lt;&gt;();
+    private final List&lt;Brick&gt; bricks = new ArrayList&lt;&gt;();
+    private final List&lt;Drop&gt; powerUps = new ArrayList&lt;&gt;();
+    private final List&lt;double[]&gt; bullets = new ArrayList&lt;&gt;();
+    private final List&lt;Spark&gt; sparks = new ArrayList&lt;&gt;();
+    private final Set&lt;Integer&gt; keys = new HashSet&lt;&gt;();
+    private final double[][] stars = new double[70][];    // x, y, radius, brightness
+
+    public BrickBreaker() {
+        for (int i = 0; i &lt; stars.length; i++) stars[i] = new double[]{random.nextDouble() * BOARD_W, random.nextDouble() * BOARD_H,
+            random.nextDouble() * 1.3, random.nextDouble() * 0.5};
+        frame.setSize(880, 700);
+        Ui.Page page = Ui.page();
+        page.card().add(Ui.title("Brick Breaker"));
+        Board board = new Board();
+        page.card().add(board);
+        page.card().add(Ui.gap(10));
+        page.card().add(Ui.text("← → move  ·  Space launch and fire  ·  P pause  ·  Esc menu  ·  M sound", 14, Ui.MUTED));
+        Ui.show(frame, page.root());
+        board.startLoop();
+        SwingUtilities.invokeLater(board::requestFocusInWindow);
+    }
+
+    // --- Starting ----------------------------------------------------------------
+
+    // A ball that sits on the paddle until Space launches it.
+    private Ball newBall() {
+        Ball b = new Ball();
+        b.x = paddleX + paddleWidth / 2;
+        b.y = paddleY - BALL_RADIUS;
+        return b;
+    }
+
+    private void newGame() {
+        score = 0;
+        level = 1;
+        gameStarted = true;
+        startLevel();
+    }
+
+    private void startLevel() {
+        paddleX = BOARD_W / 2 - 50;
+        paddleY = BOARD_H - 20;
+        paddleWidth = 100;
+        cannons = false;
+        balls = new ArrayList&lt;&gt;(List.of(newBall()));
+        powerUps.clear();
+        bullets.clear();
+        sparks.clear();
+        // One more row of bricks on each level, centered on the screen.
+        bricks.clear();
+        int rows = 4 + level;
+        double left = (BOARD_W - COLUMNS * (BRICK_WIDTH + BRICK_GAP) + BRICK_GAP) / 2;
+        for (int row = 0; row &lt; rows; row++) {
+            for (int col = 0; col &lt; COLUMNS; col++) bricks.add(new Brick(left + col * (BRICK_WIDTH + BRICK_GAP), 50 + row * (BRICK_HEIGHT + BRICK_GAP), row));
+        }
+        screen = "playing";
+    }
+
+    // --- Sound -------------------------------------------------------------------
+
+    // A tone that slides from one pitch to another, and fades out.
+    private void tone(double from, double to, double seconds, Sound.Wave wave, double loudness, double delay) {
+        if (sound) Sound.play(Sound.Tone.of(from, (int) (seconds * 1000), wave, loudness).to(to).delay((int) (delay * 1000)));
+    }
+
+    // A short square-wave blip, like the old arcade machines.
+    private void blip(double pitch, double seconds) { tone(pitch, pitch, seconds, Sound.Wave.SQUARE, 0.06, 0); }
+
+    // --- Sparks ------------------------------------------------------------------
+
+    private void burst(double x, double y, int count, String color) {
+        for (int i = 0; i &lt; count; i++) {
+            double angle = random.nextDouble() * Math.PI * 2, speed = 0.5 + random.nextDouble() * 2.5;
+            sparks.add(new Spark(x, y, Math.cos(angle) * speed, Math.sin(angle) * speed, color));
+        }
+    }
+
+    private void moveSparks() {
+        for (Spark s : sparks) {
+            s.x += s.dx;
+            s.y += s.dy;
+            s.dy += 0.05;   // they fall a little
+            s.life -= 0.03;
+        }
+        sparks.removeIf(s -&gt; s.life &lt;= 0);
+    }
+
+    // --- Helpers -----------------------------------------------------------------
+
+    static double clamp(double v, double min, double max) { return Math.min(max, Math.max(min, v)); }
+
+    // Does a circle touch a rectangle? Find the point of the rectangle that is
+    // closest to the center of the circle, and see if it is inside the circle.
+    static boolean circleTouchesRect(Ball b, double x, double y, double width, double height) {
+        double nearestX = clamp(b.x, x, x + width), nearestY = clamp(b.y, y, y + height);
+        return Math.hypot(b.x - nearestX, b.y - nearestY) &lt; BALL_RADIUS;
+    }
+
+    private void breakBrick(Brick brick) {
+        bricks.remove(brick);
+        score += 10;
+        // Sparks in the brick's color, and a blip: higher for higher rows.
+        String color = ROW_COLORS[brick.row() % ROW_COLORS.length];
+        burst(brick.x() + BRICK_WIDTH / 2, brick.y() + BRICK_HEIGHT / 2, 10, color);
+        blip(1000 - brick.row() * 70, 0.06);
+        if (random.nextDouble() &lt; POWER_UP_CHANCE) powerUps.add(new Drop(brick.x() + BRICK_WIDTH / 2, brick.y(), POWER_UPS.get(random.nextInt(POWER_UPS.size()))));
+    }
+
+    private void pickUp(String type) {
+        tone(400, 1200, 0.25, Sound.Wave.TRIANGLE, 0.2, 0);
+        switch (type) {
+            case "ball" -&gt; balls.add(newBall());
+            case "grow" -&gt; paddleWidth = Math.min(200, paddleWidth + 20);
+            case "slow" -&gt; {
+                for (Ball b : balls) {
+                    // Slower, but never slower than 3 pixels per step.
+                    double speed = Math.hypot(b.dx, b.dy);
+                    double factor = Math.max(0.8, 3 / (speed == 0 ? 3 : speed));
+                    b.dx *= factor;
+                    b.dy *= factor;
+                }
+            }
+            case "cannons" -&gt; cannons = true;
+            case "up" -&gt; { for (Ball b : balls) b.dy = -Math.abs(b.dy); }
+            default -&gt; { }
+        }
+    }
+
+    // --- Update --------------------------------------------------------------------
+
+    private void moveBall(Ball b) {
+        if (!b.launched) {
+            // Ride on the paddle.
+            b.x = paddleX + paddleWidth / 2;
+            b.y = paddleY - BALL_RADIUS;
+            return;
+        }
+        // The last few places the ball was, for its trail.
+        b.trail.add(new double[]{b.x, b.y});
+        if (b.trail.size() &gt; 6) b.trail.remove(0);
+        b.x += b.dx;
+        b.y += b.dy;
+        // Walls: turn the ball away from the wall, only if it is going into it.
+        if ((b.x &lt; BALL_RADIUS &amp;&amp; b.dx &lt; 0) || (b.x &gt; BOARD_W - BALL_RADIUS &amp;&amp; b.dx &gt; 0)) {
+            b.dx = -b.dx;
+            blip(220, 0.03);
+        }
+        if (b.y &lt; BALL_RADIUS &amp;&amp; b.dy &lt; 0) {
+            b.dy = -b.dy;
+            blip(220, 0.03);
+        }
+        // Paddle: where it hits decides the new direction: the middle sends it
+        // straight up, the ends out at 45 degrees.
+        if (b.dy &gt; 0 &amp;&amp; b.y &lt; paddleY &amp;&amp; circleTouchesRect(b, paddleX, paddleY, paddleWidth, 10)) {
+            double hit = clamp((b.x - paddleX) / paddleWidth, 0, 1);
+            double angle = (hit - 0.5) * Math.PI / 2, speed = Math.hypot(b.dx, b.dy);
+            b.dx = speed * Math.sin(angle);
+            b.dy = -speed * Math.cos(angle);
+            blip(330, 0.05);
+        }
+        // Bricks: at most one per step. If the ball's center is beside the
+        // brick it hit the side, so it turns sideways; otherwise up or down.
+        for (Brick brick : bricks) {
+            if (circleTouchesRect(b, brick.x(), brick.y(), BRICK_WIDTH, BRICK_HEIGHT)) {
+                if (b.x &lt; brick.x() || b.x &gt; brick.x() + BRICK_WIDTH) b.dx = -b.dx;
+                else b.dy = -b.dy;
+                breakBrick(brick);
+                break;
+            }
+        }
+    }
+
+    private void update() {
+        if (keys.contains(KeyEvent.VK_LEFT)) paddleX -= PADDLE_SPEED;
+        if (keys.contains(KeyEvent.VK_RIGHT)) paddleX += PADDLE_SPEED;
+        paddleX = clamp(paddleX, 0, BOARD_W - paddleWidth);
+        for (Ball b : new ArrayList&lt;&gt;(balls)) moveBall(b);
+        balls.removeIf(b -&gt; {
+            if (b.y - BALL_RADIUS &lt; BOARD_H) return false;
+            tone(400, 80, 0.5, Sound.Wave.TRIANGLE, 0.2, 0);   // gone below the bottom: a falling tone
+            return true;
+        });
+        bullets.removeIf(bullet -&gt; {
+            bullet[1] -= 6;
+            for (Brick brick : bricks) {
+                if (bullet[0] &gt;= brick.x() &amp;&amp; bullet[0] &lt;= brick.x() + BRICK_WIDTH &amp;&amp; bullet[1] &gt;= brick.y() &amp;&amp; bullet[1] &lt;= brick.y() + BRICK_HEIGHT) {
+                    breakBrick(brick);
+                    return true;
+                }
+            }
+            return bullet[1] &lt;= 0;
+        });
+        powerUps.removeIf(p -&gt; {
+            p.y += 2;
+            if (p.y + 20 &gt;= paddleY &amp;&amp; p.y &lt;= paddleY + 10 &amp;&amp; p.x &gt;= paddleX &amp;&amp; p.x &lt;= paddleX + paddleWidth) {
+                pickUp(p.kind.type());
+                return true;
+            }
+            return p.y &gt;= BOARD_H;
+        });
+        if (bricks.isEmpty()) {
+            screen = level == LAST_LEVEL ? "won" : "levelDone";
+            // Three notes going up: well done!
+            double[] notes = {523, 659, 784};
+            for (int i = 0; i &lt; 3; i++) tone(notes[i], notes[i], 0.15, Sound.Wave.SQUARE, 0.05, i * 0.12);
+        } else if (balls.isEmpty()) {
+            screen = "gameOver";
+        }
+    }
+
+    // Space: launch the balls on the paddle, and fire the cannons.
+    private void pressSpace() {
+        for (Ball b : balls) {
+            if (!b.launched) {
+                b.launched = true;
+                b.dx = 4;
+                b.dy = -4;
+            }
+        }
+        if (cannons) {
+            bullets.add(new double[]{paddleX + 12, paddleY - 10});
+            bullets.add(new double[]{paddleX + paddleWidth - 12, paddleY - 10});
+            tone(900, 200, 0.12, Sound.Wave.SQUARE, 0.04, 0);
+        }
+    }
+
+    private void press(int key) {
+        if (key == KeyEvent.VK_M) sound = !sound;
+        switch (screen) {
+            case "menu" -&gt; {
+                if (key == KeyEvent.VK_UP) menuIndex = (menuIndex + MENU_ITEMS.size() - 1) % MENU_ITEMS.size();
+                else if (key == KeyEvent.VK_DOWN) menuIndex = (menuIndex + 1) % MENU_ITEMS.size();
+                else if (key == KeyEvent.VK_ENTER) {
+                    String item = MENU_ITEMS.get(menuIndex);
+                    if (item.equals("Start")) newGame();
+                    else screen = item.equals("Controls") ? "controls" : "powerUps";
+                } else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+            }
+            case "controls", "powerUps" -&gt; { if (key == KeyEvent.VK_ESCAPE) screen = "menu"; }
+            case "playing" -&gt; {
+                if (key == KeyEvent.VK_SPACE) pressSpace();
+                else if (key == KeyEvent.VK_P) screen = "paused";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "paused" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "playing";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "levelDone" -&gt; {
+                if (key == KeyEvent.VK_ENTER) {
+                    level++;
+                    startLevel();
+                }
+            }
+            case "won", "gameOver" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame();
+                else if (key == KeyEvent.VK_ESCAPE) {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+            }
+            default -&gt; { }
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    final class Board extends CanvasView {
+        private double leftover = 0;
+
+        Board() {
+            super(BOARD_W, BOARD_H);
+        }
+
+        // Run one update per 1/60 second, so the game has the same speed on every screen.
+        @Override protected void update(double dt) {
+            leftover += Math.min(dt, 0.25);
+            while (leftover &gt;= STEP) {
+                steps++;
+                if (screen.equals("playing")) BrickBreaker.this.update();
+                if (!screen.equals("paused")) moveSparks();
+                leftover -= STEP;
+            }
+        }
+
+        @Override protected void onKey(int code, boolean down) {
+            if (down) {
+                // A key held down repeats: only the first press counts.
+                if (!keys.contains(code)) press(code);
+                keys.add(code);
+            } else {
+                keys.remove(code);
+            }
+        }
+
+        // Text in capitals, in a plain typewriter font, like an arcade screen.
+        // Only white text glows: on colored or grey text the glow looks blurry.
+        private void text(Ctx ctx, String text, double x, double y, int size, String color, String align) {
+            ctx.shadowColor("rgba(255, 255, 255, 0.7)");
+            ctx.shadowBlur(color == null ? GLOW : 0);
+            ctx.fillStyle(color == null ? "white" : color);
+            ctx.font("bold " + size + "px monospace");
+            ctx.textAlign(align);
+            ctx.fillText(text.toUpperCase(), x, y);
+            ctx.shadowBlur(0);
+        }
+
+        private void text(Ctx ctx, String text, double x, double y, int size, String color) { text(ctx, text, x, y, size, color, "center"); }
+
+        // Thin lines that glow, like on an old vector screen.
+        private void glow(Ctx ctx, String color) {
+            ctx.shadowColor(color);
+            ctx.shadowBlur(GLOW);
+        }
+
+        // A brick: a glowing outline in its row's color, filled a little.
+        private void brick(Ctx ctx, double x, double y, int row, double w, double h) {
+            String color = ROW_COLORS[row % ROW_COLORS.length];
+            ctx.globalAlpha(0.25);
+            ctx.fillStyle(color);
+            ctx.fillRect(x, y, w, h);
+            ctx.globalAlpha(1);
+            glow(ctx, color);
+            ctx.strokeStyle(color);
+            ctx.lineWidth(2);
+            ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+            ctx.shadowBlur(0);
+        }
+
+        private void paddle(Ctx ctx) {
+            glow(ctx, "#33ccff");
+            ctx.strokeStyle("#33ccff");
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.roundRect(paddleX, paddleY, paddleWidth, 10, 5);
+            ctx.stroke();
+            if (cannons) {
+                // Two small turrets, one at each end.
+                ctx.strokeStyle("#ff4444");
+                glow(ctx, "#ff4444");
+                ctx.strokeRect(paddleX + 8, paddleY - 9, 8, 9);
+                ctx.strokeRect(paddleX + paddleWidth - 16, paddleY - 9, 8, 9);
+            }
+            ctx.shadowBlur(0);
+        }
+
+        // A ball: a fading trail of where it was, then the bright ball.
+        private void ball(Ctx ctx, Ball b) {
+            for (int i = 0; i &lt; b.trail.size(); i++) {
+                double[] spot = b.trail.get(i);
+                ctx.fillStyle("rgba(255, 255, 255, " + (i + 1) * 0.04 + ")");
+                ctx.beginPath();
+                ctx.arc(spot[0], spot[1], BALL_RADIUS * (0.5 + i * 0.08), 0, Math.PI * 2);
+                ctx.fill();
+            }
+            glow(ctx, "white");
+            ctx.fillStyle("white");
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, BALL_RADIUS - 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur(0);
+        }
+
+        // A power-up: a ring in its color with its letter inside, that pulses.
+        private void powerUp(Ctx ctx, Kind kind, double x, double y, double radius) {
+            ctx.globalAlpha(0.65 + 0.35 * Math.sin(steps / 9.0));
+            glow(ctx, kind.color());
+            ctx.strokeStyle(kind.color());
+            ctx.lineWidth(2);
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle(kind.color());
+            ctx.font("bold 13px monospace");
+            ctx.textAlign("center");
+            ctx.textBaseline("middle");
+            ctx.fillText(kind.letter(), x, y + 1);
+            ctx.textBaseline("alphabetic");
+            ctx.globalAlpha(1);
+            ctx.shadowBlur(0);
+        }
+
+        private void world(Ctx ctx) {
+            ctx.fillStyle("black");
+            ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            for (double[] s : stars) {
+                s[3] = Math.min(0.5, Math.max(0.05, s[3] + (random.nextDouble() - 0.5) * 0.04));
+                ctx.fillStyle("rgba(255, 255, 255, " + s[3] + ")");
+                ctx.beginPath();
+                ctx.arc(s[0], s[1], s[2], 0, Math.PI * 2);
+                ctx.fill();
+            }
+            if (!gameStarted) return;   // nothing to show behind the first menu
+            for (Brick b : bricks) brick(ctx, b.x(), b.y(), b.row(), BRICK_WIDTH, BRICK_HEIGHT);
+            paddle(ctx);
+            for (Ball b : balls) ball(ctx, b);
+            for (Drop p : powerUps) powerUp(ctx, p.kind, p.x, p.y + 10, 10);
+            glow(ctx, "#ffee33");
+            ctx.fillStyle("#ffee33");
+            for (double[] bullet : bullets) ctx.fillRect(bullet[0] - 1, bullet[1], 3, 10);
+            ctx.shadowBlur(0);
+            for (Spark s : sparks) {
+                ctx.globalAlpha(Math.max(0, s.life));
+                ctx.fillStyle(s.color);
+                ctx.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
+            }
+            ctx.globalAlpha(1);
+            text(ctx, "Score " + score, 16, 30, 18, null, "left");
+            text(ctx, "Level " + level, BOARD_W / 2, 30, 16, "#999999");
+            text(ctx, "Balls " + balls.size(), BOARD_W - 16, 30, 16, "#999999", "right");
+            // "Press Space" blinks: half a second on, half a second off.
+            if (screen.equals("playing") &amp;&amp; balls.stream().anyMatch(b -&gt; !b.launched) &amp;&amp; (steps / 30) % 2 == 0) {
+                text(ctx, "Press Space to launch", BOARD_W / 2, BOARD_H - 60, 18, null);
+            }
+        }
+
+        // A message over the game: the game is dimmed behind it.
+        private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+            ctx.fillStyle("rgba(0, 0, 0, 0.65)");
+            ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            text(ctx, title, BOARD_W / 2, BOARD_H / 2 - 40, 40, null);
+            for (int i = 0; i &lt; lines.size(); i++) text(ctx, lines.get(i), BOARD_W / 2, BOARD_H / 2 + i * 30, 18, "#bbbbbb");
+        }
+
+        // The menu: a little wall of rainbow bricks over the title.
+        private void menu(Ctx ctx) {
+            if (gameStarted) {
+                ctx.fillStyle("rgba(0, 0, 0, 0.75)");
+                ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+            }
+            for (int row = 0; row &lt; 6; row++) for (int col = 0; col &lt; 8; col++) brick(ctx, 226 + col * 44, 40 + row * 18, row, 40, 14);
+            text(ctx, "Brick Breaker", BOARD_W / 2, BOARD_H / 2 - 50, 56, null);
+            for (int i = 0; i &lt; MENU_ITEMS.size(); i++) {
+                boolean chosen = i == menuIndex;
+                text(ctx, (chosen ? "&gt; " : "  ") + MENU_ITEMS.get(i) + "  ", BOARD_W / 2, BOARD_H / 2 + 20 + i * 45, 24, chosen ? null : "#777777");
+            }
+            text(ctx, "Arrow keys and Enter to choose", BOARD_W / 2, BOARD_H - 50, 16, "#999999");
+            text(ctx, (gameStarted ? "Esc: back to the game   " : "") + "M: sound " + (sound ? "on" : "off"), BOARD_W / 2, BOARD_H - 25, 16, "#999999");
+        }
+
+        private void controls(Ctx ctx) {
+            text(ctx, "Controls", BOARD_W / 2, 120, 40, null);
+            String[][] lines = {{"Move", "Arrow left / right"}, {"Launch, and fire cannons", "Space"}, {"Pause", "P"}, {"Menu", "Esc"}, {"Sound", "M"}};
+            for (int i = 0; i &lt; lines.length; i++) {
+                text(ctx, lines[i][0], BOARD_W / 2 - 140, 200 + i * 35, 18, "#999999");
+                text(ctx, lines[i][1], BOARD_W / 2 + 140, 200 + i * 35, 18, null);
+            }
+            text(ctx, "Esc: back", BOARD_W / 2, BOARD_H - 25, 16, "#999999");
+        }
+
+        private void powerUpHelp(Ctx ctx) {
+            text(ctx, "Power-ups", BOARD_W / 2, 120, 40, null);
+            for (int i = 0; i &lt; POWER_UPS.size(); i++) {
+                double y = 190 + i * 40;
+                powerUp(ctx, POWER_UPS.get(i), BOARD_W / 2 - 170, y - 6, 12);
+                text(ctx, POWER_UPS.get(i).text(), BOARD_W / 2 - 140, y, 18, null, "left");
+            }
+            text(ctx, "Catch them with the paddle.", BOARD_W / 2, 410, 16, "#bbbbbb");
+            text(ctx, "Esc: back", BOARD_W / 2, BOARD_H - 25, 16, "#999999");
+        }
+
+        @Override protected void draw(Ctx ctx) {
+            world(ctx);
+            switch (screen) {
+                case "menu" -&gt; menu(ctx);
+                case "controls" -&gt; controls(ctx);
+                case "powerUps" -&gt; powerUpHelp(ctx);
+                case "paused" -&gt; message(ctx, "Pause", List.of("Press P to go on"));
+                case "levelDone" -&gt; message(ctx, "Level " + level + " done!", List.of("Press Enter for the next level"));
+                case "won" -&gt; message(ctx, "You win!", List.of("Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+                case "gameOver" -&gt; message(ctx, "Game over", List.of("Score: " + score, "Press Enter to play again", "Press Esc for the menu"));
+                default -&gt; { }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(BrickBreaker::new);
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add bricks that break only after two hits, with a darker color after the first hit.</li>
+    <li>Add a power-up that makes the paddle narrower, as a trap.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/brick-breaker/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

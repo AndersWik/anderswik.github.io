@@ -1,0 +1,403 @@
+---
+layout: default
+title: "Server Log"
+permalink: /tutorials/android/server-log/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, server log, tail -f, random data, weighted random, lambda, String.format, Calendar, stack trace, smooth scroll, exp, measureText, blinking cursor, Saver.kt, SharedPreferences]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Server Log</h1>
+<p>This is a screensaver. The log of a server that does not exist moves up the screen, as when you follow a log with <code>tail -f</code>. All the lines are random, with no real data. Each IP address has four numbers from 256 to 999. For this reason, it is not a valid address, and it cannot point to a computer.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/server-log/app.webp" alt="Server Log" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.serverlog</code> and the app name <strong>Server Log</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.serverlog</code>.</p>
+
+  <h2>Step 2: Random parts</h2>
+  <p>These functions make random parts of a line:</p>
+<pre><code class="language-kotlin">private fun between(low: Int, high: Int) = low + Random.nextInt(high - low + 1)</code></pre>
+<pre><code class="language-kotlin">private fun hex(length: Int) = (1..length).map { "0123456789abcdef"[Random.nextInt(16)] }.joinToString("")</code></pre>
+<pre><code class="language-kotlin">// A made-up IP address. A real one has four numbers from 0 to 255. These
+// are all from 256 to 999, so the address is never valid.
+private fun fakeIp() = List(4) { between(256, 999) }.joinToString(".")</code></pre>
+  <p>A real IP address has four numbers from 0 to 255. Here all the numbers are from 256 to 999. For this reason, the address is never valid. This function writes a time:</p>
+<pre><code class="language-kotlin">// The time of day, like 14:03:27.415, from milliseconds since 1970.
+private fun clock(ms: Long): String {
+    val c = Calendar.getInstance().apply { timeInMillis = ms }
+    return "%02d:%02d:%02d.%03d".format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND),
+        c.get(Calendar.MILLISECOND))
+}</code></pre>
+  <p>A <code>Calendar</code> gives the hour, the minute, the second and the millisecond of a time. <code>%02d</code> writes a number with a minimum of two digits, with a 0 in front if necessary. The app uses <code>Calendar</code>, because <code>java.time</code> works only from Android 8, and the app also works on Android 7.</p>
+
+  <h2>Step 3: The messages</h2>
+  <p>This class is a type of message:</p>
+<pre><code class="language-kotlin">private class Message(val level: String, val tag: String, val make: () -&gt; String)</code></pre>
+  <p>A message has a level, a tag and a lambda that makes a new text each time. This list holds the messages:</p>
+<pre><code class="language-kotlin">private val messages = listOf(
+    Message("INFO", "http") { "GET /api/v2/orders/${between(1000, 99999)} 200 ${between(3, 180)}ms from ${fakeIp()}" },
+    Message("INFO", "http") { "POST /api/v2/cart/items 201 ${between(8, 240)}ms from ${fakeIp()}" },
+    Message("INFO", "http") { "GET /static/app.${hex(8)}.js 304 ${between(1, 9)}ms" },
+    Message("WARN", "http") { "GET /api/v2/search 429 too many requests from ${fakeIp()}" },
+    Message("INFO", "auth") { "session ${hex(12)} opened for user u${between(1000, 99999)}" },
+    Message("INFO", "auth") { "token refreshed for user u${between(1000, 99999)}" },
+    Message("WARN", "auth") { "3 failed logins from ${fakeIp()}, wait 60s" },
+    Message("INFO", "db") { "pool active=${between(2, 40)} idle=${between(0, 20)} waiting=${between(0, 3)}" },
+    Message("WARN", "db") { "slow query ${between(800, 4000)}ms on table ${pick(listOf("orders", "invoices", "events", "sessions"))}" },
+    Message("INFO", "cache") { "hit ratio ${between(82, 99)}.${between(0, 9)}% keys=${between(10000, 90000)}" },
+    Message("DEBUG", "cache") { "evicted ${between(1, 400)} keys, ${between(1, 60)} MB freed" },
+    Message("INFO", "queue") { "job ${hex(8)} done in ${between(20, 3000)}ms" },
+    Message("INFO", "queue") { "depth=${between(0, 250)} workers=${between(4, 16)}" },
+    Message("DEBUG", "ws") { "ping ${fakeIp()} ${between(4, 90)}ms" },
+    Message("DEBUG", "http") { "keep-alive socket ${between(100, 999)} reused" },
+    Message("INFO", "health") { "cpu ${between(5, 85)}% mem ${between(30, 90)}% disk ${between(40, 80)}%" },
+    Message("INFO", "deploy") { "build ${hex(7)} is live on node-${between(1, 12)}" },
+    Message("INFO", "cron") { pick(listOf("nightly-report", "cleanup-temp", "rotate-logs", "send-digest")) + " started" },
+    Message("WARN", "disk") { "/var/data is ${between(85, 97)}% full" },
+    Message("ERROR", "http") { "upstream ${fakeIp()}:${between(3000, 9000)} connection refused" },
+    Message("ERROR", "queue") { "job ${hex(8)} failed: timeout after 30000ms" },
+)</code></pre>
+  <p>Each call of <code>make()</code> gives new random numbers, codes and addresses. This function selects a message:</p>
+<pre><code class="language-kotlin">private fun randomMessage(): Message {
+    val choices = messages.filter { debug || it.level != "DEBUG" }
+    var r = Random.nextDouble() * choices.sumOf { WEIGHTS.getValue(it.level) }
+    for (m in choices) {
+        r -= WEIGHTS.getValue(m.level)
+        if (r &lt; 0) return m
+    }
+    return choices[0]
+}</code></pre>
+  <p>Each level has a weight. Most lines are INFO, and few lines are ERROR. The code adds all the weights, and selects a random number below the sum. Then it removes the weights one at a time. The message where the number goes below 0 wins. A message with a larger weight covers more of the numbers, so it comes more often.</p>
+
+  <h2>Step 4: A line</h2>
+  <p>This function adds a message:</p>
+<pre><code class="language-kotlin">private fun newMessage(time: Long) {
+    val m = randomMessage()
+    addLine(listOf(
+        Part(clock(time) + " ", COLORS.getValue("time")),
+        Part(m.level.padEnd(6), COLORS.getValue(m.level)),
+        Part("[${m.tag}]".padEnd(9), COLORS.getValue("tag")),
+        Part(m.make(), if (m.level == "ERROR") COLORS.getValue("ERROR") else COLORS.getValue("text"))))
+    // An error has a stack trace under it, in made-up files.
+    if (m.level == "ERROR") {
+        val frames = listOf("OrderService.process", "QueueWorker.run", "HttpClient.send", "Retry.attempt", "Router.handle",
+            "Pool.acquire", "Job.execute")
+        repeat(between(3, 6)) {
+            val name = pick(frames)
+            val file = name.substringBefore(".").lowercase() + ".js"
+            pending += listOf(Part("    at $name ($file:${between(10, 400)}:${between(2, 40)})", COLORS.getValue("dim")))
+        }
+    }
+}</code></pre>
+  <p><code>%-6s</code> writes the level with spaces after it, to a width of 6. For this reason, the columns of the log stay straight. An error also adds a stack trace of three to six lines, in files that do not exist. These lines go into <code>pending</code>, and come one after the other, very fast.</p>
+
+  <h2>Step 5: The rhythm</h2>
+  <p>This function gives the time to the next line:</p>
+<pre><code class="language-kotlin">// The time to the next line. Most lines come fast, now and then there is
+// a burst, and now and then the server is quiet for a moment.
+private fun nextDelay(): Float {
+    val r = Random.nextFloat()
+    val delay = when {
+        r &lt; 0.08f -&gt; 0.6f + Random.nextFloat() * 1.2f
+        r &lt; 0.25f -&gt; 0.02f
+        else -&gt; 0.05f + Random.nextFloat() * 0.25f
+    }
+    return delay / speed
+}</code></pre>
+  <p>Most lines come fast. Now and then there is a burst of lines, and now and then the server is quiet for a moment. This block starts the log:</p>
+<pre><code class="language-kotlin">init {
+    // Start with a screen full of log, with times in the past.
+    val delays = List(60) { nextDelay() }
+    var past = System.currentTimeMillis() - (delays.sum() * 1000).toLong()
+    for (delay in delays) {
+        past += (delay * 1000).toLong()
+        newMessage(past)
+        while (pending.isNotEmpty()) addLine(pending.removeAt(0))
+    }
+    scroll = 0f
+}</code></pre>
+  <p>At the start, the code makes 60 lines immediately, with times in the past. For this reason, the screen is full. This function moves the log:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    nextLineIn -= dt
+    while (nextLineIn &lt;= 0) {
+        if (pending.isNotEmpty()) {
+            addLine(pending.removeAt(0))
+            nextLineIn += 0.015f
+        } else {
+            newMessage(System.currentTimeMillis())
+            nextLineIn += nextDelay()
+        }
+    }
+    // The new lines slide up smoothly. Far behind, they jump closer at once.
+    scroll = min(scroll, lineHeight() * 6) * exp(-dt * 22)
+}</code></pre>
+  <p>A new line adds the height of one line to <code>scroll</code>. Then <code>scroll</code> goes down to 0 with <code>exp</code>, a little in each frame. For this reason, the lines slide up smoothly. If <code>scroll</code> is very large, it becomes 6 lines at once.</p>
+
+  <h2>Step 6: Draw the log</h2>
+  <p>This function draws the log:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    val lh = lineHeight()
+    ctx.fillStyle = BACKGROUND
+    ctx.fillRect(0, 0, w, h)
+    ctx.font = "${size}px monospace"
+    ctx.textBaseline = "top"
+    ctx.textAlign = "left"
+    // The last line is just above the cursor, at the bottom.
+    val bottom = h - PADDING - lh
+    for (i in lines.indices.reversed()) {
+        val y = bottom - (lines.size - i) * lh + scroll
+        if (y &lt; -lh) break
+        var x = PADDING
+        for (part in lines[i]) {
+            ctx.fillStyle = part.color
+            ctx.fillText(part.text, x, y)
+            x += ctx.measureText(part.text).width
+            if (x &gt; w) break
+        }
+    }
+    // A cursor that blinks, under the last line.
+    if (floor(time * 2).toInt() % 2 == 0) {
+        ctx.fillStyle = COLORS.getValue("text")
+        ctx.fillRect(PADDING, bottom + scroll + 2, size * 0.6f, size)
+    }
+}</code></pre>
+  <p>The code draws the lines from the bottom up, and stops above the screen. <code>measureText</code> gives the width of each part, so the next part starts after it. A cursor blinks under the last line, on for half a second, and off for half a second.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Make sure that the preview starts full, and new lines slide up.</li>
+    <li>Look at an IP address. Make sure that each number is more than 255.</li>
+    <li>Wait for an ERROR line. Make sure that a stack trace comes under it.</li>
+    <li>Clear the Debug box. Make sure that no DEBUG lines come.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/serverlog/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.serverlog
+
+// Server Log: a screensaver. A made-up server log scrolls up the screen, as
+// when you follow a log with tail -f. All the lines are random: no real data.
+// Each IP address has four numbers from 256 to 999, so it is not a valid
+// address and cannot point anywhere.
+
+import android.content.SharedPreferences
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import java.util.Calendar
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Server Log"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "This one looks like the log of a busy server. All of it is made up. The IP addresses have numbers above 255, so they are not real addresses.",
+        "Start screensaver shows it on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Log(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Debug"
+            isChecked = prefs.getBoolean("debug", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("debug", on).apply(); showPage() }
+        }
+        card.addView(row(Gravity.CENTER,
+            select(SIZES, prefs.getInt("size", 1)) { prefs.edit().putInt("size", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            box,
+        ).margins(0, 14, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Log(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Log(prefs: SharedPreferences) : SaverScene() {
+    private class Part(val text: String, val color: String)
+    private class Message(val level: String, val tag: String, val make: () -&gt; String)
+
+    private val size = SIZE_VALUES[prefs.getInt("size", 1)]
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val debug = prefs.getBoolean("debug", true)
+    private val lines = mutableListOf&lt;List&lt;Part&gt;&gt;()
+    private val pending = mutableListOf&lt;List&lt;Part&gt;&gt;()     // lines that come at once, like a stack trace
+    private var scroll = 0f
+    private var nextLineIn = 0f
+
+    // --- Random parts ----------------------------------------------------------
+
+    private fun &lt;T&gt; pick(list: List&lt;T&gt;) = list[Random.nextInt(list.size)]
+    private fun between(low: Int, high: Int) = low + Random.nextInt(high - low + 1)
+    private fun hex(length: Int) = (1..length).map { "0123456789abcdef"[Random.nextInt(16)] }.joinToString("")
+
+    // A made-up IP address. A real one has four numbers from 0 to 255. These
+    // are all from 256 to 999, so the address is never valid.
+    private fun fakeIp() = List(4) { between(256, 999) }.joinToString(".")
+
+    // The time of day, like 14:03:27.415, from milliseconds since 1970.
+    private fun clock(ms: Long): String {
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        return "%02d:%02d:%02d.%03d".format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND),
+            c.get(Calendar.MILLISECOND))
+    }
+
+    private val messages = listOf(
+        Message("INFO", "http") { "GET /api/v2/orders/${between(1000, 99999)} 200 ${between(3, 180)}ms from ${fakeIp()}" },
+        Message("INFO", "http") { "POST /api/v2/cart/items 201 ${between(8, 240)}ms from ${fakeIp()}" },
+        Message("INFO", "http") { "GET /static/app.${hex(8)}.js 304 ${between(1, 9)}ms" },
+        Message("WARN", "http") { "GET /api/v2/search 429 too many requests from ${fakeIp()}" },
+        Message("INFO", "auth") { "session ${hex(12)} opened for user u${between(1000, 99999)}" },
+        Message("INFO", "auth") { "token refreshed for user u${between(1000, 99999)}" },
+        Message("WARN", "auth") { "3 failed logins from ${fakeIp()}, wait 60s" },
+        Message("INFO", "db") { "pool active=${between(2, 40)} idle=${between(0, 20)} waiting=${between(0, 3)}" },
+        Message("WARN", "db") { "slow query ${between(800, 4000)}ms on table ${pick(listOf("orders", "invoices", "events", "sessions"))}" },
+        Message("INFO", "cache") { "hit ratio ${between(82, 99)}.${between(0, 9)}% keys=${between(10000, 90000)}" },
+        Message("DEBUG", "cache") { "evicted ${between(1, 400)} keys, ${between(1, 60)} MB freed" },
+        Message("INFO", "queue") { "job ${hex(8)} done in ${between(20, 3000)}ms" },
+        Message("INFO", "queue") { "depth=${between(0, 250)} workers=${between(4, 16)}" },
+        Message("DEBUG", "ws") { "ping ${fakeIp()} ${between(4, 90)}ms" },
+        Message("DEBUG", "http") { "keep-alive socket ${between(100, 999)} reused" },
+        Message("INFO", "health") { "cpu ${between(5, 85)}% mem ${between(30, 90)}% disk ${between(40, 80)}%" },
+        Message("INFO", "deploy") { "build ${hex(7)} is live on node-${between(1, 12)}" },
+        Message("INFO", "cron") { pick(listOf("nightly-report", "cleanup-temp", "rotate-logs", "send-digest")) + " started" },
+        Message("WARN", "disk") { "/var/data is ${between(85, 97)}% full" },
+        Message("ERROR", "http") { "upstream ${fakeIp()}:${between(3000, 9000)} connection refused" },
+        Message("ERROR", "queue") { "job ${hex(8)} failed: timeout after 30000ms" },
+    )
+
+    init {
+        // Start with a screen full of log, with times in the past.
+        val delays = List(60) { nextDelay() }
+        var past = System.currentTimeMillis() - (delays.sum() * 1000).toLong()
+        for (delay in delays) {
+            past += (delay * 1000).toLong()
+            newMessage(past)
+            while (pending.isNotEmpty()) addLine(pending.removeAt(0))
+        }
+        scroll = 0f
+    }
+
+    private fun lineHeight() = size * 1.35f
+
+    private fun randomMessage(): Message {
+        val choices = messages.filter { debug || it.level != "DEBUG" }
+        var r = Random.nextDouble() * choices.sumOf { WEIGHTS.getValue(it.level) }
+        for (m in choices) {
+            r -= WEIGHTS.getValue(m.level)
+            if (r &lt; 0) return m
+        }
+        return choices[0]
+    }
+
+    private fun addLine(parts: List&lt;Part&gt;) {
+        lines += parts
+        if (lines.size &gt; MAX_LINES) lines.removeAt(0)
+        scroll += lineHeight()
+    }
+
+    private fun newMessage(time: Long) {
+        val m = randomMessage()
+        addLine(listOf(
+            Part(clock(time) + " ", COLORS.getValue("time")),
+            Part(m.level.padEnd(6), COLORS.getValue(m.level)),
+            Part("[${m.tag}]".padEnd(9), COLORS.getValue("tag")),
+            Part(m.make(), if (m.level == "ERROR") COLORS.getValue("ERROR") else COLORS.getValue("text"))))
+        // An error has a stack trace under it, in made-up files.
+        if (m.level == "ERROR") {
+            val frames = listOf("OrderService.process", "QueueWorker.run", "HttpClient.send", "Retry.attempt", "Router.handle",
+                "Pool.acquire", "Job.execute")
+            repeat(between(3, 6)) {
+                val name = pick(frames)
+                val file = name.substringBefore(".").lowercase() + ".js"
+                pending += listOf(Part("    at $name ($file:${between(10, 400)}:${between(2, 40)})", COLORS.getValue("dim")))
+            }
+        }
+    }
+
+    // The time to the next line. Most lines come fast, now and then there is
+    // a burst, and now and then the server is quiet for a moment.
+    private fun nextDelay(): Float {
+        val r = Random.nextFloat()
+        val delay = when {
+            r &lt; 0.08f -&gt; 0.6f + Random.nextFloat() * 1.2f
+            r &lt; 0.25f -&gt; 0.02f
+            else -&gt; 0.05f + Random.nextFloat() * 0.25f
+        }
+        return delay / speed
+    }
+
+    override fun update(dt: Float, time: Float) {
+        nextLineIn -= dt
+        while (nextLineIn &lt;= 0) {
+            if (pending.isNotEmpty()) {
+                addLine(pending.removeAt(0))
+                nextLineIn += 0.015f
+            } else {
+                newMessage(System.currentTimeMillis())
+                nextLineIn += nextDelay()
+            }
+        }
+        // The new lines slide up smoothly. Far behind, they jump closer at once.
+        scroll = min(scroll, lineHeight() * 6) * exp(-dt * 22)
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val lh = lineHeight()
+        ctx.fillStyle = BACKGROUND
+        ctx.fillRect(0, 0, w, h)
+        ctx.font = "${size}px monospace"
+        ctx.textBaseline = "top"
+        ctx.textAlign = "left"
+        // The last line is just above the cursor, at the bottom.
+        val bottom = h - PADDING - lh
+        for (i in lines.indices.reversed()) {
+            val y = bottom - (lines.size - i) * lh + scroll
+            if (y &lt; -lh) break
+            var x = PADDING
+            for (part in lines[i]) {
+                ctx.fillStyle = part.color
+                ctx.fillText(part.text, x, y)
+                x += ctx.measureText(part.text).width
+                if (x &gt; w) break
+            }
+        }
+        // A cursor that blinks, under the last line.
+        if (floor(time * 2).toInt() % 2 == 0) {
+            ctx.fillStyle = COLORS.getValue("text")
+            ctx.fillRect(PADDING, bottom + scroll + 2, size * 0.6f, size)
+        }
+    }
+}
+
+const val BACKGROUND = "#0c0e10"
+val COLORS = mapOf("time" to "#6b7480", "text" to "#d4d7dc", "dim" to "#7d8590", "tag" to "#5fb3d9",
+    "INFO" to "#4ec97a", "WARN" to "#e5c04b", "ERROR" to "#ff5f56", "DEBUG" to "#8d7fd8")
+// How often each level comes: most lines are INFO, few are ERROR.
+val WEIGHTS = mapOf("INFO" to 10.0, "DEBUG" to 5.0, "WARN" to 2.0, "ERROR" to 0.6)
+const val MAX_LINES = 400
+const val PADDING = 10f
+val SIZES = listOf("Small", "Normal", "Large")
+val SIZE_VALUES = listOf(12, 15, 19)
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.5f, 1f, 2f)</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a second log of a database server, with its own messages.</li>
+    <li>Make the lines with ERROR flash red one time when they come.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/java/server-log/">The Java tutorial</a> builds the desktop version of this app. Read that tutorial for more information about how it works.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

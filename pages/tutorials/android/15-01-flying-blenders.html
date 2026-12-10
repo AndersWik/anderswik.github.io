@@ -1,0 +1,881 @@
+---
+layout: default
+title: "Flying Blenders"
+permalink: /tutorials/android/flying-blenders/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, screen saver, daydream, BIND_DREAM_SERVICE, service, manifest, full screen, WindowInsetsController, immersive, keepScreenOn, Saver.kt, scene, depth, painter's algorithm, wrap around, clip, SharedPreferences, settings]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Flying Blenders</h1>
+<p>This is a screensaver. Blenders full of smoothie fly across a night sky, with a small rotor on the lid. Pieces of fruit fly with them. The blenders far away are smaller and slower. The code draws them first, so the near blenders fly in front. For this reason, the sky looks deep.</p>
+  <p>This is the first app with the screensaver kit, <code>Saver.kt</code>. The app shows a preview, the settings and a Start button. Start shows the same picture on all the screen, and keeps the screen on, until a tap or Back. The same picture is also a screen saver for the phone. To select it, go to the settings of the phone, and then Display and Screen saver.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/flying-blenders/app.webp" alt="Flying Blenders" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.flyingblenders</code> and the app name <strong>Flying Blenders</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <code>Saver.kt</code>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.flyingblenders</code>.</p>
+
+  <h2>Step 2: The screensaver kit</h2>
+  <p>This class is the picture of a screensaver:</p>
+<pre><code class="language-kotlin">/** The picture of a screensaver, drawn on a canvas of any size (in dp). */
+abstract class SaverScene {
+    var w = 400f
+        protected set
+    var h = 300f
+        protected set
+
+    /** The canvas has a new size: make the stars, the flyers... for it. */
+    open fun resize(width: Float, height: Float) {
+        w = width
+        h = height
+    }
+
+    abstract fun update(dt: Float, time: Float)
+    abstract fun draw(ctx: Ctx, time: Float)
+}</code></pre>
+  <p>A scene draws on a canvas of each size, in dp. When the size changes, <code>resize</code> makes the stars and the flyers for the new size. <code>update</code> moves the scene, and <code>draw</code> draws it. This class shows a scene:</p>
+<pre><code class="language-kotlin">/** A canvas that shows a scene: 4 x 3 in the preview, the whole view on the screen. */
+class SaverView(context: Context, private val scene: SaverScene, private val full: Boolean, private val onTap: () -&gt; Unit = {}) :
+    CanvasView(context, 400f, 300f) {
+    private var time = 0f
+
+    init {
+        scene.resize(400f, 300f)
+        setBackgroundColor(0xff000000.toInt())
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (!full) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        if (!full || width == 0) return
+        // On the whole screen the canvas is the screen's size, in dp.
+        val density = resources.displayMetrics.density
+        w = width / density
+        h = height / density
+        scene.resize(w, h)
+    }
+
+    override fun update(dt: Float) {
+        time += dt
+        scene.update(dt, time)
+    }
+
+    override fun draw(ctx: Ctx) = scene.draw(ctx, time)
+
+    override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+        if (action == MotionEvent.ACTION_DOWN) onTap()
+    }
+}</code></pre>
+  <p>In the preview, the view is 400 × 300. On all the screen, <code>onMeasure</code> takes all the space, and <code>onSizeChanged</code> gives the scene the size of the screen in dp. These functions show the page and start the screensaver:</p>
+<pre><code class="language-kotlin">fun showPage() {
+    running = false
+    keepScreenOn(false)
+    val (page, card) = page()
+    card.addView(title(saverName))
+    val preview = SaverView(this, makeScene(), false)
+    card.addView(preview, lp())
+    settings(card)
+    card.addView(button("Start screensaver", Style.DARK) { startSaver() }.margins(0, 14, 0, 0))
+    card.addView(text("Tap the screen or press Back to stop.", 14f, C.MUTED).margins(0, 8, 0, 0))
+    card.addView(rules(about + "You can also choose $saverName as the phone's screen saver: Settings, Display, Screen saver.",
+        "About").margins(0, 16, 0, 0))
+    preview.startLoop()
+    setContentView(page)
+    showBars(true)
+}</code></pre>
+<pre><code class="language-kotlin">private fun startSaver() {
+    running = true
+    val view = SaverView(this, makeScene(), true) { showPage() }
+    setContentView(view)
+    keepScreenOn(true)
+    showBars(false)
+    view.startLoop()
+}</code></pre>
+  <p>Start puts a new view on all the screen, and keeps the screen on. A tap on the view goes back to the page. This function hides the bars of the phone:</p>
+<pre><code class="language-kotlin">// Hide the status bar and the navigation bar on the whole-screen saver.
+@Suppress("DEPRECATION")
+private fun showBars(show: Boolean) {
+    if (android.os.Build.VERSION.SDK_INT &gt;= 30) {
+        if (window.peekDecorView() == null) return
+        val controller = window.insetsController ?: return
+        if (show) controller.show(WindowInsets.Type.systemBars())
+        else {
+            controller.hide(WindowInsets.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    } else {
+        window.decorView.systemUiVisibility = if (show) View.SYSTEM_UI_FLAG_VISIBLE else
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+}</code></pre>
+  <ul>
+    <li>From Android 11 (API 30), a <code>WindowInsetsController</code> hides the status bar and the navigation bar. A swipe from the edge shows them for a short time.</li>
+    <li>On older phones, the flags of <code>systemUiVisibility</code> do the same.</li>
+    <li>The window has no controller before the activity shows a view. For this reason, the function stops if <code>peekDecorView</code> gives <code>null</code>.</li>
+  </ul>
+
+  <h2>Step 3: The phone's screen saver</h2>
+  <p>Android calls a screen saver a <code>DreamService</code>. This class in the kit shows a scene as a dream:</p>
+<pre><code class="language-kotlin">/** The phone's screen saver: the same scene, with the saved settings. */
+abstract class SaverDream : DreamService() {
+    abstract fun makeScene(): SaverScene
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Fonts.init(this)
+        isInteractive = false
+        isFullscreen = true
+        val view = SaverView(this, makeScene(), true)
+        setContentView(view)
+        view.startLoop()
+    }
+}</code></pre>
+  <p>The dream is full screen, and not interactive. For this reason, a touch stops it. Each app makes its own dream with its own scene:</p>
+<pre><code class="language-kotlin">/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Blenders(getSharedPreferences("app", MODE_PRIVATE))
+}</code></pre>
+  <p>The dream reads the same settings as the app. The manifest declares the dream:</p>
+<p><strong>app/src/main/AndroidManifest.xml</strong></p>
+<pre><code class="language-xml">&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;manifest xmlns:android="http://schemas.android.com/apk/res/android"&gt;
+
+    &lt;application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/AppTheme"&gt;
+        &lt;activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"&gt;
+            &lt;intent-filter&gt;
+                &lt;action android:name="android.intent.action.MAIN" /&gt;
+                &lt;category android:name="android.intent.category.LAUNCHER" /&gt;
+            &lt;/intent-filter&gt;
+        &lt;/activity&gt;
+        &lt;service
+            android:name=".Dream"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_DREAM_SERVICE"&gt;
+            &lt;intent-filter&gt;
+                &lt;action android:name="android.service.dreams.DreamService" /&gt;
+                &lt;category android:name="android.intent.category.DEFAULT" /&gt;
+            &lt;/intent-filter&gt;
+        &lt;/service&gt;
+    &lt;/application&gt;
+&lt;/manifest&gt;</code></pre>
+  <p>The <code>service</code> has the action <code>android.service.dreams.DreamService</code>. The permission <code>BIND_DREAM_SERVICE</code> makes sure that only the system can start it. The label is the name in the list of screen savers.</p>
+
+  <h2>Step 4: The settings</h2>
+  <p>These functions make the app:</p>
+<pre><code class="language-kotlin">class MainActivity : SaverActivity() {
+    override val saverName = "Flying Blenders"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Start screensaver shows the blenders on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Blenders(prefs)</code></pre>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    val box = CheckBox(this).apply {
+        text = "Fruit"
+        isChecked = prefs.getBoolean("fruit", true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("fruit", on).apply(); showPage() }
+    }
+    card.addView(row(Gravity.CENTER,
+        select(COUNTS, COUNTS.indexOf(prefs.getInt("count", 12).toString()).coerceAtLeast(0)) {
+            prefs.edit().putInt("count", COUNTS[it].toInt()).apply(); showPage()
+        }.margins(0, 0, 6, 0),
+        select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+        box,
+    ).margins(0, 14, 0, 0))
+}</code></pre>
+  <p>The settings are the number of blenders, the speed, and the fruit. <code>SharedPreferences</code> keeps them for the next time. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 5: The flyers</h2>
+  <p>This class is a blender or a piece of fruit:</p>
+<pre><code class="language-kotlin">class Flyer(val main: Boolean, var x: Double, var y: Double) {
+    var depth = 0.45 + Random.nextDouble() * 0.55        // 1 is near, smaller is far away
+    var phase = Random.nextDouble() * Math.PI * 2        // where in its bob it is
+    var spin = (Random.nextDouble() - 0.5) * 2           // an item turns as it flies
+    var color = SMOOTHIES[Random.nextInt(SMOOTHIES.size)]
+    var fruit = listOf("strawberry", "kiwi", "lemon")[Random.nextInt(3)]
+}</code></pre>
+  <p>The depth is from 0.45, far away, to 1, near. The phase is where the flyer is in its bob and its slosh. This function makes the flyers for a size:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    scale = minOf(w, h) / 430.0
+    stars.clear()
+    repeat(STAR_COUNT) { stars += doubleArrayOf(Random.nextDouble() * w, Random.nextDouble() * h, 0.4 + Random.nextDouble() * 1.2, Random.nextDouble() * 6.3) }
+    flyers.clear()
+    repeat(count) { flyers += Flyer(true, Random.nextDouble() * w, Random.nextDouble() * h) }
+    if (withItems) repeat(Math.round(count * 0.6).toInt()) { flyers += Flyer(false, Random.nextDouble() * w, Random.nextDouble() * h) }
+    // Far away first, so the near flyers are drawn in front of them.
+    flyers.sortBy { it.depth }
+}</code></pre>
+  <p>The code sorts the flyers by depth, far away first. For this reason, the near flyers are in front. This is the painter's algorithm.</p>
+
+  <h2>Step 6: Fly</h2>
+  <p>This function moves the flyers:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    val s0 = BASE_SPEED * scale * speed
+    for (f in flyers) {
+        val s = s0 * f.depth * (if (f.main) 1.0 else 0.85)
+        f.x += DIR_X * s * dt
+        f.y += DIR_Y * s * dt
+        f.phase += dt * (2 + speed)
+        wrap(f)
+    }
+}</code></pre>
+  <p>All the flyers go down and to the left. A far flyer is slower. This function moves a flyer back on the screen:</p>
+<pre><code class="language-kotlin">// A flyer that leaves at the left or the bottom comes back at the top or
+// the right, at a random place, so they never fly in a fixed pattern.
+private fun wrap(f: Flyer) {
+    val margin = 90 * scale
+    if (f.x &gt; -margin &amp;&amp; f.y &lt; h + margin) return
+    if (Random.nextDouble() &lt; w / (w + h)) {
+        f.x = Random.nextDouble() * (w + margin)
+        f.y = -margin
+    } else {
+        f.x = w + margin
+        f.y = Random.nextDouble() * h - margin
+    }
+}</code></pre>
+  <p>A flyer that goes out at the left or the bottom comes in again at the top or the right, at a random place. For this reason, the flyers never fly in a fixed pattern.</p>
+
+  <h2>Step 7: Draw a blender</h2>
+  <p>This function draws a blender:</p>
+<pre><code class="language-kotlin">private fun drawBlender(ctx: Ctx, f: Flyer, time: Double) {
+    val bob = Math.sin(f.phase) * 4
+    ctx.save()
+    ctx.translate(f.x, f.y + bob * scale)
+    ctx.scale(scale * f.depth * 0.9, scale * f.depth * 0.9)
+    ctx.rotate(-0.12 + Math.sin(f.phase * 0.5) * 0.05)
+
+    // A soft shadow far behind, so it seems to float.
+    ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+    ctx.beginPath()
+    ctx.ellipse(8, 70, 34, 7, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // The smoothie in the jar, with a surface that sloshes.
+    ctx.save()
+    jar(ctx)
+    ctx.clip()
+    val level = -8 + Math.sin(f.phase * 0.7) * 3
+    val tilt = Math.sin(f.phase) * 5
+    val drink = ctx.createLinearGradient(0, level, 0, 26)
+    drink.addColorStop(0, f.color)
+    drink.addColorStop(1, shade(f.color, -0.35))
+    ctx.fillStyle = drink
+    ctx.beginPath()
+    ctx.moveTo(-30, level + tilt)
+    ctx.quadraticCurveTo(0, level - tilt * 0.4 + 3, 30, level - tilt)
+    ctx.lineTo(30, 30)
+    ctx.lineTo(-30, 30)
+    ctx.closePath()
+    ctx.fill()
+    // Small bubbles that rise in the smoothie.
+    ctx.fillStyle = "rgba(255, 255, 255, 0.35)"
+    for (i in 0 until 3) {
+        val by = 22 - ((time * 18 + i * 11 + f.phase * 7) % 28)
+        ctx.beginPath()
+        ctx.arc(-10 + i * 10, by, 1.6, 0, Math.PI * 2)
+        ctx.fill()
+    }
+    ctx.restore()
+
+    // The glass itself: a light tint, a bright edge and a shine.
+    ctx.fillStyle = "rgba(190, 225, 255, 0.18)"
+    jar(ctx)
+    ctx.fill()
+    ctx.strokeStyle = "rgba(230, 245, 255, 0.85)"
+    ctx.lineWidth = 2.5
+    ctx.stroke()
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-19, -40)
+    ctx.lineTo(-15, 14)
+    ctx.stroke()
+
+    // The handle, on the right of the jar.
+    ctx.strokeStyle = "rgba(230, 245, 255, 0.8)"
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.moveTo(26, -36)
+    ctx.quadraticCurveTo(46, -32, 42, -8)
+    ctx.quadraticCurveTo(40, 8, 24, 12)
+    ctx.stroke()
+
+    // The blade at the bottom of the jar, which turns fast.
+    val blade = Math.cos(time * 25 + f.phase) * 14
+    ctx.strokeStyle = "#c9ced6"
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-blade, 20)
+    ctx.lineTo(blade, 22)
+    ctx.stroke()
+
+    // The base, with a dial and two buttons.
+    val base = ctx.createLinearGradient(0, 26, 0, 60)
+    base.addColorStop(0, "#5a616d")
+    base.addColorStop(1, "#23272e")
+    ctx.fillStyle = base
+    ctx.roundRect(-30, 26, 60, 34, 7)
+    ctx.fill()
+    ctx.fillStyle = "#e8b455"
+    ctx.beginPath()
+    ctx.arc(0, 43, 7, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = "#23272e"
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(0, 43)
+    ctx.lineTo(Math.cos(f.phase) * 5, 43 + Math.sin(f.phase) * 5)
+    ctx.stroke()
+    ctx.fillStyle = "#7cc242"
+    ctx.fillRect(-22, 40, 7, 5)
+    ctx.fillStyle = "#e8426a"
+    ctx.fillRect(15, 40, 7, 5)
+
+    // The lid, and the rotor on top of it.
+    ctx.fillStyle = "#30353d"
+    ctx.roundRect(-31, -56, 62, 10, 4)
+    ctx.fill()
+    ctx.fillStyle = "#4a515c"
+    ctx.fillRect(-3, -66, 6, 11)
+    drawRotor(ctx, time, f)
+
+    ctx.restore()
+}</code></pre>
+  <p><code>translate</code>, <code>scale</code> and <code>rotate</code> move the canvas to the blender. For this reason, the code draws each blender at 0, 0 at the same size. The clip is the shape of the jar. For this reason, the smoothie shows only in the jar. The blade and the rotor use <code>cos</code> of the time, so they become shorter and longer, as if they turn.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Make sure that the preview moves.</li>
+    <li>Tap Start screensaver. Make sure that the blenders fill the screen, with no status bar.</li>
+    <li>Tap the screen. Make sure that the page shows again.</li>
+    <li>In the settings of the phone, select Flying Blenders as the screen saver, and tap Preview. Make sure that it shows the blenders.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/flyingblenders/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.flyingblenders
+
+// Flying Blenders: a screensaver. Blenders full of smoothie fly across a night
+// sky with a small rotor on the lid, with pieces of fruit among them. The
+// blenders far away are smaller, slower and drawn first, so the near ones fly
+// in front: that makes the sky look deep.
+
+import android.content.SharedPreferences
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Flying Blenders"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Start screensaver shows the blenders on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Blenders(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Fruit"
+            isChecked = prefs.getBoolean("fruit", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("fruit", on).apply(); showPage() }
+        }
+        card.addView(row(Gravity.CENTER,
+            select(COUNTS, COUNTS.indexOf(prefs.getInt("count", 12).toString()).coerceAtLeast(0)) {
+                prefs.edit().putInt("count", COUNTS[it].toInt()).apply(); showPage()
+            }.margins(0, 0, 6, 0),
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() }.margins(0, 0, 6, 0),
+            box,
+        ).margins(0, 14, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Blenders(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Flyer(val main: Boolean, var x: Double, var y: Double) {
+    var depth = 0.45 + Random.nextDouble() * 0.55        // 1 is near, smaller is far away
+    var phase = Random.nextDouble() * Math.PI * 2        // where in its bob it is
+    var spin = (Random.nextDouble() - 0.5) * 2           // an item turns as it flies
+    var color = SMOOTHIES[Random.nextInt(SMOOTHIES.size)]
+    var fruit = listOf("strawberry", "kiwi", "lemon")[Random.nextInt(3)]
+}
+
+class Blenders(prefs: SharedPreferences) : SaverScene() {
+    private val count = prefs.getInt("count", 12)
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val withItems = prefs.getBoolean("fruit", true)
+    private var scale = 1.0
+    private val stars = mutableListOf&lt;DoubleArray&gt;()      // x, y, r, phase
+    private val flyers = mutableListOf&lt;Flyer&gt;()
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        scale = minOf(w, h) / 430.0
+        stars.clear()
+        repeat(STAR_COUNT) { stars += doubleArrayOf(Random.nextDouble() * w, Random.nextDouble() * h, 0.4 + Random.nextDouble() * 1.2, Random.nextDouble() * 6.3) }
+        flyers.clear()
+        repeat(count) { flyers += Flyer(true, Random.nextDouble() * w, Random.nextDouble() * h) }
+        if (withItems) repeat(Math.round(count * 0.6).toInt()) { flyers += Flyer(false, Random.nextDouble() * w, Random.nextDouble() * h) }
+        // Far away first, so the near flyers are drawn in front of them.
+        flyers.sortBy { it.depth }
+    }
+
+    // A flyer that leaves at the left or the bottom comes back at the top or
+    // the right, at a random place, so they never fly in a fixed pattern.
+    private fun wrap(f: Flyer) {
+        val margin = 90 * scale
+        if (f.x &gt; -margin &amp;&amp; f.y &lt; h + margin) return
+        if (Random.nextDouble() &lt; w / (w + h)) {
+            f.x = Random.nextDouble() * (w + margin)
+            f.y = -margin
+        } else {
+            f.x = w + margin
+            f.y = Random.nextDouble() * h - margin
+        }
+    }
+
+    override fun update(dt: Float, time: Float) {
+        val s0 = BASE_SPEED * scale * speed
+        for (f in flyers) {
+            val s = s0 * f.depth * (if (f.main) 1.0 else 0.85)
+            f.x += DIR_X * s * dt
+            f.y += DIR_Y * s * dt
+            f.phase += dt * (2 + speed)
+            wrap(f)
+        }
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val sky = ctx.createLinearGradient(0, 0, 0, h)
+        sky.addColorStop(0, "#050a1f")
+        sky.addColorStop(1, "#1b2b5e")
+        ctx.fillStyle = sky
+        ctx.fillRect(0, 0, w, h)
+        ctx.fillStyle = "#ffffff"
+        for (star in stars) {
+            // Each star twinkles slowly at its own pace.
+            ctx.globalAlpha = 0.45 + 0.4 * Math.sin(time * 1.3 + star[3])
+            ctx.beginPath()
+            ctx.arc(star[0], star[1], star[2], 0, Math.PI * 2)
+            ctx.fill()
+        }
+        ctx.globalAlpha = 1
+        for (f in flyers) {
+            if (f.main) drawBlender(ctx, f, time.toDouble()) else drawFruit(ctx, f)
+        }
+    }
+
+    // The jar: a glass that is wider at the top.
+    private fun jar(ctx: Ctx) {
+        ctx.beginPath()
+        ctx.moveTo(-28, -48)
+        ctx.lineTo(28, -48)
+        ctx.lineTo(22, 26)
+        ctx.lineTo(-22, 26)
+        ctx.closePath()
+    }
+
+    // A color a little darker (amount below 0) or lighter (above 0).
+    private fun shade(hex: String, amount: Double): String {
+        val n = hex.substring(1).toInt(16)
+        val c = intArrayOf(n shr 16, (n shr 8) and 255, n and 255).map {
+            val v = if (amount &lt; 0) it * (1 + amount) else it + (255 - it) * amount
+            Math.round(v).toInt().coerceIn(0, 255)
+        }
+        return "rgb(${c[0]},${c[1]},${c[2]})"
+    }
+
+    private fun drawBlender(ctx: Ctx, f: Flyer, time: Double) {
+        val bob = Math.sin(f.phase) * 4
+        ctx.save()
+        ctx.translate(f.x, f.y + bob * scale)
+        ctx.scale(scale * f.depth * 0.9, scale * f.depth * 0.9)
+        ctx.rotate(-0.12 + Math.sin(f.phase * 0.5) * 0.05)
+
+        // A soft shadow far behind, so it seems to float.
+        ctx.fillStyle = "rgba(0, 0, 0, 0.25)"
+        ctx.beginPath()
+        ctx.ellipse(8, 70, 34, 7, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // The smoothie in the jar, with a surface that sloshes.
+        ctx.save()
+        jar(ctx)
+        ctx.clip()
+        val level = -8 + Math.sin(f.phase * 0.7) * 3
+        val tilt = Math.sin(f.phase) * 5
+        val drink = ctx.createLinearGradient(0, level, 0, 26)
+        drink.addColorStop(0, f.color)
+        drink.addColorStop(1, shade(f.color, -0.35))
+        ctx.fillStyle = drink
+        ctx.beginPath()
+        ctx.moveTo(-30, level + tilt)
+        ctx.quadraticCurveTo(0, level - tilt * 0.4 + 3, 30, level - tilt)
+        ctx.lineTo(30, 30)
+        ctx.lineTo(-30, 30)
+        ctx.closePath()
+        ctx.fill()
+        // Small bubbles that rise in the smoothie.
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)"
+        for (i in 0 until 3) {
+            val by = 22 - ((time * 18 + i * 11 + f.phase * 7) % 28)
+            ctx.beginPath()
+            ctx.arc(-10 + i * 10, by, 1.6, 0, Math.PI * 2)
+            ctx.fill()
+        }
+        ctx.restore()
+
+        // The glass itself: a light tint, a bright edge and a shine.
+        ctx.fillStyle = "rgba(190, 225, 255, 0.18)"
+        jar(ctx)
+        ctx.fill()
+        ctx.strokeStyle = "rgba(230, 245, 255, 0.85)"
+        ctx.lineWidth = 2.5
+        ctx.stroke()
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.moveTo(-19, -40)
+        ctx.lineTo(-15, 14)
+        ctx.stroke()
+
+        // The handle, on the right of the jar.
+        ctx.strokeStyle = "rgba(230, 245, 255, 0.8)"
+        ctx.lineWidth = 5
+        ctx.beginPath()
+        ctx.moveTo(26, -36)
+        ctx.quadraticCurveTo(46, -32, 42, -8)
+        ctx.quadraticCurveTo(40, 8, 24, 12)
+        ctx.stroke()
+
+        // The blade at the bottom of the jar, which turns fast.
+        val blade = Math.cos(time * 25 + f.phase) * 14
+        ctx.strokeStyle = "#c9ced6"
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.moveTo(-blade, 20)
+        ctx.lineTo(blade, 22)
+        ctx.stroke()
+
+        // The base, with a dial and two buttons.
+        val base = ctx.createLinearGradient(0, 26, 0, 60)
+        base.addColorStop(0, "#5a616d")
+        base.addColorStop(1, "#23272e")
+        ctx.fillStyle = base
+        ctx.roundRect(-30, 26, 60, 34, 7)
+        ctx.fill()
+        ctx.fillStyle = "#e8b455"
+        ctx.beginPath()
+        ctx.arc(0, 43, 7, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = "#23272e"
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.moveTo(0, 43)
+        ctx.lineTo(Math.cos(f.phase) * 5, 43 + Math.sin(f.phase) * 5)
+        ctx.stroke()
+        ctx.fillStyle = "#7cc242"
+        ctx.fillRect(-22, 40, 7, 5)
+        ctx.fillStyle = "#e8426a"
+        ctx.fillRect(15, 40, 7, 5)
+
+        // The lid, and the rotor on top of it.
+        ctx.fillStyle = "#30353d"
+        ctx.roundRect(-31, -56, 62, 10, 4)
+        ctx.fill()
+        ctx.fillStyle = "#4a515c"
+        ctx.fillRect(-3, -66, 6, 11)
+        drawRotor(ctx, time, f)
+
+        ctx.restore()
+    }
+
+    // The rotor turns fast: a pale disk shows the blur, and the two blades get
+    // shorter and longer as they turn towards you and away.
+    private fun drawRotor(ctx: Ctx, time: Double, f: Flyer) {
+        ctx.fillStyle = "rgba(220, 230, 255, 0.18)"
+        ctx.beginPath()
+        ctx.ellipse(0, -67, 42, 5, 0, 0, Math.PI * 2)
+        ctx.fill()
+        val reach = Math.cos(time * 22 + f.phase) * 42
+        ctx.strokeStyle = "#d8dde6"
+        ctx.lineWidth = 3.5
+        ctx.lineCap = "round"
+        ctx.beginPath()
+        ctx.moveTo(-reach, -67)
+        ctx.lineTo(reach, -67)
+        ctx.stroke()
+        ctx.lineCap = "butt"
+        ctx.fillStyle = "#e8b455"
+        ctx.beginPath()
+        ctx.arc(0, -67, 3.5, 0, Math.PI * 2)
+        ctx.fill()
+    }
+
+    // A piece of fruit, turning slowly: a strawberry or a slice of kiwi or lemon.
+    private fun drawFruit(ctx: Ctx, f: Flyer) {
+        ctx.save()
+        ctx.translate(f.x, f.y)
+        ctx.scale(scale * f.depth * 0.8, scale * f.depth * 0.8)
+        ctx.rotate(f.phase * f.spin * 0.3)
+        if (f.fruit == "strawberry") {
+            ctx.fillStyle = "#e23b4e"
+            ctx.beginPath()
+            ctx.moveTo(0, 18)
+            ctx.bezierCurveTo(-18, 6, -16, -12, 0, -10)
+            ctx.bezierCurveTo(16, -12, 18, 6, 0, 18)
+            ctx.fill()
+            ctx.fillStyle = "#ffe08a"
+            for ((x, y) in listOf(Pair(-6, -2), Pair(5, -3), Pair(0, 4), Pair(-4, 9), Pair(5, 8))) {
+                ctx.beginPath()
+                ctx.ellipse(x, y, 1.2, 1.8, 0, 0, Math.PI * 2)
+                ctx.fill()
+            }
+            ctx.fillStyle = "#4fa83a"
+            for (i in 0 until 4) {
+                ctx.save()
+                ctx.translate(0, -11)
+                ctx.rotate(-1.2 + i * 0.8)
+                ctx.beginPath()
+                ctx.ellipse(0, -4, 2.5, 6, 0, 0, Math.PI * 2)
+                ctx.fill()
+                ctx.restore()
+            }
+        } else {
+            val kiwi = f.fruit == "kiwi"
+            ctx.fillStyle = if (kiwi) "#8a6a3c" else "#f5d33b"
+            ctx.beginPath()
+            ctx.arc(0, 0, 16, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.fillStyle = if (kiwi) "#8fca3f" else "#fff3a8"
+            ctx.beginPath()
+            ctx.arc(0, 0, 13, 0, Math.PI * 2)
+            ctx.fill()
+            if (kiwi) {
+                ctx.fillStyle = "#f4f8e8"
+                ctx.beginPath()
+                ctx.arc(0, 0, 4, 0, Math.PI * 2)
+                ctx.fill()
+                ctx.fillStyle = "#2b2b20"
+                for (i in 0 until 10) {
+                    val a = (i / 10.0) * Math.PI * 2
+                    ctx.beginPath()
+                    ctx.ellipse(Math.cos(a) * 7, Math.sin(a) * 7, 0.9, 1.6, a, 0, Math.PI * 2)
+                    ctx.fill()
+                }
+            } else {
+                // The segments of a lemon slice.
+                ctx.strokeStyle = "#f5d33b"
+                ctx.lineWidth = 1.5
+                for (i in 0 until 8) {
+                    val a = (i / 8.0) * Math.PI * 2
+                    ctx.beginPath()
+                    ctx.moveTo(0, 0)
+                    ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13)
+                    ctx.stroke()
+                }
+            }
+        }
+        ctx.restore()
+    }
+
+
+}
+
+const val DIR_X = -1.0                    // down and to the left
+const val DIR_Y = 0.55
+const val BASE_SPEED = 110.0              // pixels a second for a near flyer, on a 430 pixel screen
+const val STAR_COUNT = 90
+val SMOOTHIES = listOf("#e8426a", "#f2c230", "#7cc242", "#7a4fd0", "#f28a2e", "#e86fb0")
+val COUNTS = listOf("6", "12", "20", "30")
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.6, 1.0, 1.6)</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>The screensaver kit</h2>
+<p><strong>Saver.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.flyingblenders
+
+// A screensaver: a page with a moving preview, the settings and a Start
+// button. Start shows the same picture on the whole screen, with the screen
+// kept on, until a tap or Back. The same picture is also a "screen saver"
+// (a DreamService) that you can choose in the phone's settings: Settings,
+// Display, Screen saver.
+
+import android.content.Context
+import android.os.Bundle
+import android.service.dreams.DreamService
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.LinearLayout
+
+/** The picture of a screensaver, drawn on a canvas of any size (in dp). */
+abstract class SaverScene {
+    var w = 400f
+        protected set
+    var h = 300f
+        protected set
+
+    /** The canvas has a new size: make the stars, the flyers... for it. */
+    open fun resize(width: Float, height: Float) {
+        w = width
+        h = height
+    }
+
+    abstract fun update(dt: Float, time: Float)
+    abstract fun draw(ctx: Ctx, time: Float)
+}
+
+/** A canvas that shows a scene: 4 x 3 in the preview, the whole view on the screen. */
+class SaverView(context: Context, private val scene: SaverScene, private val full: Boolean, private val onTap: () -&gt; Unit = {}) :
+    CanvasView(context, 400f, 300f) {
+    private var time = 0f
+
+    init {
+        scene.resize(400f, 300f)
+        setBackgroundColor(0xff000000.toInt())
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (!full) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        if (!full || width == 0) return
+        // On the whole screen the canvas is the screen's size, in dp.
+        val density = resources.displayMetrics.density
+        w = width / density
+        h = height / density
+        scene.resize(w, h)
+    }
+
+    override fun update(dt: Float) {
+        time += dt
+        scene.update(dt, time)
+    }
+
+    override fun draw(ctx: Ctx) = scene.draw(ctx, time)
+
+    override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+        if (action == MotionEvent.ACTION_DOWN) onTap()
+    }
+}
+
+/**
+ * The app of a screensaver: the page with the preview and the settings, and
+ * the screensaver on the whole screen after Start.
+ */
+abstract class SaverActivity : AppActivity() {
+    abstract val saverName: String
+    abstract val about: List&lt;String&gt;
+    abstract fun makeScene(): SaverScene
+    /** The settings, under the preview. Call showPage() after a change. */
+    open fun settings(card: LinearLayout) {}
+
+    private var running = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        showPage()
+    }
+
+    fun showPage() {
+        running = false
+        keepScreenOn(false)
+        val (page, card) = page()
+        card.addView(title(saverName))
+        val preview = SaverView(this, makeScene(), false)
+        card.addView(preview, lp())
+        settings(card)
+        card.addView(button("Start screensaver", Style.DARK) { startSaver() }.margins(0, 14, 0, 0))
+        card.addView(text("Tap the screen or press Back to stop.", 14f, C.MUTED).margins(0, 8, 0, 0))
+        card.addView(rules(about + "You can also choose $saverName as the phone's screen saver: Settings, Display, Screen saver.",
+            "About").margins(0, 16, 0, 0))
+        preview.startLoop()
+        setContentView(page)
+        showBars(true)
+    }
+
+    private fun startSaver() {
+        running = true
+        val view = SaverView(this, makeScene(), true) { showPage() }
+        setContentView(view)
+        keepScreenOn(true)
+        showBars(false)
+        view.startLoop()
+    }
+
+    // Hide the status bar and the navigation bar on the whole-screen saver.
+    @Suppress("DEPRECATION")
+    private fun showBars(show: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT &gt;= 30) {
+            if (window.peekDecorView() == null) return
+            val controller = window.insetsController ?: return
+            if (show) controller.show(WindowInsets.Type.systemBars())
+            else {
+                controller.hide(WindowInsets.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (show) View.SYSTEM_UI_FLAG_VISIBLE else
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (running) showPage() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+}
+
+/** The phone's screen saver: the same scene, with the saved settings. */
+abstract class SaverDream : DreamService() {
+    abstract fun makeScene(): SaverScene
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Fonts.init(this)
+        isInteractive = false
+        isFullscreen = true
+        val view = SaverView(this, makeScene(), true)
+        setContentView(view)
+        view.startLoop()
+    }
+}</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a setting for the color of the sky.</li>
+    <li>Make a blender explode in fruit when it hits another blender.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/flying-blenders/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/flying-blenders/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

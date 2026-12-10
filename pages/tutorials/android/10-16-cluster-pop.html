@@ -1,0 +1,985 @@
+---
+layout: default
+title: "Cluster Pop"
+permalink: /tutorials/android/cluster-pop/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [kotlin, android, puzzle shooter, bubble shooter, hex grid, hexagons, neighbours, flood fill, breadth-first search, falling pieces, bounce off walls, small steps, atan2, wildcard, rocks, danger meter, themes, Bitmap, SharedPreferences, CanvasView, Ctx]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Cluster Pop</h1>
+<p>This is a puzzle shooter. Pieces hang from the ceiling in a grid of hexagons. Shoot pieces from the launcher at the bottom. When three or more pieces of the same type touch, they pop. The pieces that do not hang from the ceiling then fall.</p>
+  <p>Each shot that pops nothing fills the danger meter. When the meter is full, the ceiling moves down one row. The game has two themes, Ocean and Space. Only the pictures and the background change. The pieces of the same type have the same color in the two themes. For this reason, a change of theme in a game is fair.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/cluster-pop/menu.webp" alt="The menu of Cluster Pop" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/cluster-pop/game.webp" alt="Cluster Pop running" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.clusterpop</code> and the app name <strong>Cluster Pop</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a> and <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.clusterpop</code>.</p>
+
+  <h2>Step 2: A grid of hexagons</h2>
+  <p>These constants set the size of the grid:</p>
+<pre><code class="language-kotlin">const val R = 20f                          // the radius of a piece
+const val COLS = 10                        // pieces on an even row; odd rows have 9
+val ROW_H = R * sqrt(3f)                   // rows of hexagons overlap</code></pre>
+  <p>The rows of hexagons overlap. The distance between two rows is the radius times the square root of 3. These functions give the position of a cell:</p>
+<pre><code class="language-kotlin">fun colsIn(row: Int) = if (row % 2 == 0) COLS else COLS - 1</code></pre>
+<pre><code class="language-kotlin">fun cellX(row: Int, col: Int) = R + col * 2 * R + if (row % 2 == 1) R else 0f</code></pre>
+<pre><code class="language-kotlin">private fun cellY(row: Int) = R + (row + ceiling) * ROW_H</code></pre>
+  <p>The odd rows move half a piece to the right, and have one piece less. <code>ceiling</code> is the number of rows that the ceiling moved down. This function finds the six cells next to a cell:</p>
+<pre><code class="language-kotlin">// The six cells next to a cell. Odd rows are moved half a piece to the right.
+fun neighbours(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val shift = if (row % 2 == 1) 1 else 0
+    return listOf(Pair(row, col - 1), Pair(row, col + 1), Pair(row - 1, col - 1 + shift), Pair(row - 1, col + shift),
+        Pair(row + 1, col - 1 + shift), Pair(row + 1, col + shift)).filter { it.first &gt;= 0 &amp;&amp; it.second &gt;= 0 &amp;&amp; it.second &lt; colsIn(it.first) }
+}</code></pre>
+  <p>A cell has two neighbours in its row, two in the row above and two in the row below. On an odd row, the cells above and below move one column to the right. The function removes the cells that are off the grid.</p>
+
+  <h2>Step 3: A level</h2>
+  <p>This function makes a level:</p>
+<pre><code class="language-kotlin">// A new level: rows of random pieces. A piece often has the same type as
+// the piece to its left or above it, so there are groups to aim at.
+private fun makeLevel() {
+    grid.clear()
+    ceiling = 0
+    danger = 0
+    dangerMax = max(4, 8 - level / 3)
+    val rows = min(4 + level, 9)
+    val types = min(6, 3 + (level + 1) / 2)
+    val rockChance = if (level &lt; 3) 0.0 else min(0.12, 0.03 * (level - 2))
+    for (row in 0 until rows) for (col in 0 until colsIn(row)) {
+        var type = Random.nextInt(types)
+        val left = get(row, col - 1)
+        val above = get(row - 1, col)
+        if (left != EMPTY &amp;&amp; left &lt; ROCK &amp;&amp; Random.nextDouble() &lt; 0.3) type = left
+        else if (above != EMPTY &amp;&amp; above &lt; ROCK &amp;&amp; Random.nextDouble() &lt; 0.3) type = above
+        if (Random.nextDouble() &lt; rockChance) type = ROCK
+        set(row, col, type)
+    }
+    current = randomType()
+    next = randomType()
+    shot = null
+    state = "aim"
+    updateHud()
+}</code></pre>
+  <ul>
+    <li>Each level has more rows and more types, up to 9 rows and 6 types.</li>
+    <li>A piece often has the same type as the piece to its left or above it. For this reason, the level has groups to aim at.</li>
+    <li>From level 3, some pieces are rocks. A rock does not pop, but it can fall.</li>
+  </ul>
+  <p>This function selects the type of the next piece:</p>
+<pre><code class="language-kotlin">private fun randomType(): Int {
+    val types = typesOnBoard()
+    if (level &gt;= 2 &amp;&amp; Random.nextDouble() &lt; 1 / 15.0) return WILD
+    return if (types.isEmpty()) 0 else types[Random.nextInt(types.size)]
+}</code></pre>
+  <p>The launcher receives only types that are on the board. For this reason, each piece can make a group. From level 2, one piece in 15 is a wildcard.</p>
+
+  <h2>Step 4: The shot</h2>
+  <p>These functions aim at the finger and shoot when it goes up:</p>
+<pre><code class="language-kotlin">private fun aimAt(x: Float, y: Float) {
+    var a = atan2(LAUNCH_Y - y, x - LAUNCH_X)
+    if (a &lt; 0) a = if (x &lt; LAUNCH_X) MAX_ANGLE else MIN_ANGLE
+    angle = max(MIN_ANGLE, min(MAX_ANGLE, a))
+}</code></pre>
+<pre><code class="language-kotlin">// A finger aims while it is on the board, and shoots when it lifts.
+override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+    when (action) {
+        MotionEvent.ACTION_DOWN -&gt; {
+            if (state == "clear") { level++; makeLevel(); return }
+            if (state == "over") { newGame(); return }
+            aiming = true
+            aimAt(x, y)
+        }
+        MotionEvent.ACTION_MOVE -&gt; if (aiming) aimAt(x, y)
+        MotionEvent.ACTION_UP -&gt; if (aiming) { aiming = false; aimAt(x, y); shoot() }
+        else -&gt; aiming = false
+    }
+}</code></pre>
+  <p><code>atan2</code> gives the angle from the launcher to the finger. The angle stays between 8 and 172 degrees, so the shot always goes up. This function moves the shot:</p>
+<pre><code class="language-kotlin">// Move a piece by small steps, so it cannot jump through another piece.
+// Returns null, (-1, -1) for the ceiling, or the (row, col) it hit.
+private fun step(p: Shot, dt: Float): Pair&lt;Int, Int&gt;? {
+    val steps = ceil(hypot(p.vx, p.vy) * dt / (R / 3)).toInt()
+    repeat(steps) {
+        p.x += p.vx * dt / steps
+        p.y += p.vy * dt / steps
+        // The side walls bounce the piece back.
+        if (p.x &lt; R) { p.x = 2 * R - p.x; p.vx = -p.vx }
+        if (p.x &gt; W - R) { p.x = 2 * (W - R) - p.x; p.vx = -p.vx }
+        if (p.y - R &lt;= ceiling * ROW_H) return Pair(-1, -1)
+        for (row in grid.indices) for (col in grid[row].indices) {
+            // A little less than two radii, so a shot can pass close to a piece.
+            if (grid[row][col] != EMPTY &amp;&amp; hypot(p.x - cellX(row, col), p.y - cellY(row)) &lt; R * 1.7f) return Pair(row, col)
+        }
+    }
+    return null
+}</code></pre>
+  <p>The shot moves in small steps of a third of the radius. For this reason, it cannot jump through a piece. The side walls send it back. The shot stops at the ceiling, or near a piece. The distance is a little less than two radii, so a shot can go near a piece.</p>
+
+  <h2>Step 5: Land the shot</h2>
+  <p>This function finds the cell where the shot lands:</p>
+<pre><code class="language-kotlin">// The empty cell nearest to where the shot stopped. A cell must be on the
+// top row, or next to a piece, so that it hangs from something.
+private fun nearestCell(x: Float, y: Float): Pair&lt;Int, Int&gt; {
+    var best = Pair(0, 0)
+    var bestDistance = Float.MAX_VALUE
+    for (row in 0..grid.size) for (col in 0 until colsIn(row)) {
+        if (get(row, col) != EMPTY) continue
+        val touches = row == 0 || neighbours(row, col).any { get(it.first, it.second) != EMPTY }
+        if (!touches) continue
+        val distance = hypot(x - cellX(row, col), y - cellY(row))
+        if (distance &lt; bestDistance) { best = Pair(row, col); bestDistance = distance }
+    }
+    return best
+}</code></pre>
+  <p>The cell must be empty, and on the top row or next to a piece. Then the piece hangs from something. This function lands the shot:</p>
+<pre><code class="language-kotlin">private fun land(hit: Pair&lt;Int, Int&gt;) {
+    val s = shot ?: return
+    val cell = nearestCell(s.x, s.y)
+    var type = s.type
+    shot = null
+    // A wildcard becomes the type that it hit, or the most common type next to it.
+    if (type == WILD) {
+        val hitType = if (hit.first &gt;= 0) get(hit.first, hit.second) else EMPTY
+        type = if (hitType != EMPTY &amp;&amp; hitType &lt; ROCK) hitType else commonNeighbour(cell.first, cell.second)
+    }
+    set(cell.first, cell.second, type)
+
+    val group = sameType(cell.first, cell.second)
+    if (group.size &gt;= 3) {
+        for ((row, col) in group) {
+            popping += Pop(cellX(row, col), cellY(row), get(row, col))
+            grid[row][col] = EMPTY
+        }
+        val dropped = dropLoose(false)
+        score += group.size * 10 + dropped * 20
+        danger = max(0, danger - 2)
+        Sound.play(Tone(880.0, 90, Wave.SINE, 0.1, toFreq = 1320.0), Tone(1320.0, 90, Wave.SINE, 0.08, delayMs = 60))
+    } else {
+        danger++
+        Sound.play(Tone(260.0, 60, Wave.TRIANGLE, 0.06))
+        if (danger &gt;= dangerMax) {
+            danger = 0
+            ceiling++
+            Sound.play(Tone(120.0, 300, Wave.SAWTOOTH, 0.1, toFreq = 70.0))
+        }
+    }
+    while (grid.isNotEmpty() &amp;&amp; grid.last().all { it == EMPTY }) grid.removeAt(grid.size - 1)
+    val types = typesOnBoard()
+    if (current &lt; ROCK &amp;&amp; current !in types) current = randomType()
+    if (next &lt; ROCK &amp;&amp; next !in types) next = randomType()
+
+    if (types.isEmpty()) {
+        // All the pieces that can pop are gone: the rocks that are left fall.
+        score += dropLoose(true) * 20 + 500 + level * 100
+        state = "clear"
+        Sound.play(Tone(523.0, 120, Wave.TRIANGLE, 0.1), Tone(659.0, 120, Wave.TRIANGLE, 0.1, delayMs = 120),
+            Tone(784.0, 240, Wave.TRIANGLE, 0.1, delayMs = 240))
+    } else if (tooLow()) {
+        state = "over"
+        Sound.play(Tone(300.0, 500, Wave.SAWTOOTH, 0.12, toFreq = 60.0))
+    } else {
+        state = "aim"
+    }
+    if (score &gt; prefs.getInt("best", 0)) prefs.edit().putInt("best", score).apply()
+    updateHud()
+}</code></pre>
+  <ol>
+    <li>A wildcard becomes the type that it hit, or the most common type next to it.</li>
+    <li>If the group of the same type has three or more pieces, they pop. Then the loose pieces fall.</li>
+    <li>If not, the danger meter goes up. When it is full, the ceiling moves down.</li>
+    <li>When no pieces that can pop are on the board, the level is complete.</li>
+    <li>When a piece goes below the line, the game is over.</li>
+  </ol>
+
+  <h2>Step 6: Flood fills</h2>
+  <p>This function finds the group of the same type:</p>
+<pre><code class="language-kotlin">// All the pieces of the same type that touch this one, and the ones that
+// touch them, and so on: a flood fill.
+private fun sameType(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+    val type = get(row, col)
+    val group = mutableListOf(Pair(row, col))
+    val seen = hashSetOf(Pair(row, col))
+    var i = 0
+    while (i &lt; group.size) {
+        for (c in neighbours(group[i].first, group[i].second)) if (get(c.first, c.second) == type &amp;&amp; seen.add(c)) group += c
+        i++
+    }
+    return group
+}</code></pre>
+  <p>This is a flood fill. The list starts with one piece. The loop adds the neighbours of the same type of each piece in the list. The set <code>seen</code> makes sure that each piece goes in the list one time. This function drops the loose pieces:</p>
+<pre><code class="language-kotlin">// The pieces that do not hang from the ceiling fall (all of them, with
+// all = true). A flood fill from the top row finds the pieces that hang.
+private fun dropLoose(all: Boolean): Int {
+    val hanging = HashSet&lt;Pair&lt;Int, Int&gt;&gt;()
+    val queue = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+    if (!all &amp;&amp; grid.isNotEmpty()) for (col in grid[0].indices) if (grid[0][col] != EMPTY) { hanging += Pair(0, col); queue += Pair(0, col) }
+    var i = 0
+    while (i &lt; queue.size) {
+        for (c in neighbours(queue[i].first, queue[i].second)) if (get(c.first, c.second) != EMPTY &amp;&amp; hanging.add(c)) queue += c
+        i++
+    }
+    var dropped = 0
+    for (row in grid.indices) for (col in grid[row].indices) {
+        if (grid[row][col] != EMPTY &amp;&amp; Pair(row, col) !in hanging) {
+            falling += Fall(cellX(row, col), cellY(row), -60 - Random.nextFloat() * 80, grid[row][col])
+            grid[row][col] = EMPTY
+            dropped++
+        }
+    }
+    return dropped
+}</code></pre>
+  <p>A second flood fill starts at all the pieces on the top row. It finds all the pieces that hang from the ceiling. All the other pieces fall. When the level is complete, the rocks also fall, with <code>all</code> set to <code>true</code>.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Shoot a piece into a group of two of the same type. Make sure that the three pop.</li>
+    <li>Pop the pieces that hold a group. Make sure that the group falls and gives 20 points for each piece.</li>
+    <li>Shoot at a wall. Make sure that the piece bounces.</li>
+    <li>Miss many times. Make sure that the ceiling moves down when the danger meter is full.</li>
+    <li>Tap Theme. Make sure that the pieces have the same colors in the new theme.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/clusterpop/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.clusterpop
+
+// Cluster Pop: a puzzle shooter. Pieces hang from the ceiling in a grid of
+// hexagons. Shoot pieces from the launcher at the bottom. Three or more of the
+// same type that touch pop, and the pieces that no longer hang from the
+// ceiling fall. Each shot that pops nothing fills the danger meter, and when
+// it is full, the ceiling moves down a row.
+//
+// Two themes, Ocean and Space, with the same game: only the pictures and the
+// moving background change. The pieces of the same type have the same color
+// in both themes, so a switch in the middle of a game is fair.
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class MainActivity : GameActivity() {
+
+    private class Shot(var x: Float, var y: Float, var vx: Float, var vy: Float, val type: Int)
+    private class Pop(val x: Float, val y: Float, val type: Int, var age: Float = 0f)
+    private class Fall(val x: Float, var y: Float, var vy: Float, val type: Int)
+
+    private val grid = mutableListOf&lt;IntArray&gt;()     // grid[row][col]: a type, or EMPTY
+    private var ceiling = 0
+    private var level = 1
+    private var score = 0
+    private var danger = 0
+    private var dangerMax = 7
+    private var current = 0
+    private var next = 0
+    private var angle = PI.toFloat() / 2
+    private var shot: Shot? = null
+    private val popping = mutableListOf&lt;Pop&gt;()
+    private val falling = mutableListOf&lt;Fall&gt;()
+    private var state = "aim"                        // aim, flying, clear or over
+    private var started = false
+    private var theme = "ocean"
+    private val sprites = HashMap&lt;String, Array&lt;Bitmap?&gt;&gt;()
+    private lateinit var scene: Scene
+    private lateinit var hud: TextView
+    private lateinit var dangerBar: DangerBar
+    private lateinit var themeButton: Button
+
+    override val canContinue get() = started &amp;&amp; state != "over"
+
+    override fun onNewGame() = newGame()
+
+    override fun buildGame(): View {
+        if (sprites.isEmpty()) {
+            for (name in listOf("ocean", "space")) {
+                sprites[name] = Array(8) { i -&gt;
+                    val id = resources.getIdentifier("${name}_$i", "drawable", packageName)
+                    if (id != 0) BitmapFactory.decodeResource(resources, id) else null
+                }
+            }
+            theme = prefs.getString("theme", "ocean") ?: "ocean"
+            scene = if (theme == "ocean") Ocean() else Space()
+        }
+        if (!started) newGame()
+        val (page, card) = page()
+        card.addView(title("Cluster Pop"))
+        hud = text("", 15f, C.TEXT)
+        card.addView(hud)
+        val board = Board(this)
+        card.addView(board.margins(0, 6, 0, 0))
+        dangerBar = DangerBar(this)
+        card.addView(dangerBar.size(MATCH, dp(22)).margins(0, 8, 0, 0))
+        themeButton = button("", Style.OUTLINE) { setTheme(if (theme == "ocean") "space" else "ocean") }
+        card.addView(row(android.view.Gravity.CENTER, themeButton.margins(0, 0, 8, 0),
+            button("New game", Style.DARK) { newGame() }).margins(0, 10, 0, 0))
+        card.addView(rules(listOf(
+            "Put your finger on the board to aim, and lift it to shoot.",
+            "When three or more of the same type touch, they pop. Pieces that no longer hang from the top fall, and give double points.",
+            "A shot bounces off the side walls, so you can shoot round other pieces.",
+            "The grey rocks never pop. They only fall when the pieces that hold them are gone.",
+            "The whirlpool, or the black hole in space, is a wildcard. It becomes the type of piece that it hits.",
+            "Each shot that pops nothing fills the danger meter. When it is full, the ceiling moves down one row. A pop makes the meter lower.",
+            "If a piece goes below the line near the launcher, the game is over. Clear all the pieces to go to the next level.",
+            "The theme button changes between the ocean and space. The game stays the same.",
+        )).margins(0, 16, 0, 0))
+        updateHud()
+        board.startLoop()
+        return page
+    }
+
+    private fun setTheme(name: String) {
+        theme = name
+        prefs.edit().putString("theme", name).apply()
+        scene = if (name == "ocean") Ocean() else Space()
+        updateHud()
+    }
+
+    // --- The grid ----------------------------------------------------------------
+
+    private fun cellY(row: Int) = R + (row + ceiling) * ROW_H
+
+    private fun get(row: Int, col: Int): Int =
+        if (row &lt; 0 || row &gt;= grid.size || col &lt; 0 || col &gt;= colsIn(row)) EMPTY else grid[row][col]
+
+    private fun set(row: Int, col: Int, type: Int) {
+        while (grid.size &lt;= row) grid += IntArray(colsIn(grid.size)) { EMPTY }
+        grid[row][col] = type
+    }
+
+    private inline fun eachPiece(visit: (Int, Int, Int) -&gt; Unit) {
+        for (row in grid.indices) for (col in grid[row].indices) if (grid[row][col] != EMPTY) visit(row, col, grid[row][col])
+    }
+
+    // The normal types on the board. The launcher only gets these, so you
+    // never have a piece that cannot match.
+    private fun typesOnBoard(): List&lt;Int&gt; {
+        val found = HashSet&lt;Int&gt;()
+        eachPiece { _, _, type -&gt; if (type &lt; ROCK) found += type }
+        return found.toList()
+    }
+
+    // --- Levels ------------------------------------------------------------------
+
+    // A new level: rows of random pieces. A piece often has the same type as
+    // the piece to its left or above it, so there are groups to aim at.
+    private fun makeLevel() {
+        grid.clear()
+        ceiling = 0
+        danger = 0
+        dangerMax = max(4, 8 - level / 3)
+        val rows = min(4 + level, 9)
+        val types = min(6, 3 + (level + 1) / 2)
+        val rockChance = if (level &lt; 3) 0.0 else min(0.12, 0.03 * (level - 2))
+        for (row in 0 until rows) for (col in 0 until colsIn(row)) {
+            var type = Random.nextInt(types)
+            val left = get(row, col - 1)
+            val above = get(row - 1, col)
+            if (left != EMPTY &amp;&amp; left &lt; ROCK &amp;&amp; Random.nextDouble() &lt; 0.3) type = left
+            else if (above != EMPTY &amp;&amp; above &lt; ROCK &amp;&amp; Random.nextDouble() &lt; 0.3) type = above
+            if (Random.nextDouble() &lt; rockChance) type = ROCK
+            set(row, col, type)
+        }
+        current = randomType()
+        next = randomType()
+        shot = null
+        state = "aim"
+        updateHud()
+    }
+
+    private fun randomType(): Int {
+        val types = typesOnBoard()
+        if (level &gt;= 2 &amp;&amp; Random.nextDouble() &lt; 1 / 15.0) return WILD
+        return if (types.isEmpty()) 0 else types[Random.nextInt(types.size)]
+    }
+
+    private fun newGame() {
+        level = 1
+        score = 0
+        popping.clear()
+        falling.clear()
+        started = true
+        makeLevel()
+    }
+
+    // --- Shooting ----------------------------------------------------------------
+
+    private fun shoot() {
+        if (state != "aim") return
+        shot = Shot(LAUNCH_X, LAUNCH_Y, cos(angle) * SHOT_SPEED, -sin(angle) * SHOT_SPEED, current)
+        current = next
+        next = randomType()
+        state = "flying"
+        Sound.play(Tone(700.0, 70, Wave.TRIANGLE, 0.06, toFreq = 400.0))
+    }
+
+    // Move a piece by small steps, so it cannot jump through another piece.
+    // Returns null, (-1, -1) for the ceiling, or the (row, col) it hit.
+    private fun step(p: Shot, dt: Float): Pair&lt;Int, Int&gt;? {
+        val steps = ceil(hypot(p.vx, p.vy) * dt / (R / 3)).toInt()
+        repeat(steps) {
+            p.x += p.vx * dt / steps
+            p.y += p.vy * dt / steps
+            // The side walls bounce the piece back.
+            if (p.x &lt; R) { p.x = 2 * R - p.x; p.vx = -p.vx }
+            if (p.x &gt; W - R) { p.x = 2 * (W - R) - p.x; p.vx = -p.vx }
+            if (p.y - R &lt;= ceiling * ROW_H) return Pair(-1, -1)
+            for (row in grid.indices) for (col in grid[row].indices) {
+                // A little less than two radii, so a shot can pass close to a piece.
+                if (grid[row][col] != EMPTY &amp;&amp; hypot(p.x - cellX(row, col), p.y - cellY(row)) &lt; R * 1.7f) return Pair(row, col)
+            }
+        }
+        return null
+    }
+
+    // The empty cell nearest to where the shot stopped. A cell must be on the
+    // top row, or next to a piece, so that it hangs from something.
+    private fun nearestCell(x: Float, y: Float): Pair&lt;Int, Int&gt; {
+        var best = Pair(0, 0)
+        var bestDistance = Float.MAX_VALUE
+        for (row in 0..grid.size) for (col in 0 until colsIn(row)) {
+            if (get(row, col) != EMPTY) continue
+            val touches = row == 0 || neighbours(row, col).any { get(it.first, it.second) != EMPTY }
+            if (!touches) continue
+            val distance = hypot(x - cellX(row, col), y - cellY(row))
+            if (distance &lt; bestDistance) { best = Pair(row, col); bestDistance = distance }
+        }
+        return best
+    }
+
+    private fun land(hit: Pair&lt;Int, Int&gt;) {
+        val s = shot ?: return
+        val cell = nearestCell(s.x, s.y)
+        var type = s.type
+        shot = null
+        // A wildcard becomes the type that it hit, or the most common type next to it.
+        if (type == WILD) {
+            val hitType = if (hit.first &gt;= 0) get(hit.first, hit.second) else EMPTY
+            type = if (hitType != EMPTY &amp;&amp; hitType &lt; ROCK) hitType else commonNeighbour(cell.first, cell.second)
+        }
+        set(cell.first, cell.second, type)
+
+        val group = sameType(cell.first, cell.second)
+        if (group.size &gt;= 3) {
+            for ((row, col) in group) {
+                popping += Pop(cellX(row, col), cellY(row), get(row, col))
+                grid[row][col] = EMPTY
+            }
+            val dropped = dropLoose(false)
+            score += group.size * 10 + dropped * 20
+            danger = max(0, danger - 2)
+            Sound.play(Tone(880.0, 90, Wave.SINE, 0.1, toFreq = 1320.0), Tone(1320.0, 90, Wave.SINE, 0.08, delayMs = 60))
+        } else {
+            danger++
+            Sound.play(Tone(260.0, 60, Wave.TRIANGLE, 0.06))
+            if (danger &gt;= dangerMax) {
+                danger = 0
+                ceiling++
+                Sound.play(Tone(120.0, 300, Wave.SAWTOOTH, 0.1, toFreq = 70.0))
+            }
+        }
+        while (grid.isNotEmpty() &amp;&amp; grid.last().all { it == EMPTY }) grid.removeAt(grid.size - 1)
+        val types = typesOnBoard()
+        if (current &lt; ROCK &amp;&amp; current !in types) current = randomType()
+        if (next &lt; ROCK &amp;&amp; next !in types) next = randomType()
+
+        if (types.isEmpty()) {
+            // All the pieces that can pop are gone: the rocks that are left fall.
+            score += dropLoose(true) * 20 + 500 + level * 100
+            state = "clear"
+            Sound.play(Tone(523.0, 120, Wave.TRIANGLE, 0.1), Tone(659.0, 120, Wave.TRIANGLE, 0.1, delayMs = 120),
+                Tone(784.0, 240, Wave.TRIANGLE, 0.1, delayMs = 240))
+        } else if (tooLow()) {
+            state = "over"
+            Sound.play(Tone(300.0, 500, Wave.SAWTOOTH, 0.12, toFreq = 60.0))
+        } else {
+            state = "aim"
+        }
+        if (score &gt; prefs.getInt("best", 0)) prefs.edit().putInt("best", score).apply()
+        updateHud()
+    }
+
+    private fun commonNeighbour(row: Int, col: Int): Int {
+        val count = HashMap&lt;Int, Int&gt;()
+        for ((r, c) in neighbours(row, col)) {
+            val type = get(r, c)
+            if (type != EMPTY &amp;&amp; type &lt; ROCK) count[type] = (count[type] ?: 0) + 1
+        }
+        return count.maxByOrNull { it.value }?.key ?: typesOnBoard().firstOrNull() ?: 0
+    }
+
+    // All the pieces of the same type that touch this one, and the ones that
+    // touch them, and so on: a flood fill.
+    private fun sameType(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+        val type = get(row, col)
+        val group = mutableListOf(Pair(row, col))
+        val seen = hashSetOf(Pair(row, col))
+        var i = 0
+        while (i &lt; group.size) {
+            for (c in neighbours(group[i].first, group[i].second)) if (get(c.first, c.second) == type &amp;&amp; seen.add(c)) group += c
+            i++
+        }
+        return group
+    }
+
+    // The pieces that do not hang from the ceiling fall (all of them, with
+    // all = true). A flood fill from the top row finds the pieces that hang.
+    private fun dropLoose(all: Boolean): Int {
+        val hanging = HashSet&lt;Pair&lt;Int, Int&gt;&gt;()
+        val queue = mutableListOf&lt;Pair&lt;Int, Int&gt;&gt;()
+        if (!all &amp;&amp; grid.isNotEmpty()) for (col in grid[0].indices) if (grid[0][col] != EMPTY) { hanging += Pair(0, col); queue += Pair(0, col) }
+        var i = 0
+        while (i &lt; queue.size) {
+            for (c in neighbours(queue[i].first, queue[i].second)) if (get(c.first, c.second) != EMPTY &amp;&amp; hanging.add(c)) queue += c
+            i++
+        }
+        var dropped = 0
+        for (row in grid.indices) for (col in grid[row].indices) {
+            if (grid[row][col] != EMPTY &amp;&amp; Pair(row, col) !in hanging) {
+                falling += Fall(cellX(row, col), cellY(row), -60 - Random.nextFloat() * 80, grid[row][col])
+                grid[row][col] = EMPTY
+                dropped++
+            }
+        }
+        return dropped
+    }
+
+    private fun tooLow(): Boolean {
+        for (row in grid.indices) if (grid[row].any { it != EMPTY } &amp;&amp; cellY(row) + R &gt; DEADLINE) return true
+        return false
+    }
+
+    private fun updateHud() {
+        if (!this::hud.isInitialized) return
+        hud.text = "Level $level      Score $score      Best ${prefs.getInt("best", 0)}"
+        themeButton.text = "Theme: " + if (theme == "ocean") "Ocean" else "Space"
+        dangerBar.invalidate()
+    }
+
+    // --- The board ---------------------------------------------------------------
+
+    inner class Board(context: Context) : CanvasView(context, W, H) {
+        private var time = 0f
+        private var aiming = false
+
+        init { grabTouch = true }
+
+        override fun update(dt: Float) {
+            time += dt
+            val s = shot
+            if (state == "flying" &amp;&amp; s != null) step(s, dt)?.let { land(it) }
+            for (p in popping) p.age += dt
+            popping.removeAll { it.age &gt;= 0.25f }
+            for (p in falling) { p.vy += 1400 * dt; p.y += p.vy * dt }
+            falling.removeAll { it.y &gt; H + R * 2 }
+            scene.update(dt)
+        }
+
+        private fun aimAt(x: Float, y: Float) {
+            var a = atan2(LAUNCH_Y - y, x - LAUNCH_X)
+            if (a &lt; 0) a = if (x &lt; LAUNCH_X) MAX_ANGLE else MIN_ANGLE
+            angle = max(MIN_ANGLE, min(MAX_ANGLE, a))
+        }
+
+        // A finger aims while it is on the board, and shoots when it lifts.
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -&gt; {
+                    if (state == "clear") { level++; makeLevel(); return }
+                    if (state == "over") { newGame(); return }
+                    aiming = true
+                    aimAt(x, y)
+                }
+                MotionEvent.ACTION_MOVE -&gt; if (aiming) aimAt(x, y)
+                MotionEvent.ACTION_UP -&gt; if (aiming) { aiming = false; aimAt(x, y); shoot() }
+                else -&gt; aiming = false
+            }
+        }
+
+        private fun drawPiece(ctx: Ctx, type: Int, x: Float, y: Float, scale: Float) {
+            val r = R * scale
+            // A soft disc in the color of the type, so the types are easy to see.
+            if (type &lt; ROCK) {
+                val glow = ctx.createRadialGradient(x - r * 0.3f, y - r * 0.3f, r * 0.1f, x, y, r)
+                glow.addColorStop(0, "rgba(255, 255, 255, 0.55)")
+                glow.addColorStop(1, TYPE_COLORS[type] + "99")
+                ctx.fillStyle = glow
+                ctx.beginPath()
+                ctx.arc(x, y, r * 0.96f, 0, PI * 2)
+                ctx.fill()
+                ctx.strokeStyle = TYPE_COLORS[type]
+                ctx.lineWidth = 1.5f
+                ctx.stroke()
+            }
+            val sprite = sprites[theme]?.getOrNull(type) ?: return
+            val size = r * if (type &lt; ROCK) 1.6f else 2f
+            ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size)
+        }
+
+        private fun drawCeiling(ctx: Ctx) {
+            val ocean = theme == "ocean"
+            val edge = if (ocean) "#5c8a8f" else "#9a90c8"
+            val bottom = ceiling * ROW_H
+            if (bottom &lt;= 0) { ctx.fillStyle = edge; ctx.fillRect(0, 0, W, 3); return }
+            val g = ctx.createLinearGradient(0, 0, 0, bottom)
+            g.addColorStop(0, if (ocean) "#13262c" else "#1f1c33")
+            g.addColorStop(1, if (ocean) "#2b4a52" else "#4a4660")
+            ctx.fillStyle = g
+            ctx.fillRect(0, 0, W, bottom)
+            ctx.fillStyle = edge
+            ctx.fillRect(0, bottom - 3, W, 3)
+            var x = 20f
+            while (x &lt; W) { ctx.beginPath(); ctx.arc(x, bottom - 10, 3, 0, PI * 2); ctx.fill(); x += 40 }
+        }
+
+        // The path of the shot, with bounces, as a row of dots.
+        private fun drawGuide(ctx: Ctx) {
+            val ghost = Shot(LAUNCH_X, LAUNCH_Y, cos(angle) * SHOT_SPEED, -sin(angle) * SHOT_SPEED, 0)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.75)"
+            for (i in 0 until 26) {
+                if (step(ghost, 18 / SHOT_SPEED) != null) break
+                if (i &gt; 1) { ctx.beginPath(); ctx.arc(ghost.x, ghost.y, 2.2f, 0, PI * 2); ctx.fill() }
+            }
+        }
+
+        private fun drawLauncher(ctx: Ctx) {
+            ctx.save()
+            ctx.translate(LAUNCH_X, LAUNCH_Y)
+            ctx.rotate(-angle)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)"
+            ctx.fillRect(0, -6, R * 2.2f, 12)
+            ctx.restore()
+            ctx.fillStyle = "rgba(0, 0, 0, 0.35)"
+            ctx.beginPath()
+            ctx.arc(LAUNCH_X, LAUNCH_Y, R + 6, 0, PI * 2)
+            ctx.fill()
+            if (state == "aim") drawPiece(ctx, current, LAUNCH_X, LAUNCH_Y, 1f)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)"
+            ctx.font = "bold 12px Arial"
+            ctx.textAlign = "center"
+            ctx.fillText("Next", 50, LAUNCH_Y - 26)
+            drawPiece(ctx, next, 50f, LAUNCH_Y, 0.75f)
+        }
+
+        private fun message(ctx: Ctx, title: String, text: String) {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.55)"
+            ctx.fillRect(0, 0, W, H)
+            ctx.fillStyle = "#ffffff"
+            ctx.textAlign = "center"
+            ctx.font = "bold 32px Ubuntu, Arial"
+            ctx.fillText(title, W / 2, H / 2 - 10)
+            ctx.font = "16px Arial"
+            ctx.fillText(text, W / 2, H / 2 + 24)
+        }
+
+        override fun draw(ctx: Ctx) {
+            scene.draw(ctx, time)
+            drawCeiling(ctx)
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)"
+            ctx.setLineDash(listOf(8, 8))
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(0, DEADLINE)
+            ctx.lineTo(W, DEADLINE)
+            ctx.stroke()
+            ctx.setLineDash(emptyList())
+            eachPiece { row, col, type -&gt; drawPiece(ctx, type, cellX(row, col), cellY(row), 1f) }
+            for (p in popping) {
+                ctx.globalAlpha = 1 - p.age / 0.25f
+                drawPiece(ctx, p.type, p.x, p.y, 1 + p.age * 2)
+            }
+            ctx.globalAlpha = 1
+            for (p in falling) drawPiece(ctx, p.type, p.x, p.y, 1f)
+            if (state == "aim") drawGuide(ctx)
+            shot?.let { drawPiece(ctx, it.type, it.x, it.y, 1f) }
+            drawLauncher(ctx)
+            if (state == "clear") message(ctx, "Level $level clear!", "Tap for the next level")
+            if (state == "over") message(ctx, "Game over", "Tap to play again")
+        }
+    }
+
+    // The danger meter: green, then yellow, then red as it fills.
+    inner class DangerBar(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            paint.shader = null
+            paint.color = C.TEXT
+            paint.textSize = dpf(14)
+            canvas.drawText("Danger", 0f, height * 0.75f, paint)
+            val x = dpf(64)
+            val w = width - x
+            val h = dpf(12)
+            val top = (height - h) / 2
+            paint.color = 0xffe4e4e4.toInt()
+            canvas.drawRoundRect(RectF(x, top, x + w, top + h), h / 2, h / 2, paint)
+            val fill = w * danger / dangerMax
+            if (fill &gt; 0) {
+                paint.shader = LinearGradient(x, 0f, x + w, 0f, intArrayOf(0xff4ec97a.toInt(), 0xffe5c04b.toInt(), 0xffff5f56.toInt()),
+                    floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(x, top, x + fill, top + h), h / 2, h / 2, paint)
+            }
+        }
+    }
+
+    // --- The backgrounds -----------------------------------------------------------
+
+    private abstract class Scene {
+        abstract fun update(dt: Float)
+        abstract fun draw(ctx: Ctx, t: Float)
+    }
+
+    // From the Ocean theme: an underwater gradient with light rays from the
+    // surface, and bubbles that rise and drift left and right. Bigger bubbles
+    // rise faster, and their shape wobbles a little.
+    private class Ocean : Scene() {
+        private class Bubble(var x: Float, var y: Float, val r: Float, val speed: Float, val amp: Float, val freq: Float,
+                             val phase: Float, val aspect: Float)
+
+        private var bubbles = MutableList(30) { make(Random.nextFloat() * H, Random.nextFloat() * W, 22f) }
+
+        private fun make(y: Float, x: Float, maxR: Float): Bubble {
+            val r = 2 + Random.nextFloat().pow(2.4f) * maxR
+            return Bubble(x, y, r, 22 + r * 2.6f + Random.nextFloat() * 14, 4 + Random.nextFloat() * 12 + r * 0.4f,
+                0.6f + Random.nextFloat() * 1.3f, Random.nextFloat() * PI.toFloat() * 2, 0.82f + Random.nextFloat() * 0.36f)
+        }
+
+        override fun update(dt: Float) {
+            val fresh = mutableListOf&lt;Bubble&gt;()
+            for (b in bubbles) {
+                b.y -= b.speed * dt
+                if (b.y &lt; -b.r * 3) {
+                    // A bubble that leaves at the top starts again at the bottom,
+                    // sometimes as a small group.
+                    val y = H + 30 + Random.nextFloat() * 60
+                    if (Random.nextFloat() &lt; 0.15f) {
+                        val x = Random.nextFloat() * W
+                        repeat(3 + Random.nextInt(3)) { i -&gt; fresh += make(y + i * 14, x + (Random.nextFloat() - 0.5f) * 30, 7f) }
+                    } else fresh += make(y, Random.nextFloat() * W, 22f)
+                } else fresh += b
+            }
+            bubbles = fresh.take(34).toMutableList()
+        }
+
+        override fun draw(ctx: Ctx, t: Float) {
+            val sea = ctx.createLinearGradient(0, 0, 0, H)
+            sea.addColorStop(0, "#1fb0d6")
+            sea.addColorStop(0.4, "#0b74a0")
+            sea.addColorStop(1, "#03253d")
+            ctx.fillStyle = sea
+            ctx.fillRect(0, 0, W, H)
+            // Soft light rays from the surface, which sway slowly.
+            for (i in 0 until 6) {
+                val top = W * (0.05f + i * 0.18f) + sin(t * 0.25f + i * 1.7f) * W * 0.04f
+                val spread = W * (0.05f + (i % 3) * 0.025f)
+                val ray = ctx.createLinearGradient(0, 0, 0, H * 0.85f)
+                ray.addColorStop(0, "rgba(255,255,255,0.13)")
+                ray.addColorStop(1, "rgba(255,255,255,0)")
+                ctx.fillStyle = ray
+                ctx.beginPath()
+                ctx.moveTo(top - spread * 0.3f, 0)
+                ctx.lineTo(top + spread * 0.3f, 0)
+                ctx.lineTo(top + spread * 1.6f + W * 0.08f, H * 0.85f)
+                ctx.lineTo(top - spread * 0.4f + W * 0.08f, H * 0.85f)
+                ctx.closePath()
+                ctx.fill()
+            }
+            for (b in bubbles) {
+                val x = b.x + sin(t * b.freq + b.phase) * b.amp
+                val wobble = sin(t * 4.2f + b.phase) * 0.07f
+                val rx = b.r * b.aspect * (1 + wobble)
+                val ry = b.r / b.aspect * (1 - wobble)
+                val fill = ctx.createRadialGradient(x - rx * 0.3f, b.y - ry * 0.3f, 0, x, b.y, max(rx, ry))
+                fill.addColorStop(0, "rgba(255,255,255,0.04)")
+                fill.addColorStop(0.75, "rgba(170,235,255,0.10)")
+                fill.addColorStop(1, "rgba(230,250,255,0.38)")
+                ctx.beginPath()
+                ctx.ellipse(x, b.y, rx, ry, 0, 0, PI * 2)
+                ctx.fillStyle = fill
+                ctx.fill()
+                ctx.lineWidth = max(0.8f, b.r * 0.07f)
+                ctx.strokeStyle = "rgba(235,252,255,0.55)"
+                ctx.stroke()
+                // A bright spot where the light hits it.
+                ctx.beginPath()
+                ctx.ellipse(x - rx * 0.38f, b.y - ry * 0.42f, rx * 0.26f, ry * 0.15f, -0.6f, 0, PI * 2)
+                ctx.fillStyle = "rgba(255,255,255,0.75)"
+                ctx.fill()
+            }
+        }
+    }
+
+    // From the Space theme: a purple to blue sky with soft nebulae and stars
+    // that twinkle, while four-pointed stars fall slowly at an angle. Nearer
+    // stars are bigger and faster. Now and then a shooting star goes across.
+    private class Space : Scene() {
+        private class Faller(var x: Float, var y: Float, val size: Float, val speed: Float, var rot: Float, val spin: Float,
+                             val color: String, val phase: Float)
+
+        private val dirX = -sin(PI / 6).toFloat()
+        private val dirY = cos(PI / 6).toFloat()
+        private val colors = listOf("#ffffff", "#fff4c2", "#c9f6ff", "#ffd1f4")
+        private val dots = List(48) { floatArrayOf(Random.nextFloat() * W, Random.nextFloat() * H, 0.4f + Random.nextFloat() * 1.1f,
+            Random.nextFloat() * PI.toFloat() * 2) }
+        private val fallers = MutableList(25) { faller(Random.nextFloat() * W, Random.nextFloat() * H) }
+        private var shooter: FloatArray? = null       // x, y, age
+        private var nextShooter = 2f
+
+        private fun faller(x: Float, y: Float): Faller {
+            val depth = Random.nextFloat()
+            return Faller(x, y, 3 + depth * depth * 11, 18 + depth * 70, Random.nextFloat() * PI.toFloat(), (Random.nextFloat() - 0.5f) * 0.8f,
+                colors[Random.nextInt(colors.size)], Random.nextFloat() * PI.toFloat() * 2)
+        }
+
+        override fun update(dt: Float) {
+            for (i in fallers.indices) {
+                val f = fallers[i]
+                f.x += dirX * f.speed * dt
+                f.y += dirY * f.speed * dt
+                f.rot += f.spin * dt
+                // A star that leaves starts again at the top or the right edge.
+                if (f.y &gt; H + 20 || f.x &lt; -20) fallers[i] =
+                    if (Random.nextFloat() &lt; W / (W + H)) faller(Random.nextFloat() * (W + H * 0.6f), -20f) else faller(W + 20, Random.nextFloat() * H)
+            }
+            nextShooter -= dt
+            if (shooter == null &amp;&amp; nextShooter &lt;= 0) {
+                shooter = floatArrayOf(W * (0.3f + Random.nextFloat() * 0.8f), -10 + Random.nextFloat() * H * 0.3f, 0f)
+                nextShooter = 3 + Random.nextFloat() * 5
+            }
+            shooter?.let {
+                it[2] += dt
+                val speed = max(W, H) * 1.1f
+                it[0] += dirX * speed * dt
+                it[1] += dirY * speed * dt
+                if (it[2] &gt; 0.9f) shooter = null
+            }
+        }
+
+        private fun sparkle(ctx: Ctx, x: Float, y: Float, s: Float, rot: Float) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.rotate(rot)
+            ctx.beginPath()
+            ctx.moveTo(0, -s)
+            ctx.quadraticCurveTo(s * 0.12f, -s * 0.12f, s, 0)
+            ctx.quadraticCurveTo(s * 0.12f, s * 0.12f, 0, s)
+            ctx.quadraticCurveTo(-s * 0.12f, s * 0.12f, -s, 0)
+            ctx.quadraticCurveTo(-s * 0.12f, -s * 0.12f, 0, -s)
+            ctx.fill()
+            ctx.restore()
+        }
+
+        override fun draw(ctx: Ctx, t: Float) {
+            val g = ctx.createLinearGradient(0, 0, W * 0.3f, H)
+            g.addColorStop(0, "#3b1470")
+            g.addColorStop(0.5, "#24216f")
+            g.addColorStop(1, "#0a1b52")
+            ctx.fillStyle = g
+            ctx.fillRect(0, 0, W, H)
+            val m = max(W, H)
+            val nebulae = listOf(Triple(W * 0.2f, H * 0.25f, m * 0.45f) to "rgba(255,90,217,0.18)",
+                Triple(W * 0.85f, H * 0.6f, m * 0.5f) to "rgba(63,160,255,0.16)", Triple(W * 0.45f, H * 0.95f, m * 0.4f) to "rgba(150,80,255,0.16)")
+            for ((n, tint) in nebulae) {
+                val glow = ctx.createRadialGradient(n.first, n.second, 0, n.first, n.second, n.third)
+                glow.addColorStop(0, tint)
+                glow.addColorStop(1, "rgba(0,0,0,0)")
+                ctx.fillStyle = glow
+                ctx.fillRect(0, 0, W, H)
+            }
+            ctx.fillStyle = "#ffffff"
+            for (d in dots) {
+                ctx.globalAlpha = 0.35f + 0.65f * abs(sin(t * 0.8f + d[3]))
+                ctx.beginPath()
+                ctx.arc(d[0], d[1], d[2], 0, PI * 2)
+                ctx.fill()
+            }
+            for (f in fallers) {
+                // A soft glow, then the sharp four-pointed star.
+                val glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size * 1.8f)
+                glow.addColorStop(0, "rgba(255,255,255,0.35)")
+                glow.addColorStop(1, "rgba(255,255,255,0)")
+                ctx.globalAlpha = 0.7f + 0.3f * sin(t * 3 + f.phase)
+                ctx.fillStyle = glow
+                ctx.fillRect(f.x - f.size * 2, f.y - f.size * 2, f.size * 4, f.size * 4)
+                ctx.fillStyle = f.color
+                sparkle(ctx, f.x, f.y, f.size, f.rot)
+            }
+            shooter?.let {
+                val length = 160f
+                val tail = ctx.createLinearGradient(it[0], it[1], it[0] - dirX * length, it[1] - dirY * length)
+                tail.addColorStop(0, "rgba(255,255,255,0.95)")
+                tail.addColorStop(1, "rgba(255,255,255,0)")
+                ctx.globalAlpha = max(0f, 1 - it[2] / 0.9f)
+                ctx.strokeStyle = tail
+                ctx.lineWidth = 2
+                ctx.lineCap = "round"
+                ctx.beginPath()
+                ctx.moveTo(it[0], it[1])
+                ctx.lineTo(it[0] - dirX * length, it[1] - dirY * length)
+                ctx.stroke()
+                ctx.lineCap = "butt"
+            }
+            ctx.globalAlpha = 1
+        }
+    }
+
+    companion object {
+        const val W = 400f
+        const val H = 600f
+        const val R = 20f                          // the radius of a piece
+        const val COLS = 10                        // pieces on an even row; odd rows have 9
+        val ROW_H = R * sqrt(3f)                   // rows of hexagons overlap
+        const val LAUNCH_X = W / 2
+        const val LAUNCH_Y = 556f
+        const val DEADLINE = 500f                  // a piece below this line ends the game
+        const val SHOT_SPEED = 900f
+        val MIN_ANGLE = Math.toRadians(8.0).toFloat()
+        val MAX_ANGLE = PI.toFloat() - MIN_ANGLE
+        const val EMPTY = -1
+        const val ROCK = 6                         // types 0 to 5 are normal pieces
+        const val WILD = 7
+        val TYPE_COLORS = arrayOf("#ff5a6e", "#ff9a3c", "#ffd84a", "#5fd38a", "#4aa8ff", "#b479ff")
+
+        fun colsIn(row: Int) = if (row % 2 == 0) COLS else COLS - 1
+        fun cellX(row: Int, col: Int) = R + col * 2 * R + if (row % 2 == 1) R else 0f
+
+        // The six cells next to a cell. Odd rows are moved half a piece to the right.
+        fun neighbours(row: Int, col: Int): List&lt;Pair&lt;Int, Int&gt;&gt; {
+            val shift = if (row % 2 == 1) 1 else 0
+            return listOf(Pair(row, col - 1), Pair(row, col + 1), Pair(row - 1, col - 1 + shift), Pair(row - 1, col + shift),
+                Pair(row + 1, col - 1 + shift), Pair(row + 1, col + shift)).filter { it.first &gt;= 0 &amp;&amp; it.second &gt;= 0 &amp;&amp; it.second &lt; colsIn(it.first) }
+        }
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a bomb piece that pops all the pieces near it.</li>
+    <li>Show the path of the shot, with its bounce, as a dotted line.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/cluster-pop/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/cluster-pop/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
