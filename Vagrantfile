@@ -29,10 +29,12 @@ Vagrant.configure("2") do |config|
     # within the machine from a port on the host machine and only allow access
     # via 127.0.0.1 to disable public access
     # config.vm.network "forwarded_port", guest: 80, host: 8080, host_ip: "127.0.0.1"
-  
+    config.vm.network "forwarded_port", guest: 4000, host: 4000, host_ip: "127.0.0.1"
+
     # Create a private network, which allows host-only access to the machine
-    # using a specific IP.
-    config.vm.network "private_network", ip: "192.168.33.35"
+    # using a specific IP. Must be inside VirtualBox's allowed host-only range
+    # (192.168.56.0/21) and not 192.168.56.1, which is the host's own address.
+    config.vm.network "private_network", ip: "192.168.56.35"
     config.vm.network "private_network", type: "dhcp"
     config.vm.hostname = "dev.jekyll.test"
   
@@ -59,6 +61,8 @@ Vagrant.configure("2") do |config|
     #
     #   # Customize the amount of memory on the VM:
     vb.memory = "4203"
+    # More cores for building the Android apps in ports/android.
+    vb.cpus = 4
     end
     #
     # View the documentation for the provider you are using for more
