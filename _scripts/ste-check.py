@@ -75,7 +75,7 @@ ING_NOUNS = {
     "kings", "ring", "rings", "during", "ceiling", "padding", "spacing", "heading", "headings", "wing",
     "spring", "bring", "sing", "swing", "ping", "morning", "evening", "building", "ceiling", "pudding",
     "darling", "sibling", "shilling", "earring", "viking", "vikings", "bowling", "curling", "mahjong",
-    "hold'em", "luffarschack", "setting", "settings", "drawing", "encoding", "decoding", "destructuring", "closing", "opening", "string", "loading", "scripting", "easing", "ranking", "pruning", "deepening", "backtracking", "memoization", "doubling", "programming", "boing", "tunneling", "casting", "greeting", "role-playing", "damping", "steering", "landing", "landings", "anti-aliasing", "aliasing", "matching", "debouncing", "smoothing", "tuning", "tunings", "zxing", "meaning", "culling",
+    "hold'em", "luffarschack", "setting", "settings", "drawing", "encoding", "decoding", "destructuring", "closing", "opening", "string", "loading", "scripting", "easing", "ranking", "pruning", "deepening", "backtracking", "memoization", "doubling", "programming", "boing", "tunneling", "casting", "greeting", "role-playing", "damping", "steering", "landing", "landings", "anti-aliasing", "aliasing", "matching", "debouncing", "smoothing", "tuning", "tunings", "zxing", "meaning", "culling", "shooting",
 }
 
 # Imperative verbs that start an instruction: those sentences may have 20 words, not 25.
