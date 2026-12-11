@@ -1,0 +1,761 @@
+---
+layout: default
+title: Falling Stars
+permalink: /tutorials/web/falling-stars/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [javascript, screensaver, canvas, Fullscreen API, Screen Wake Lock API, quadraticCurveTo, createRadialGradient, offscreen canvas, drawImage, depth, parallax, shooting star, globalAlpha, localStorage, display-mode]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Falling Stars</h1>
+  <p>A screensaver shows a picture that moves while you are away from the computer. In this one, four-pointed stars fall slowly at an angle through a purple and blue sky with soft nebulae. The near stars are larger and faster. Now and then, a shooting star goes across the sky.</p>
+  <p>The screensaver has the same start, stop and settings as <a href="/tutorials/web/terminal/">Terminal</a>, with different drawings. You can make it alone, or after Terminal. These are the new parts:</p>
+  <ul><li>A sky that the code draws one time, on a canvas that the page does not show.</li><li>A four-pointed star from four curves.</li><li>Depth: near stars that are larger and faster than far stars.</li><li>A movement at an angle, with <code>Math.sin</code> and <code>Math.cos</code>.</li><li>A shooting star with a tail that fades.</li></ul>
+  <p><a href="/assets/tutorials/falling-stars.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>falling-stars.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The page has a small canvas for the preview, three settings and a button. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Falling Stars&lt;/h1&gt;
+  &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Four-pointed stars fall slowly through a purple and blue night sky, with a shooting star now and then"&gt;&lt;/canvas&gt;
+  &lt;div class="settings"&gt;
+    &lt;label&gt;Amount
+      &lt;select id="amountInput"&gt;
+        &lt;option value="0.5"&gt;Few&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Many&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label&gt;Speed
+      &lt;select id="speedInput"&gt;
+        &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label class="check"&gt;&lt;input id="shootersInput" type="checkbox" checked&gt; Shooting stars&lt;/label&gt;
+  &lt;/div&gt;
+  &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+  &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;About&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+      &lt;li&gt;Four-pointed stars fall slowly at an angle through a purple and blue sky with soft nebulae. Near stars are bigger and faster. Now and then a shooting star goes across.&lt;/li&gt;
+      &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+      &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+      &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The CSS is the same as in <a href="/tutorials/web/terminal/">Terminal</a>. In fullscreen, the canvas fills the screen, and the mouse pointer is not visible.</p>
+
+  <h2>Step 2: The direction</h2>
+  <p>All the stars fall in the same direction, down and to the left. These constants give it:</p>
+  <pre><code class="language-javascript">const ANGLE = (30 * Math.PI) / 180;   // the stars fall down and to the left, 30 degrees from straight down
+const DIR_X = -Math.sin(ANGLE);
+const DIR_Y = Math.cos(ANGLE);
+const STAR_COLORS = ["#ffffff", "#fff4c2", "#c9f6ff", "#ffd1f4"];</code></pre>
+  <p>The angle is 30 degrees from straight down. The direction is a vector with a length of 1. <code>Math.sin</code> of the angle gives the part to the side, and <code>Math.cos</code> gives the part down. The minus sign makes the side part go to the left.</p>
+
+  <h2>Step 3: Near and far</h2>
+  <p>This function makes a star:</p>
+  <pre><code class="language-javascript">function makeFaller(x, y) {
+  const depth = Math.random();   // 0 is far away, 1 is near
+  return {
+    x: x,
+    y: y,
+    size: 3 + depth * depth * 11,
+    speed: 18 + depth * 70,
+    rot: Math.random() * Math.PI,
+    spin: (Math.random() - 0.5) * 0.8,
+    color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)],
+    phase: Math.random() * Math.PI * 2,
+  };
+}</code></pre>
+  <p><code>depth</code> is 0 for a star far away and 1 for a near star. A near star is larger and faster. The size uses the square of the depth. For this reason, most stars are small, and few stars are large. The stars at different depths move at different speeds, so the sky looks deep. This is parallax.</p>
+
+  <h2>Step 4: A sky that is drawn one time</h2>
+  <p>The gradient and the nebulae of the sky never move. To draw them again in each frame is slow, because a radial gradient on all the screen takes much time. This function draws them one time, on a canvas of their own:</p>
+  <pre><code class="language-javascript">function paintSky() {
+  const ratio = window.devicePixelRatio || 1;
+  sky = document.createElement("canvas");
+  sky.width = Math.max(1, Math.round(width * ratio));
+  sky.height = Math.max(1, Math.round(height * ratio));
+  const c = sky.getContext("2d");
+  c.scale(ratio, ratio);
+  const g = c.createLinearGradient(0, 0, width * 0.3, height);
+  g.addColorStop(0, "#3b1470");
+  g.addColorStop(0.5, "#24216f");
+  g.addColorStop(1, "#0a1b52");
+  c.fillStyle = g;
+  c.fillRect(0, 0, width, height);
+  const m = Math.max(width, height);
+  const nebula = function (x, y, r, color) {
+    const n = c.createRadialGradient(x, y, 0, x, y, r);
+    n.addColorStop(0, color);
+    n.addColorStop(1, "rgba(0, 0, 0, 0)");
+    c.fillStyle = n;
+    c.fillRect(0, 0, width, height);
+  };
+  nebula(width * 0.2, height * 0.25, m * 0.45, "rgba(255, 90, 217, 0.18)");
+  nebula(width * 0.85, height * 0.6, m * 0.5, "rgba(63, 160, 255, 0.16)");
+  nebula(width * 0.45, height * 0.95, m * 0.4, "rgba(150, 80, 255, 0.16)");
+}</code></pre>
+  <p><code>document.createElement("canvas")</code> makes a canvas that the page does not show. Each nebula is a radial gradient from a soft color to clear. In each frame, <code>drawImage</code> copies this canvas onto the screen. A copy is very fast.</p>
+  <p>The canvas has the pixel ratio of the screen, as the main canvas. For this reason, the sky stays sharp.</p>
+
+  <h2>Step 5: Fall</h2>
+  <p>This function moves the stars:</p>
+  <pre><code class="language-javascript">function update(dt) {
+  for (let i = 0; i &lt; fallers.length; i++) {
+    const f = fallers[i];
+    f.x += DIR_X * f.speed * dt;
+    f.y += DIR_Y * f.speed * dt;
+    f.rot += f.spin * dt;
+    if (f.y &gt; height + 20 || f.x &lt; -20) fallers[i] = reenter();
+  }
+  // A shooting star every few seconds, along the same angle.
+  nextShooter -= dt;
+  if (settings.shooters &amp;&amp; !shooter &amp;&amp; nextShooter &lt;= 0) {
+    shooter = { x: width * (0.3 + Math.random() * 0.8), y: -10 + Math.random() * height * 0.3, age: 0 };
+    nextShooter = 3 + Math.random() * 5;
+  }
+  if (shooter) {
+    shooter.age += dt;
+    const speed = Math.max(width, height) * 1.1;
+    shooter.x += DIR_X * speed * dt;
+    shooter.y += DIR_Y * speed * dt;
+    if (shooter.age &gt; 0.9) shooter = null;
+  }
+}</code></pre>
+  <p>Each star moves along the direction by its speed, and turns slowly. When a star goes out at the bottom or the left, the code makes a new star. This function puts it on the screen again:</p>
+  <pre><code class="language-javascript">function reenter() {
+  const top = Math.random() &lt; width / (width + height);
+  return top ? makeFaller(Math.random() * (width + height * 0.6), -20) : makeFaller(width + 20, Math.random() * height);
+}</code></pre>
+  <p>The stars move down and to the left. For this reason, new stars must come in at the top and at the right. The chance of the top is the width divided by the sum of the width and the height. Then the stars come in evenly along the two edges.</p>
+
+  <h2>Step 6: A four-pointed star</h2>
+  <p>This function draws a star:</p>
+  <pre><code class="language-javascript">function sparkle(x, y, s, rot) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.beginPath();
+  ctx.moveTo(0, -s);
+  ctx.quadraticCurveTo(s * 0.12, -s * 0.12, s, 0);
+  ctx.quadraticCurveTo(s * 0.12, s * 0.12, 0, s);
+  ctx.quadraticCurveTo(-s * 0.12, s * 0.12, -s, 0);
+  ctx.quadraticCurveTo(-s * 0.12, -s * 0.12, 0, -s);
+  ctx.fill();
+  ctx.restore();
+}</code></pre>
+  <p>The star has four points, at the top, the right, the bottom and the left. Four curves connect them. The control point of each curve is near the middle. For this reason, the sides curve in, and the points are sharp. <code>translate</code> and <code>rotate</code> move and turn the canvas, so the code draws each star at 0, 0.</p>
+
+  <h2>Step 7: Draw a frame</h2>
+  <p>This function draws a frame:</p>
+  <pre><code class="language-javascript">function draw(t) {
+  if (sky) ctx.drawImage(sky, 0, 0, width, height);
+
+  ctx.fillStyle = "#ffffff";
+  for (const d of dots) {
+    ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.8 + d.phase));
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (const f of fallers) {
+    // A soft glow, then the sharp four-pointed star.
+    const glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size * 1.8);
+    glow.addColorStop(0, "rgba(255, 255, 255, 0.35)");
+    glow.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 3 + f.phase);
+    ctx.fillStyle = glow;
+    ctx.fillRect(f.x - f.size * 2, f.y - f.size * 2, f.size * 4, f.size * 4);
+    ctx.fillStyle = f.color;
+    sparkle(f.x, f.y, f.size, f.rot);
+  }
+
+  if (shooter) {
+    const length = 160;
+    const tail = ctx.createLinearGradient(shooter.x, shooter.y, shooter.x - DIR_X * length, shooter.y - DIR_Y * length);
+    tail.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    tail.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.globalAlpha = Math.max(0, 1 - shooter.age / 0.9);
+    ctx.strokeStyle = tail;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(shooter.x, shooter.y);
+    ctx.lineTo(shooter.x - DIR_X * length, shooter.y - DIR_Y * length);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}</code></pre>
+  <ul>
+  <li>The far stars are small dots. <code>globalAlpha</code> with <code>Math.sin</code> of the time makes each dot twinkle.</li>
+  <li>Each star that falls has a soft glow from a radial gradient, and then the sharp star in its color.</li>
+  <li>The shooting star is a line with a gradient from white to clear. The line becomes fainter, and after 0.9 seconds it goes away.</li>
+</ul>
+  <p>In <code>update</code>, a new shooting star comes each 3 to 8 seconds, if the setting Shooting stars is on. It flies very fast, along the same direction as the other stars.</p>
+
+  <h2>Step 8: Start and stop</h2>
+  <p>The loop, the start, the stop, the wake lock and the settings are the same as in <a href="/tutorials/web/bubbles/">Bubbles</a> and <a href="/tutorials/web/terminal/">Terminal</a>. This is the loop:</p>
+  <pre><code class="language-javascript">function frame(now) {
+  if (lastTime === null) lastTime = now;
+  // After a hidden tab, don't jump far: at most a quarter of a second.
+  const dt = Math.min((now - lastTime) / 1000, 0.25) * settings.speed;
+  lastTime = now;
+  clock += dt;
+  update(dt);
+  draw(clock);
+  requestAnimationFrame(frame);
+}</code></pre>
+  <p>The setting Speed multiplies the time of each step. For this reason, the stars, the twinkle and the shooting stars become faster or slower together.</p>
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the large stars fall faster than the small stars. All the stars must fall down and to the left.</li>
+    <li>Wait for ten seconds. Make sure that a shooting star goes across the sky.</li>
+    <li>Start the screensaver. Make sure that the sky fills the screen, and that the nebulae stay sharp.</li>
+    <li>Turn off Shooting stars. Make sure that no shooting star comes.</li>
+    <li>Set Amount to Many, and reload the page. Make sure that there are more stars, and that the setting stays.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>falling-stars.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Falling Stars&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The preview. In fullscreen the same canvas fills the screen. */
+    canvas {
+        display: block;
+        width: 420px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        background-color: #000000;
+    }
+
+    canvas:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    /* Browsers without fullscreen for a canvas, like Safari on an iPhone:
+       the canvas covers the window instead. */
+    canvas.full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100vw;
+        height: 100vh !important;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    .settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 10px 18px;
+        margin: 16px 0 12px;
+        color: #333333;
+    }
+
+    .settings label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .keys {
+        margin: 12px 0 0;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the canvas, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- About -------------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    .settings label.check {
+        gap: 4px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Falling Stars&lt;/h1&gt;
+    &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Four-pointed stars fall slowly through a purple and blue night sky, with a shooting star now and then"&gt;&lt;/canvas&gt;
+    &lt;div class="settings"&gt;
+      &lt;label&gt;Amount
+        &lt;select id="amountInput"&gt;
+          &lt;option value="0.5"&gt;Few&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Many&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label&gt;Speed
+        &lt;select id="speedInput"&gt;
+          &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label class="check"&gt;&lt;input id="shootersInput" type="checkbox" checked&gt; Shooting stars&lt;/label&gt;
+    &lt;/div&gt;
+    &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+    &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;About&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+        &lt;li&gt;Four-pointed stars fall slowly at an angle through a purple and blue sky with soft nebulae. Near stars are bigger and faster. Now and then a shooting star goes across.&lt;/li&gt;
+        &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+        &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+        &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Falling Stars: a screensaver. A purple to blue sky with soft nebulae and
+     * small stars that twinkle, while four-pointed stars fall slowly at an angle.
+     *
+     * Near stars are bigger and faster, so the sky looks deep. Now and then a
+     * shooting star goes across, along the same angle.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SETTINGS_KEY = "falling-stars-settings";
+
+    const canvas = document.getElementById("saverCanvas");
+    const ctx = canvas.getContext("2d");
+    const amountInput = document.getElementById("amountInput");
+    const speedInput = document.getElementById("speedInput");
+    const shootersInput = document.getElementById("shootersInput");
+    const startButton = document.getElementById("startButton");
+
+    let width = 400;          // the size of the canvas in CSS pixels
+    let height = 300;
+    let settings = loadSettings();
+    let lastTime = null;
+    let clock = 0;            // seconds of animation, faster or slower with the speed
+    let running = false;      // true while the screensaver fills the screen
+    let startedAt = 0;
+    let firstMouse = null;
+    let wakeLock = null;
+
+    function loadSettings() {
+      const fallback = { amount: 1, speed: 1, shooters: true };
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        return Object.assign(fallback, saved || {});
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        // Private windows can block storage. The screensaver works without it.
+      }
+    }
+
+    function showSettings() {
+      amountInput.value = String(settings.amount);
+      speedInput.value = String(settings.speed);
+      shootersInput.checked = settings.shooters;
+    }
+
+    // --- Size ----------------------------------------------------------------
+
+    // The canvas has as many pixels as the screen shows, times the pixel ratio
+    // of the screen, so it is sharp. The code draws in CSS pixels.
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      if (running) {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = canvas.clientWidth || 400;
+        height = Math.round(width * 0.75);
+      }
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      if (!running) canvas.style.height = height + "px";
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      makeScene();
+    }
+
+    // --- The scene -------------------------------------------------------------
+
+    const ANGLE = (30 * Math.PI) / 180;   // the stars fall down and to the left, 30 degrees from straight down
+    const DIR_X = -Math.sin(ANGLE);
+    const DIR_Y = Math.cos(ANGLE);
+    const STAR_COLORS = ["#ffffff", "#fff4c2", "#c9f6ff", "#ffd1f4"];
+
+    let sky = null;           // the gradient and the nebulae, which never move
+    let dots = [];            // small far stars that twinkle
+    let fallers = [];         // the four-pointed stars
+    let shooter = null;       // the shooting star, or null
+    let nextShooter = 2;      // seconds to the next shooting star
+
+    function makeFaller(x, y) {
+      const depth = Math.random();   // 0 is far away, 1 is near
+      return {
+        x: x,
+        y: y,
+        size: 3 + depth * depth * 11,
+        speed: 18 + depth * 70,
+        rot: Math.random() * Math.PI,
+        spin: (Math.random() - 0.5) * 0.8,
+        color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)],
+        phase: Math.random() * Math.PI * 2,
+      };
+    }
+
+    // A star that leaves the screen comes back along the top or the right edge,
+    // so the stars stay spread evenly as they drift.
+    function reenter() {
+      const top = Math.random() &lt; width / (width + height);
+      return top ? makeFaller(Math.random() * (width + height * 0.6), -20) : makeFaller(width + 20, Math.random() * height);
+    }
+
+    // The gradient and the nebulae never move, so they are drawn once for
+    // each size, on a canvas of their own.
+    function paintSky() {
+      const ratio = window.devicePixelRatio || 1;
+      sky = document.createElement("canvas");
+      sky.width = Math.max(1, Math.round(width * ratio));
+      sky.height = Math.max(1, Math.round(height * ratio));
+      const c = sky.getContext("2d");
+      c.scale(ratio, ratio);
+      const g = c.createLinearGradient(0, 0, width * 0.3, height);
+      g.addColorStop(0, "#3b1470");
+      g.addColorStop(0.5, "#24216f");
+      g.addColorStop(1, "#0a1b52");
+      c.fillStyle = g;
+      c.fillRect(0, 0, width, height);
+      const m = Math.max(width, height);
+      const nebula = function (x, y, r, color) {
+        const n = c.createRadialGradient(x, y, 0, x, y, r);
+        n.addColorStop(0, color);
+        n.addColorStop(1, "rgba(0, 0, 0, 0)");
+        c.fillStyle = n;
+        c.fillRect(0, 0, width, height);
+      };
+      nebula(width * 0.2, height * 0.25, m * 0.45, "rgba(255, 90, 217, 0.18)");
+      nebula(width * 0.85, height * 0.6, m * 0.5, "rgba(63, 160, 255, 0.16)");
+      nebula(width * 0.45, height * 0.95, m * 0.4, "rgba(150, 80, 255, 0.16)");
+    }
+
+    function makeScene() {
+      paintSky();
+      const area = width * height;
+      dots = [];
+      for (let i = 0; i &lt; Math.min(260, Math.round(area / 5000)); i++) {
+        dots.push({ x: Math.random() * width, y: Math.random() * height, r: 0.4 + Math.random() * 1.1, phase: Math.random() * Math.PI * 2 });
+      }
+      fallers = [];
+      const count = Math.round(Math.max(25, Math.min(110, area / 12000)) * settings.amount);
+      for (let i = 0; i &lt; count; i++) fallers.push(makeFaller(Math.random() * width, Math.random() * height));
+      shooter = null;
+    }
+
+    function update(dt) {
+      for (let i = 0; i &lt; fallers.length; i++) {
+        const f = fallers[i];
+        f.x += DIR_X * f.speed * dt;
+        f.y += DIR_Y * f.speed * dt;
+        f.rot += f.spin * dt;
+        if (f.y &gt; height + 20 || f.x &lt; -20) fallers[i] = reenter();
+      }
+      // A shooting star every few seconds, along the same angle.
+      nextShooter -= dt;
+      if (settings.shooters &amp;&amp; !shooter &amp;&amp; nextShooter &lt;= 0) {
+        shooter = { x: width * (0.3 + Math.random() * 0.8), y: -10 + Math.random() * height * 0.3, age: 0 };
+        nextShooter = 3 + Math.random() * 5;
+      }
+      if (shooter) {
+        shooter.age += dt;
+        const speed = Math.max(width, height) * 1.1;
+        shooter.x += DIR_X * speed * dt;
+        shooter.y += DIR_Y * speed * dt;
+        if (shooter.age &gt; 0.9) shooter = null;
+      }
+    }
+
+    // A four-pointed star: four curves that meet in sharp points.
+    function sparkle(x, y, s, rot) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.moveTo(0, -s);
+      ctx.quadraticCurveTo(s * 0.12, -s * 0.12, s, 0);
+      ctx.quadraticCurveTo(s * 0.12, s * 0.12, 0, s);
+      ctx.quadraticCurveTo(-s * 0.12, s * 0.12, -s, 0);
+      ctx.quadraticCurveTo(-s * 0.12, -s * 0.12, 0, -s);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function draw(t) {
+      if (sky) ctx.drawImage(sky, 0, 0, width, height);
+
+      ctx.fillStyle = "#ffffff";
+      for (const d of dots) {
+        ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.8 + d.phase));
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const f of fallers) {
+        // A soft glow, then the sharp four-pointed star.
+        const glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size * 1.8);
+        glow.addColorStop(0, "rgba(255, 255, 255, 0.35)");
+        glow.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 3 + f.phase);
+        ctx.fillStyle = glow;
+        ctx.fillRect(f.x - f.size * 2, f.y - f.size * 2, f.size * 4, f.size * 4);
+        ctx.fillStyle = f.color;
+        sparkle(f.x, f.y, f.size, f.rot);
+      }
+
+      if (shooter) {
+        const length = 160;
+        const tail = ctx.createLinearGradient(shooter.x, shooter.y, shooter.x - DIR_X * length, shooter.y - DIR_Y * length);
+        tail.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        tail.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.globalAlpha = Math.max(0, 1 - shooter.age / 0.9);
+        ctx.strokeStyle = tail;
+        ctx.lineWidth = 2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(shooter.x, shooter.y);
+        ctx.lineTo(shooter.x - DIR_X * length, shooter.y - DIR_Y * length);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    function frame(now) {
+      if (lastTime === null) lastTime = now;
+      // After a hidden tab, don't jump far: at most a quarter of a second.
+      const dt = Math.min((now - lastTime) / 1000, 0.25) * settings.speed;
+      lastTime = now;
+      clock += dt;
+      update(dt);
+      draw(clock);
+      requestAnimationFrame(frame);
+    }
+
+    // --- The screensaver -----------------------------------------------------
+
+    async function startSaver() {
+      running = true;
+      startedAt = performance.now();
+      firstMouse = null;
+      if (canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+        } catch (e) {
+          canvas.classList.add("full");   // no fullscreen: cover the window instead
+        }
+      } else {
+        canvas.classList.add("full");
+      }
+      resize();
+      // Keep the screen on, where the browser can.
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        wakeLock = null;
+      }
+    }
+
+    function stopSaver() {
+      if (!running) return;
+      running = false;
+      canvas.classList.remove("full");
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release().catch(function () {});
+      wakeLock = null;
+      resize();
+    }
+
+    // The first half second is for the click on Start and the change to
+    // fullscreen. After that, any key, click, tap or real mouse movement stops it.
+    function wakeUp(event) {
+      if (!running || performance.now() - startedAt &lt; 500) return;
+      if (event.type === "mousemove") {
+        if (!firstMouse) {
+          firstMouse = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+      }
+      if (event.type === "keydown") event.preventDefault();
+      stopSaver();
+    }
+
+    // --- Events --------------------------------------------------------------
+
+    amountInput.addEventListener("change", function () {
+      settings.amount = Number(amountInput.value);
+      saveSettings();
+      makeScene();
+    });
+
+    speedInput.addEventListener("change", function () {
+      settings.speed = Number(speedInput.value);
+      saveSettings();
+    });
+
+    shootersInput.addEventListener("change", function () {
+      settings.shooters = shootersInput.checked;
+      saveSettings();
+    });
+
+    startButton.addEventListener("click", startSaver);
+
+    for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+      document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+    }
+
+    // The user can also leave fullscreen with Esc, which the browser handles.
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+    });
+
+    window.addEventListener("resize", resize);
+
+    // The wake lock goes when the tab is hidden. Ask again when it comes back.
+    document.addEventListener("visibilitychange", async function () {
+      if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+        } catch (e) {
+          wakeLock = null;
+        }
+      }
+    });
+
+    showSettings();
+    resize();
+    requestAnimationFrame(frame);
+
+    // Installed as an app that opens on the whole screen: start at once. A
+    // browser only gives fullscreen after a click, so this covers the window.
+    if (window.matchMedia("(display-mode: fullscreen)").matches) startSaver();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a planet with a ring, which moves very slowly across the sky.</li>
+    <li>Give the stars a new direction, at random, each time that the screensaver starts.</li>
+    <li>Make a star that the mouse pointer touches in the preview burst into sparks.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>As an app, an old phone or tablet can show the stars all the time. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes. In <code>_data/pwa.yml</code>, <code>display: fullscreen</code> opens the app with no status bar. Then the last line of the code starts the screensaver immediately.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

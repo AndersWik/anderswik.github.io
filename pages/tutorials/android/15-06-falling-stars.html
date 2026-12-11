@@ -1,0 +1,409 @@
+---
+layout: default
+title: "Falling Stars"
+permalink: /tutorials/android/falling-stars/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, Saver.kt, scene, stars, depth, parallax, Bitmap, Canvas, offscreen drawing, quadraticCurveTo, sin and cos, direction, shooting star, globalAlpha, SharedPreferences]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Falling Stars</h1>
+<p>This is a screensaver. Four-pointed stars fall slowly at an angle through a purple and blue sky with soft nebulae. The near stars are larger and faster. Now and then, a shooting star goes across the sky.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. The settings and the speed are the same as in <a href="/tutorials/android/bubbles/">Bubbles</a>. It is also a screen saver for the phone.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/falling-stars/app.webp" alt="Falling Stars" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.fallingstars</code> and the app name <strong>Falling Stars</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.fallingstars</code>.</p>
+
+  <h2>Step 2: The direction</h2>
+  <p>All the stars fall in the same direction, down and to the left. These values give it:</p>
+<pre><code class="language-kotlin">val ANGLE = Math.toRadians(30.0).toFloat()   // down and to the left, 30 degrees from straight down
+val DIR_X = -sin(ANGLE)
+val DIR_Y = cos(ANGLE)</code></pre>
+  <p>The angle is 30 degrees from straight down. The direction is a vector with a length of 1. <code>sin</code> of the angle gives the part to the side, and <code>cos</code> gives the part down. The minus sign makes the side part go to the left.</p>
+
+  <h2>Step 3: Near and far</h2>
+  <p>This class is a star:</p>
+<pre><code class="language-kotlin">// A four-pointed star that falls. Depth 0 is far away, 1 is near.
+private class Faller(var x: Float, var y: Float) {
+    private val depth = Random.nextFloat()
+    val size = 3 + depth * depth * 11
+    val speed = 18 + depth * 70
+    var rot = Random.nextFloat() * PI.toFloat()
+    val spin = (Random.nextFloat() - 0.5f) * 0.8f
+    val color = STAR_COLORS[Random.nextInt(STAR_COLORS.size)]
+    val phase = Random.nextFloat() * PI.toFloat() * 2
+}</code></pre>
+  <p><code>depth</code> is 0 for a star far away and 1 for a near star. A near star is larger and faster. The size uses the square of the depth. For this reason, most stars are small, and few stars are large. The stars at different depths move at different speeds, so the sky looks deep. This is parallax.</p>
+
+  <h2>Step 4: A sky that is drawn one time</h2>
+  <p>The gradient and the nebulae of the sky never move. To draw them again in each frame is slow, because a radial gradient on all the screen takes much time. This function draws them one time, into a picture:</p>
+<pre><code class="language-kotlin">// The gradient and the nebulae never move, so they are drawn once for
+// each size, into a picture twice as sharp as the scene's units.
+private fun paintSky() {
+    val picture = Bitmap.createBitmap(max(1, (w * 2).roundToInt()), max(1, (h * 2).roundToInt()), Bitmap.Config.ARGB_8888)
+    val c = Ctx()
+    c.begin(Canvas(picture))
+    c.scale(2, 2)
+    val g = c.createLinearGradient(0, 0, w * 0.3f, h)
+    g.addColorStop(0, "#3b1470")
+    g.addColorStop(0.5, "#24216f")
+    g.addColorStop(1, "#0a1b52")
+    c.fillStyle = g
+    c.fillRect(0, 0, w, h)
+    val m = max(w, h)
+    nebula(c, w * 0.2f, h * 0.25f, m * 0.45f, "rgba(255, 90, 217, 0.18)")
+    nebula(c, w * 0.85f, h * 0.6f, m * 0.5f, "rgba(63, 160, 255, 0.16)")
+    nebula(c, w * 0.45f, h * 0.95f, m * 0.4f, "rgba(150, 80, 255, 0.16)")
+    sky?.recycle()
+    sky = picture
+}</code></pre>
+<pre><code class="language-kotlin">private fun nebula(c: Ctx, x: Float, y: Float, r: Float, color: String) {
+    val n = c.createRadialGradient(x, y, 0, x, y, r)
+    n.addColorStop(0, color)
+    n.addColorStop(1, "rgba(0, 0, 0, 0)")
+    c.fillStyle = n
+    c.fillRect(0, 0, w, h)
+}</code></pre>
+  <p>The picture is a <code>Bitmap</code>, two times as large as the scene in units. For this reason, it stays sharp on most screens. The code gives the drawing code a new <code>Ctx</code> on a <code>Canvas</code> of the bitmap. In each frame, <code>drawImage</code> copies the picture onto the screen. A copy is very fast. The old bitmap goes away with <code>recycle</code>, so it does not use memory.</p>
+
+  <h2>Step 5: Fall</h2>
+  <p>This function moves the stars:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    val step = dt * speed
+    clock += step
+    for (i in fallers.indices) {
+        val f = fallers[i]
+        f.x += DIR_X * f.speed * step
+        f.y += DIR_Y * f.speed * step
+        f.rot += f.spin * step
+        if (f.y &gt; h + 20 || f.x &lt; -20) fallers[i] = reenter()
+    }
+    // A shooting star every few seconds, along the same angle.
+    nextShooter -= step
+    if (withShooters &amp;&amp; shooter == null &amp;&amp; nextShooter &lt;= 0) {
+        shooter = Shooter(w * (0.3f + Random.nextFloat() * 0.8f), -10 + Random.nextFloat() * h * 0.3f)
+        nextShooter = 3 + Random.nextFloat() * 5
+    }
+    shooter?.let {
+        it.age += step
+        val s = max(w, h) * 1.1f
+        it.x += DIR_X * s * step
+        it.y += DIR_Y * s * step
+        if (it.age &gt; 0.9f) shooter = null
+    }
+}</code></pre>
+  <p>Each star moves along the direction by its speed, and turns slowly. When a star goes out at the bottom or the left, the code makes a new star. A new shooting star comes each 3 to 8 seconds, if the setting is on. This function puts a new star on the screen:</p>
+<pre><code class="language-kotlin">// A star that leaves the screen comes back along the top or the right
+// edge, so the stars stay spread evenly as they drift.
+private fun reenter(): Faller =
+    if (Random.nextFloat() &lt; w / (w + h)) Faller(Random.nextFloat() * (w + h * 0.6f), -20f)
+    else Faller(w + 20, Random.nextFloat() * h)</code></pre>
+  <p>The stars move down and to the left. For this reason, new stars must come in at the top and at the right. The chance of the top is the width divided by the sum of the width and the height. Then the stars come in evenly along the two edges.</p>
+
+  <h2>Step 6: A four-pointed star</h2>
+  <p>This function draws a star:</p>
+<pre><code class="language-kotlin">// A four-pointed star: four curves that meet in sharp points.
+private fun sparkle(ctx: Ctx, x: Float, y: Float, s: Float, rot: Float) {
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(rot)
+    ctx.beginPath()
+    ctx.moveTo(0, -s)
+    ctx.quadraticCurveTo(s * 0.12f, -s * 0.12f, s, 0)
+    ctx.quadraticCurveTo(s * 0.12f, s * 0.12f, 0, s)
+    ctx.quadraticCurveTo(-s * 0.12f, s * 0.12f, -s, 0)
+    ctx.quadraticCurveTo(-s * 0.12f, -s * 0.12f, 0, -s)
+    ctx.fill()
+    ctx.restore()
+}</code></pre>
+  <p>The star has four points. Four curves connect them. The control point of each curve is near the middle. For this reason, the sides curve in, and the points are sharp. This function draws a frame:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    val t = clock
+    sky?.let { ctx.drawImage(it, 0, 0, w, h) }
+
+    ctx.fillStyle = "#ffffff"
+    for (d in dots) {
+        ctx.globalAlpha = 0.35f + 0.65f * abs(sin(t * 0.8f + d.phase))
+        ctx.beginPath()
+        ctx.arc(d.x, d.y, d.r, 0, PI * 2)
+        ctx.fill()
+    }
+
+    for (f in fallers) {
+        // A soft glow, then the sharp four-pointed star.
+        val glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size * 1.8f)
+        glow.addColorStop(0, "rgba(255, 255, 255, 0.35)")
+        glow.addColorStop(1, "rgba(255, 255, 255, 0)")
+        ctx.globalAlpha = 0.7f + 0.3f * sin(t * 3 + f.phase)
+        ctx.fillStyle = glow
+        ctx.fillRect(f.x - f.size * 2, f.y - f.size * 2, f.size * 4, f.size * 4)
+        ctx.fillStyle = f.color
+        sparkle(ctx, f.x, f.y, f.size, f.rot)
+    }
+
+    shooter?.let {
+        val length = 160f
+        val tail = ctx.createLinearGradient(it.x, it.y, it.x - DIR_X * length, it.y - DIR_Y * length)
+        tail.addColorStop(0, "rgba(255, 255, 255, 0.95)")
+        tail.addColorStop(1, "rgba(255, 255, 255, 0)")
+        ctx.globalAlpha = max(0f, 1 - it.age / 0.9f)
+        ctx.strokeStyle = tail
+        ctx.lineWidth = 2
+        ctx.lineCap = "round"
+        ctx.beginPath()
+        ctx.moveTo(it.x, it.y)
+        ctx.lineTo(it.x - DIR_X * length, it.y - DIR_Y * length)
+        ctx.stroke()
+        ctx.lineCap = "butt"
+    }
+    ctx.globalAlpha = 1
+}</code></pre>
+  <ul>
+    <li>The far stars are small dots. <code>globalAlpha</code> with <code>sin</code> of the time makes each dot twinkle.</li>
+    <li>Each star that falls has a soft glow from a radial gradient, and then the sharp star in its color.</li>
+    <li>The shooting star is a line with a gradient from white to clear. The line becomes fainter, and after 0.9 seconds it goes away.</li>
+  </ul>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the large stars fall faster than the small stars.</li>
+    <li>Wait for ten seconds. Make sure that a shooting star goes across the sky.</li>
+    <li>Clear the box Shooting stars. Make sure that no shooting star comes.</li>
+    <li>Tap Start screensaver. Make sure that the sky fills the screen.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/fallingstars/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.fallingstars
+
+// Falling Stars: a screensaver. A purple to blue sky with soft nebulae and
+// small stars that twinkle, while four-pointed stars fall slowly at an angle.
+//
+// Near stars are bigger and faster, so the sky looks deep. Now and then a
+// shooting star goes across, along the same angle.
+
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Falling Stars"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Four-pointed stars fall slowly at an angle through a purple and blue sky. Near stars are bigger and faster. Now and then a shooting star goes across.",
+        "Start screensaver shows it on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Sky(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Shooting stars"
+            isChecked = prefs.getBoolean("shooters", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("shooters", on).apply(); showPage() }
+        }
+        card.addView(settingsRow(
+            select(AMOUNTS, prefs.getInt("amount", 1)) { prefs.edit().putInt("amount", it).apply(); showPage() },
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() },
+        ).margins(0, 14, 0, 0))
+        card.addView(row(Gravity.CENTER, box).margins(0, 6, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Sky(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Sky(prefs: SharedPreferences) : SaverScene() {
+    // A four-pointed star that falls. Depth 0 is far away, 1 is near.
+    private class Faller(var x: Float, var y: Float) {
+        private val depth = Random.nextFloat()
+        val size = 3 + depth * depth * 11
+        val speed = 18 + depth * 70
+        var rot = Random.nextFloat() * PI.toFloat()
+        val spin = (Random.nextFloat() - 0.5f) * 0.8f
+        val color = STAR_COLORS[Random.nextInt(STAR_COLORS.size)]
+        val phase = Random.nextFloat() * PI.toFloat() * 2
+    }
+
+    private class Dot(val x: Float, val y: Float, val r: Float, val phase: Float)
+
+    private class Shooter(var x: Float, var y: Float, var age: Float = 0f)
+
+    private val amount = AMOUNT_VALUES[prefs.getInt("amount", 1)]
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val withShooters = prefs.getBoolean("shooters", true)
+    private var sky: Bitmap? = null           // the gradient and the nebulae, which never move
+    private val dots = mutableListOf&lt;Dot&gt;()   // small far stars that twinkle
+    private val fallers = mutableListOf&lt;Faller&gt;()
+    private var shooter: Shooter? = null
+    private var nextShooter = 2f
+    private var clock = 0f                    // seconds of animation, faster or slower with the speed
+
+    // A star that leaves the screen comes back along the top or the right
+    // edge, so the stars stay spread evenly as they drift.
+    private fun reenter(): Faller =
+        if (Random.nextFloat() &lt; w / (w + h)) Faller(Random.nextFloat() * (w + h * 0.6f), -20f)
+        else Faller(w + 20, Random.nextFloat() * h)
+
+    // The gradient and the nebulae never move, so they are drawn once for
+    // each size, into a picture twice as sharp as the scene's units.
+    private fun paintSky() {
+        val picture = Bitmap.createBitmap(max(1, (w * 2).roundToInt()), max(1, (h * 2).roundToInt()), Bitmap.Config.ARGB_8888)
+        val c = Ctx()
+        c.begin(Canvas(picture))
+        c.scale(2, 2)
+        val g = c.createLinearGradient(0, 0, w * 0.3f, h)
+        g.addColorStop(0, "#3b1470")
+        g.addColorStop(0.5, "#24216f")
+        g.addColorStop(1, "#0a1b52")
+        c.fillStyle = g
+        c.fillRect(0, 0, w, h)
+        val m = max(w, h)
+        nebula(c, w * 0.2f, h * 0.25f, m * 0.45f, "rgba(255, 90, 217, 0.18)")
+        nebula(c, w * 0.85f, h * 0.6f, m * 0.5f, "rgba(63, 160, 255, 0.16)")
+        nebula(c, w * 0.45f, h * 0.95f, m * 0.4f, "rgba(150, 80, 255, 0.16)")
+        sky?.recycle()
+        sky = picture
+    }
+
+    private fun nebula(c: Ctx, x: Float, y: Float, r: Float, color: String) {
+        val n = c.createRadialGradient(x, y, 0, x, y, r)
+        n.addColorStop(0, color)
+        n.addColorStop(1, "rgba(0, 0, 0, 0)")
+        c.fillStyle = n
+        c.fillRect(0, 0, w, h)
+    }
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        paintSky()
+        val area = w * h
+        dots.clear()
+        repeat(min(260, (area / 5000).roundToInt())) {
+            dots += Dot(Random.nextFloat() * w, Random.nextFloat() * h, 0.4f + Random.nextFloat() * 1.1f, Random.nextFloat() * PI.toFloat() * 2)
+        }
+        fallers.clear()
+        repeat((max(25f, min(110f, area / 12000)) * amount).roundToInt()) {
+            fallers += Faller(Random.nextFloat() * w, Random.nextFloat() * h)
+        }
+        shooter = null
+    }
+
+    override fun update(dt: Float, time: Float) {
+        val step = dt * speed
+        clock += step
+        for (i in fallers.indices) {
+            val f = fallers[i]
+            f.x += DIR_X * f.speed * step
+            f.y += DIR_Y * f.speed * step
+            f.rot += f.spin * step
+            if (f.y &gt; h + 20 || f.x &lt; -20) fallers[i] = reenter()
+        }
+        // A shooting star every few seconds, along the same angle.
+        nextShooter -= step
+        if (withShooters &amp;&amp; shooter == null &amp;&amp; nextShooter &lt;= 0) {
+            shooter = Shooter(w * (0.3f + Random.nextFloat() * 0.8f), -10 + Random.nextFloat() * h * 0.3f)
+            nextShooter = 3 + Random.nextFloat() * 5
+        }
+        shooter?.let {
+            it.age += step
+            val s = max(w, h) * 1.1f
+            it.x += DIR_X * s * step
+            it.y += DIR_Y * s * step
+            if (it.age &gt; 0.9f) shooter = null
+        }
+    }
+
+    // A four-pointed star: four curves that meet in sharp points.
+    private fun sparkle(ctx: Ctx, x: Float, y: Float, s: Float, rot: Float) {
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(rot)
+        ctx.beginPath()
+        ctx.moveTo(0, -s)
+        ctx.quadraticCurveTo(s * 0.12f, -s * 0.12f, s, 0)
+        ctx.quadraticCurveTo(s * 0.12f, s * 0.12f, 0, s)
+        ctx.quadraticCurveTo(-s * 0.12f, s * 0.12f, -s, 0)
+        ctx.quadraticCurveTo(-s * 0.12f, -s * 0.12f, 0, -s)
+        ctx.fill()
+        ctx.restore()
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val t = clock
+        sky?.let { ctx.drawImage(it, 0, 0, w, h) }
+
+        ctx.fillStyle = "#ffffff"
+        for (d in dots) {
+            ctx.globalAlpha = 0.35f + 0.65f * abs(sin(t * 0.8f + d.phase))
+            ctx.beginPath()
+            ctx.arc(d.x, d.y, d.r, 0, PI * 2)
+            ctx.fill()
+        }
+
+        for (f in fallers) {
+            // A soft glow, then the sharp four-pointed star.
+            val glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size * 1.8f)
+            glow.addColorStop(0, "rgba(255, 255, 255, 0.35)")
+            glow.addColorStop(1, "rgba(255, 255, 255, 0)")
+            ctx.globalAlpha = 0.7f + 0.3f * sin(t * 3 + f.phase)
+            ctx.fillStyle = glow
+            ctx.fillRect(f.x - f.size * 2, f.y - f.size * 2, f.size * 4, f.size * 4)
+            ctx.fillStyle = f.color
+            sparkle(ctx, f.x, f.y, f.size, f.rot)
+        }
+
+        shooter?.let {
+            val length = 160f
+            val tail = ctx.createLinearGradient(it.x, it.y, it.x - DIR_X * length, it.y - DIR_Y * length)
+            tail.addColorStop(0, "rgba(255, 255, 255, 0.95)")
+            tail.addColorStop(1, "rgba(255, 255, 255, 0)")
+            ctx.globalAlpha = max(0f, 1 - it.age / 0.9f)
+            ctx.strokeStyle = tail
+            ctx.lineWidth = 2
+            ctx.lineCap = "round"
+            ctx.beginPath()
+            ctx.moveTo(it.x, it.y)
+            ctx.lineTo(it.x - DIR_X * length, it.y - DIR_Y * length)
+            ctx.stroke()
+            ctx.lineCap = "butt"
+        }
+        ctx.globalAlpha = 1
+    }
+}
+
+val ANGLE = Math.toRadians(30.0).toFloat()   // down and to the left, 30 degrees from straight down
+val DIR_X = -sin(ANGLE)
+val DIR_Y = cos(ANGLE)
+val STAR_COLORS = listOf("#ffffff", "#fff4c2", "#c9f6ff", "#ffd1f4")
+val AMOUNTS = listOf("Few", "Some", "Many")
+val AMOUNT_VALUES = listOf(0.5f, 1f, 1.6f)
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.6f, 1f, 1.6f)</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a planet with a ring, which moves very slowly across the sky.</li>
+    <li>Give the stars a new direction, at random, each time that the screensaver starts.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/falling-stars/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/falling-stars/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

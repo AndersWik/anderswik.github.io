@@ -1,0 +1,335 @@
+---
+layout: default
+title: "Bubbles"
+permalink: /tutorials/android/bubbles/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, Saver.kt, settingsRow, scene, bubbles, pow, sin, drift, wobble, ellipse, radial gradient, linear gradient, light rays, speed setting, SharedPreferences, CheckBox]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Bubbles</h1>
+<p>This is a screensaver. Bubbles of many sizes rise through blue water, and soft light rays come down from the surface. Like real bubbles, they drift from side to side as they rise. The large bubbles rise faster, and the shape of each bubble wobbles a little.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/bubbles/app.webp" alt="Bubbles" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.bubbles</code> and the app name <strong>Bubbles</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.bubbles</code>.</p>
+
+  <h2>Step 2: The settings</h2>
+  <p>This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    val box = CheckBox(this).apply {
+        text = "Light rays"
+        isChecked = prefs.getBoolean("rays", true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("rays", on).apply(); showPage() }
+    }
+    card.addView(settingsRow(
+        select(AMOUNTS, prefs.getInt("amount", 1)) { prefs.edit().putInt("amount", it).apply(); showPage() },
+        select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() },
+    ).margins(0, 14, 0, 0))
+    card.addView(row(Gravity.CENTER, box).margins(0, 6, 0, 0))
+}</code></pre>
+  <p>The settings are the amount, the speed and the light rays. <code>settingsRow</code> from the kit puts the two lists next to each other. The check box is on its own row under them. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 3: A bubble</h2>
+  <p>This class is a bubble, and this function makes one:</p>
+<pre><code class="language-kotlin">// One bubble: where it is, how big, and how it moves.
+private class Bubble(var x: Float, var y: Float, val r: Float) {
+    val speed = 22 + r * 2.6f + Random.nextFloat() * 14          // pixels a second: big bubbles rise faster
+    val amp = 4 + Random.nextFloat() * 12 + r * 0.4f             // how far it drifts to the sides
+    val freq = 0.6f + Random.nextFloat() * 1.3f                  // how fast it drifts
+    val phase = Random.nextFloat() * PI.toFloat() * 2
+    val aspect = 0.82f + Random.nextFloat() * 0.36f              // some bubbles are round, some flat
+}</code></pre>
+<pre><code class="language-kotlin">// Many small bubbles, few big ones.
+private fun makeBubble(y: Float, x: Float = Random.nextFloat() * w, maxR: Float = 22f) =
+    Bubble(x, y, 2 + Random.nextFloat().pow(2.4f) * maxR)</code></pre>
+  <ul>
+    <li><code>Random.nextFloat()</code> gives all numbers from 0 to 1 with the same chance. <code>pow</code> with 2.4 makes most of them small. For this reason, there are many small bubbles and few large bubbles.</li>
+    <li>The speed increases with the radius. A large bubble rises faster than a small bubble.</li>
+    <li><code>amp</code>, <code>freq</code> and <code>phase</code> set how far, how fast and from where the bubble drifts to the sides.</li>
+    <li><code>aspect</code> makes some bubbles a little wider than they are high, and some a little narrower.</li>
+  </ul>
+  <p>This function gives the number of bubbles:</p>
+<pre><code class="language-kotlin">// How many bubbles: more on a big screen, and the Amount setting.
+private fun bubbleCount() = (max(30f, min(150f, w * h / 8000)) * amount).roundToInt()</code></pre>
+  <p>The code gives one bubble for each 8000 square units, but a minimum of 30 and a maximum of 150. The setting Amount multiplies the number.</p>
+
+  <h2>Step 4: Rise</h2>
+  <p>This function moves the bubbles:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    val step = dt * speed
+    clock += step
+    val next = mutableListOf&lt;Bubble&gt;()
+    for (b in bubbles) {
+        b.y -= b.speed * step
+        if (b.y &lt; -b.r * 3) next += respawn() else next += b
+    }
+    // Keep the number steady, also when clusters come back.
+    bubbles = next.take((bubbleCount() * 1.15f).roundToInt()).toMutableList()
+    while (bubbles.size &lt; bubbleCount()) bubbles += makeBubble(h + 30 + Random.nextFloat() * 60)
+}</code></pre>
+  <p>The setting Speed multiplies the time of each step. The code adds the time to <code>clock</code>, and draws with <code>clock</code>. For this reason, a slow speed also makes the drift and the wobble slow. When a bubble goes above the top, the code removes it, and adds new bubbles at the bottom. This function makes them:</p>
+<pre><code class="language-kotlin">// A bubble that leaves the top comes back at the bottom, sometimes as a
+// little cluster of small bubbles.
+private fun respawn(): List&lt;Bubble&gt; {
+    val y = h + 30 + Random.nextFloat() * 60
+    if (Random.nextFloat() &lt; 0.15f) {
+        val x = Random.nextFloat() * w
+        return List(3 + Random.nextInt(3)) { makeBubble(y + it * 14, x + (Random.nextFloat() - 0.5f) * 30, 7f) }
+    }
+    return listOf(makeBubble(y))
+}</code></pre>
+  <p>Usually one bubble comes. Sometimes, 15 times in 100, a small cluster of three to five bubbles comes. Clusters can make too many bubbles. For this reason, <code>update</code> removes the extra bubbles with <code>take</code>, and adds bubbles if there are too few.</p>
+
+  <h2>Step 5: Draw a bubble</h2>
+  <p>This function draws a bubble:</p>
+<pre><code class="language-kotlin">private fun drawBubble(ctx: Ctx, b: Bubble, t: Float) {
+    val x = b.x + sin(t * b.freq + b.phase) * b.amp
+    val wobble = sin(t * 4.2f + b.phase) * 0.07f
+    val rx = b.r * b.aspect * (1 + wobble)
+    val ry = b.r / b.aspect * (1 - wobble)
+    // Clear in the middle and brighter at the edge, like a real bubble.
+    val fill = ctx.createRadialGradient(x - rx * 0.3f, b.y - ry * 0.3f, 0, x, b.y, max(rx, ry))
+    fill.addColorStop(0, "rgba(255, 255, 255, 0.04)")
+    fill.addColorStop(0.75, "rgba(170, 235, 255, 0.10)")
+    fill.addColorStop(1, "rgba(230, 250, 255, 0.38)")
+    ctx.beginPath()
+    ctx.ellipse(x, b.y, rx, ry, 0, 0, PI * 2)
+    ctx.fillStyle = fill
+    ctx.fill()
+    ctx.lineWidth = max(0.8f, b.r * 0.07f)
+    ctx.strokeStyle = "rgba(235, 252, 255, 0.55)"
+    ctx.stroke()
+    // A bright highlight where the light hits it.
+    ctx.beginPath()
+    ctx.ellipse(x - rx * 0.38f, b.y - ry * 0.42f, rx * 0.26f, ry * 0.15f, -0.6, 0, PI * 2)
+    ctx.fillStyle = "rgba(255, 255, 255, 0.75)"
+    ctx.fill()
+}</code></pre>
+  <ol>
+    <li><code>sin</code> of the time moves the bubble to the left and to the right. Each bubble has its own phase, so they do not move together.</li>
+    <li>A second, faster <code>sin</code> makes the bubble a little wider and lower, and then a little narrower and higher. This is the wobble.</li>
+    <li>The radial gradient is almost clear in the middle, and brighter at the edge, as a real bubble.</li>
+    <li>A thin bright edge, and a small white ellipse for the light that the bubble reflects.</li>
+  </ol>
+
+  <h2>Step 6: The water and the light rays</h2>
+  <p>This function draws a frame:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    val t = clock
+    val sea = ctx.createLinearGradient(0, 0, 0, h)
+    sea.addColorStop(0, "#1fb0d6")
+    sea.addColorStop(0.4, "#0b74a0")
+    sea.addColorStop(1, "#03253d")
+    ctx.fillStyle = sea
+    ctx.fillRect(0, 0, w, h)
+
+    // Soft light rays from the surface, which sway slowly.
+    if (withRays) {
+        for (i in 0 until 6) {
+            val top = w * (0.05f + i * 0.18f) + sin(t * 0.25f + i * 1.7f) * w * 0.04f
+            val spread = w * (0.05f + (i % 3) * 0.025f)
+            val ray = ctx.createLinearGradient(0, 0, 0, h * 0.85f)
+            ray.addColorStop(0, "rgba(255, 255, 255, 0.13)")
+            ray.addColorStop(1, "rgba(255, 255, 255, 0)")
+            ctx.fillStyle = ray
+            ctx.beginPath()
+            ctx.moveTo(top - spread * 0.3f, 0)
+            ctx.lineTo(top + spread * 0.3f, 0)
+            ctx.lineTo(top + spread * 1.6f + w * 0.08f, h * 0.85f)
+            ctx.lineTo(top - spread * 0.4f + w * 0.08f, h * 0.85f)
+            ctx.closePath()
+            ctx.fill()
+        }
+    }
+
+    for (b in bubbles) drawBubble(ctx, b, t)
+}</code></pre>
+  <p>The water is a linear gradient from light blue at the top to dark blue at the bottom. Each light ray is a shape with four corners, narrow at the top and wide at the bottom. Its gradient goes from a little white to clear, so the ray fades. <code>sin</code> of the time moves the top of each ray slowly, so the rays sway.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the large bubbles rise faster than the small bubbles.</li>
+    <li>Set the amount to Many. Make sure that the preview has more bubbles.</li>
+    <li>Tap Start screensaver, and then tap the screen. Make sure that the page shows again.</li>
+    <li>In the settings of the phone, select Bubbles as the screen saver. Make sure that the preview shows the bubbles.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/bubbles/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.bubbles
+
+// Bubbles: a screensaver. Bubbles of many sizes and shapes rise through blue
+// water, with soft light rays from the surface.
+//
+// Like real bubbles they drift left and right as they rise, bigger ones
+// faster, and their shape wobbles a little. A bubble that leaves the top
+// comes back at the bottom, now and then as a little cluster.
+
+import android.content.SharedPreferences
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Bubbles"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "Bubbles rise from the bottom of the sea. Like real bubbles, they drift from side to side, the big ones rise faster, and their shape wobbles a little.",
+        "Start screensaver shows it on all the screen, and keeps the screen on.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Sea(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Light rays"
+            isChecked = prefs.getBoolean("rays", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("rays", on).apply(); showPage() }
+        }
+        card.addView(settingsRow(
+            select(AMOUNTS, prefs.getInt("amount", 1)) { prefs.edit().putInt("amount", it).apply(); showPage() },
+            select(SPEEDS, prefs.getInt("speed", 1)) { prefs.edit().putInt("speed", it).apply(); showPage() },
+        ).margins(0, 14, 0, 0))
+        card.addView(row(Gravity.CENTER, box).margins(0, 6, 0, 0))
+    }
+}
+
+/** The phone's screen saver, with the settings of the app. */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Sea(getSharedPreferences("app", MODE_PRIVATE))
+}
+
+class Sea(prefs: SharedPreferences) : SaverScene() {
+    // One bubble: where it is, how big, and how it moves.
+    private class Bubble(var x: Float, var y: Float, val r: Float) {
+        val speed = 22 + r * 2.6f + Random.nextFloat() * 14          // pixels a second: big bubbles rise faster
+        val amp = 4 + Random.nextFloat() * 12 + r * 0.4f             // how far it drifts to the sides
+        val freq = 0.6f + Random.nextFloat() * 1.3f                  // how fast it drifts
+        val phase = Random.nextFloat() * PI.toFloat() * 2
+        val aspect = 0.82f + Random.nextFloat() * 0.36f              // some bubbles are round, some flat
+    }
+
+    private val amount = AMOUNT_VALUES[prefs.getInt("amount", 1)]
+    private val speed = SPEED_VALUES[prefs.getInt("speed", 1)]
+    private val withRays = prefs.getBoolean("rays", true)
+    private var bubbles = mutableListOf&lt;Bubble&gt;()
+    private var clock = 0f   // seconds of animation, faster or slower with the speed
+
+    // Many small bubbles, few big ones.
+    private fun makeBubble(y: Float, x: Float = Random.nextFloat() * w, maxR: Float = 22f) =
+        Bubble(x, y, 2 + Random.nextFloat().pow(2.4f) * maxR)
+
+    // How many bubbles: more on a big screen, and the Amount setting.
+    private fun bubbleCount() = (max(30f, min(150f, w * h / 8000)) * amount).roundToInt()
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        bubbles = MutableList(bubbleCount()) { makeBubble(Random.nextFloat() * h) }
+    }
+
+    // A bubble that leaves the top comes back at the bottom, sometimes as a
+    // little cluster of small bubbles.
+    private fun respawn(): List&lt;Bubble&gt; {
+        val y = h + 30 + Random.nextFloat() * 60
+        if (Random.nextFloat() &lt; 0.15f) {
+            val x = Random.nextFloat() * w
+            return List(3 + Random.nextInt(3)) { makeBubble(y + it * 14, x + (Random.nextFloat() - 0.5f) * 30, 7f) }
+        }
+        return listOf(makeBubble(y))
+    }
+
+    override fun update(dt: Float, time: Float) {
+        val step = dt * speed
+        clock += step
+        val next = mutableListOf&lt;Bubble&gt;()
+        for (b in bubbles) {
+            b.y -= b.speed * step
+            if (b.y &lt; -b.r * 3) next += respawn() else next += b
+        }
+        // Keep the number steady, also when clusters come back.
+        bubbles = next.take((bubbleCount() * 1.15f).roundToInt()).toMutableList()
+        while (bubbles.size &lt; bubbleCount()) bubbles += makeBubble(h + 30 + Random.nextFloat() * 60)
+    }
+
+    private fun drawBubble(ctx: Ctx, b: Bubble, t: Float) {
+        val x = b.x + sin(t * b.freq + b.phase) * b.amp
+        val wobble = sin(t * 4.2f + b.phase) * 0.07f
+        val rx = b.r * b.aspect * (1 + wobble)
+        val ry = b.r / b.aspect * (1 - wobble)
+        // Clear in the middle and brighter at the edge, like a real bubble.
+        val fill = ctx.createRadialGradient(x - rx * 0.3f, b.y - ry * 0.3f, 0, x, b.y, max(rx, ry))
+        fill.addColorStop(0, "rgba(255, 255, 255, 0.04)")
+        fill.addColorStop(0.75, "rgba(170, 235, 255, 0.10)")
+        fill.addColorStop(1, "rgba(230, 250, 255, 0.38)")
+        ctx.beginPath()
+        ctx.ellipse(x, b.y, rx, ry, 0, 0, PI * 2)
+        ctx.fillStyle = fill
+        ctx.fill()
+        ctx.lineWidth = max(0.8f, b.r * 0.07f)
+        ctx.strokeStyle = "rgba(235, 252, 255, 0.55)"
+        ctx.stroke()
+        // A bright highlight where the light hits it.
+        ctx.beginPath()
+        ctx.ellipse(x - rx * 0.38f, b.y - ry * 0.42f, rx * 0.26f, ry * 0.15f, -0.6, 0, PI * 2)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)"
+        ctx.fill()
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val t = clock
+        val sea = ctx.createLinearGradient(0, 0, 0, h)
+        sea.addColorStop(0, "#1fb0d6")
+        sea.addColorStop(0.4, "#0b74a0")
+        sea.addColorStop(1, "#03253d")
+        ctx.fillStyle = sea
+        ctx.fillRect(0, 0, w, h)
+
+        // Soft light rays from the surface, which sway slowly.
+        if (withRays) {
+            for (i in 0 until 6) {
+                val top = w * (0.05f + i * 0.18f) + sin(t * 0.25f + i * 1.7f) * w * 0.04f
+                val spread = w * (0.05f + (i % 3) * 0.025f)
+                val ray = ctx.createLinearGradient(0, 0, 0, h * 0.85f)
+                ray.addColorStop(0, "rgba(255, 255, 255, 0.13)")
+                ray.addColorStop(1, "rgba(255, 255, 255, 0)")
+                ctx.fillStyle = ray
+                ctx.beginPath()
+                ctx.moveTo(top - spread * 0.3f, 0)
+                ctx.lineTo(top + spread * 0.3f, 0)
+                ctx.lineTo(top + spread * 1.6f + w * 0.08f, h * 0.85f)
+                ctx.lineTo(top - spread * 0.4f + w * 0.08f, h * 0.85f)
+                ctx.closePath()
+                ctx.fill()
+            }
+        }
+
+        for (b in bubbles) drawBubble(ctx, b, t)
+    }
+}
+
+val AMOUNTS = listOf("Few", "Some", "Many")
+val AMOUNT_VALUES = listOf(0.5f, 1f, 1.6f)
+val SPEEDS = listOf("Slow", "Normal", "Fast")
+val SPEED_VALUES = listOf(0.6f, 1f, 1.6f)</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Make a bubble pop with a small ring when it reaches the top.</li>
+    <li>Add a few small fish that swim slowly across the water.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/bubbles/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/bubbles/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
