@@ -61,7 +61,7 @@ Vagrant.configure("2") do |config|
     #
     #   # Customize the amount of memory on the VM:
     vb.memory = "4203"
-    # More cores for building the Android apps in ports/android.
+    # More cores for building the Android apps in _ports/android.
     vb.cpus = 4
     end
     #

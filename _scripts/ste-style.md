@@ -62,8 +62,8 @@ variable, function, class) are technical names and verbs. We use them.
 - Web: the specs in `_scripts/tutorials/*.py` (build with `_scripts/make-tutorial.py`).
   Mini Golf is the exception: edit `pages/tutorials/web/11-02-mini-golf.html`
   itself, because its template is out of date.
-- Java: the drafts in `ports/java/scripts/tutorials/*.html` (build with
-  `ports/java/scripts/tutorials.py`). The common text (Step 1, the complete code,
+- Java: the drafts in `_ports/java/scripts/tutorials/*.html` (build with
+  `_ports/java/scripts/tutorials.py`). The common text (Step 1, the complete code,
   the link to the web tutorial) is in `tutorials.py`.
 - Android: the pages in `pages/tutorials/android/` themselves.
 
