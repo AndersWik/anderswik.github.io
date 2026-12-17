@@ -14,7 +14,7 @@ Playground.git.defineRemote("https://github.com/anderswik/playground.git", funct
 
     const first = repo.commit({
         message: "Initial commit", author: anders, date: "2026-10-01T09:00:00",
-        files: { "README.md": "# Playground\n\nA small project to practise Git on.\n" }
+        files: { "README.md": "# Playground\n\nA small project to practice Git on.\n" }
     });
     const notes = repo.commit({
         parent: first, message: "Add notes about Git", author: anna, date: "2026-10-02T10:30:00",
@@ -43,7 +43,7 @@ Playground.git.defineRemote("https://github.com/anderswik/playground.git", funct
     // main moved on after the playground's copy was cloned: git fetch shows it.
     const typo = repo.commit({
         parent: app, message: "Fix typo in README", author: anna, date: "2026-10-12T09:45:00",
-        files: { "README.md": "# Playground\n\nA small project to practise Git in.\n" }
+        files: { "README.md": "# Playground\n\nA small project to practice Git in.\n" }
     });
     repo.branch("main", typo);
 });

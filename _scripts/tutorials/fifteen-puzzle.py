@@ -3,7 +3,7 @@
 SPEC = {
     "slug": "fifteen-puzzle", "number": "07", "title": "15 Puzzle",
     "chapter": "12", "chapter_title": "Trivia and puzzle games",
-    "keywords": ["javascript", "game", "puzzle", "sliding puzzle", "15 puzzle", "array", "neighbours", "shuffle",
+    "keywords": ["javascript", "game", "puzzle", "sliding puzzle", "15 puzzle", "array", "neighbors", "shuffle",
                  "solvable", "CSS transition", "CSS custom properties", "transform", "arrow keys", "localStorage"],
     "intro": [
         "A board has 15 tiles with numbers and one empty slot. Slide a tile next to the slot into the slot. Do this until the tiles are in order, from 1 to 15. The odd numbers are on red tiles and the even numbers on white tiles, all with gold numbers.",
@@ -25,8 +25,8 @@ SPEC = {
             <p>The puzzle is complete when each place holds its place plus 1. The last place holds 0. <code>% 16</code> makes 16 into 0. This function finds if the puzzle is complete:</p>
             <pre><code class="language-javascript">{{fn:isSolved}}</code></pre>
         """),
-        ("Step 3: The neighbours of a place", """
-            <p>A tile can move only when it is next to the empty slot, above, below, left or right. The row is the place divided by 4, and the column is the remainder. A place in the top row has no place above it. This function gives the neighbours of a place:</p>
+        ("Step 3: The neighbors of a place", """
+            <p>A tile can move only when it is next to the empty slot, above, below, left or right. The row is the place divided by 4, and the column is the remainder. A place in the top row has no place above it. This function gives the neighbors of a place:</p>
             <pre><code class="language-javascript">{{fn:neighbours}}</code></pre>
         """),
         ("Step 4: A puzzle that you can always solve", """

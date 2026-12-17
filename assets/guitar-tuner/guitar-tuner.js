@@ -129,7 +129,7 @@ function detectPitch(buffer, sampleRate) {
     const period = peaks.find(function (p) { return match[p] >= highest * 0.9; });
 
     // The true peak is often between two lags. A parabola through the peak
-    // and its two neighbours finds where it really is.
+    // and its two neighbors finds where it really is.
     const a = match[period - 1];
     const b = match[period];
     const c = match[period + 1];

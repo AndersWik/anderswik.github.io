@@ -427,7 +427,7 @@ function drawEarth() {
 }
 
 function drawGround() {
-    // The ground: a glowing white line, dark grey below it.
+    // The ground: a glowing white line, dark gray below it.
     ctx.beginPath();
     ctx.moveTo(0, HEIGHT);
     ground.forEach(function (y, i) {

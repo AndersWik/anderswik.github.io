@@ -111,7 +111,7 @@ SPEC = {
             <p>The dial tone is 350 Hz and 440 Hz together. Each key of the number plays for 0.1 seconds, with 0.07 seconds of silence after it. The ring at the other end is 440 Hz and 480 Hz.</p>
         """),
         ("Step 9: The answer and the data tones", """
-            <p>The other modem answers with a tone of 2100 Hz. On a real line, this tone stops the echo cancellers of the telephone network. A change of volume 15 times a second shows the network that a fast modem calls:</p>
+            <p>The other modem answers with a tone of 2100 Hz. On a real line, this tone stops the echo cancelers of the telephone network. A change of volume 15 times a second shows the network that a fast modem calls:</p>
             <pre><code class="language-javascript">{{js:// The answer|wobble.stop}}</code></pre>
             <p>A second oscillator, <code>wobble</code>, goes through a small gain node to the gain of the tone. So the volume goes up and down 15 times a second. This function sends data as tones:</p>
             <pre><code class="language-javascript">{{fn:fsk}}</code></pre>

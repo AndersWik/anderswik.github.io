@@ -209,7 +209,7 @@ SPEC = {
                 localStorage.setItem("make-request-history", JSON.stringify(history));
                 renderHistory();
             }</code></pre>
-            <p><code>{ ...request, status: status }</code> makes a new object with all the fields of <code>request</code>, and <code>status</code>. Requests that failed or that you cancelled also go in the history. Their status is <code>"error"</code> or <code>"cancelled"</code>.</p>
+            <p><code>{ ...request, status: status }</code> makes a new object with all the fields of <code>request</code>, and <code>status</code>. Requests that failed or that you canceled also go in the history. Their status is <code>"error"</code> or <code>"cancelled"</code>.</p>
             <h3>Library</h3>
             <p>The library is a list of requests with names. The name is the key. If you save with a name that is in the list, the new request replaces the old request. For this reason, you can change a request and save it again. <code>findIndex</code> gives the position of the first item that agrees, or <code>-1</code>:</p>
             <pre><code class="language-javascript">function putInLibrary(name, request) {

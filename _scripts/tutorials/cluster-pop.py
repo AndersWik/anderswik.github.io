@@ -24,7 +24,7 @@ SPEC = {
 {{fn:cellX}}
 
 {{fn:cellY}}</code></pre>
-            <p>The six neighbours are two in the same row, two above and two below. In an odd row, add 1 to the columns of the cells above and below. This function gives the neighbours of a cell:</p>
+            <p>The six neighbors are two in the same row, two above and two below. In an odd row, add 1 to the columns of the cells above and below. This function gives the neighbors of a cell:</p>
             <pre><code class="language-javascript">{{fn:neighbours}}</code></pre>
         """),
         ("Step 3: A new level", """
@@ -43,7 +43,7 @@ SPEC = {
             <pre><code class="language-javascript">{{fn:nearestCell}}</code></pre>
         """),
         ("Step 6: Find a group", """
-            <p>A group is all the pieces of the same type that touch, and the pieces that touch them. A flood fill finds them. It starts with one piece, and adds each neighbour of the same type that is not in the list. The loop continues until no new pieces come. This function finds a group:</p>
+            <p>A group is all the pieces of the same type that touch, and the pieces that touch them. A flood fill finds them. It starts with one piece, and adds each neighbor of the same type that is not in the list. The loop continues until no new pieces come. This function finds a group:</p>
             <pre><code class="language-javascript">{{fn:sameKind}}</code></pre>
         """),
         ("Step 7: Pieces that fall", """

@@ -243,7 +243,7 @@ function renderPlay() {
     prevPlayerButton.disabled = isFirst;
     nextPlayerButton.disabled = isLast;
 
-    // A score that is only a suggestion (par) is shown grey.
+    // A score that is only a suggestion (par) is shown gray.
     scoreText.textContent = score;
     scoreText.className = "dg-score-value " + (entered ? scoreClass(score, par) : "dg-pending");
     scoreLabel.textContent = scoreName(score, par);

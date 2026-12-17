@@ -61,7 +61,7 @@ SPEC = {
         ("Step 5: Power-ups with their own clocks", """
             <p>This function catches a power-up:</p>
             <pre><code class="language-javascript">{{fn:pickUp}}</code></pre>
-            <p>Speed and the multi-shots each have their own counter. For this reason, you can have the two at the same time. In the first version, they shared one <code>setTimeout</code>. When you caught a speed power-up, it cancelled the timer of your triple shot, which then continued with no end. Also, the speed power-up set a <code>speedMultiplier</code> that no code read. For this reason, it did nothing.</p>
+            <p>Speed and the multi-shots each have their own counter. For this reason, you can have the two at the same time. In the first version, they shared one <code>setTimeout</code>. When you caught a speed power-up, it canceled the timer of your triple shot, which then continued with no end. Also, the speed power-up set a <code>speedMultiplier</code> that no code read. For this reason, it did nothing.</p>
         """),
         ("Step 6: Health", """
             <p>A bullet removes 10 health. When you fly into an enemy, it removes 20, and destroys the enemy. A low thud shows the damage. For 15 steps, the edges of the screen glow red, the same as in Rock Blaster:</p>

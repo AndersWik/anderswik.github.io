@@ -1,6 +1,6 @@
 /*
  * Test Card: a screensaver. The test card that television stations showed
- * when there were no programmes: a grey grid, colour bars and a circle,
+ * when there were no programs: a gray grid, color bars and a circle,
  * with the name of the station at the top. A clock can show the time in the
  * lower box, and a 1000 Hz tone can play, as on a real test card.
  *
@@ -101,7 +101,7 @@ function box(c, x, y, w, h, color) {
   c.fillRect(x, y, w, h);
 }
 
-// The grey grid, its border, and the coloured blocks at the sides.
+// The gray grid, its border, and the colored blocks at the sides.
 function drawGrid(c) {
   box(c, 0, 0, CARD_W, CARD_H, GREY);
   // The border: black and white blocks, one for each square of the grid.
@@ -128,13 +128,13 @@ function drawGrid(c) {
     c.lineTo(X1, gy(j));
   }
   c.stroke();
-  // Next to a black border block, the grey square goes to the black, with
+  // Next to a black border block, the gray square goes to the black, with
   // no white line between them.
   for (let j = 0; j < ROWS; j += 2) {
     box(c, X0 - 2.5, gy(j) + 1.5, 4.5, DY - 3, GREY);
     box(c, X1 - 2, gy(j) + 1.5, 4.5, DY - 3, GREY);
   }
-  // The coloured blocks cover the white lines inside them, but not the
+  // The colored blocks cover the white lines inside them, but not the
   // lines round them.
   const blocks = [
     [1, gy(1), CY, "#1f9a8a"], [1, CY, gy(12), "#c8507a"],
@@ -165,7 +165,7 @@ function drawCircle(c) {
   for (let i = -14; i < 14; i++) {
     box(c, CX + i * DX / 2, gy(3), DX / 2, DY, i % 2 ? "#ffffff" : "#000000");
   }
-  // Six colour bars, two squares wide. The first and last go to the edge.
+  // Six color bars, two squares wide. The first and last go to the edge.
   const bars = ["#c8c000", "#10b8c8", "#10b010", "#d010d0", "#d81010", "#1010e0"];
   for (let k = 0; k < bars.length; k++) {
     let x0 = CX + 2 * DX * (k - 3), x1 = x0 + 2 * DX;
@@ -184,7 +184,7 @@ function drawCircle(c) {
     x = end;
   }
   box(c, 585, gy(7), CX + R - 585, gy(9) - gy(7), "#4a4a4a");
-  // Eleven steps of grey, from black to white.
+  // Eleven steps of gray, from black to white.
   for (let k = 0; k < 11; k++) {
     const v = Math.round(255 * k / 10);
     box(c, L + k * W / 11, gy(9), W / 11 + 0.5, DY, "rgb(" + v + "," + v + "," + v + ")");
@@ -245,7 +245,7 @@ function drawLowerBox(c) {
 
 function makeScene() {
   // The card keeps its 4:3 shape. On a wide screen there is black at the
-  // sides, as on an old programme on a new television. In the screensaver
+  // sides, as on an old program on a new television. In the screensaver
   // the card is a little smaller, so that it can move.
   scale = Math.min(width / CARD_W, height / CARD_H) * (running ? 0.98 : 1);
   cardX = (width - CARD_W * scale) / 2;

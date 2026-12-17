@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "nim-aa7742b4b1";
+const CACHE = "nim-9a99e07144";
 
 const FILES = [
     "/assets/nim/app.html",

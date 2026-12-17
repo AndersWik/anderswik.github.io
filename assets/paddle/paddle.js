@@ -222,7 +222,7 @@ function update() {
 // --- Drawing -------------------------------------------------------------
 
 // Text in capitals, in a plain typewriter font, like an arcade screen.
-// Only white text glows: on grey text the glow would look blurry.
+// Only white text glows: on gray text the glow would look blurry.
 function drawText(text, x, y, size, color) {
     ctx.shadowBlur = color ? 0 : 8;
     ctx.fillStyle = color || "white";
@@ -290,7 +290,7 @@ function drawMessage(title, lines) {
     ctx.shadowBlur = 0;
 }
 
-// The chosen item is white, with an arrow; the others are grey.
+// The chosen item is white, with an arrow; the others are gray.
 function drawMenu() {
     ctx.fillStyle = "black";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);

@@ -69,7 +69,7 @@ Playground.setup(function (env) {
     git.run(["commit", "-am", "Explain git commit better"], inProject);
 
     // Work in progress.
-    write("/home/user/project/README.md", "# Playground\n\nA small project to practise Git on.\n\nRun the app with: node src/app.js\n");
+    write("/home/user/project/README.md", "# Playground\n\nA small project to practice Git on.\n\nRun the app with: node src/app.js\n");
     write("/home/user/project/todo.txt", "- learn git stash\n- learn git rebase\n");
     git.setClock(null);
 });

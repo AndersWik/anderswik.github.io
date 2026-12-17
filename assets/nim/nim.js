@@ -46,7 +46,7 @@ function other(side) {
     return side === "you" ? "them" : "you";
 }
 
-// --- The maths -----------------------------------------------------------
+// --- The math -----------------------------------------------------------
 
 // The nim-sum: the rows added in binary without carrying. That is XOR, ^
 // in JavaScript: a column's bit is 1 if it has an odd number of ones.

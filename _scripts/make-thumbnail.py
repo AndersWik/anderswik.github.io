@@ -28,7 +28,7 @@ How it works:
      assets/, so paths like /assets/fonts/... work, as on the site.
   3. Takes a screenshot 560 pixels wide with firefox --headless, with a new
      empty profile, so nothing old comes from a cache.
-  4. Finds the white game card on the grey page, cuts out a 460 x 345 area
+  4. Finds the white game card on the gray page, cuts out a 460 x 345 area
      centered on it from just below its top edge, and makes it 240 x 180.
      The same size for every game, so the titles are the same size too. A card
      narrower than 460 pixels, like Tic Tac Toe's, is cut at its own width.
@@ -58,7 +58,7 @@ WINDOW = (560, 800)          # the browser window, in pixels
 CROP_WIDTH = 460             # the part of the card to keep, 4:3, or less if the card is narrower
 CROP_TOP = 12                # pixels below the top of the card
 THUMBNAIL = (240, 180)
-PAGE_COLOR = "#f0f0f0"       # the grey around the card
+PAGE_COLOR = "#f0f0f0"       # the gray around the card
 
 
 def section_of(slug):
@@ -165,7 +165,7 @@ def crop(png, wanted_width=CROP_WIDTH):
     if top is None:
         sys.exit(f"{png.name}: can't find the top of the game card")
 
-    # Never wider than the card, or the grey page and the card's soft edge
+    # Never wider than the card, or the gray page and the card's soft edge
     # show at the sides.
     crop_width = min(wanted_width, right - left + 1 - 4)
     center = (left + right) // 2

@@ -57,6 +57,23 @@ variable, function, class) are technical names and verbs. We use them.
 | finished (game) | complete |
 | "Try this" (heading) | "More tasks" |
 
+All the text of the site (tutorials, notes, pages, and the comments and texts
+of the apps and ports) uses American spelling, as ASD-STE100 permits:
+
+| Do not write | Write |
+|---|---|
+| colour, grey, centre, metre | color, gray, center, meter |
+| neighbour, behaviour, favourite | neighbor, behavior, favorite |
+| organise, optimise, recognise | organize, optimize, recognize |
+| cancelled, labelled, travelled | canceled, labeled, traveled |
+| defence, licence (noun) | defense, license |
+| maths, programme, catalogue | math, program, catalog |
+
+Names stay as they are: names in the code (`neighbours()`, `GREY`), saved
+settings, CSS color names (`grey`, `lightgrey`), URLs, and program names
+(Calibre, Ardour). Words in data, such as the word list of Wordsmith, and
+copied text, such as the man pages, stay too.
+
 ## Where the text is
 
 - Web: the specs in `_scripts/tutorials/*.py` (build with `_scripts/make-tutorial.py`).

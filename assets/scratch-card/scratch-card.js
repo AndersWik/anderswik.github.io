@@ -134,7 +134,7 @@ function showPrizes() {
     });
 }
 
-// The silver: a grey gradient, fine diagonal lines, and text on top.
+// The silver: a gray gradient, fine diagonal lines, and text on top.
 function drawFoil() {
     const size = foil.width;
     ctx.globalCompositeOperation = "source-over";

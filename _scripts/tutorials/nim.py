@@ -45,7 +45,7 @@ SPEC = {
             <p>From 1, 3, 5, 7, the nim-sum is 0. For this reason, the player who starts loses against perfect play. For this reason, the first player changes in each game. When the computer starts, you can beat it, if you use the method.</p>
         """),
         ("Step 6: Show the mathematics", """
-            <p>Below "Show the maths", the page shows each row in binary, with the count of ones in each column. The count is green when it is even, and red when it is odd. <code>n &amp; bit</code> keeps only one bit of <code>n</code>. It is not 0 when that bit is 1:</p>
+            <p>Below "Show the math", the page shows each row in binary, with the count of ones in each column. The count is green when it is even, and red when it is odd. <code>n &amp; bit</code> keeps only one bit of <code>n</code>. It is not 0 when that bit is 1:</p>
             <pre><code class="language-javascript">{{fn:showBinary}}</code></pre>
             <p>If your move makes all the counts green, you will win.</p>
         """),

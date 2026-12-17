@@ -8,7 +8,7 @@ SPEC = {
                  "aspect ratio", "clip", "createLinearGradient", "createRadialGradient", "padStart",
                  "localStorage", "display-mode"],
     "intro": [
-        "A screensaver shows a picture while you are away from the computer. This one is the test card of an old television station. The station showed it when there were no programmes. Engineers used it to adjust the picture. The grid is for the shape, and the colour bars are for the colours. The stripes are for the sharpness, and the grey steps are for the brightness.",
+        "A screensaver shows a picture while you are away from the computer. This one is the test card of an old television station. The station showed it when there were no programs. Engineers used it to adjust the picture. The grid is for the shape, and the color bars are for the colors. The stripes are for the sharpness, and the gray steps are for the brightness.",
         "A test tone of 1000 Hz played with the card. This screensaver can play it too.",
         "The screensaver has the same start, stop and settings as <a href=\"/tutorials/web/terminal/\">Terminal</a> and <a href=\"/tutorials/web/sonar/\">Sonar</a>. These are the new parts:",
         "<ul><li>A picture with a fixed shape, 4:3, on a screen with a different shape.</li><li>A drawing on a canvas that is not on the page. The code draws it one time, and then copies it.</li><li>A clock in a box of the card.</li><li>A tone from the Web Audio API.</li><li>Lines and a band of light, as on an old television.</li><li>A slow movement, so that the picture does not burn into the screen.</li></ul>",
@@ -27,8 +27,8 @@ SPEC = {
             <ol>
               <li>The border has a black or a white block for each square of the grid.</li>
               <li>One path has all the white lines. One <code>stroke</code> draws them all.</li>
-              <li>Next to a black block of the border, a small grey box covers the white line. On the real card, the grey goes to the black there.</li>
-              <li>The coloured blocks are 1.5 points smaller on each side than their squares. For this reason, they cover the white lines in them, but not the lines around them. Where a block changes colour, in the middle, there is no line.</li>
+              <li>Next to a black block of the border, a small gray box covers the white line. On the real card, the gray goes to the black there.</li>
+              <li>The colored blocks are 1.5 points smaller on each side than their squares. For this reason, they cover the white lines in them, but not the lines around them. Where a block changes color, in the middle, there is no line.</li>
             </ol>
         """),
         ("Step 3: The circle", """
@@ -38,9 +38,9 @@ SPEC = {
             <ul>
               <li>White, with black at the two sides and a thin black line.</li>
               <li>Black and white bars, half a square wide.</li>
-              <li>Six colour bars: yellow, cyan, green, magenta, red and blue.</li>
-              <li>A black band, and stripes that become thinner from left to right. A sharp picture shows all the stripes. A soft picture shows the thin stripes as grey.</li>
-              <li>Eleven steps of grey, from black to white.</li>
+              <li>Six color bars: yellow, cyan, green, magenta, red and blue.</li>
+              <li>A black band, and stripes that become thinner from left to right. A sharp picture shows all the stripes. A soft picture shows the thin stripes as gray.</li>
+              <li>Eleven steps of gray, from black to white.</li>
               <li>White behind the lower box, and yellow and red at the bottom.</li>
             </ul>
             <p>The white lines and the cross in the middle come last, on top of the boxes.</p>

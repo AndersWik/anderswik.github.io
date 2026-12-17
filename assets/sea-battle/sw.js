@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sea-battle-7c06928ae2";
+const CACHE = "sea-battle-1c9c6a6845";
 
 const FILES = [
     "/assets/sea-battle/app.html",

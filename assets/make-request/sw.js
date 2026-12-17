@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "make-request-60b05c13ce";
+const CACHE = "make-request-8e0170152b";
 
 const FILES = [
     "/assets/make-request/app.html",

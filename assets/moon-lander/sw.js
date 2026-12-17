@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "moon-lander-156068265e";
+const CACHE = "moon-lander-f050acdec4";
 
 const FILES = [
     "/assets/moon-lander/app.html",

@@ -3,11 +3,11 @@
 SPEC = {
     "slug": "wardens", "number": "15", "title": "Wardens",
     "chapter": "10", "chapter_title": "Classic arcade",
-    "keywords": ["javascript", "game", "canvas", "tower defence", "tower defense", "grid", "path", "waves",
+    "keywords": ["javascript", "game", "canvas", "tower defense", "grid", "path", "waves",
                  "targeting", "projectiles", "splash damage", "upgrades", "game balance", "Set", "localStorage"],
     "intro": [
-        "Wardens is a tower defence game. Blobs march along a path that turns, and you build towers near it to stop them. Each blob that goes through costs a life. Each blob that you stop gives gold. With the gold, you build more towers and upgrade your towers. To win, stay alive for 20 waves.",
-        "A tower defence game is many small, simple parts at the same time:",
+        "Wardens is a tower defense game. Blobs march along a path that turns, and you build towers near it to stop them. Each blob that goes through costs a life. Each blob that you stop gives gold. With the gold, you build more towers and upgrade your towers. To win, stay alive for 20 waves.",
+        "A tower defense game is many small, simple parts at the same time:",
         "<ul><li>Blobs that only have their distance along the path.</li><li>Towers that each select a target.</li><li>Darts and shells that fly.</li><li>Waves that slowly become more difficult.</li></ul>",
         "This tutorial builds each part. Then it shows how the computer played the game to find good values.",
     ],

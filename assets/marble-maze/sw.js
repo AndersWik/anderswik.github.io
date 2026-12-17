@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "marble-maze-fe0f7d25e4";
+const CACHE = "marble-maze-b7b02f2c61";
 
 const FILES = [
     "/assets/marble-maze/app.html",

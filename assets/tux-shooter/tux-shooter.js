@@ -516,7 +516,7 @@ function drawPenguin(look, dizzy) {
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     const scared = look.face === "scared";
-    // Light, middle and dark: a grey suit, or the penguin's own dark blue.
+    // Light, middle and dark: a gray suit, or the penguin's own dark blue.
     const colors = look.suit ? ["#7a7f8f", "#454956", "#262830"] : ["#5d6f9c", "#2b3657", "#151b2f"];
 
     // Feet.

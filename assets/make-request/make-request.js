@@ -697,7 +697,7 @@
     } catch (e) {
       responseSection.hidden = true;
       if (e.name === "AbortError") {
-        showError("The request was cancelled.");
+        showError("The request was canceled.");
         addToHistory(request, "cancelled", null);
       } else {
         showError(explainNetworkError(url));
