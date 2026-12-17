@@ -66,7 +66,7 @@ variable, function, class) are technical names and verbs. We use them.
   `_ports/java/scripts/tutorials.py`). The common text (Step 1, the complete code,
   the link to the web tutorial) is in `tutorials.py`.
 - Android: the drafts in `_ports/android/scripts/tutorials/*.html` (build with
-  `_ports/android/scripts/tutorials.py`), for the 17 tutorials that have one.
+  `_ports/android/scripts/tutorials.py`), for the 18 tutorials that have one.
   The others, and the toolkit (01-02), are the pages in
   `pages/tutorials/android/` themselves.
 

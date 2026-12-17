@@ -1,0 +1,1326 @@
+---
+layout: default
+title: "Fireplace"
+permalink: /tutorials/android/fireplace/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, Saver.kt, scene, fireplace, fire, flames, particles, embers, sparks, value noise, additive light, lighter, PorterDuff.Mode.ADD, Bitmap, drawBitmap, RadialGradient, white noise, biquad filter, AudioTrack, MODE_STREAM, thread, ConcurrentLinkedQueue, Volatile, SharedPreferences, Spinner]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Fireplace</h1>
+<p>This is a screensaver. It is a close view of a fire in a fireplace. A line of flames rises from a bed of hot embers, and sparks fly up. The light of the fire flickers on the dark bricks behind it. You hear a soft roar, with crackles and pops.</p>
+  <p>Each flame is a soft spot of light that rises and dies. More than a thousand spots make the fire. Where many spots are on top of each other, their light adds up to yellow and white. A real fire is also white in its hot middle.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/fireplace/app.webp" alt="Fireplace" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.fireplace</code> and the app name <strong>Fireplace</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.fireplace</code>.</p>
+
+  <h2>Step 2: The settings</h2>
+  <p>This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    val sound = CheckBox(this).apply {
+        text = "Sound"
+        isChecked = prefs.getBoolean("sound", true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("sound", on).apply(); showPage() }
+    }
+    card.addView(settingsRow(
+        select(SIZES, prefs.getInt("amount", 1)) { prefs.edit().putInt("amount", it).apply(); showPage() },
+        sound,
+    ).margins(0, 14, 0, 0))
+}</code></pre>
+  <p>Fire sets the size of the fire. It is small, normal or large. These are the names and the numbers of the sizes:</p>
+<pre><code class="language-kotlin">val SIZES = listOf("Small fire", "Normal fire", "Large fire")
+val SIZE_VALUES = listOf(0.6f, 1f, 1.5f)</code></pre>
+  <p>Sound plays the roar and the crackles on all the screen. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 3: Smooth noise</h2>
+  <p>A fire changes all the time, but not in jumps. <code>Random</code> gives a new number each time, and that is too sudden. The app uses smooth noise. This function gives a number from 0 to 1 that looks random:</p>
+<pre><code class="language-kotlin">// A random number from 0 to 1 that is always the same for the same n.
+fun hash(n: Double): Double {
+    val x = sin(n * 127.1 + 311.7) * 43758.5453
+    return x - floor(x)
+}</code></pre>
+  <p>For the same <code>n</code>, <code>hash</code> always gives the same number. This function makes a smooth line from it:</p>
+<pre><code class="language-kotlin">// A number from 0 to 1 that changes smoothly with t: a random value at each
+// integer, and a soft curve between them. Each seed gives a different line.
+fun smooth(t: Double, seed: Double): Double {
+    val i = floor(t)
+    val f = t - i
+    val a = hash(i + seed * 57.3)
+    val b = hash(i + 1 + seed * 57.3)
+    return a + (b - a) * f * f * (3 - 2 * f)
+}</code></pre>
+  <ol>
+    <li>At each integer of <code>t</code>, the line has a random value from <code>hash</code>.</li>
+    <li>Between two integers, <code>f * f * (3 - 2 * f)</code> makes a soft curve from one value to the next. This is a smoothstep.</li>
+    <li>Each <code>seed</code> gives a different line. So each part of the fire can have its own line.</li>
+  </ol>
+  <p>This function gives the brightness of the fire now:</p>
+<pre><code class="language-kotlin">// How bright the fire is now: it flickers, fast and slow together.
+fun glowAt(t: Double) = 0.75 + 0.25 * (smooth(t * 3.7, 1.0) * 0.6 + smooth(t * 9.3, 2.0) * 0.4)</code></pre>
+  <p>It adds two lines. One changes 3.7 times each second, and one changes 9.3 times each second. So the fire flickers fast and slow together. The brightness goes from 0.75 to 1.</p>
+
+  <h2>Step 4: The scene in points</h2>
+  <p>The code draws the fire in points, on an area of 800 by 500. Then it scales the area to the screen. These numbers give the hearth and the part of the area that must show:</p>
+<pre><code class="language-kotlin">const val FLOOR = 440f
+const val FRAME_Y = 110f      // the part that must show: from y 110 to the
+const val FRAME_W = 430f      // floor, 430 points wide
+const val FRAME_H = 340f</code></pre>
+  <p>The embers make a low heap on the hearth. This function gives the top of the heap at <code>x</code>:</p>
+<pre><code class="language-kotlin">// The top of the bed of embers at x: a low heap, highest in the middle.
+fun bedTop(x: Float): Float {
+    val k = (x - 410) / 235
+    return FLOOR - 40 * max(0f, 1 - k * k)
+}</code></pre>
+  <p>The heap is highest at x 410, 40 points over the floor. It goes down as a parabola to the floor at 235 points to the left and to the right. The tall flames rise from hot spots in the embers:</p>
+<pre><code class="language-kotlin">// The tall flames rise from hot spots in the embers. Each one flares up and
+// dies down at its own time, and its flames sway together, as one tongue.
+val SPOTS = floatArrayOf(250f, 290f, 330f, 370f, 410f, 450f, 490f, 530f, 565f)</code></pre>
+  <p>These classes keep the embers, the flames and the sparks:</p>
+<pre><code class="language-kotlin">class Coal(val x: Float, val y: Float, val r: Float, val seed: Double)</code></pre>
+<pre><code class="language-kotlin">class Flame(var x: Float, var y: Float, var vy: Float, val lift: Float, val life: Float, val size: Float, val spot: Float) {
+    var age = 0f
+}</code></pre>
+<pre><code class="language-kotlin">class Spark(var x: Float, var y: Float, var vx: Float, var vy: Float, val life: Float, val seed: Float) {
+    var age = 0f
+}</code></pre>
+
+  <h2>Step 5: The colors of a flame</h2>
+  <p>A flame is white-yellow at the bottom, where it is hottest. As it rises, it changes to orange, red and dark red. This table gives the color at the age of a flame, from 0 when it is new to 1 at its end:</p>
+<pre><code class="language-kotlin">// The color of a flame from its age a, 0 when it is new and 1 at its end:
+// white-yellow at the bottom, then orange, red and dark red.
+val RAMP = listOf(
+    floatArrayOf(0f, 255f, 245f, 210f), floatArrayOf(0.15f, 255f, 215f, 110f), floatArrayOf(0.4f, 255f, 140f, 40f),
+    floatArrayOf(0.7f, 220f, 60f, 15f), floatArrayOf(1f, 120f, 20f, 5f),
+)</code></pre>
+  <p>This function gives the color between two rows of the table:</p>
+<pre><code class="language-kotlin">fun rampColor(a: Float): IntArray {
+    for (i in 1 until RAMP.size) {
+        if (a &lt;= RAMP[i][0]) {
+            val p = RAMP[i - 1]
+            val q = RAMP[i]
+            val k = (a - p[0]) / (q[0] - p[0])
+            return IntArray(3) { j -&gt; (p[j + 1] + (q[j + 1] - p[j + 1]) * k).roundToInt() }
+        }
+    }
+    return IntArray(3) { j -&gt; RAMP.last()[j + 1].toInt() }
+}</code></pre>
+  <p>A flame is a soft spot of light. This function draws one on a bitmap:</p>
+<pre><code class="language-kotlin">// A soft spot of light on a square bitmap: the colors go out from the
+// middle (cx, cy) to the edge of the circle.
+fun spot(size: Int, cy: Float, colors: IntArray, stops: FloatArray): Bitmap {
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = RadialGradient(size / 2f, cy, size / 2f, colors, stops, Shader.TileMode.CLAMP)
+    Canvas(bitmap).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+    return bitmap
+}</code></pre>
+  <p>A <code>RadialGradient</code> goes from the color in the middle to a color with no alpha at the edge. A gradient for each flame in each frame is slow, so the app makes the spots one time. This function makes 16 spots, one for each step of the colors:</p>
+<pre><code class="language-kotlin">// 16 soft spots of light, one for each step of the ramp. A flame is drawn
+// as a copy of one of them, so the code makes no gradient for each flame.
+fun makeSprites() = List(16) { i -&gt;
+    val (r, g, b) = rampColor(i / 15f).toList()
+    spot(64, 32f, intArrayOf(Color.argb(255, r, g, b), Color.argb(128, r, g, b), Color.argb(0, r, g, b)), floatArrayOf(0f, 0.4f, 1f))
+}</code></pre>
+  <p>The middle of a spot has full alpha. At 40% of the radius, it has half. At the edge, it has none. The embers have their own spots, for 16 steps of heat:</p>
+<pre><code class="language-kotlin">// The embers at 16 steps of heat, from 0.2 to 1: a hot middle, a little
+// above the centre, that fades out to dark red.
+fun makeCoalSprites() = List(16) { i -&gt;
+    val heat = 0.2f + 0.8f * i / 15
+    val hot = Color.argb((0.9f * heat * 255).roundToInt(), 255, (70 + 130 * heat).roundToInt(), (20 + 40 * heat).roundToInt())
+    spot(32, 16f - 16 * 0.15f, intArrayOf(hot, Color.argb(0, 150, 25, 5)), floatArrayOf(0f, 1f))
+}</code></pre>
+  <p>The middle of an ember is a little above its centre, with <code>cy</code>. The light comes from the top of the coal.</p>
+
+  <h2>Step 6: The scene</h2>
+  <p>This is the start of the scene:</p>
+<pre><code class="language-kotlin">class Hearth(prefs: SharedPreferences, private var moving: Boolean = false) : SaverScene() {
+    private val amount = SIZE_VALUES[prefs.getInt("amount", 1)]
+    private val withSound = prefs.getBoolean("sound", true)
+    private var sound: FireSound? = null
+    private var clock = 0.0           // seconds of animation
+    private var scale = 1f
+    private var areaX = 0f
+    private var areaY = 0f
+    private val sprites = makeSprites()
+    private val coalSprites = makeCoalSprites()
+    private val coals = List(140) {
+        val x = 195 + Random.nextFloat() * 430
+        Coal(x, bedTop(x) + 4 + Random.nextFloat() * (FLOOR - bedTop(x)), 4 + Random.nextFloat() * 7, Random.nextDouble() * 100)
+    }.sortedBy { it.y }
+    private val flames = ArrayList&lt;Flame&gt;()
+    private val sparks = ArrayList&lt;Spark&gt;()
+    private var emitted = 0f          // part of a flame not made yet, from the last frame
+
+    // The kit's drawImage does not add the light, so the sprites are drawn
+    // on the Android canvas with a paint of its own, in the mode ADD.
+    private val add = Paint().apply {
+        isFilterBitmap = true
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
+    private val box = RectF()</code></pre>
+  <ol>
+    <li>The embers are in order from the back to the front, so that the front embers are on top.</li>
+    <li>A web canvas can draw with <code>"lighter"</code>. Then it adds the colors of a new shape to the colors under it. Two dim red spots make a brighter red, and many spots make yellow and white.</li>
+    <li>On Android, <code>PorterDuff.Mode.ADD</code> does the same. The <code>drawImage</code> of the kit does not use it. So the scene has a <code>Paint</code> of its own for the spots.</li>
+    <li><code>box</code> is the rectangle of a spot. The scene uses the same <code>RectF</code> again for each spot, so it does not make thousands of objects each second.</li>
+  </ol>
+  <p>The fire starts at once:</p>
+<pre><code class="language-kotlin">init {
+    // Start with a fire that burns from the start, not an empty hearth.
+    repeat(90) { update(1 / 60f, 0f) }
+}</code></pre>
+  <p>The scene moves the fire forward by 90 frames. So the hearth is not empty at the start. This function fits the fire to the canvas:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    // All the fire is visible. It stands on the bottom of the canvas.
+    scale = min(w / FRAME_W, h / FRAME_H)
+    areaX = w / 2 - 400 * scale
+    areaY = h - (FRAME_Y + FRAME_H) * scale
+}</code></pre>
+  <p><code>scale</code> is the smaller of the two scales, for the width and for the height. Then all the fire is visible. The fire stands on the bottom of the canvas.</p>
+
+  <h2>Step 7: Hot spots and tongues</h2>
+  <p>A real fire has tongues of flame. Each tongue flares up and dies down at its own time. This function gives the strength of the hot spot <code>i</code> at the time <code>t</code>:</p>
+<pre><code class="language-kotlin">// How strong the hot spot i is at the time t, from 0 to 1. The spots in
+// the middle are stronger, so the fire is highest in the middle.
+private fun spotStrength(i: Int, t: Double): Float {
+    val middle = 1 - abs(SPOTS[i] - 400) / 300
+    return ((0.2 + 0.8 * smooth(t * 0.7, i * 3.1 + 11)) * middle).toFloat()
+}</code></pre>
+  <p>Each spot has its own smooth line. The spots near the middle are stronger, so the fire is highest in the middle. This function makes a new flame:</p>
+<pre><code class="language-kotlin">// A new flame, at one of the hot spots. A strong spot makes more flames,
+// and they live longer, so its tongue is higher.
+private fun addFlame(t: Double) {
+    val weights = FloatArray(SPOTS.size) { spotStrength(it, t) }
+    var pick = Random.nextFloat() * weights.sum()
+    var i = 0
+    while (pick &gt; weights[i] &amp;&amp; i &lt; SPOTS.size - 1) pick -= weights[i++]
+    val x = SPOTS[i] + (smooth(t * 0.3, i + 20.0).toFloat() - 0.5f) * 30 + (Random.nextFloat() - 0.5f) * 28
+    flames += Flame(
+        x = x,
+        y = bedTop(x) + 2 + Random.nextFloat() * 8,
+        vy = -(80 + Random.nextFloat() * 60),
+        lift = 210 * (0.5f + weights[i]),
+        life = (0.5f + Random.nextFloat() * 0.5f) * (0.45f + 0.8f * weights[i]) * (0.75f + 0.25f * amount),
+        size = 11 + Random.nextFloat() * 11,
+        spot = i.toFloat(),
+    )
+}</code></pre>
+  <ol>
+    <li>The code selects a hot spot. A strong spot has a larger part of the total, so it receives more flames.</li>
+    <li>The flame starts near its spot, on the top of the embers. The spot moves a little to the left and right with a slow smooth line.</li>
+    <li><code>lift</code> is the force that makes the flame go up faster. A strong spot has more lift.</li>
+    <li>A flame of a strong spot lives longer, so it goes higher. The tongue of the spot is tall.</li>
+  </ol>
+  <p>The tall tongues alone leave gaps between them. Low flames fill the gaps:</p>
+<pre><code class="language-kotlin">// A low flame, anywhere on the embers. Many of them make a line of fire
+// along all the bed, under the tall tongues.
+private fun addLowFlame() {
+    val x = 200 + Random.nextFloat() * 420
+    flames += Flame(
+        x = x,
+        y = bedTop(x) + 4 + Random.nextFloat() * 6,
+        vy = -(30 + Random.nextFloat() * 30),
+        lift = 60f,
+        life = 0.25f + Random.nextFloat() * 0.3f,
+        size = 10 + Random.nextFloat() * 6,
+        spot = x / 37,
+    )
+}</code></pre>
+  <p>A low flame starts anywhere on the embers, rises slowly and lives a short time. Many low flames make a line of fire along all the bed.</p>
+
+  <h2>Step 8: Sparks and pops</h2>
+  <p>This function makes a spark:</p>
+<pre><code class="language-kotlin">private fun addSpark(x: Float, y: Float, fast: Boolean) {
+    val speed = if (fast) 120 + Random.nextFloat() * 160 else 50 + Random.nextFloat() * 70
+    val angle = -PI / 2 + (Random.nextDouble() - 0.5) * (if (fast) 1.4 else 0.6)
+    sparks += Spark(x, y, (cos(angle) * speed).toFloat(), (sin(angle) * speed).toFloat(),
+        0.8f + Random.nextFloat() * 1.6f, Random.nextFloat() * 10)
+}</code></pre>
+  <p>A fast spark flies in a wider angle. Sometimes a pocket of gas or water in the wood bursts. That is a pop:</p>
+<pre><code class="language-kotlin">// A pop: a pocket of gas or water in the wood bursts. It throws sparks.
+private fun pop() {
+    val x = 260 + Random.nextFloat() * 290
+    repeat(6 + Random.nextInt(10)) { addSpark(x, bedTop(x) + Random.nextFloat() * 10, true) }
+    sound?.crackle(0f, 0.5f + Random.nextFloat() * 0.3f, 0.15f, 0.06f)
+}</code></pre>
+  <p>A pop throws 6 to 15 fast sparks from one place, and plays a loud crackle.</p>
+
+  <h2>Step 9: Move the fire</h2>
+  <p>This function moves the fire forward by <code>dt</code> seconds:</p>
+<pre><code class="language-kotlin">override fun update(dt: Float, time: Float) {
+    clock += dt
+    val t = clock
+    // The wind in the chimney: all the flames lean a little together.
+    val wind = ((smooth(t * 0.4, 7.0) - 0.5) * 50).toFloat()
+
+    emitted += 420 * amount * dt
+    while (emitted &gt;= 1 &amp;&amp; flames.size &lt; 1200) {
+        if (Random.nextFloat() &lt; 0.35f) addLowFlame() else addFlame(t)
+        emitted--
+    }
+    for (f in flames) {
+        f.age += dt
+        f.vy -= f.lift * dt
+        // The flames of a spot sway together, and go a little to the middle
+        // as they rise. The sway is larger high in the flame.
+        val sway = sin(t * 2.6 + f.spot * 1.9).toFloat() * 30 * (f.age / f.life + 0.3f) + (400 - f.x) * 0.35f + wind
+        f.x += sway * dt
+        f.y += f.vy * dt
+    }
+    flames.removeAll { it.age &gt;= it.life }
+
+    for (s in sparks) {
+        s.age += dt
+        s.vy -= 30 * dt                             // the hot air takes them up
+        s.vx += sin(t * 5 + s.seed * 7).toFloat() * 90 * dt
+        s.vx *= 1 - 0.8f * dt                       // the air slows them
+        s.x += s.vx * dt
+        s.y += s.vy * dt
+    }
+    sparks.removeAll { it.age &gt;= it.life }
+
+    // Crackles: small and often, sometimes a few close together.
+    if (Random.nextFloat() &lt; 6 * amount * dt) {
+        val count = if (Random.nextFloat() &lt; 0.35f) 2 + Random.nextInt(3) else 1
+        repeat(count) { i -&gt;
+            sound?.crackle(i * (0.01f + Random.nextFloat() * 0.05f), 0.04f + Random.nextFloat() * Random.nextFloat() * 0.3f,
+                Random.nextFloat(), 0.004f + Random.nextFloat() * 0.02f)
+        }
+        if (Random.nextFloat() &lt; 0.3f) {
+            val x = 300 + Random.nextFloat() * 220
+            addSpark(x, bedTop(x), false)
+        }
+    }
+    // Pops: louder and not often.
+    if (Random.nextFloat() &lt; 0.12f * amount * dt) pop()
+
+    // The roar follows the flicker of the fire.
+    sound?.roar = (0.18 + 0.22 * (glowAt(t) - 0.75) * 4).toFloat()
+}</code></pre>
+  <ol>
+    <li>The wind in the chimney is a slow smooth line. All the flames lean a little with it.</li>
+    <li>The fire makes 420 flames each second, at normal size. <code>emitted</code> keeps the part of a flame that remains from the last frame. 35% of the new flames are low flames.</li>
+    <li>Each flame goes up faster with its lift. The flames of a spot sway together with the same sine wave, so they make one tongue. The sway is larger high in the flame. Each flame also goes a little to the middle, so the fire narrows as it rises.</li>
+    <li>The hot air takes the sparks up. A sine wave moves them to the sides, and the air slows them.</li>
+    <li>Crackles come about 6 times each second, sometimes 2 to 4 close together. Pops come about once in 8 seconds.</li>
+    <li>The volume of the roar follows the brightness of the fire.</li>
+  </ol>
+
+  <h2>Step 10: The wall and the embers</h2>
+  <p>This function draws the bricks of the back wall:</p>
+<pre><code class="language-kotlin">// The bricks of the back wall, dark with soot.
+private fun drawWall(ctx: Ctx) {
+    ctx.fillStyle = "#0b0706"            // the mortar
+    ctx.fillRect(0, 0, w, h)
+    val bw = 64 * scale
+    val bh = 24 * scale
+    val gap = 3 * scale
+    var row = 0
+    var y = areaY + FLOOR * scale - bh
+    while (y &gt; -bh) {
+        var x = -bw + if (row % 2 == 1) bw / 2 else 0f
+        while (x &lt; w + bw) {
+            val v = 6 + hash(row * 31.7 + (x / bw).roundToInt() * 7.3) * 6
+            ctx.fillStyle = Color.rgb((v + 8).toInt(), (v * 0.62).toInt(), (v * 0.48).toInt())
+            ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, bh - gap)
+            x += bw
+        }
+        y -= bh
+        row++
+    }
+}</code></pre>
+  <p>The bricks are dark, as with soot. Each row moves by half a brick, as in a real wall. <code>hash</code> gives each brick its own color, and the color stays the same in each frame. The color is an <code>Int</code> from <code>Color.rgb</code>, not a CSS text. This function draws the bed of embers, a dark heap of coal and ash:</p>
+<pre><code class="language-kotlin">// The bed of embers: a dark heap of coal and ash.
+private fun drawBed(ctx: Ctx) {
+    val bed = ctx.createLinearGradient(0, FLOOR - 40, 0, FLOOR)
+    bed.addColorStop(0, "#2a0f06")
+    bed.addColorStop(1, "#1a0b07")
+    ctx.fillStyle = bed
+    ctx.beginPath()
+    ctx.moveTo(170, FLOOR + 2)
+    for (x in 175..645 step 10) ctx.lineTo(x, bedTop(x.toFloat()))
+    ctx.lineTo(650, FLOOR + 2)
+    ctx.closePath()
+    ctx.fill()
+}</code></pre>
+  <p>This function adds a spot to the light under it:</p>
+<pre><code class="language-kotlin">// Draw a sprite on the box x, y, w, h, added to the light under it.
+private fun addSprite(canvas: Canvas, sprite: Bitmap, x: Float, y: Float, w: Float, h: Float, alpha: Float) {
+    add.alpha = (alpha * 255).roundToInt().coerceIn(0, 255)
+    box.set(x, y, x + w, y + h)
+    canvas.drawBitmap(sprite, null, box, add)
+}</code></pre>
+  <p><code>drawBitmap</code> scales the bitmap to the box. The alpha of the paint makes the spot weaker. These functions draw the embers and the flames with it:</p>
+<pre><code class="language-kotlin">// The embers: spots of light on the bed, each with its own slow pulse.
+private fun drawCoals(ctx: Ctx, t: Double) {
+    for (c in coals) {
+        val heat = smooth(t * 0.5 + c.seed, c.seed)     // 0 to 1: the sprites go from 0.2 to 1
+        addSprite(ctx.canvas, coalSprites[(heat * 15).roundToInt()], c.x - c.r, c.y - c.r * 0.7f, c.r * 2, c.r * 1.4f, 1f)
+    }
+}</code></pre>
+<pre><code class="language-kotlin">// The flames, added on top of each other. Where many overlap, the light
+// adds up to yellow and white, as in the hot middle of a real fire.
+private fun drawFlames(ctx: Ctx) {
+    for (f in flames) {
+        val a = f.age / f.life
+        // Wide and flat at the bottom, so the flames join in a line. Thinner and
+        // longer as they rise, so the tongues end in points.
+        val size = f.size * (1 - 0.75f * a)
+        val wide = 1.7f - a
+        val tall = 1.2f + 3.8f * a
+        val alpha = min(1f, a * 5) * (1 - a).pow(0.7f) * 0.42f
+        addSprite(ctx.canvas, sprites[min(15, (a * 16).toInt())], f.x - size * wide, f.y - size * tall / 2, size * 2 * wide, size * tall, alpha)
+    }
+}</code></pre>
+  <ol>
+    <li>Each ember has its own slow smooth line for its heat. The heat selects one of the 16 spots.</li>
+    <li>A new flame is wide and flat. Then the flames at the bottom join in a line.</li>
+    <li>As a flame rises, it becomes thinner and taller. Then the tongues end in points.</li>
+    <li>The alpha goes up fast at the start, and down slowly to the end. Each flame is weak, but many flames add up.</li>
+  </ol>
+  <p>The sparks are short lines:</p>
+<pre><code class="language-kotlin">private fun drawSparks(ctx: Ctx) {
+    ctx.globalCompositeOperation = "lighter"
+    ctx.lineWidth = 1.8f
+    for (s in sparks) {
+        val a = s.age / s.life
+        val flicker = 0.6f + 0.4f * sin(s.age * 40 + s.seed * 9)
+        ctx.strokeStyle = Color.argb(((1 - a) * flicker * 255).roundToInt().coerceIn(0, 255), 255,
+            (210 - 120 * a).roundToInt(), (120 - 100 * a).roundToInt())
+        ctx.beginPath()
+        ctx.moveTo(s.x, s.y)
+        ctx.lineTo(s.x - s.vx * 0.025f, s.y - s.vy * 0.025f)   // a short trail
+        ctx.stroke()
+    }
+    ctx.globalCompositeOperation = "source-over"
+}</code></pre>
+  <p>Here the kit can add the light, with <code>"lighter"</code>. Each spark has a new alpha in each frame, so its color is an <code>Int</code> from <code>Color.argb</code>. The kit keeps each CSS color text that it reads. A text with a new alpha in each frame fills that memory.</p>
+
+  <h2>Step 11: Draw a frame</h2>
+  <p>This function draws a frame:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    val t = clock
+    val glow = glowAt(t).toFloat()
+    // The slow drift: a few pixels in a few minutes, only in the screensaver.
+    var x = areaX
+    var y = areaY
+    if (moving) {
+        x += (sin(t / 47) * w * 0.01).toFloat()
+        y += ((cos(t / 61) - 1) * h * 0.005).toFloat()
+    }
+    val fireX = x + 410 * scale
+    val fireY = y + 360 * scale
+
+    // The wall, lit by the fire. The gradient has the colors of the
+    // brightest glow, and the alpha makes it weaker. A color with an alpha
+    // that changes in each frame would fill the color cache of the kit.
+    drawWall(ctx)
+    ctx.globalCompositeOperation = "lighter"
+    ctx.globalAlpha = glow
+    val light = ctx.createRadialGradient(fireX, fireY, 0, fireX, fireY, 380 * scale)
+    light.addColorStop(0, "rgba(255, 120, 40, 0.4)")
+    light.addColorStop(0.45, "rgba(200, 70, 20, 0.1)")
+    light.addColorStop(1, "rgba(120, 30, 10, 0)")
+    ctx.fillStyle = light
+    ctx.fillRect(0, 0, w, h)
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = "source-over"
+
+    // The hearth under the fire, with ash.
+    val floorY = y + FLOOR * scale
+    val floor = ctx.createLinearGradient(0, floorY, 0, h)
+    floor.addColorStop(0, "#2a1f1a")
+    floor.addColorStop(1, "#0c0908")
+    ctx.fillStyle = floor
+    ctx.fillRect(0, floorY, w, h - floorY)
+
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(scale, scale)
+    drawBed(ctx)
+    drawCoals(ctx, t)
+    // A band of light along the top of the embers, where the flames start.
+    ctx.globalCompositeOperation = "lighter"
+    ctx.globalAlpha = glow
+    ctx.save()
+    ctx.translate(410, FLOOR - 32)
+    ctx.scale(1, 0.15f)
+    val band = ctx.createRadialGradient(0, 0, 0, 0, 0, 240)
+    band.addColorStop(0, "rgba(255, 170, 60, 0.55)")
+    band.addColorStop(1, "rgba(255, 80, 20, 0)")
+    ctx.fillStyle = band
+    ctx.fillRect(-240, -240, 480, 480)
+    ctx.restore()
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = "source-over"
+    drawFlames(ctx)
+    drawSparks(ctx)
+    ctx.restore()
+
+    // Darker at the top, where the light of the fire does not go.
+    val shade = ctx.createLinearGradient(0, 0, 0, h)
+    shade.addColorStop(0, "rgba(0, 0, 0, 0.55)")
+    shade.addColorStop(0.45, "rgba(0, 0, 0, 0)")
+    ctx.fillStyle = shade
+    ctx.fillRect(0, 0, w, h * 0.45f)
+}</code></pre>
+  <ol>
+    <li>In the screensaver, the fire moves 1% of the screen, very slowly. Then it does not burn into the screen.</li>
+    <li>A radial gradient adds the light of the fire to the wall. The gradient has the colors of the brightest fire, and <code>globalAlpha</code> makes it weaker when the fire is lower. Then the color texts of the gradient do not change.</li>
+    <li>The hearth, the bed, the embers and a band of light along the top of the embers. The band is a radial gradient in a circle, that <code>scale(1, 0.15)</code> makes flat.</li>
+    <li>The flames and the sparks.</li>
+    <li>A gradient makes the top darker, where the light of the fire does not go.</li>
+  </ol>
+  <p>The phone's screen saver makes the scene with <code>moving = true</code>. It is quiet, because the kit does not call <code>start</code> there:</p>
+<pre><code class="language-kotlin">/**
+ * The phone's screen saver, with the settings of the app. The picture moves,
+ * as in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Hearth(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}</code></pre>
+
+  <h2>Step 12: The sound of the fire</h2>
+  <p>The sound of a fire does not repeat, as a sound in <code>MODE_STATIC</code> does. The app makes the samples while the sound plays, on a thread of its own. This is the start of the class:</p>
+<pre><code class="language-kotlin">class FireSound {
+    private val rate = 16000
+    // Two seconds of white noise, used again and again, as on the web.
+    private val noise = FloatArray(2 * rate) { Random.nextFloat() * 2 - 1 }
+    // The crackles that update asks for, until the thread takes them.
+    private val waiting = ConcurrentLinkedQueue&lt;Crackle&gt;()
+    @Volatile var roar = 0.3f            // the volume that the roar goes to
+    @Volatile private var stopping = false
+    private val track: AudioTrack</code></pre>
+  <ol>
+    <li>White noise is random samples from -1 to 1. The app makes two seconds of noise, and uses it again and again, as the web version does.</li>
+    <li>The scene asks for crackles on the main thread. The sound thread takes them from a <code>ConcurrentLinkedQueue</code>, which two threads can use at the same time.</li>
+    <li><code>@Volatile</code> makes sure that the sound thread sees a new value of <code>roar</code> and <code>stopping</code> at once.</li>
+  </ol>
+  <p>A filter changes the noise to a roar or a hiss:</p>
+<pre><code class="language-kotlin">/**
+ * A filter of the second order, as the BiquadFilterNode of the web. For the
+ * low-pass and high-pass filters, the web has a Q of 1 dB. For the band-pass
+ * filter, Q is 1.
+ */
+class Filter(type: Int, freq: Float, rate: Int = 16000) {
+    companion object {
+        const val LOWPASS = 0
+        const val HIGHPASS = 1
+        const val BANDPASS = 2
+    }
+
+    private val b0: Double
+    private val b1: Double
+    private val b2: Double
+    private val a1: Double
+    private val a2: Double
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    init {
+        val w = 2 * PI * freq / rate
+        val alpha = if (type == BANDPASS) sin(w) / 2 else sin(w) / (2 * 10.0.pow(1 / 20.0))
+        val a0 = 1 + alpha
+        when (type) {
+            BANDPASS -&gt; {
+                b0 = alpha / a0
+                b1 = 0.0
+                b2 = -alpha / a0
+            }
+            else -&gt; {
+                val k = if (type == HIGHPASS) (1 + cos(w)) / 2 else (1 - cos(w)) / 2
+                b0 = k / a0
+                b1 = (if (type == HIGHPASS) -2 * k else 2 * k) / a0
+                b2 = k / a0
+            }
+        }
+        a1 = -2 * cos(w) / a0
+        a2 = (1 - alpha) / a0
+    }
+
+    fun next(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y
+    }
+}</code></pre>
+  <ol>
+    <li>This is a biquad filter, the same filter as the <code>BiquadFilterNode</code> of the web. Each new sample comes from the last two input samples and the last two output samples.</li>
+    <li>A lowpass filter removes the high frequencies, and a highpass filter removes the low frequencies. A bandpass filter keeps the frequencies near <code>freq</code>.</li>
+    <li>The numbers come from the frequency of the filter and its Q, as in the browser. So the fire has the same sound as in the web version.</li>
+  </ol>
+
+  <h2>Step 13: Crackles</h2>
+  <p>A crackle is a very short click of noise. This class makes one:</p>
+<pre><code class="language-kotlin">/** One crackle: a short click of noise through a high-pass filter, that dies away fast. */
+private inner class Crackle(val delay: Float, val strength: Float, bright: Float, val length: Float) {
+    var start = 0L                    // the sample where it starts
+    var done = false
+    private val filter = Filter(Filter.HIGHPASS, 700 + bright * 3500)
+    private val speed = 0.7f + Random.nextFloat() * 0.8f   // a faster or slower copy of the noise
+    private var at = Random.nextFloat() * 1.9f * rate      // the place in the noise
+
+    fun next(n: Long): Float {
+        if (n &lt; start) return 0f
+        val t = (n - start).toFloat() / rate
+        if (t &gt; length) {
+            done = true
+            return 0f
+        }
+        // The noise between two samples, and the volume that falls from
+        // strength to 0.0005 in length seconds.
+        val i = at.toInt()
+        val v = noise[i % noise.size] + (noise[(i + 1) % noise.size] - noise[i % noise.size]) * (at - i)
+        at += speed
+        return filter.next(v.toDouble()).toFloat() * strength * (0.0005f / strength).pow(t / length)
+    }
+}</code></pre>
+  <ol>
+    <li>A crackle starts at a random place in the noise. It reads the noise a little faster or slower, with <code>speed</code>. Between two samples, it takes a value between the two.</li>
+    <li>A highpass filter makes it sharp. A brighter crackle has a higher filter.</li>
+    <li>The volume falls from <code>strength</code> to almost 0 in <code>length</code> seconds, as <code>exponentialRampToValueAtTime</code> on the web.</li>
+    <li>It is an <code>inner</code> class, so it can read <code>noise</code> and <code>rate</code> of the sound.</li>
+  </ol>
+  <p>This code makes the track and starts the thread:</p>
+<pre><code class="language-kotlin">// A track that plays the samples as the thread writes them, and the thread.
+init {
+    val size = max(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), 4096)
+    track = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(size)
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .build()
+    track.play()
+    Thread({ run() }, "fire-sound").start()
+}</code></pre>
+  <p>An <code>AudioTrack</code> in <code>MODE_STREAM</code> plays the samples that the code writes to it. These functions ask for a crackle and stop the sound:</p>
+<pre><code class="language-kotlin">/** A crackle, delay seconds from now. bright, from 0 to 1, makes it sharper. */
+fun crackle(delay: Float, strength: Float, bright: Float, length: Float) {
+    waiting += Crackle(delay, strength, bright, length)
+}</code></pre>
+<pre><code class="language-kotlin">/** The fire fades out in 0.2 seconds, and then the thread stops. */
+fun stop() {
+    stopping = true
+}</code></pre>
+
+  <h2>Step 14: The sound thread</h2>
+  <p>This function makes the sound and plays it:</p>
+<pre><code class="language-kotlin">private fun run() {
+    val block = ShortArray(256)
+    val low = Filter(Filter.LOWPASS, 380f)
+    val hiss = Filter(Filter.BANDPASS, 2600f)
+    val crackles = ArrayList&lt;Crackle&gt;()
+    // The roar goes to its new volume in about 0.15 seconds, as setTargetAtTime on the web.
+    val follow = 1 - exp(-1.0 / (0.15 * rate)).toFloat()
+    var roarNow = roar
+    var roarAt = Random.nextInt(noise.size)
+    var hissAt = Random.nextInt(noise.size)
+    var n = 0L                         // the samples made since the start
+    var fade = 1f
+    while (fade &gt; 0) {
+        while (true) {
+            val c = waiting.poll() ?: break
+            c.start = n + (c.delay * rate).toLong()
+            crackles += c
+        }
+        for (i in block.indices) {
+            roarNow += (roar - roarNow) * follow
+            var v = low.next(noise[roarAt].toDouble()).toFloat() * roarNow +
+                hiss.next(noise[hissAt].toDouble()).toFloat() * 0.025f
+            roarAt = (roarAt + 1) % noise.size
+            hissAt = (hissAt + 1) % noise.size
+            for (c in crackles) v += c.next(n)
+            // The fire fades in over 1.5 seconds, to a volume of 0.7.
+            if (stopping) fade = max(0f, fade - 1f / (0.2f * rate))
+            val master = min(1f, n / (1.5f * rate)) * 0.7f * fade
+            block[i] = (max(-1f, min(1f, v * master)) * Short.MAX_VALUE).toInt().toShort()
+            n++
+        }
+        crackles.removeAll { it.done }
+        track.write(block, 0, block.size)
+    }
+    track.stop()
+    track.release()
+}</code></pre>
+  <ol>
+    <li>Each turn of the loop makes 256 samples. <code>write</code> waits when the track is full, so the thread does not make the sound faster than it plays.</li>
+    <li>The roar is noise through a lowpass filter at 380 Hz. Its volume goes to <code>roar</code> in about 0.15 seconds, so it does not jump.</li>
+    <li>The hiss of the gas from the wood is noise through a bandpass filter at 2600 Hz.</li>
+    <li>The sound fades in over 1.5 seconds. After <code>stop</code>, it fades out in 0.2 seconds, and the loop ends. Then the thread releases the track.</li>
+  </ol>
+  <p>The sound must play only on all the screen, not in the preview. The kit calls <code>start</code> and <code>stop</code> of the scene for this:</p>
+<pre><code class="language-kotlin">override fun start() {
+    moving = true
+    if (withSound) sound = FireSound()
+}</code></pre>
+<pre><code class="language-kotlin">override fun stop() {
+    sound?.stop()
+    sound = null
+}</code></pre>
+
+  <h2>Step 15: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the flames rise from the embers in a line, with taller tongues in the middle.</li>
+    <li>Make sure that the middle of the fire is yellow and white, and the tips are red.</li>
+    <li>Set Fire to Small fire and to Large fire. Make sure that the fire changes size.</li>
+    <li>Set the volume of the phone low. Tap Start screensaver. Make sure that you hear the roar and the crackles, and that sparks fly up at a pop.</li>
+    <li>Tap the screen. Make sure that the sound fades out and stops.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/fireplace/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.fireplace
+
+// Fireplace: a screensaver. A close view of a fire in a fireplace: a line of
+// flames that rise from a bed of glowing embers, and sparks that fly up. The
+// light of the fire flickers faintly on the dark bricks behind it. The sound
+// is a soft roar with crackles and pops, made as samples while it plays.
+
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Fireplace"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "A close view of a fire in a fireplace. A line of flames rises from a bed of glowing embers, and sparks fly up. The light of the fire flickers on the dark bricks behind it.",
+        "Fire sets the size of the fire. Sound plays a soft roar with crackles and pops while the screensaver is on.",
+        "The picture moves a few pixels, very slowly, so it does not burn into the screen.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Hearth(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val sound = CheckBox(this).apply {
+            text = "Sound"
+            isChecked = prefs.getBoolean("sound", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("sound", on).apply(); showPage() }
+        }
+        card.addView(settingsRow(
+            select(SIZES, prefs.getInt("amount", 1)) { prefs.edit().putInt("amount", it).apply(); showPage() },
+            sound,
+        ).margins(0, 14, 0, 0))
+    }
+}
+
+/**
+ * The phone's screen saver, with the settings of the app. The picture moves,
+ * as in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Hearth(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}
+
+val SIZES = listOf("Small fire", "Normal fire", "Large fire")
+val SIZE_VALUES = listOf(0.6f, 1f, 1.5f)
+
+// --- Noise -------------------------------------------------------------------
+
+// A random number from 0 to 1 that is always the same for the same n.
+fun hash(n: Double): Double {
+    val x = sin(n * 127.1 + 311.7) * 43758.5453
+    return x - floor(x)
+}
+
+// A number from 0 to 1 that changes smoothly with t: a random value at each
+// integer, and a soft curve between them. Each seed gives a different line.
+fun smooth(t: Double, seed: Double): Double {
+    val i = floor(t)
+    val f = t - i
+    val a = hash(i + seed * 57.3)
+    val b = hash(i + 1 + seed * 57.3)
+    return a + (b - a) * f * f * (3 - 2 * f)
+}
+
+// How bright the fire is now: it flickers, fast and slow together.
+fun glowAt(t: Double) = 0.75 + 0.25 * (smooth(t * 3.7, 1.0) * 0.6 + smooth(t * 9.3, 2.0) * 0.4)
+
+// --- The scene ---------------------------------------------------------------
+
+// The fire is drawn in points, on an area of 800 by 500, and scaled to the
+// canvas. The middle of the fire is at x 400. The hearth is at y 440.
+const val FLOOR = 440f
+const val FRAME_Y = 110f      // the part that must show: from y 110 to the
+const val FRAME_W = 430f      // floor, 430 points wide
+const val FRAME_H = 340f
+
+// The top of the bed of embers at x: a low heap, highest in the middle.
+fun bedTop(x: Float): Float {
+    val k = (x - 410) / 235
+    return FLOOR - 40 * max(0f, 1 - k * k)
+}
+
+// The tall flames rise from hot spots in the embers. Each one flares up and
+// dies down at its own time, and its flames sway together, as one tongue.
+val SPOTS = floatArrayOf(250f, 290f, 330f, 370f, 410f, 450f, 490f, 530f, 565f)
+
+class Coal(val x: Float, val y: Float, val r: Float, val seed: Double)
+
+class Flame(var x: Float, var y: Float, var vy: Float, val lift: Float, val life: Float, val size: Float, val spot: Float) {
+    var age = 0f
+}
+
+class Spark(var x: Float, var y: Float, var vx: Float, var vy: Float, val life: Float, val seed: Float) {
+    var age = 0f
+}
+
+// The color of a flame from its age a, 0 when it is new and 1 at its end:
+// white-yellow at the bottom, then orange, red and dark red.
+val RAMP = listOf(
+    floatArrayOf(0f, 255f, 245f, 210f), floatArrayOf(0.15f, 255f, 215f, 110f), floatArrayOf(0.4f, 255f, 140f, 40f),
+    floatArrayOf(0.7f, 220f, 60f, 15f), floatArrayOf(1f, 120f, 20f, 5f),
+)
+
+fun rampColor(a: Float): IntArray {
+    for (i in 1 until RAMP.size) {
+        if (a &lt;= RAMP[i][0]) {
+            val p = RAMP[i - 1]
+            val q = RAMP[i]
+            val k = (a - p[0]) / (q[0] - p[0])
+            return IntArray(3) { j -&gt; (p[j + 1] + (q[j + 1] - p[j + 1]) * k).roundToInt() }
+        }
+    }
+    return IntArray(3) { j -&gt; RAMP.last()[j + 1].toInt() }
+}
+
+// A soft spot of light on a square bitmap: the colors go out from the
+// middle (cx, cy) to the edge of the circle.
+fun spot(size: Int, cy: Float, colors: IntArray, stops: FloatArray): Bitmap {
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = RadialGradient(size / 2f, cy, size / 2f, colors, stops, Shader.TileMode.CLAMP)
+    Canvas(bitmap).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+    return bitmap
+}
+
+// 16 soft spots of light, one for each step of the ramp. A flame is drawn
+// as a copy of one of them, so the code makes no gradient for each flame.
+fun makeSprites() = List(16) { i -&gt;
+    val (r, g, b) = rampColor(i / 15f).toList()
+    spot(64, 32f, intArrayOf(Color.argb(255, r, g, b), Color.argb(128, r, g, b), Color.argb(0, r, g, b)), floatArrayOf(0f, 0.4f, 1f))
+}
+
+// The embers at 16 steps of heat, from 0.2 to 1: a hot middle, a little
+// above the centre, that fades out to dark red.
+fun makeCoalSprites() = List(16) { i -&gt;
+    val heat = 0.2f + 0.8f * i / 15
+    val hot = Color.argb((0.9f * heat * 255).roundToInt(), 255, (70 + 130 * heat).roundToInt(), (20 + 40 * heat).roundToInt())
+    spot(32, 16f - 16 * 0.15f, intArrayOf(hot, Color.argb(0, 150, 25, 5)), floatArrayOf(0f, 1f))
+}
+
+class Hearth(prefs: SharedPreferences, private var moving: Boolean = false) : SaverScene() {
+    private val amount = SIZE_VALUES[prefs.getInt("amount", 1)]
+    private val withSound = prefs.getBoolean("sound", true)
+    private var sound: FireSound? = null
+    private var clock = 0.0           // seconds of animation
+    private var scale = 1f
+    private var areaX = 0f
+    private var areaY = 0f
+    private val sprites = makeSprites()
+    private val coalSprites = makeCoalSprites()
+    private val coals = List(140) {
+        val x = 195 + Random.nextFloat() * 430
+        Coal(x, bedTop(x) + 4 + Random.nextFloat() * (FLOOR - bedTop(x)), 4 + Random.nextFloat() * 7, Random.nextDouble() * 100)
+    }.sortedBy { it.y }
+    private val flames = ArrayList&lt;Flame&gt;()
+    private val sparks = ArrayList&lt;Spark&gt;()
+    private var emitted = 0f          // part of a flame not made yet, from the last frame
+
+    // The kit's drawImage does not add the light, so the sprites are drawn
+    // on the Android canvas with a paint of its own, in the mode ADD.
+    private val add = Paint().apply {
+        isFilterBitmap = true
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
+    private val box = RectF()
+
+    init {
+        // Start with a fire that burns from the start, not an empty hearth.
+        repeat(90) { update(1 / 60f, 0f) }
+    }
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        // All the fire is visible. It stands on the bottom of the canvas.
+        scale = min(w / FRAME_W, h / FRAME_H)
+        areaX = w / 2 - 400 * scale
+        areaY = h - (FRAME_Y + FRAME_H) * scale
+    }
+
+    override fun start() {
+        moving = true
+        if (withSound) sound = FireSound()
+    }
+
+    override fun stop() {
+        sound?.stop()
+        sound = null
+    }
+
+    // How strong the hot spot i is at the time t, from 0 to 1. The spots in
+    // the middle are stronger, so the fire is highest in the middle.
+    private fun spotStrength(i: Int, t: Double): Float {
+        val middle = 1 - abs(SPOTS[i] - 400) / 300
+        return ((0.2 + 0.8 * smooth(t * 0.7, i * 3.1 + 11)) * middle).toFloat()
+    }
+
+    // A new flame, at one of the hot spots. A strong spot makes more flames,
+    // and they live longer, so its tongue is higher.
+    private fun addFlame(t: Double) {
+        val weights = FloatArray(SPOTS.size) { spotStrength(it, t) }
+        var pick = Random.nextFloat() * weights.sum()
+        var i = 0
+        while (pick &gt; weights[i] &amp;&amp; i &lt; SPOTS.size - 1) pick -= weights[i++]
+        val x = SPOTS[i] + (smooth(t * 0.3, i + 20.0).toFloat() - 0.5f) * 30 + (Random.nextFloat() - 0.5f) * 28
+        flames += Flame(
+            x = x,
+            y = bedTop(x) + 2 + Random.nextFloat() * 8,
+            vy = -(80 + Random.nextFloat() * 60),
+            lift = 210 * (0.5f + weights[i]),
+            life = (0.5f + Random.nextFloat() * 0.5f) * (0.45f + 0.8f * weights[i]) * (0.75f + 0.25f * amount),
+            size = 11 + Random.nextFloat() * 11,
+            spot = i.toFloat(),
+        )
+    }
+
+    // A low flame, anywhere on the embers. Many of them make a line of fire
+    // along all the bed, under the tall tongues.
+    private fun addLowFlame() {
+        val x = 200 + Random.nextFloat() * 420
+        flames += Flame(
+            x = x,
+            y = bedTop(x) + 4 + Random.nextFloat() * 6,
+            vy = -(30 + Random.nextFloat() * 30),
+            lift = 60f,
+            life = 0.25f + Random.nextFloat() * 0.3f,
+            size = 10 + Random.nextFloat() * 6,
+            spot = x / 37,
+        )
+    }
+
+    private fun addSpark(x: Float, y: Float, fast: Boolean) {
+        val speed = if (fast) 120 + Random.nextFloat() * 160 else 50 + Random.nextFloat() * 70
+        val angle = -PI / 2 + (Random.nextDouble() - 0.5) * (if (fast) 1.4 else 0.6)
+        sparks += Spark(x, y, (cos(angle) * speed).toFloat(), (sin(angle) * speed).toFloat(),
+            0.8f + Random.nextFloat() * 1.6f, Random.nextFloat() * 10)
+    }
+
+    // A pop: a pocket of gas or water in the wood bursts. It throws sparks.
+    private fun pop() {
+        val x = 260 + Random.nextFloat() * 290
+        repeat(6 + Random.nextInt(10)) { addSpark(x, bedTop(x) + Random.nextFloat() * 10, true) }
+        sound?.crackle(0f, 0.5f + Random.nextFloat() * 0.3f, 0.15f, 0.06f)
+    }
+
+    override fun update(dt: Float, time: Float) {
+        clock += dt
+        val t = clock
+        // The wind in the chimney: all the flames lean a little together.
+        val wind = ((smooth(t * 0.4, 7.0) - 0.5) * 50).toFloat()
+
+        emitted += 420 * amount * dt
+        while (emitted &gt;= 1 &amp;&amp; flames.size &lt; 1200) {
+            if (Random.nextFloat() &lt; 0.35f) addLowFlame() else addFlame(t)
+            emitted--
+        }
+        for (f in flames) {
+            f.age += dt
+            f.vy -= f.lift * dt
+            // The flames of a spot sway together, and go a little to the middle
+            // as they rise. The sway is larger high in the flame.
+            val sway = sin(t * 2.6 + f.spot * 1.9).toFloat() * 30 * (f.age / f.life + 0.3f) + (400 - f.x) * 0.35f + wind
+            f.x += sway * dt
+            f.y += f.vy * dt
+        }
+        flames.removeAll { it.age &gt;= it.life }
+
+        for (s in sparks) {
+            s.age += dt
+            s.vy -= 30 * dt                             // the hot air takes them up
+            s.vx += sin(t * 5 + s.seed * 7).toFloat() * 90 * dt
+            s.vx *= 1 - 0.8f * dt                       // the air slows them
+            s.x += s.vx * dt
+            s.y += s.vy * dt
+        }
+        sparks.removeAll { it.age &gt;= it.life }
+
+        // Crackles: small and often, sometimes a few close together.
+        if (Random.nextFloat() &lt; 6 * amount * dt) {
+            val count = if (Random.nextFloat() &lt; 0.35f) 2 + Random.nextInt(3) else 1
+            repeat(count) { i -&gt;
+                sound?.crackle(i * (0.01f + Random.nextFloat() * 0.05f), 0.04f + Random.nextFloat() * Random.nextFloat() * 0.3f,
+                    Random.nextFloat(), 0.004f + Random.nextFloat() * 0.02f)
+            }
+            if (Random.nextFloat() &lt; 0.3f) {
+                val x = 300 + Random.nextFloat() * 220
+                addSpark(x, bedTop(x), false)
+            }
+        }
+        // Pops: louder and not often.
+        if (Random.nextFloat() &lt; 0.12f * amount * dt) pop()
+
+        // The roar follows the flicker of the fire.
+        sound?.roar = (0.18 + 0.22 * (glowAt(t) - 0.75) * 4).toFloat()
+    }
+
+    // --- Drawing ---------------------------------------------------------------
+
+    // The bricks of the back wall, dark with soot.
+    private fun drawWall(ctx: Ctx) {
+        ctx.fillStyle = "#0b0706"            // the mortar
+        ctx.fillRect(0, 0, w, h)
+        val bw = 64 * scale
+        val bh = 24 * scale
+        val gap = 3 * scale
+        var row = 0
+        var y = areaY + FLOOR * scale - bh
+        while (y &gt; -bh) {
+            var x = -bw + if (row % 2 == 1) bw / 2 else 0f
+            while (x &lt; w + bw) {
+                val v = 6 + hash(row * 31.7 + (x / bw).roundToInt() * 7.3) * 6
+                ctx.fillStyle = Color.rgb((v + 8).toInt(), (v * 0.62).toInt(), (v * 0.48).toInt())
+                ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, bh - gap)
+                x += bw
+            }
+            y -= bh
+            row++
+        }
+    }
+
+    // The bed of embers: a dark heap of coal and ash.
+    private fun drawBed(ctx: Ctx) {
+        val bed = ctx.createLinearGradient(0, FLOOR - 40, 0, FLOOR)
+        bed.addColorStop(0, "#2a0f06")
+        bed.addColorStop(1, "#1a0b07")
+        ctx.fillStyle = bed
+        ctx.beginPath()
+        ctx.moveTo(170, FLOOR + 2)
+        for (x in 175..645 step 10) ctx.lineTo(x, bedTop(x.toFloat()))
+        ctx.lineTo(650, FLOOR + 2)
+        ctx.closePath()
+        ctx.fill()
+    }
+
+    // Draw a sprite on the box x, y, w, h, added to the light under it.
+    private fun addSprite(canvas: Canvas, sprite: Bitmap, x: Float, y: Float, w: Float, h: Float, alpha: Float) {
+        add.alpha = (alpha * 255).roundToInt().coerceIn(0, 255)
+        box.set(x, y, x + w, y + h)
+        canvas.drawBitmap(sprite, null, box, add)
+    }
+
+    // The embers: spots of light on the bed, each with its own slow pulse.
+    private fun drawCoals(ctx: Ctx, t: Double) {
+        for (c in coals) {
+            val heat = smooth(t * 0.5 + c.seed, c.seed)     // 0 to 1: the sprites go from 0.2 to 1
+            addSprite(ctx.canvas, coalSprites[(heat * 15).roundToInt()], c.x - c.r, c.y - c.r * 0.7f, c.r * 2, c.r * 1.4f, 1f)
+        }
+    }
+
+    // The flames, added on top of each other. Where many overlap, the light
+    // adds up to yellow and white, as in the hot middle of a real fire.
+    private fun drawFlames(ctx: Ctx) {
+        for (f in flames) {
+            val a = f.age / f.life
+            // Wide and flat at the bottom, so the flames join in a line. Thinner and
+            // longer as they rise, so the tongues end in points.
+            val size = f.size * (1 - 0.75f * a)
+            val wide = 1.7f - a
+            val tall = 1.2f + 3.8f * a
+            val alpha = min(1f, a * 5) * (1 - a).pow(0.7f) * 0.42f
+            addSprite(ctx.canvas, sprites[min(15, (a * 16).toInt())], f.x - size * wide, f.y - size * tall / 2, size * 2 * wide, size * tall, alpha)
+        }
+    }
+
+    private fun drawSparks(ctx: Ctx) {
+        ctx.globalCompositeOperation = "lighter"
+        ctx.lineWidth = 1.8f
+        for (s in sparks) {
+            val a = s.age / s.life
+            val flicker = 0.6f + 0.4f * sin(s.age * 40 + s.seed * 9)
+            ctx.strokeStyle = Color.argb(((1 - a) * flicker * 255).roundToInt().coerceIn(0, 255), 255,
+                (210 - 120 * a).roundToInt(), (120 - 100 * a).roundToInt())
+            ctx.beginPath()
+            ctx.moveTo(s.x, s.y)
+            ctx.lineTo(s.x - s.vx * 0.025f, s.y - s.vy * 0.025f)   // a short trail
+            ctx.stroke()
+        }
+        ctx.globalCompositeOperation = "source-over"
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        val t = clock
+        val glow = glowAt(t).toFloat()
+        // The slow drift: a few pixels in a few minutes, only in the screensaver.
+        var x = areaX
+        var y = areaY
+        if (moving) {
+            x += (sin(t / 47) * w * 0.01).toFloat()
+            y += ((cos(t / 61) - 1) * h * 0.005).toFloat()
+        }
+        val fireX = x + 410 * scale
+        val fireY = y + 360 * scale
+
+        // The wall, lit by the fire. The gradient has the colors of the
+        // brightest glow, and the alpha makes it weaker. A color with an alpha
+        // that changes in each frame would fill the color cache of the kit.
+        drawWall(ctx)
+        ctx.globalCompositeOperation = "lighter"
+        ctx.globalAlpha = glow
+        val light = ctx.createRadialGradient(fireX, fireY, 0, fireX, fireY, 380 * scale)
+        light.addColorStop(0, "rgba(255, 120, 40, 0.4)")
+        light.addColorStop(0.45, "rgba(200, 70, 20, 0.1)")
+        light.addColorStop(1, "rgba(120, 30, 10, 0)")
+        ctx.fillStyle = light
+        ctx.fillRect(0, 0, w, h)
+        ctx.globalAlpha = 1
+        ctx.globalCompositeOperation = "source-over"
+
+        // The hearth under the fire, with ash.
+        val floorY = y + FLOOR * scale
+        val floor = ctx.createLinearGradient(0, floorY, 0, h)
+        floor.addColorStop(0, "#2a1f1a")
+        floor.addColorStop(1, "#0c0908")
+        ctx.fillStyle = floor
+        ctx.fillRect(0, floorY, w, h - floorY)
+
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(scale, scale)
+        drawBed(ctx)
+        drawCoals(ctx, t)
+        // A band of light along the top of the embers, where the flames start.
+        ctx.globalCompositeOperation = "lighter"
+        ctx.globalAlpha = glow
+        ctx.save()
+        ctx.translate(410, FLOOR - 32)
+        ctx.scale(1, 0.15f)
+        val band = ctx.createRadialGradient(0, 0, 0, 0, 0, 240)
+        band.addColorStop(0, "rgba(255, 170, 60, 0.55)")
+        band.addColorStop(1, "rgba(255, 80, 20, 0)")
+        ctx.fillStyle = band
+        ctx.fillRect(-240, -240, 480, 480)
+        ctx.restore()
+        ctx.globalAlpha = 1
+        ctx.globalCompositeOperation = "source-over"
+        drawFlames(ctx)
+        drawSparks(ctx)
+        ctx.restore()
+
+        // Darker at the top, where the light of the fire does not go.
+        val shade = ctx.createLinearGradient(0, 0, 0, h)
+        shade.addColorStop(0, "rgba(0, 0, 0, 0.55)")
+        shade.addColorStop(0.45, "rgba(0, 0, 0, 0)")
+        ctx.fillStyle = shade
+        ctx.fillRect(0, 0, w, h * 0.45f)
+    }
+}
+
+// --- The sound -----------------------------------------------------------------
+
+/**
+ * The sound of the fire, made while it plays, the same as in the web version:
+ * a roar of low noise, a soft hiss, and short clicks of noise for the
+ * crackles. A thread makes the samples, 256 at a time, and writes them to an
+ * AudioTrack. 16000 samples a second are sufficient for these sounds.
+ */
+class FireSound {
+    private val rate = 16000
+    // Two seconds of white noise, used again and again, as on the web.
+    private val noise = FloatArray(2 * rate) { Random.nextFloat() * 2 - 1 }
+    // The crackles that update asks for, until the thread takes them.
+    private val waiting = ConcurrentLinkedQueue&lt;Crackle&gt;()
+    @Volatile var roar = 0.3f            // the volume that the roar goes to
+    @Volatile private var stopping = false
+    private val track: AudioTrack
+
+    /** One crackle: a short click of noise through a high-pass filter, that dies away fast. */
+    private inner class Crackle(val delay: Float, val strength: Float, bright: Float, val length: Float) {
+        var start = 0L                    // the sample where it starts
+        var done = false
+        private val filter = Filter(Filter.HIGHPASS, 700 + bright * 3500)
+        private val speed = 0.7f + Random.nextFloat() * 0.8f   // a faster or slower copy of the noise
+        private var at = Random.nextFloat() * 1.9f * rate      // the place in the noise
+
+        fun next(n: Long): Float {
+            if (n &lt; start) return 0f
+            val t = (n - start).toFloat() / rate
+            if (t &gt; length) {
+                done = true
+                return 0f
+            }
+            // The noise between two samples, and the volume that falls from
+            // strength to 0.0005 in length seconds.
+            val i = at.toInt()
+            val v = noise[i % noise.size] + (noise[(i + 1) % noise.size] - noise[i % noise.size]) * (at - i)
+            at += speed
+            return filter.next(v.toDouble()).toFloat() * strength * (0.0005f / strength).pow(t / length)
+        }
+    }
+
+    // A track that plays the samples as the thread writes them, and the thread.
+    init {
+        val size = max(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), 4096)
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(size)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        track.play()
+        Thread({ run() }, "fire-sound").start()
+    }
+
+    /** A crackle, delay seconds from now. bright, from 0 to 1, makes it sharper. */
+    fun crackle(delay: Float, strength: Float, bright: Float, length: Float) {
+        waiting += Crackle(delay, strength, bright, length)
+    }
+
+    /** The fire fades out in 0.2 seconds, and then the thread stops. */
+    fun stop() {
+        stopping = true
+    }
+
+    private fun run() {
+        val block = ShortArray(256)
+        val low = Filter(Filter.LOWPASS, 380f)
+        val hiss = Filter(Filter.BANDPASS, 2600f)
+        val crackles = ArrayList&lt;Crackle&gt;()
+        // The roar goes to its new volume in about 0.15 seconds, as setTargetAtTime on the web.
+        val follow = 1 - exp(-1.0 / (0.15 * rate)).toFloat()
+        var roarNow = roar
+        var roarAt = Random.nextInt(noise.size)
+        var hissAt = Random.nextInt(noise.size)
+        var n = 0L                         // the samples made since the start
+        var fade = 1f
+        while (fade &gt; 0) {
+            while (true) {
+                val c = waiting.poll() ?: break
+                c.start = n + (c.delay * rate).toLong()
+                crackles += c
+            }
+            for (i in block.indices) {
+                roarNow += (roar - roarNow) * follow
+                var v = low.next(noise[roarAt].toDouble()).toFloat() * roarNow +
+                    hiss.next(noise[hissAt].toDouble()).toFloat() * 0.025f
+                roarAt = (roarAt + 1) % noise.size
+                hissAt = (hissAt + 1) % noise.size
+                for (c in crackles) v += c.next(n)
+                // The fire fades in over 1.5 seconds, to a volume of 0.7.
+                if (stopping) fade = max(0f, fade - 1f / (0.2f * rate))
+                val master = min(1f, n / (1.5f * rate)) * 0.7f * fade
+                block[i] = (max(-1f, min(1f, v * master)) * Short.MAX_VALUE).toInt().toShort()
+                n++
+            }
+            crackles.removeAll { it.done }
+            track.write(block, 0, block.size)
+        }
+        track.stop()
+        track.release()
+    }
+}
+
+/**
+ * A filter of the second order, as the BiquadFilterNode of the web. For the
+ * low-pass and high-pass filters, the web has a Q of 1 dB. For the band-pass
+ * filter, Q is 1.
+ */
+class Filter(type: Int, freq: Float, rate: Int = 16000) {
+    companion object {
+        const val LOWPASS = 0
+        const val HIGHPASS = 1
+        const val BANDPASS = 2
+    }
+
+    private val b0: Double
+    private val b1: Double
+    private val b2: Double
+    private val a1: Double
+    private val a2: Double
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    init {
+        val w = 2 * PI * freq / rate
+        val alpha = if (type == BANDPASS) sin(w) / 2 else sin(w) / (2 * 10.0.pow(1 / 20.0))
+        val a0 = 1 + alpha
+        when (type) {
+            BANDPASS -&gt; {
+                b0 = alpha / a0
+                b1 = 0.0
+                b2 = -alpha / a0
+            }
+            else -&gt; {
+                val k = if (type == HIGHPASS) (1 + cos(w)) / 2 else (1 - cos(w)) / 2
+                b0 = k / a0
+                b1 = (if (type == HIGHPASS) -2 * k else 2 * k) / a0
+                b2 = k / a0
+            }
+        }
+        a1 = -2 * cos(w) / a0
+        a2 = (1 - alpha) / a0
+    }
+
+    fun next(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add logs. They are dark shapes on the embers, with bright edges.</li>
+    <li>Add a setting for the color of the fire, for example a blue gas flame.</li>
+    <li>Make the fire burn down slowly over an hour, and then start again.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/fireplace/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/fireplace/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
