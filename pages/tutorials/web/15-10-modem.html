@@ -1,0 +1,1378 @@
+---
+layout: default
+title: Modem
+permalink: /tutorials/web/modem/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [javascript, screensaver, canvas, Fullscreen API, Screen Wake Lock API, modem, dial-up, 56k, V.90, AT commands, DTMF, FSK, Web Audio API, OscillatorNode, GainNode, BiquadFilterNode, AudioBufferSource, white noise, linearRampToValueAtTime, bezierCurveTo, roundRect, createRadialGradient, localStorage, display-mode]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Modem</h1>
+  <p>A screensaver shows a picture while you are away from the computer. This one is an old white dial-up modem. Before broadband, a modem connected the computer to the internet through the telephone line. It called a number, and the modem at the other end answered. Then the two modems tested the line with whistles and hiss, and you heard all of it from the speaker of the modem.</p>
+  <p>In this screensaver, the modem calls, connects and hangs up, again and again. The green lights on the front come on in the order of a real call. The sound follows a sound file of a real 56k modem.</p>
+  <p>The screensaver has the same start, stop and settings as <a href="/tutorials/web/sonar/">Sonar</a> and <a href="/tutorials/web/test-card/">Test Card</a>. These are the new parts:</p>
+  <ul><li>A time line. The lights, the text and the sound all follow the same clock.</li><li>A box in perspective, from a few points and curves.</li><li>Lights that blink at random, but always the same at the same time.</li><li>Many sounds on the time line of the Web Audio API. There are tones, touch-tones, data tones, noise through filters and a pattern that repeats.</li><li>Sound that starts again with the picture, at the start of each call.</li></ul>
+  <p><a href="/assets/tutorials/modem.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>modem.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The page has a small canvas for the preview, two settings and a button. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Modem&lt;/h1&gt;
+  &lt;canvas id="saverCanvas" width="400" height="300" aria-label="An old white dial-up modem with a row of green lights that come on and blink as it dials and connects"&gt;&lt;/canvas&gt;
+  &lt;div class="settings"&gt;
+    &lt;label class="check"&gt;&lt;input id="soundInput" type="checkbox" checked&gt; Sound&lt;/label&gt;
+    &lt;label class="check"&gt;&lt;input id="commandsInput" type="checkbox" checked&gt; Commands&lt;/label&gt;
+  &lt;/div&gt;
+  &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+  &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;About&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+      &lt;li&gt;An old dial-up modem calls the internet. You hear the dial tone, the number, and the whistles and hiss of two 56k modems that connect. Then the speaker goes quiet.&lt;/li&gt;
+      &lt;li&gt;The green lights come on in the order of a real call: MR modem ready, TR terminal ready, OH off hook when it dials, and CD carrier detect and HS high speed when it connects. RD and SD blink when data comes in and goes out.&lt;/li&gt;
+      &lt;li&gt;Sound plays the sounds while the screensaver is on. Set the volume low before you start. Commands shows what the computer and the modem write to each other.&lt;/li&gt;
+      &lt;li&gt;After a while the other end hangs up, the modem writes NO CARRIER, and it calls again.&lt;/li&gt;
+      &lt;li&gt;The picture moves a few pixels, very slowly, so it does not burn into the screen.&lt;/li&gt;
+      &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops. The settings are saved for the next time.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The CSS is the same as in <a href="/tutorials/web/test-card/">Test Card</a>. In fullscreen, the canvas fills the screen, and the mouse pointer is not visible.</p>
+
+  <h2>Step 2: The time line of a call</h2>
+  <p>One call takes 54 seconds. Then it starts again. These numbers give the time of each part, in seconds from the start of the call:</p>
+  <pre><code class="language-javascript">const CYCLE = 54;
+const DIAL = 2.8;        // the modem goes off hook, and the dial tone starts
+const DIGITS = 4.4;      // the number, in touch-tones
+const RING = 6.4;        // the other end rings
+const ANSWER = 8.0;      // the other modem answers with a high tone
+const AGREE = 9.1;       // the two modems agree on a standard
+const PROBE = 11.3;      // they test the line
+const TRAIN = 13.1;      // they train, a long hiss
+const DIGITAL = 20.2;    // they test the digital line: a metallic buzz
+const SETTLE = 22.9;     // a last hiss, as the modems settle
+const CONNECT = 26.1;    // connected: a click, and the speaker goes off
+const HANGUP = 49.0;     // the other end hangs up
+const NUMBER = "0812345678";</code></pre>
+  <p>The times from <code>ANSWER</code> to <code>CONNECT</code> come from a sound file of a real 56k modem. The code uses these names for the lights, the text and the sound. So all three stay together.</p>
+  <p>A modem has a row of lights on the front, each with a short name:</p>
+  <pre><code class="language-javascript">const LIGHTS = ["HS", "AA", "CD", "OH", "RD", "SD", "TR", "MR"];</code></pre>
+  <ul>
+  <li>MR, modem ready: the modem has power.</li>
+  <li>TR, terminal ready: the computer uses the modem.</li>
+  <li>OH, off hook: the modem has the line, as a telephone that you lift.</li>
+  <li>CD, carrier detect: the modem hears the other modem.</li>
+  <li>HS, high speed: the connection is fast.</li>
+  <li>SD and RD, send data and receive data. They blink when data goes out and comes in.</li>
+  <li>AA, auto answer: the modem answers calls. This modem only calls, so AA stays off.</li>
+</ul>
+  <p>The computer controls the modem with text commands. Each command starts with AT. These lines show the commands and the replies of the modem:</p>
+  <pre><code class="language-javascript">const LINES = [
+  { at: 1.2, text: "ATZ", typed: true },
+  { at: 1.9, text: "OK" },
+  { at: 2.2, text: "ATDT " + NUMBER, typed: true },
+  { at: CONNECT, text: "CONNECT 53333/V90" },
+  { at: HANGUP, text: "NO CARRIER" },
+];</code></pre>
+  <p><code>ATZ</code> resets the modem, and the modem replies <code>OK</code>. <code>ATDT</code> dials a number with touch-tones. <code>CONNECT</code> gives the speed. <code>NO CARRIER</code> means that the other end hung up.</p>
+
+  <h2>Step 3: The lights</h2>
+  <p>This function gives the lights that are on at the time <code>t</code> of the call:</p>
+  <pre><code class="language-javascript">function lightsAt(t) {
+  const on = { MR: true };
+  on.TR = t &gt;= 1.0;
+  on.OH = t &gt;= DIAL &amp;&amp; t &lt; HANGUP;
+  on.CD = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP;
+  on.HS = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP;
+  on.AA = false;
+  // Data to the modem: the commands, and the requests of the computer.
+  const sendCommand = (t &gt;= 1.2 &amp;&amp; t &lt; 1.5) || (t &gt;= 2.2 &amp;&amp; t &lt; 2.9);
+  const sendData = t &gt;= CONNECT + 0.5 &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 1, 0.3);
+  on.SD = sendCommand ? busy(t, 2, 0.8) : sendData;
+  // Data from the modem: its answers, and the pages that come in.
+  const reply = (t &gt;= 1.9 &amp;&amp; t &lt; 2.05) || (t &gt;= CONNECT &amp;&amp; t &lt; CONNECT + 0.3) || (t &gt;= HANGUP &amp;&amp; t &lt; HANGUP + 0.2);
+  const receive = t &gt;= CONNECT + 0.5 &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 3, 0.55);
+  on.RD = reply ? busy(t, 4, 0.8) : receive;
+  return on;
+}</code></pre>
+  <p>Most lights are on from one time to another time. For example, OH comes on when the modem dials, and goes off when the line hangs up. SD and RD blink with the commands, the replies and the data. These two functions make the blinks:</p>
+  <pre><code class="language-javascript">function hash(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}</code></pre>
+  <pre><code class="language-javascript">function busy(t, seed, density) {
+  return hash(Math.floor(t * 25) * 7.13 + seed) &lt; density;
+}</code></pre>
+<ol>
+  <li><code>hash</code> gives a number from 0 to 1 that looks random. But for the same <code>n</code>, it always gives the same number.</li>
+  <li><code>busy</code> cuts the time into steps of 40 ms, 25 steps each second. In each step, the light is on if the hash is less than <code>density</code>.</li>
+  <li>With a density of 0.55, RD is on in more steps than SD with 0.3. A computer receives more data than it sends.</li>
+</ol>
+  <p><code>Math.random</code> gives a new number in each frame. Then a light changes 60 times each second, and that is too fast for the eye. <code>busy</code> gives the same answer for all of a step.</p>
+
+  <h2>Step 4: The box</h2>
+  <p>The code draws the modem in points, on an area of 800 by 500. These are the four corners of the top:</p>
+  <pre><code class="language-javascript">const TOP = [[110, 300], [690, 300], [630, 150], [170, 150]];</code></pre>
+  <p>The back of the top is shorter than the front. So the top goes away from you, in perspective. This function gives a point on the top:</p>
+  <pre><code class="language-javascript">function onTop(u, v) {
+  const fx = TOP[0][0] + (TOP[1][0] - TOP[0][0]) * u;
+  const bx = TOP[3][0] + (TOP[2][0] - TOP[3][0]) * u;
+  return [fx + (bx - fx) * v, TOP[0][1] + (TOP[3][1] - TOP[0][1]) * v];
+}</code></pre>
+  <p><code>u</code> goes from 0 at the left to 1 at the right, and <code>v</code> goes from 0 at the front to 1 at the back. The function finds the point at <code>u</code> on the front edge and on the back edge. Then it finds the point at <code>v</code> between the two. This function draws the box:</p>
+  <pre><code class="language-javascript">function drawBody() {
+  // A soft shadow on the desk.
+  const shadow = ctx.createRadialGradient(400, 372, 20, 400, 372, 330);
+  shadow.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+  shadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = shadow;
+  ctx.beginPath();
+  ctx.ellipse(400, 372, 330, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // The base, a little darker, under the front.
+  ctx.fillStyle = "#bdb6a4";
+  ctx.beginPath();
+  ctx.roundRect(122, 355, 556, 18, 6);
+  ctx.fill();
+
+  // The front.
+  const front = ctx.createLinearGradient(0, 300, 0, 362);
+  front.addColorStop(0, "#efeadd");
+  front.addColorStop(1, "#d6cfbe");
+  ctx.fillStyle = front;
+  ctx.beginPath();
+  ctx.roundRect(110, 298, 580, 64, 10);
+  ctx.fill();
+
+  // The top: lighter at the back.
+  const top = ctx.createLinearGradient(0, 150, 0, 300);
+  top.addColorStop(0, "#f4f0e6");
+  top.addColorStop(1, "#e4ddcd");
+  ctx.fillStyle = top;
+  ctx.beginPath();
+  ctx.moveTo(TOP[0][0] + 6, TOP[0][1]);
+  ctx.lineTo(TOP[1][0] - 6, TOP[1][1]);
+  ctx.quadraticCurveTo(TOP[1][0], TOP[1][1], TOP[1][0] - 3, TOP[1][1] - 8);
+  ctx.lineTo(TOP[2][0] + 1, TOP[2][1] + 6);
+  ctx.quadraticCurveTo(TOP[2][0], TOP[2][1], TOP[2][0] - 8, TOP[2][1]);
+  ctx.lineTo(TOP[3][0] + 8, TOP[3][1]);
+  ctx.quadraticCurveTo(TOP[3][0], TOP[3][1], TOP[3][0] - 1, TOP[3][1] + 6);
+  ctx.lineTo(TOP[0][0] + 3, TOP[0][1] - 8);
+  ctx.quadraticCurveTo(TOP[0][0], TOP[0][1], TOP[0][0] + 6, TOP[0][1]);
+  ctx.fill();
+
+  // The raised lid on the right, with a curved edge.
+  ctx.fillStyle = "#f7f4ec";
+  ctx.beginPath();
+  ctx.moveTo(372, 152);
+  ctx.bezierCurveTo(318, 196, 300, 262, 336, 298);
+  ctx.lineTo(680, 298);
+  ctx.lineTo(624, 152);
+  ctx.closePath();
+  ctx.fill();
+  // A shadow along the curved edge, and light on the top of it.
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(90, 80, 60, 0.18)";
+  ctx.beginPath();
+  ctx.moveTo(369, 153);
+  ctx.bezierCurveTo(315, 197, 297, 262, 332, 298);
+  ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+  ctx.beginPath();
+  ctx.moveTo(374, 152);
+  ctx.bezierCurveTo(321, 196, 303, 262, 339, 298);
+  ctx.stroke();
+
+  // The air holes, in rows, smaller at the back.
+  for (let row = 0; row &lt; 4; row++) {
+    for (let col = 0; col &lt; 6; col++) {
+      const u = 0.07 + col * 0.045 + (row % 2) * 0.022;
+      const v = 0.2 + row * 0.15;
+      const [x, y] = onTop(u, v);
+      const size = 1 - v * 0.35;
+      ctx.fillStyle = "#9d9584";
+      ctx.beginPath();
+      ctx.ellipse(x, y, 4.2 * size, 2.2 * size, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // A bright line along the front edge of the top.
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(118, 300);
+  ctx.lineTo(682, 300);
+  ctx.stroke();
+
+  // The name of the model, at the right of the front.
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "right";
+  ctx.font = "bold 21px Helvetica, Arial, sans-serif";
+  ctx.fillStyle = "#48443b";
+  ctx.fillText("Faxmodem", 668, 336);
+  const width = ctx.measureText("Faxmodem").width;
+  ctx.fillStyle = "#c62a20";
+  ctx.fillText("56K ", 668 - width, 336);
+}</code></pre>
+<ol>
+  <li>A radial gradient in an ellipse makes a soft shadow on the desk.</li>
+  <li><code>roundRect</code> draws the base and the front, with round corners.</li>
+  <li>The top is the shape of the four corners. <code>quadraticCurveTo</code> makes each corner a little round.</li>
+  <li><code>bezierCurveTo</code> draws the curved edge of the lid. A dark line and a white line along the edge make it look raised.</li>
+  <li><code>onTop</code> puts the air holes in rows on the top. The holes at the back are smaller.</li>
+  <li><code>measureText</code> gives the width of "Faxmodem". Then the code writes "56K " in red before it.</li>
+</ol>
+
+  <h2>Step 5: The lights and the text</h2>
+  <p>This function draws the lights:</p>
+  <pre><code class="language-javascript">function drawLights(on) {
+  for (let i = 0; i &lt; LIGHTS.length; i++) {
+    const x = 150 + i * 34;
+    const name = LIGHTS[i];
+    ctx.fillStyle = "#6f6a5e";
+    ctx.font = "bold 10px Helvetica, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, x, 318);
+    // The window of the light: a small triangle.
+    ctx.fillStyle = on[name] ? "#7dff9a" : "#3d4038";
+    ctx.beginPath();
+    ctx.moveTo(x, 331);
+    ctx.lineTo(x + 6, 341);
+    ctx.lineTo(x - 6, 341);
+    ctx.closePath();
+    ctx.fill();
+    if (on[name]) {
+      const glow = ctx.createRadialGradient(x, 337, 0, x, 337, 16);
+      glow.addColorStop(0, "rgba(90, 255, 130, 0.55)");
+      glow.addColorStop(1, "rgba(90, 255, 130, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - 16, 321, 32, 32);
+    }
+  }
+}</code></pre>
+  <p>Each light is a small triangle under its name. A light that is on is light green, with a radial gradient round it for the glow. A light that is off is dark. This function draws the commands over the modem:</p>
+  <pre><code class="language-javascript">function drawLines(t) {
+  const shown = [];
+  for (const line of LINES) {
+    if (t &lt; line.at) continue;
+    const letters = line.typed ? Math.floor((t - line.at) * 14) : line.text.length;
+    shown.push(line.text.slice(0, letters));
+  }
+  ctx.font = '16px "DejaVu Sans Mono", Consolas, Menlo, monospace';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "rgba(110, 255, 150, 0.8)";
+  shown.slice(-5).forEach(function (text, i) {
+    ctx.fillText(text, 120, 30 + i * 22);
+  });
+}</code></pre>
+  <p>A line shows when its time comes. The computer types the commands at 14 letters each second. <code>slice(-5)</code> keeps only the last five lines.</p>
+
+  <h2>Step 6: Fit and draw</h2>
+  <p>This function fits the modem and the text to the canvas:</p>
+  <pre><code class="language-javascript">const FRAME = { x: 90, y: 10, w: 620, h: 390 };
+
+function makeScene() {
+  // In the screensaver the modem is a little smaller, so that it can move.
+  scale = Math.min(width / FRAME.w, height / FRAME.h) * (running ? 0.92 : 0.96);
+  areaX = (width - FRAME.w * scale) / 2 - FRAME.x * scale;
+  areaY = (height - FRAME.h * scale) / 2 - FRAME.y * scale;
+}</code></pre>
+  <p><code>FRAME</code> is the part of the area with the modem, its shadow and the text. <code>scale</code> is the smaller of the two scales, for the width and for the height. Then all the modem is visible. In the screensaver, the modem is 92% of its size, so it can move. This function draws a frame:</p>
+  <pre><code class="language-javascript">function draw(t) {
+  // A dark room, a little lighter round the modem.
+  const room = ctx.createRadialGradient(width / 2, height * 0.6, 0, width / 2, height * 0.6, Math.max(width, height) * 0.7);
+  room.addColorStop(0, "#2a2c31");
+  room.addColorStop(1, "#08090b");
+  ctx.fillStyle = room;
+  ctx.fillRect(0, 0, width, height);
+  // The slow drift: a few pixels in a few minutes, only in the screensaver.
+  let x = areaX, y = areaY;
+  if (running) {
+    x += Math.sin(t / 47) * width * 0.01;
+    y += Math.cos(t / 61) * height * 0.01;
+  }
+  const time = t % CYCLE;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  drawBody();
+  drawLights(lightsAt(time));
+  if (settings.commands) drawLines(time);
+  ctx.restore();
+}</code></pre>
+<ol>
+  <li>A radial gradient makes the room dark, a little lighter round the modem.</li>
+  <li>In the screensaver, the modem moves 1% of the screen, very slowly. Then it does not burn into the screen.</li>
+  <li><code>t % CYCLE</code> is the time in the call now. The lights and the text use this time.</li>
+</ol>
+
+  <h2>Step 7: Tones on a time line</h2>
+  <p>The Web Audio API has a clock, <code>audio.currentTime</code>, in seconds. The code can start and stop each sound at a time on this clock, also in the future. So the code puts all the sounds of one call on the clock at the start of the call. This function plays one or more tones together:</p>
+  <pre><code class="language-javascript">function tone(out, freqs, start, end, level) {
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + 0.01);
+  gain.gain.setValueAtTime(level, end - 0.01);
+  gain.gain.linearRampToValueAtTime(0, end);
+  gain.connect(out);
+  for (const f of freqs) {
+    const oscillator = audio.createOscillator();
+    oscillator.frequency.value = f;
+    oscillator.connect(gain);
+    oscillator.start(start);
+    oscillator.stop(end);
+  }
+  return gain;
+}</code></pre>
+<ol>
+  <li>A gain node sets the volume of the tones. It goes up in 10 ms at the start, and down in 10 ms at the end. A sound that starts or stops at full volume makes a click.</li>
+  <li>Each frequency has an oscillator. All the oscillators go to the same gain node.</li>
+  <li><code>start</code> and <code>stop</code> on the oscillator give the times on the clock.</li>
+</ol>
+  <p>A touch-tone key plays two tones together. One tone is for its row, and one tone is for its column. This function gives the two tones of a key:</p>
+  <pre><code class="language-javascript">const DTMF_ROWS = [697, 770, 852, 941];
+const DTMF_COLUMNS = [1209, 1336, 1477];
+const KEYS = ["123", "456", "789", "*0#"];
+
+function dtmf(key) {
+  for (let r = 0; r &lt; KEYS.length; r++) {
+    const c = KEYS[r].indexOf(key);
+    if (c &gt;= 0) return [DTMF_ROWS[r], DTMF_COLUMNS[c]];
+  }
+  return [];
+}</code></pre>
+  <p>For example, the key 5 is in the row 770 Hz and the column 1336 Hz.</p>
+
+  <h2>Step 8: The start of the call</h2>
+  <p>This is the start of the function that plays a call:</p>
+  <pre><code class="language-javascript">function playCall() {
+  stopCall();
+  if (!running || !settings.sound) return;
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) return;
+  audio = audio || new AudioContext();
+  audio.resume();
+  // The call may start a little late: the lights are already at clock % CYCLE.
+  const t0 = audio.currentTime - (clock % CYCLE);
+  call = audio.createGain();
+  call.gain.value = 0.5;
+  call.connect(audio.destination);</code></pre>
+<ol>
+  <li><code>stopCall</code> stops the sounds of the last call, if they play.</li>
+  <li>The browser makes one <code>AudioContext</code>, at the first call, and then uses it again.</li>
+  <li><code>t0</code> is the time of the start of the call on the audio clock. The call can start a little after the lights. For this reason, the code subtracts the time of the call now.</li>
+  <li>All the sounds of the call go to one gain node, <code>call</code>. To stop the call, the code sets this gain to 0.</li>
+</ol>
+  <p>These are the sounds of the telephone:</p>
+  <pre><code class="language-javascript">// The dial tone: 350 and 440 Hz together.
+tone(call, [350, 440], t0 + DIAL, t0 + DIGITS - 0.2, 0.25);
+// The number: each key is two tones for 0.1 seconds.
+for (let i = 0; i &lt; NUMBER.length; i++) {
+  const start = t0 + DIGITS + i * 0.17;
+  tone(call, dtmf(NUMBER[i]), start, start + 0.1, 0.25);
+}
+// One ring at the other end: 440 and 480 Hz.
+tone(call, [440, 480], t0 + RING, t0 + RING + 1.2, 0.15);</code></pre>
+  <p>The dial tone is 350 Hz and 440 Hz together. Each key of the number plays for 0.1 seconds, with 0.07 seconds of silence after it. The ring at the other end is 440 Hz and 480 Hz.</p>
+
+  <h2>Step 9: The answer and the data tones</h2>
+  <p>The other modem answers with a tone of 2100 Hz. On a real line, this tone stops the echo cancellers of the telephone network. A change of volume 15 times a second shows the network that a fast modem calls:</p>
+  <pre><code class="language-javascript">// The answer: 2100 Hz, which gets louder and softer 15 times a second.
+const answer = tone(call, [2100], t0 + ANSWER, t0 + ANSWER + 2.1, 0.1);
+const wobble = audio.createOscillator();
+wobble.frequency.value = 15;
+const depth = audio.createGain();
+depth.gain.value = 0.02;
+wobble.connect(depth).connect(answer.gain);
+wobble.start(t0 + ANSWER);
+wobble.stop(t0 + ANSWER + 2.1);</code></pre>
+  <p>A second oscillator, <code>wobble</code>, goes through a small gain node to the gain of the tone. So the volume goes up and down 15 times a second. This function sends data as tones:</p>
+  <pre><code class="language-javascript">function fsk(out, low, high, start, end, level) {
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + 0.01);
+  gain.gain.setValueAtTime(level, end - 0.01);
+  gain.gain.linearRampToValueAtTime(0, end);
+  gain.connect(out);
+  const oscillator = audio.createOscillator();
+  for (let t = start; t &lt; end; t += 1 / 300) {
+    oscillator.frequency.setValueAtTime(Math.random() &lt; 0.5 ? low : high, t);
+  }
+  oscillator.connect(gain);
+  oscillator.start(start);
+  oscillator.stop(end);
+}</code></pre>
+  <p>This is FSK. One tone is a 0 and another tone is a 1. Each bit takes 1/300 of a second. <code>setValueAtTime</code> changes the frequency at each bit. The bits are random, but they sound like real data. The two modems send a list of their standards, at the same time:</p>
+  <pre><code class="language-javascript">// The calling modem sends its list of standards, and the answering modem
+// answers at the same time, in a higher pair of tones.
+fsk(call, 980, 1180, t0 + AGREE, t0 + PROBE - 0.1, 0.4);
+fsk(call, 1650, 1850, t0 + AGREE + 1.0, t0 + PROBE - 0.1, 0.3);</code></pre>
+  <p>The modem that calls uses 980 Hz and 1180 Hz. The modem that answers uses higher tones, 1650 Hz and 1850 Hz. So the two modems can hear each other at the same time.</p>
+
+  <h2>Step 10: The line test</h2>
+  <p>Next, the modems test the line. This function gives the tones of the test:</p>
+  <pre><code class="language-javascript">function probeTones() {
+  const freqs = [];
+  for (let f = 150; f &lt;= 3750; f += 150) {
+    if (![900, 1200, 1800, 2400].includes(f)) freqs.push(f);
+  }
+  return freqs;
+}</code></pre>
+  <p>The test plays all the multiples of 150 Hz together. The modem measures how well the line carries each tone. Four tones are not in the test, because the modems use them for other signals. This code plays the test:</p>
+  <pre><code class="language-javascript">// The line test: two tones, many tones in two bursts, and two tones again.
+tone(call, [1800, 2400], t0 + PROBE, t0 + PROBE + 0.25, 0.4);
+tone(call, probeTones(), t0 + PROBE + 0.3, t0 + PROBE + 0.75, 0.07);
+tone(call, probeTones(), t0 + PROBE + 0.8, t0 + PROBE + 1.3, 0.05);
+tone(call, [1800, 2400], t0 + PROBE + 1.3, t0 + PROBE + 1.7, 0.4);</code></pre>
+
+  <h2>Step 11: Noise and hiss</h2>
+  <p>After the test, the modems train. They send data at full speed, and to the ear, it is a loud hiss. This function makes white noise:</p>
+  <pre><code class="language-javascript">function noise(start, end) {
+  const buffer = audio.createBuffer(1, 16000, 16000);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i &lt; data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.start(start);
+  source.stop(end);
+  return source;
+}</code></pre>
+  <p>White noise is random samples from -1 to 1. A buffer holds one second of noise. The source plays it again and again, with <code>loop</code>.</p>
+  <p>The buffer has 16000 samples each second, and the browser changes them to the sample rate of the computer. Noise spreads its power over all the frequencies up to half the sample rate. With a fixed rate, the hiss has the same volume on all computers. This function changes the noise to the hiss of a telephone line:</p>
+  <pre><code class="language-javascript">function hiss(out, start, end, level, endLevel, low, high) {
+  const lowCut = audio.createBiquadFilter();
+  lowCut.type = "highpass";
+  lowCut.frequency.value = low;
+  const highCut = audio.createBiquadFilter();
+  highCut.type = "lowpass";
+  highCut.frequency.value = high;
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + 0.04);
+  gain.gain.linearRampToValueAtTime(endLevel, end - 0.04);
+  gain.gain.linearRampToValueAtTime(0, end);
+  gain.connect(out);
+  noise(start, end).connect(lowCut).connect(highCut).connect(gain);
+}</code></pre>
+<ol>
+  <li>A <code>highpass</code> filter removes the frequencies under <code>low</code>.</li>
+  <li>A <code>lowpass</code> filter removes the frequencies over <code>high</code>. A telephone line carries only from about 300 Hz to 3400 Hz.</li>
+  <li><code>linearRampToValueAtTime</code> changes the volume slowly from <code>level</code> to <code>endLevel</code>. So the hiss can fade.</li>
+</ol>
+  <p><code>connect</code> returns the node that it connects to. For this reason, one line can connect the noise, the two filters and the gain.</p>
+
+  <h2>Step 12: The digital test</h2>
+  <p>A 56k modem uses the digital part of the telephone network. That part sends 8000 numbers each second. The modem tests it with a short pattern, again and again. This function makes that sound:</p>
+  <pre><code class="language-javascript">function digitalTest(out, start, end, level) {
+  const buffer = audio.createBuffer(1, 126, 8000);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i &lt; data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  const highCut = audio.createBiquadFilter();
+  highCut.type = "lowpass";
+  highCut.frequency.value = 3400;
+  source.connect(highCut).connect(envelope(out, start, end, level));
+  source.start(start);
+  source.stop(end);
+}</code></pre>
+<ol>
+  <li>The buffer has 126 samples at 8000 samples each second. The browser changes that to the sample rate of the computer.</li>
+  <li>The samples are random, as noise. But the source plays the same short buffer in a loop.</li>
+  <li>A sound that repeats 63.5 times each second has tones at all the multiples of 63.5 Hz. To the ear, it is a metallic buzz.</li>
+</ol>
+  <p>This function makes a gain that goes up at the start and down at the end:</p>
+  <pre><code class="language-javascript">function envelope(out, start, end, level) {
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + 0.04);
+  gain.gain.setValueAtTime(level, end - 0.04);
+  gain.gain.linearRampToValueAtTime(0, end);
+  gain.connect(out);
+  return gain;
+}</code></pre>
+
+  <h2>Step 13: The end of the call</h2>
+  <p>These are the last sounds of the handshake:</p>
+  <pre><code class="language-javascript">// The training: a loud burst, then two long parts of hiss.
+hiss(call, t0 + TRAIN, t0 + TRAIN + 0.7, 0.55, 0.55, 100, 4000);
+hiss(call, t0 + TRAIN + 0.7, t0 + TRAIN + 2.9, 0.33, 0.33, 200, 3500);
+hiss(call, t0 + TRAIN + 2.9, t0 + DIGITAL, 0.33, 0.3, 80, 3800);
+// The test of the digital line, a short tone, and a short gap.
+digitalTest(call, t0 + DIGITAL, t0 + DIGITAL + 2.2, 0.17);
+tone(call, [1334], t0 + DIGITAL + 2.2, t0 + DIGITAL + 2.5, 0.15);
+// The last hiss fades. Then the speaker goes off with a click.
+hiss(call, t0 + SETTLE, t0 + CONNECT - 0.05, 0.37, 0.12, 150, 3600);
+click(call, t0 + CONNECT - 0.05);</code></pre>
+<ol>
+  <li>The modems train. First there is a loud burst, and then two long parts of hiss. Each part has different filters, as in the sound file.</li>
+  <li>The digital test, and then a short tone of 1334 Hz.</li>
+  <li>A last hiss that fades. If the sound stops suddenly, the call sounds incomplete.</li>
+  <li>The modem connects, and the computer turns off the speaker. This function makes its click:</li>
+</ol>
+  <pre><code class="language-javascript">function click(out, at) {
+  noise(at, at + 0.012).connect(envelope(out, at, at + 0.012, 0.6));
+}</code></pre>
+  <p>This function stops the call:</p>
+  <pre><code class="language-javascript">function stopCall() {
+  if (!call) return;
+  const node = call;
+  node.gain.setValueAtTime(node.gain.value, audio.currentTime);
+  node.gain.linearRampToValueAtTime(0, audio.currentTime + 0.05);
+  setTimeout(function () { node.disconnect(); }, 100);
+  call = null;
+}</code></pre>
+  <p>The gain goes to 0 in 50 ms, so there is no click. After 100 ms, <code>disconnect</code> removes the call from the speakers. The sounds that are on the clock for later do not play.</p>
+
+  <h2>Step 14: Start and stop</h2>
+  <p>The loop, the start, the stop, the wake lock and the settings are the same as in <a href="/tutorials/web/test-card/">Test Card</a>. This function starts a new call with the clock:</p>
+  <pre><code class="language-javascript">function update(dt) {
+  // A new call: the sound starts again with the lights.
+  if (clock % CYCLE &lt; dt) playCall();
+}</code></pre>
+  <p>At the start of each call, <code>clock % CYCLE</code> is less than the time of one frame. Then <code>update</code> calls <code>playCall</code>, and the sound starts again with the lights. <code>startSaver</code> sets <code>clock</code> to 0 and calls <code>playCall</code>. <code>stopSaver</code> calls <code>stopCall</code>.</p>
+  <p>A browser plays sound only after a click or a key. The click on Start screensaver is that click.</p>
+
+  <h2>Step 15: Test it</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the modem, its lights and the commands are visible.</li>
+    <li>Look at the lights for one call. Make sure that MR and TR come on first, then OH. Make sure that CD and HS come on with CONNECT.</li>
+    <li>Set the volume of the computer low. Start the screensaver. Make sure that you hear the dial tone, the number, the ring and the handshake.</li>
+    <li>Make sure that the sound stops when CONNECT shows, and that it stops when you move the mouse.</li>
+    <li>Clear Commands, and start the screensaver. Make sure that the text is not visible.</li>
+    <li>Wait for NO CARRIER. Make sure that OH, CD and HS go off, and that a new call starts after a few seconds.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>modem.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Modem&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The preview. In fullscreen the same canvas fills the screen. */
+    canvas {
+        display: block;
+        width: 420px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        background-color: #000000;
+    }
+
+    canvas:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    /* Browsers without fullscreen for a canvas, like Safari on an iPhone:
+       the canvas covers the window instead. */
+    canvas.full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100vw;
+        height: 100vh !important;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    .settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 10px 18px;
+        margin: 16px 0 12px;
+        color: #333333;
+    }
+
+    .settings label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .keys {
+        margin: 12px 0 0;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the canvas, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- About -------------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    .settings label.check {
+        gap: 4px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Modem&lt;/h1&gt;
+    &lt;canvas id="saverCanvas" width="400" height="300" aria-label="An old white dial-up modem with a row of green lights that come on and blink as it dials and connects"&gt;&lt;/canvas&gt;
+    &lt;div class="settings"&gt;
+      &lt;label class="check"&gt;&lt;input id="soundInput" type="checkbox" checked&gt; Sound&lt;/label&gt;
+      &lt;label class="check"&gt;&lt;input id="commandsInput" type="checkbox" checked&gt; Commands&lt;/label&gt;
+    &lt;/div&gt;
+    &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+    &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;About&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+        &lt;li&gt;An old dial-up modem calls the internet. You hear the dial tone, the number, and the whistles and hiss of two 56k modems that connect. Then the speaker goes quiet.&lt;/li&gt;
+        &lt;li&gt;The green lights come on in the order of a real call: MR modem ready, TR terminal ready, OH off hook when it dials, and CD carrier detect and HS high speed when it connects. RD and SD blink when data comes in and goes out.&lt;/li&gt;
+        &lt;li&gt;Sound plays the sounds while the screensaver is on. Set the volume low before you start. Commands shows what the computer and the modem write to each other.&lt;/li&gt;
+        &lt;li&gt;After a while the other end hangs up, the modem writes NO CARRIER, and it calls again.&lt;/li&gt;
+        &lt;li&gt;The picture moves a few pixels, very slowly, so it does not burn into the screen.&lt;/li&gt;
+        &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops. The settings are saved for the next time.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Modem: a screensaver. An old white dial-up modem on a desk. It dials, you
+     * hear the sounds of a 56k modem that connects, and the green lights on the
+     * front come on and blink in the order of a real call. Then the line hangs
+     * up, and after a short time the modem dials again.
+     *
+     * The lights are those of the classic modems: HS high speed, AA auto answer,
+     * CD carrier detect, OH off hook, RD receive data, SD send data, TR terminal
+     * ready and MR modem ready.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SETTINGS_KEY = "modem-settings";
+
+    const canvas = document.getElementById("saverCanvas");
+    const ctx = canvas.getContext("2d");
+    const soundInput = document.getElementById("soundInput");
+    const commandsInput = document.getElementById("commandsInput");
+    const startButton = document.getElementById("startButton");
+
+    let width = 400;          // the size of the canvas in CSS pixels
+    let height = 300;
+    let settings = loadSettings();
+    let lastTime = null;
+    let clock = 0;            // seconds of animation
+    let running = false;      // true while the screensaver fills the screen
+    let startedAt = 0;
+    let firstMouse = null;
+    let wakeLock = null;
+
+    function loadSettings() {
+      const fallback = { sound: true, commands: true };
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        return Object.assign(fallback, saved || {});
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        // Private windows can block storage. The screensaver works without it.
+      }
+    }
+
+    function showSettings() {
+      soundInput.checked = settings.sound;
+      commandsInput.checked = settings.commands;
+    }
+
+    // --- Size ----------------------------------------------------------------
+
+    // The canvas has as many pixels as the screen shows, times the pixel ratio
+    // of the screen, so it is sharp. The code draws in CSS pixels.
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      if (running) {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = canvas.clientWidth || 400;
+        height = Math.round(width * 0.75);
+      }
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      if (!running) canvas.style.height = height + "px";
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      makeScene();
+    }
+
+    // --- The call --------------------------------------------------------------
+
+    // One call, from the start to the hang-up, in seconds. Then it starts again.
+    // From ANSWER on, the times follow a recording of a real 56k modem.
+    const CYCLE = 54;
+    const DIAL = 2.8;        // the modem goes off hook, and the dial tone starts
+    const DIGITS = 4.4;      // the number, in touch-tones
+    const RING = 6.4;        // the other end rings
+    const ANSWER = 8.0;      // the other modem answers with a high tone
+    const AGREE = 9.1;       // the two modems agree on a standard
+    const PROBE = 11.3;      // they test the line
+    const TRAIN = 13.1;      // they train, a long hiss
+    const DIGITAL = 20.2;    // they test the digital line: a metallic buzz
+    const SETTLE = 22.9;     // a last hiss, as the modems settle
+    const CONNECT = 26.1;    // connected: a click, and the speaker goes off
+    const HANGUP = 49.0;     // the other end hangs up
+    const NUMBER = "0812345678";
+
+    // The lights on the front, from the left. All are green.
+    const LIGHTS = ["HS", "AA", "CD", "OH", "RD", "SD", "TR", "MR"];
+
+    // What the computer and the modem write, and when.
+    const LINES = [
+      { at: 1.2, text: "ATZ", typed: true },
+      { at: 1.9, text: "OK" },
+      { at: 2.2, text: "ATDT " + NUMBER, typed: true },
+      { at: CONNECT, text: "CONNECT 53333/V90" },
+      { at: HANGUP, text: "NO CARRIER" },
+    ];
+
+    // A random number from 0 to 1 that is always the same for the same n.
+    function hash(n) {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    }
+
+    // A light that blinks with data: on in some of the 40 ms steps.
+    function busy(t, seed, density) {
+      return hash(Math.floor(t * 25) * 7.13 + seed) &lt; density;
+    }
+
+    // Which lights are on at time t of the call.
+    function lightsAt(t) {
+      const on = { MR: true };
+      on.TR = t &gt;= 1.0;
+      on.OH = t &gt;= DIAL &amp;&amp; t &lt; HANGUP;
+      on.CD = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP;
+      on.HS = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP;
+      on.AA = false;
+      // Data to the modem: the commands, and the requests of the computer.
+      const sendCommand = (t &gt;= 1.2 &amp;&amp; t &lt; 1.5) || (t &gt;= 2.2 &amp;&amp; t &lt; 2.9);
+      const sendData = t &gt;= CONNECT + 0.5 &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 1, 0.3);
+      on.SD = sendCommand ? busy(t, 2, 0.8) : sendData;
+      // Data from the modem: its answers, and the pages that come in.
+      const reply = (t &gt;= 1.9 &amp;&amp; t &lt; 2.05) || (t &gt;= CONNECT &amp;&amp; t &lt; CONNECT + 0.3) || (t &gt;= HANGUP &amp;&amp; t &lt; HANGUP + 0.2);
+      const receive = t &gt;= CONNECT + 0.5 &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 3, 0.55);
+      on.RD = reply ? busy(t, 4, 0.8) : receive;
+      return on;
+    }
+
+    // --- The modem ---------------------------------------------------------------
+
+    // The modem is drawn in points, on an area of 800 by 500, and scaled to the
+    // canvas.
+    // The corners of the top: front left, front right, back right, back left.
+    const TOP = [[110, 300], [690, 300], [630, 150], [170, 150]];
+
+    let scale = 1;
+    let areaX = 0, areaY = 0;
+
+    // A point on the top, from u (0 left, 1 right) and v (0 front, 1 back).
+    function onTop(u, v) {
+      const fx = TOP[0][0] + (TOP[1][0] - TOP[0][0]) * u;
+      const bx = TOP[3][0] + (TOP[2][0] - TOP[3][0]) * u;
+      return [fx + (bx - fx) * v, TOP[0][1] + (TOP[3][1] - TOP[0][1]) * v];
+    }
+
+    function drawBody() {
+      // A soft shadow on the desk.
+      const shadow = ctx.createRadialGradient(400, 372, 20, 400, 372, 330);
+      shadow.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+      shadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = shadow;
+      ctx.beginPath();
+      ctx.ellipse(400, 372, 330, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // The base, a little darker, under the front.
+      ctx.fillStyle = "#bdb6a4";
+      ctx.beginPath();
+      ctx.roundRect(122, 355, 556, 18, 6);
+      ctx.fill();
+
+      // The front.
+      const front = ctx.createLinearGradient(0, 300, 0, 362);
+      front.addColorStop(0, "#efeadd");
+      front.addColorStop(1, "#d6cfbe");
+      ctx.fillStyle = front;
+      ctx.beginPath();
+      ctx.roundRect(110, 298, 580, 64, 10);
+      ctx.fill();
+
+      // The top: lighter at the back.
+      const top = ctx.createLinearGradient(0, 150, 0, 300);
+      top.addColorStop(0, "#f4f0e6");
+      top.addColorStop(1, "#e4ddcd");
+      ctx.fillStyle = top;
+      ctx.beginPath();
+      ctx.moveTo(TOP[0][0] + 6, TOP[0][1]);
+      ctx.lineTo(TOP[1][0] - 6, TOP[1][1]);
+      ctx.quadraticCurveTo(TOP[1][0], TOP[1][1], TOP[1][0] - 3, TOP[1][1] - 8);
+      ctx.lineTo(TOP[2][0] + 1, TOP[2][1] + 6);
+      ctx.quadraticCurveTo(TOP[2][0], TOP[2][1], TOP[2][0] - 8, TOP[2][1]);
+      ctx.lineTo(TOP[3][0] + 8, TOP[3][1]);
+      ctx.quadraticCurveTo(TOP[3][0], TOP[3][1], TOP[3][0] - 1, TOP[3][1] + 6);
+      ctx.lineTo(TOP[0][0] + 3, TOP[0][1] - 8);
+      ctx.quadraticCurveTo(TOP[0][0], TOP[0][1], TOP[0][0] + 6, TOP[0][1]);
+      ctx.fill();
+
+      // The raised lid on the right, with a curved edge.
+      ctx.fillStyle = "#f7f4ec";
+      ctx.beginPath();
+      ctx.moveTo(372, 152);
+      ctx.bezierCurveTo(318, 196, 300, 262, 336, 298);
+      ctx.lineTo(680, 298);
+      ctx.lineTo(624, 152);
+      ctx.closePath();
+      ctx.fill();
+      // A shadow along the curved edge, and light on the top of it.
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(90, 80, 60, 0.18)";
+      ctx.beginPath();
+      ctx.moveTo(369, 153);
+      ctx.bezierCurveTo(315, 197, 297, 262, 332, 298);
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.beginPath();
+      ctx.moveTo(374, 152);
+      ctx.bezierCurveTo(321, 196, 303, 262, 339, 298);
+      ctx.stroke();
+
+      // The air holes, in rows, smaller at the back.
+      for (let row = 0; row &lt; 4; row++) {
+        for (let col = 0; col &lt; 6; col++) {
+          const u = 0.07 + col * 0.045 + (row % 2) * 0.022;
+          const v = 0.2 + row * 0.15;
+          const [x, y] = onTop(u, v);
+          const size = 1 - v * 0.35;
+          ctx.fillStyle = "#9d9584";
+          ctx.beginPath();
+          ctx.ellipse(x, y, 4.2 * size, 2.2 * size, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // A bright line along the front edge of the top.
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(118, 300);
+      ctx.lineTo(682, 300);
+      ctx.stroke();
+
+      // The name of the model, at the right of the front.
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "right";
+      ctx.font = "bold 21px Helvetica, Arial, sans-serif";
+      ctx.fillStyle = "#48443b";
+      ctx.fillText("Faxmodem", 668, 336);
+      const width = ctx.measureText("Faxmodem").width;
+      ctx.fillStyle = "#c62a20";
+      ctx.fillText("56K ", 668 - width, 336);
+    }
+
+    // The lights, with their names over them. A light that is on glows.
+    function drawLights(on) {
+      for (let i = 0; i &lt; LIGHTS.length; i++) {
+        const x = 150 + i * 34;
+        const name = LIGHTS[i];
+        ctx.fillStyle = "#6f6a5e";
+        ctx.font = "bold 10px Helvetica, Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(name, x, 318);
+        // The window of the light: a small triangle.
+        ctx.fillStyle = on[name] ? "#7dff9a" : "#3d4038";
+        ctx.beginPath();
+        ctx.moveTo(x, 331);
+        ctx.lineTo(x + 6, 341);
+        ctx.lineTo(x - 6, 341);
+        ctx.closePath();
+        ctx.fill();
+        if (on[name]) {
+          const glow = ctx.createRadialGradient(x, 337, 0, x, 337, 16);
+          glow.addColorStop(0, "rgba(90, 255, 130, 0.55)");
+          glow.addColorStop(1, "rgba(90, 255, 130, 0)");
+          ctx.fillStyle = glow;
+          ctx.fillRect(x - 16, 321, 32, 32);
+        }
+      }
+    }
+
+    // The lines of the terminal, over the modem. A command is typed, a few
+    // letters at a time.
+    function drawLines(t) {
+      const shown = [];
+      for (const line of LINES) {
+        if (t &lt; line.at) continue;
+        const letters = line.typed ? Math.floor((t - line.at) * 14) : line.text.length;
+        shown.push(line.text.slice(0, letters));
+      }
+      ctx.font = '16px "DejaVu Sans Mono", Consolas, Menlo, monospace';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "rgba(110, 255, 150, 0.8)";
+      shown.slice(-5).forEach(function (text, i) {
+        ctx.fillText(text, 120, 30 + i * 22);
+      });
+    }
+
+    // The part of the area with the modem, its shadow and the commands. The
+    // code fits this part to the canvas.
+    const FRAME = { x: 90, y: 10, w: 620, h: 390 };
+
+    function makeScene() {
+      // In the screensaver the modem is a little smaller, so that it can move.
+      scale = Math.min(width / FRAME.w, height / FRAME.h) * (running ? 0.92 : 0.96);
+      areaX = (width - FRAME.w * scale) / 2 - FRAME.x * scale;
+      areaY = (height - FRAME.h * scale) / 2 - FRAME.y * scale;
+    }
+
+    function update(dt) {
+      // A new call: the sound starts again with the lights.
+      if (clock % CYCLE &lt; dt) playCall();
+    }
+
+    function draw(t) {
+      // A dark room, a little lighter round the modem.
+      const room = ctx.createRadialGradient(width / 2, height * 0.6, 0, width / 2, height * 0.6, Math.max(width, height) * 0.7);
+      room.addColorStop(0, "#2a2c31");
+      room.addColorStop(1, "#08090b");
+      ctx.fillStyle = room;
+      ctx.fillRect(0, 0, width, height);
+      // The slow drift: a few pixels in a few minutes, only in the screensaver.
+      let x = areaX, y = areaY;
+      if (running) {
+        x += Math.sin(t / 47) * width * 0.01;
+        y += Math.cos(t / 61) * height * 0.01;
+      }
+      const time = t % CYCLE;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      drawBody();
+      drawLights(lightsAt(time));
+      if (settings.commands) drawLines(time);
+      ctx.restore();
+    }
+
+    // --- The sound ---------------------------------------------------------------
+
+    // The Web Audio API makes all the sounds of the call, with no files. The
+    // code puts the sounds of one call on the time line of the AudioContext.
+    let audio = null;
+    let call = null;        // the gain node of the call that plays now
+
+    // A tone of one or more frequencies, from the time start to the time end.
+    function tone(out, freqs, start, end, level) {
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.01);
+      gain.gain.setValueAtTime(level, end - 0.01);
+      gain.gain.linearRampToValueAtTime(0, end);
+      gain.connect(out);
+      for (const f of freqs) {
+        const oscillator = audio.createOscillator();
+        oscillator.frequency.value = f;
+        oscillator.connect(gain);
+        oscillator.start(start);
+        oscillator.stop(end);
+      }
+      return gain;
+    }
+
+    // The two frequencies of each touch-tone key: a row and a column.
+    const DTMF_ROWS = [697, 770, 852, 941];
+    const DTMF_COLUMNS = [1209, 1336, 1477];
+    const KEYS = ["123", "456", "789", "*0#"];
+
+    function dtmf(key) {
+      for (let r = 0; r &lt; KEYS.length; r++) {
+        const c = KEYS[r].indexOf(key);
+        if (c &gt;= 0) return [DTMF_ROWS[r], DTMF_COLUMNS[c]];
+      }
+      return [];
+    }
+
+    // Data sent as two tones, one for 0 and one for 1, 300 bits a second. The
+    // tone jumps between them, at random, as the bits of a message.
+    function fsk(out, low, high, start, end, level) {
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.01);
+      gain.gain.setValueAtTime(level, end - 0.01);
+      gain.gain.linearRampToValueAtTime(0, end);
+      gain.connect(out);
+      const oscillator = audio.createOscillator();
+      for (let t = start; t &lt; end; t += 1 / 300) {
+        oscillator.frequency.setValueAtTime(Math.random() &lt; 0.5 ? low : high, t);
+      }
+      oscillator.connect(gain);
+      oscillator.start(start);
+      oscillator.stop(end);
+    }
+
+    // One second of white noise, played in a loop. The buffer has 16000 samples
+    // a second on all computers. Then the hiss has the same volume everywhere.
+    function noise(start, end) {
+      const buffer = audio.createBuffer(1, 16000, 16000);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i &lt; data.length; i++) data[i] = Math.random() * 2 - 1;
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.start(start);
+      source.stop(end);
+      return source;
+    }
+
+    // A gain that comes up at start, and goes down at end.
+    function envelope(out, start, end, level) {
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.04);
+      gain.gain.setValueAtTime(level, end - 0.04);
+      gain.gain.linearRampToValueAtTime(0, end);
+      gain.connect(out);
+      return gain;
+    }
+
+    // White noise through a filter, from the low to the high frequency: the
+    // hiss of the training. The level goes from level to endLevel.
+    function hiss(out, start, end, level, endLevel, low, high) {
+      const lowCut = audio.createBiquadFilter();
+      lowCut.type = "highpass";
+      lowCut.frequency.value = low;
+      const highCut = audio.createBiquadFilter();
+      highCut.type = "lowpass";
+      highCut.frequency.value = high;
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.04);
+      gain.gain.linearRampToValueAtTime(endLevel, end - 0.04);
+      gain.gain.linearRampToValueAtTime(0, end);
+      gain.connect(out);
+      noise(start, end).connect(lowCut).connect(highCut).connect(gain);
+    }
+
+    // The test of the digital line: a short random pattern, played again and
+    // again. The pattern is 126 samples long at 8000 samples a second, as on the
+    // digital telephone network. A sound that repeats 63.5 times a second has
+    // tones at all the multiples of 63.5 Hz, and sounds metallic.
+    function digitalTest(out, start, end, level) {
+      const buffer = audio.createBuffer(1, 126, 8000);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i &lt; data.length; i++) data[i] = Math.random() * 2 - 1;
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      const highCut = audio.createBiquadFilter();
+      highCut.type = "lowpass";
+      highCut.frequency.value = 3400;
+      source.connect(highCut).connect(envelope(out, start, end, level));
+      source.start(start);
+      source.stop(end);
+    }
+
+    // The tones of the line test: all the multiples of 150 Hz up to 3750 Hz,
+    // but not 900, 1200, 1800 and 2400 Hz.
+    function probeTones() {
+      const freqs = [];
+      for (let f = 150; f &lt;= 3750; f += 150) {
+        if (![900, 1200, 1800, 2400].includes(f)) freqs.push(f);
+      }
+      return freqs;
+    }
+
+    // The click of the speaker, when it goes off.
+    function click(out, at) {
+      noise(at, at + 0.012).connect(envelope(out, at, at + 0.012, 0.6));
+    }
+
+    // All the sounds of one call, from now.
+    function playCall() {
+      stopCall();
+      if (!running || !settings.sound) return;
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      audio = audio || new AudioContext();
+      audio.resume();
+      // The call may start a little late: the lights are already at clock % CYCLE.
+      const t0 = audio.currentTime - (clock % CYCLE);
+      call = audio.createGain();
+      call.gain.value = 0.5;
+      call.connect(audio.destination);
+      // The dial tone: 350 and 440 Hz together.
+      tone(call, [350, 440], t0 + DIAL, t0 + DIGITS - 0.2, 0.25);
+      // The number: each key is two tones for 0.1 seconds.
+      for (let i = 0; i &lt; NUMBER.length; i++) {
+        const start = t0 + DIGITS + i * 0.17;
+        tone(call, dtmf(NUMBER[i]), start, start + 0.1, 0.25);
+      }
+      // One ring at the other end: 440 and 480 Hz.
+      tone(call, [440, 480], t0 + RING, t0 + RING + 1.2, 0.15);
+      // The answer: 2100 Hz, which gets louder and softer 15 times a second.
+      const answer = tone(call, [2100], t0 + ANSWER, t0 + ANSWER + 2.1, 0.1);
+      const wobble = audio.createOscillator();
+      wobble.frequency.value = 15;
+      const depth = audio.createGain();
+      depth.gain.value = 0.02;
+      wobble.connect(depth).connect(answer.gain);
+      wobble.start(t0 + ANSWER);
+      wobble.stop(t0 + ANSWER + 2.1);
+      // The calling modem sends its list of standards, and the answering modem
+      // answers at the same time, in a higher pair of tones.
+      fsk(call, 980, 1180, t0 + AGREE, t0 + PROBE - 0.1, 0.4);
+      fsk(call, 1650, 1850, t0 + AGREE + 1.0, t0 + PROBE - 0.1, 0.3);
+      // The line test: two tones, many tones in two bursts, and two tones again.
+      tone(call, [1800, 2400], t0 + PROBE, t0 + PROBE + 0.25, 0.4);
+      tone(call, probeTones(), t0 + PROBE + 0.3, t0 + PROBE + 0.75, 0.07);
+      tone(call, probeTones(), t0 + PROBE + 0.8, t0 + PROBE + 1.3, 0.05);
+      tone(call, [1800, 2400], t0 + PROBE + 1.3, t0 + PROBE + 1.7, 0.4);
+      // The training: a loud burst, then two long parts of hiss.
+      hiss(call, t0 + TRAIN, t0 + TRAIN + 0.7, 0.55, 0.55, 100, 4000);
+      hiss(call, t0 + TRAIN + 0.7, t0 + TRAIN + 2.9, 0.33, 0.33, 200, 3500);
+      hiss(call, t0 + TRAIN + 2.9, t0 + DIGITAL, 0.33, 0.3, 80, 3800);
+      // The test of the digital line, a short tone, and a short gap.
+      digitalTest(call, t0 + DIGITAL, t0 + DIGITAL + 2.2, 0.17);
+      tone(call, [1334], t0 + DIGITAL + 2.2, t0 + DIGITAL + 2.5, 0.15);
+      // The last hiss fades. Then the speaker goes off with a click.
+      hiss(call, t0 + SETTLE, t0 + CONNECT - 0.05, 0.37, 0.12, 150, 3600);
+      click(call, t0 + CONNECT - 0.05);
+    }
+
+    function stopCall() {
+      if (!call) return;
+      const node = call;
+      node.gain.setValueAtTime(node.gain.value, audio.currentTime);
+      node.gain.linearRampToValueAtTime(0, audio.currentTime + 0.05);
+      setTimeout(function () { node.disconnect(); }, 100);
+      call = null;
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    function frame(now) {
+      if (lastTime === null) lastTime = now;
+      // After a hidden tab, don't jump far: at most a quarter of a second.
+      const dt = Math.min((now - lastTime) / 1000, 0.25);
+      lastTime = now;
+      clock += dt;
+      update(dt);
+      draw(clock);
+      requestAnimationFrame(frame);
+    }
+
+    // --- The screensaver -----------------------------------------------------
+
+    async function startSaver() {
+      running = true;
+      clock = 0;              // a new call, from the start
+
+      startedAt = performance.now();
+      firstMouse = null;
+      if (canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+        } catch (e) {
+          canvas.classList.add("full");   // no fullscreen: cover the window instead
+        }
+      } else {
+        canvas.classList.add("full");
+      }
+      resize();
+      playCall();
+      // Keep the screen on, where the browser can.
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        wakeLock = null;
+      }
+    }
+
+    function stopSaver() {
+      if (!running) return;
+      running = false;
+      canvas.classList.remove("full");
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release().catch(function () {});
+      wakeLock = null;
+      stopCall();
+      resize();
+    }
+
+    // The first half second is for the click on Start and the change to
+    // fullscreen. After that, any key, click, tap or real mouse movement stops it.
+    function wakeUp(event) {
+      if (!running || performance.now() - startedAt &lt; 500) return;
+      if (event.type === "mousemove") {
+        if (!firstMouse) {
+          firstMouse = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+      }
+      if (event.type === "keydown") event.preventDefault();
+      stopSaver();
+    }
+
+    // --- Events --------------------------------------------------------------
+
+    soundInput.addEventListener("change", function () {
+      settings.sound = soundInput.checked;
+      saveSettings();
+    });
+
+    commandsInput.addEventListener("change", function () {
+      settings.commands = commandsInput.checked;
+      saveSettings();
+    });
+
+    startButton.addEventListener("click", startSaver);
+
+    for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+      document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+    }
+
+    // The user can also leave fullscreen with Esc, which the browser handles.
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+    });
+
+    window.addEventListener("resize", resize);
+
+    // The wake lock goes when the tab is hidden. Ask again when it comes back.
+    document.addEventListener("visibilitychange", async function () {
+      if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+        } catch (e) {
+          wakeLock = null;
+        }
+      }
+    });
+
+    showSettings();
+    resize();
+    requestAnimationFrame(frame);
+
+    // Installed as an app that opens on the whole screen: start at once. A
+    // browser only gives fullscreen after a click, so this covers the window.
+    // A browser can also keep the sound quiet until a click.
+    if (window.matchMedia("(display-mode: fullscreen)").matches) startSaver();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a setting for the telephone number.</li>
+    <li>Make an old 14.4k modem. It does not have the digital test, and its handshake is shorter.</li>
+    <li>Make the line busy on some calls. Play the busy tone, 480 Hz and 620 Hz, and show BUSY.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>As an app, an old phone or tablet can show the modem all the time. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes. In <code>_data/pwa.yml</code>, <code>display: fullscreen</code> opens the app with no status bar. Then the last line of the code starts the screensaver immediately. The browser does not play the sound before a click.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>
