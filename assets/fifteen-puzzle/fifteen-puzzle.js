@@ -40,7 +40,7 @@ function isSolved() {
 }
 
 // The places next to a place: above, below, left and right.
-function neighbours(place) {
+function neighbors(place) {
   const row = Math.floor(place / SIZE);
   const col = place % SIZE;
   const list = [];
@@ -65,7 +65,7 @@ function shuffle() {
     let previous = -1;
     for (let i = 0; i < SHUFFLE_MOVES; i++) {
       const empty = board.indexOf(0);
-      const choices = neighbours(empty).filter(function (place) { return place !== previous; });
+      const choices = neighbors(empty).filter(function (place) { return place !== previous; });
       const place = choices[Math.floor(Math.random() * choices.length)];
       swapWithEmpty(place);
       previous = empty;          // the tile is now where the empty slot was
@@ -76,7 +76,7 @@ function shuffle() {
 // --- Moves -----------------------------------------------------------------
 
 function move(place) {
-  if (solved || !neighbours(board.indexOf(0)).includes(place)) return;
+  if (solved || !neighbors(board.indexOf(0)).includes(place)) return;
   swapWithEmpty(place);
   moves++;
   render();
@@ -148,7 +148,7 @@ function makeTiles() {
 }
 
 function render() {
-  const movable = neighbours(board.indexOf(0));
+  const movable = neighbors(board.indexOf(0));
   board.forEach(function (n, place) {
     if (n === 0) return;
     const button = buttons[n];

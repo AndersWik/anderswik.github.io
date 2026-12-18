@@ -27,7 +27,7 @@ SPEC = {
         """),
         ("Step 3: The neighbors of a place", """
             <p>A tile can move only when it is next to the empty slot, above, below, left or right. The row is the place divided by 4, and the column is the remainder. A place in the top row has no place above it. This function gives the neighbors of a place:</p>
-            <pre><code class="language-javascript">{{fn:neighbours}}</code></pre>
+            <pre><code class="language-javascript">{{fn:neighbors}}</code></pre>
         """),
         ("Step 4: A puzzle that you can always solve", """
             <p>If you put the 15 tiles in a random order, you cannot solve half of the puzzles. For example, you cannot change only the 14 and the 15 of a solved puzzle. For this reason, the game does not use a random order. It starts in order, and makes 100 random moves, as a player does. Each move can go back, so you can solve each puzzle. This function shuffles the board:</p>

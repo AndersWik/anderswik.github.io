@@ -25,7 +25,7 @@ SPEC = {
 
 {{fn:cellY}}</code></pre>
             <p>The six neighbors are two in the same row, two above and two below. In an odd row, add 1 to the columns of the cells above and below. This function gives the neighbors of a cell:</p>
-            <pre><code class="language-javascript">{{fn:neighbours}}</code></pre>
+            <pre><code class="language-javascript">{{fn:neighbors}}</code></pre>
         """),
         ("Step 3: A new level", """
             <p>A level is rows of random pieces. A random board has few groups, so a piece often copies the type of the piece at its left or above it. Each level has more rows and more types. From level 3, some pieces are rocks. This function makes a level:</p>

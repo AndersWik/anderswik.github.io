@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "cluster-pop-96757ad29d";
+const CACHE = "cluster-pop-0208c0bbd0";
 
 const FILES = [
     "/assets/cluster-pop/app.html",

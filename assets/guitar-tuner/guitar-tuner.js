@@ -29,7 +29,7 @@ const HOLD = 1500;                    // ms the last note stays on the screen af
 
 let audio = null;       // the AudioContext
 let stream = null;      // the microphone
-let analyser = null;
+let analyzer = null;
 let samples = null;     // the latest sound, as numbers from -1 to 1
 let listening = false;
 let recent = [];        // the last few pitches found, to calm the needle
@@ -235,10 +235,10 @@ async function start() {
         return;
     }
     audio = audio || new AudioContext();
-    analyser = audio.createAnalyser();
-    analyser.fftSize = 4096;   // about 0.09 seconds of sound: more than two waves of the low E
-    audio.createMediaStreamSource(stream).connect(analyser);
-    samples = new Float32Array(analyser.fftSize);
+    analyzer = audio.createAnalyser();
+    analyzer.fftSize = 4096;   // about 0.09 seconds of sound: more than two waves of the low E
+    audio.createMediaStreamSource(stream).connect(analyzer);
+    samples = new Float32Array(analyzer.fftSize);
     listening = true;
     recent = [];
     startButton.textContent = "Stop";
@@ -264,7 +264,7 @@ function listen() {
     if (!listening) {
         return;
     }
-    analyser.getFloatTimeDomainData(samples);
+    analyzer.getFloatTimeDomainData(samples);
     const frequency = detectPitch(samples, audio.sampleRate);
     if (frequency !== null) {
         lastHeard = performance.now();

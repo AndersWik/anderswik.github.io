@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "guitar-tuner-9cbda036bb";
+const CACHE = "guitar-tuner-8c9e74a544";
 
 const FILES = [
     "/assets/guitar-tuner/app.html",
