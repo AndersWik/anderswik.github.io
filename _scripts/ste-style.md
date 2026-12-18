@@ -69,12 +69,13 @@ of the apps and ports) uses American spelling, as ASD-STE100 permits:
 | defence, licence (noun) | defense, license |
 | maths, programme, catalogue | math, program, catalog |
 
-Names in the code are American too (`neighbors()`, `GRAY`, `analyzer`). These
-stay as they are: names that others gave (`createAnalyser` and `AnalyserNode` of
-the Web Audio API), saved settings and stored values (`"cancelled"` in the
-history of Make Request), CSS color names (`grey`, `lightgrey`) and CSS class
-names (`.maths`), URLs, and program names (Calibre, Ardour). Words in data, such as the word list of Wordsmith, and
-copied text, such as the man pages, stay too.
+Names in the code are American too (`neighbors()`, `GRAY`, `analyzer`), and so
+are saved settings and stored values (`"canceled"` in the history of Make
+Request). These stay as they are: names that others gave (`createAnalyser` and
+`AnalyserNode` of the Web Audio API), CSS color names (`grey`, `lightgrey`) and
+CSS class names (`.maths`), URLs, proper names (Earl Grey, Greyhound) and
+program names (Calibre, Ardour). Words in data, such as the word list of
+Wordsmith, and copied text, such as the man pages, stay too.
 
 ## Where the text is
 
