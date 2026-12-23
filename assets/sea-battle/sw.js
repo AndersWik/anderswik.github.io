@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sea-battle-1130292e82";
+const CACHE = "sea-battle-c7dcc10e92";
 
 const FILES = [
     "/assets/sea-battle/app.html",
     "/assets/sea-battle/images/apple-touch-icon.png",
+    "/assets/sea-battle/images/favicon.svg",
     "/assets/sea-battle/images/icon-192.png",
     "/assets/sea-battle/images/icon-512.png",
     "/assets/sea-battle/images/icon-maskable-512.png",
     "/assets/sea-battle/manifest.webmanifest",
     "/assets/sea-battle/sea-battle.css",
     "/assets/sea-battle/sea-battle.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

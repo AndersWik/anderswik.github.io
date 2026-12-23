@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "unix-timestamp-convertor-74b695e5ff";
+const CACHE = "unix-timestamp-convertor-e9c0d39008";
 
 const FILES = [
     "/assets/unix-timestamp-convertor/app.html",

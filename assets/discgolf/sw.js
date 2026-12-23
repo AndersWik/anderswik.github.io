@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "discgolf-cefc2bb9c2";
+const CACHE = "discgolf-bbecbd9166";
 
 const FILES = [
     "/assets/discgolf/app.html",
     "/assets/discgolf/discgolf.css",
     "/assets/discgolf/discgolf.js",
     "/assets/discgolf/images/apple-touch-icon.png",
+    "/assets/discgolf/images/favicon.svg",
     "/assets/discgolf/images/icon-192.png",
     "/assets/discgolf/images/icon-512.png",
     "/assets/discgolf/images/icon-maskable-512.png",

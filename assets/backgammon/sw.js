@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "backgammon-e258c0d554";
+const CACHE = "backgammon-3004d344d5";
 
 const FILES = [
     "/assets/backgammon/app.html",
     "/assets/backgammon/backgammon.css",
     "/assets/backgammon/backgammon.js",
     "/assets/backgammon/images/apple-touch-icon.png",
+    "/assets/backgammon/images/favicon.svg",
     "/assets/backgammon/images/icon-192.png",
     "/assets/backgammon/images/icon-512.png",
     "/assets/backgammon/images/icon-maskable-512.png",
     "/assets/backgammon/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

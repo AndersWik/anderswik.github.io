@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "hnefatafl-f727e0115b";
+const CACHE = "hnefatafl-30c3ca081d";
 
 const FILES = [
     "/assets/hnefatafl/app.html",
     "/assets/hnefatafl/hnefatafl.css",
     "/assets/hnefatafl/hnefatafl.js",
     "/assets/hnefatafl/images/apple-touch-icon.png",
+    "/assets/hnefatafl/images/favicon.svg",
     "/assets/hnefatafl/images/icon-192.png",
     "/assets/hnefatafl/images/icon-512.png",
     "/assets/hnefatafl/images/icon-maskable-512.png",
     "/assets/hnefatafl/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

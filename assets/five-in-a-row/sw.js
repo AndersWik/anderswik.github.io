@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "five-in-a-row-e5da39aa5e";
+const CACHE = "five-in-a-row-a5ef216fbd";
 
 const FILES = [
     "/assets/five-in-a-row/app.html",
     "/assets/five-in-a-row/five-in-a-row.css",
     "/assets/five-in-a-row/five-in-a-row.js",
     "/assets/five-in-a-row/images/apple-touch-icon.png",
+    "/assets/five-in-a-row/images/favicon.svg",
     "/assets/five-in-a-row/images/icon-192.png",
     "/assets/five-in-a-row/images/icon-512.png",
     "/assets/five-in-a-row/images/icon-maskable-512.png",
     "/assets/five-in-a-row/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

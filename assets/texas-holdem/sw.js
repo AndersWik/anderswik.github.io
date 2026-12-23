@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "texas-holdem-281be41c40";
+const CACHE = "texas-holdem-95f90ea7c6";
 
 const FILES = [
     "/assets/texas-holdem/app.html",
     "/assets/texas-holdem/images/apple-touch-icon.png",
+    "/assets/texas-holdem/images/favicon.svg",
     "/assets/texas-holdem/images/icon-192.png",
     "/assets/texas-holdem/images/icon-512.png",
     "/assets/texas-holdem/images/icon-maskable-512.png",
     "/assets/texas-holdem/manifest.webmanifest",
     "/assets/texas-holdem/texas-holdem.css",
     "/assets/texas-holdem/texas-holdem.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

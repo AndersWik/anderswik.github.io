@@ -5,23 +5,23 @@ SPEC = {
     "page": "pages/tools/checklist.html",
     "chapter": "01", "chapter_title": "Everyday",
     "keywords": ["javascript", "checklist", "todo", "list", "localStorage", "JSON", "JSON.stringify", "JSON.parse", "createElement", "textContent", "innerHTML", "form", "submit", "preventDefault", "blur", "splice", "filter"],
-    "open": "<a href=\"/assets/tutorials/checklist.html\">Open the finished page</a>",
+    "open": "<a href=\"/assets/tutorials/checklist.html\">Open the complete page</a>",
     "keep_finished": True,
     "intro": [
-        "We build a checklist: add items, tick them off, delete them, and clear the ones that are done. The list is saved in the browser, so it is still there when you come back.",
-        "The new ideas are saving data with <code>localStorage</code>, and building the list from the state with <code>createElement</code>.",
+        "This tutorial makes a checklist. You can add items, mark them as done, delete them, and remove all the items that you did. The browser keeps the list, so the list is there when you open the page again.",
+        "The new subjects are data that the browser keeps with <code>localStorage</code>, and a list made from the state with <code>createElement</code>.",
     ],
     "steps": [
         ("The state", """
-            <p>The whole checklist is one list of objects:</p>
+            <p>All the checklist is one list of objects:</p>
             <pre><code class="language-javascript">let items = [
                 { text: "Buy milk", done: true },
                 { text: "Water the plants", done: false }
             ];</code></pre>
-            <p>Like the <a href="/tutorials/web/calculator/">calculator</a>, every action changes the state and then one function, <code>render()</code>, draws the page from it. Here every action also saves the state.</p>
+            <p>This is the same as in the <a href="/tutorials/web/calculator/">calculator</a>. Each action changes the state. Then one function, <code>render()</code>, makes the page from the state. Here, each action also saves the state.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>checklist.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>.</p>
+            <p>Make <code>checklist.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Checklist&lt;/h1&gt;
 
             &lt;div class="card"&gt;
@@ -42,11 +42,11 @@ SPEC = {
                 &lt;button type="button" id="clear"&gt;Clear done&lt;/button&gt;
               &lt;/div&gt;
             &lt;/div&gt;</code></pre>
-            <p>The <code>&lt;ul&gt;</code> starts empty. JavaScript fills it. The <code>hidden</code> attribute hides an element, and in JavaScript <code>element.hidden = true</code> or <code>false</code> hides or shows it. We add <code>[hidden] { display: none !important; }</code> to the CSS, so that a <code>display: flex</code> rule can't make a hidden element show up again.</p>
-            <p>The text field is inside a <code>&lt;form&gt;</code>. Then pressing Enter in it <em>submits</em> the form, and we don't have to listen for the Enter key ourselves.</p>
+            <p>At the start, the <code>&lt;ul&gt;</code> is empty. JavaScript fills it. The <code>hidden</code> attribute hides an element. In JavaScript, <code>element.hidden = true</code> hides the element, and <code>false</code> shows it. Add <code>[hidden] { display: none !important; }</code> to the CSS. Then a <code>display: flex</code> rule cannot show a hidden element again.</p>
+            <p>The text field is in a <code>&lt;form&gt;</code>. When you push Enter in the field, the browser <em>submits</em> the form. The code does not have to listen for the Enter key.</p>
         """),
         ("Step 2: Save and load", """
-            <p><code>localStorage</code> keeps text in the browser, also after a reload or a restart. It belongs to the site, so other sites can't read it. It can only store text, so we turn the list into JSON text first:</p>
+            <p><code>localStorage</code> keeps text in the browser, also after a reload or a restart. It is for one site only, so other sites cannot read it. It can keep only text, so the code first changes the list into JSON text. These functions save and load the list:</p>
             <pre><code class="language-javascript">const STORAGE_KEY = "checklist-items";
 
             function save() {
@@ -63,10 +63,11 @@ SPEC = {
             }
 
             let items = load();</code></pre>
-            <p><code>JSON.stringify</code> turns the list into text like <code>[{"text":"Buy milk","done":true}]</code>, and <code>JSON.parse</code> turns it back. The first time, nothing is saved and <code>getItem</code> gives <code>null</code>. <code>JSON.parse(null)</code> is <code>null</code>, which is not an array, so we start with <code>[]</code>. If the saved text is broken, <code>JSON.parse</code> throws an error, and <code>try</code> / <code>catch</code> gives an empty list then too, instead of a page that doesn't work.</p>
+            <p><code>JSON.stringify</code> changes the list into text, for example <code>[{"text":"Buy milk","done":true}]</code>. <code>JSON.parse</code> changes the text back into a list. The first time, there is no saved text, and <code>getItem</code> gives <code>null</code>. <code>JSON.parse(null)</code> is <code>null</code>, which is not an array, so the list starts as <code>[]</code>.</p>
+            <p>If the saved text has an error, <code>JSON.parse</code> throws an error. Then <code>try</code> and <code>catch</code> also give an empty list, and the page continues to work.</p>
         """),
         ("Step 3: Build one item", """
-            <p>Each item becomes an <code>&lt;li&gt;</code> with a checkbox, the text and a delete button. <code>document.createElement</code> makes a new element, and <code>append</code> puts elements inside another:</p>
+            <p>Each item becomes an <code>&lt;li&gt;</code> with a checkbox, the text and a delete button. <code>document.createElement</code> makes a new element. <code>append</code> puts elements into an element. This function makes one item:</p>
             <pre><code class="language-javascript">function makeItem(item, index) {
                 const li = document.createElement("li");
                 if (item.done) {
@@ -94,10 +95,11 @@ SPEC = {
                 li.append(label, deleteButton);
                 return li;
             }</code></pre>
-            <p>The checkbox is inside the <code>&lt;label&gt;</code>, so a click on the text ticks the box too.</p>
-            <p><strong>Why <code>textContent</code> and not <code>innerHTML</code>?</strong> It would be shorter to write <code>li.innerHTML = "&lt;span&gt;" + item.text + "&lt;/span&gt;"</code>. But then a user who types <code>&lt;b&gt;today&lt;/b&gt;</code> gets bold text, and worse, <code>&lt;img src=x onerror=alert(1)&gt;</code> would run code. <code>textContent</code> always shows the text exactly as typed. Use it whenever you show text that a user wrote.</p>
+            <p>The checkbox is in the <code>&lt;label&gt;</code>, so a click on the text also marks the box.</p>
+            <p><strong>Why <code>textContent</code> and not <code>innerHTML</code>?</strong> The code <code>li.innerHTML = "&lt;span&gt;" + item.text + "&lt;/span&gt;"</code> is shorter. But then, if a user types <code>&lt;b&gt;today&lt;/b&gt;</code>, the text is bold. It is worse with <code>&lt;img src=x onerror=alert(1)&gt;</code>, because that text runs code. <code>textContent</code> always shows the text as the user typed it. Use it for all text that a user writes.</p>
         """),
         ("Step 4: Draw the list", """
+            <p>This function makes the list from the state:</p>
             <pre><code class="language-javascript">function render() {
                 list.textContent = "";   // remove the old items
                 items.forEach(function (item, index) {
@@ -114,10 +116,11 @@ SPEC = {
             function showEmpty() {
                 empty.hidden = items.length &gt; 0 || !form.hidden;
             }</code></pre>
-            <p>Setting <code>textContent</code> to <code>""</code> removes everything inside the list. Then we build it again from the state. Building the whole list every time is simple and fast enough for a list of a few hundred items.</p>
-            <p><code>filter</code> makes a new list with only the items where the function returns <code>true</code>, so <code>.length</code> of it is the number of items that are done.</p>
+            <p>When <code>textContent</code> is <code>""</code>, the list becomes empty. Then the code makes the list again from the state. To make all the list each time is simple. It is also sufficiently fast for a list of some hundred items.</p>
+            <p><code>filter</code> makes a new list with only the items for which the function gives <code>true</code>. The <code>.length</code> of that list is the number of items that you did.</p>
         """),
         ("Step 5: The actions", """
+            <p>These functions are the actions:</p>
             <pre><code class="language-javascript">function add(text) {
                 items.push({ text: text, done: false });
                 save();
@@ -141,10 +144,10 @@ SPEC = {
                 save();
                 render();
             }</code></pre>
-            <p>Every action is the same three steps: change the state, save, draw. <code>!</code> turns <code>true</code> into <code>false</code> and back.</p>
+            <p>Each action has the same three steps. It changes the state, saves it, and draws the list. <code>!</code> changes <code>true</code> into <code>false</code>, and <code>false</code> into <code>true</code>.</p>
         """),
         ("Step 6: The text field", """
-            <p>"Add an item" hides itself and shows the text field. Enter adds the item and keeps the field open for the next one. Escape closes it:</p>
+            <p>"Add an item" hides itself and shows the text field. Enter adds the item and keeps the field open for the next item. Escape closes the field. This is the code for the text field:</p>
             <pre><code class="language-javascript">function openForm() {
                 addButton.hidden = true;
                 form.hidden = false;
@@ -181,30 +184,31 @@ SPEC = {
                     closeForm();
                 }
             });</code></pre>
-            <p>A form normally sends its data to a server and loads a new page. <code>event.preventDefault()</code> stops that. <code>trim()</code> removes spaces at the start and end, so an item of only spaces is not added.</p>
-            <p><code>blur</code> happens when the field loses focus, for example when you click somewhere else. Then an empty field closes by itself.</p>
-            <p><strong>A bug to avoid.</strong> Notice that <code>openForm</code> and <code>closeForm</code> call <code>showEmpty()</code> and not <code>render()</code>. Say the field is open and empty, and you click a checkbox. The browser first sends <code>blur</code> to the field, and only then the click to the checkbox. If <code>closeForm</code> called <code>render()</code>, the list would be rebuilt in between, the checkbox you pressed would be replaced by a new one, and the click would be lost. So only change what you need to.</p>
+            <p>Usually, a form sends its data to a server and loads a new page. <code>event.preventDefault()</code> stops this. <code>trim()</code> removes spaces at the start and the end. The code does not add an item with only spaces.</p>
+            <p>The <code>blur</code> event occurs when the field loses the focus, for example when you click at a different location. Then an empty field closes automatically.</p>
+            <p><strong>A bug that you must prevent.</strong> <code>openForm</code> and <code>closeForm</code> use <code>showEmpty()</code>, not <code>render()</code>. For example, the field is open and empty, and you click a checkbox.</p>
+            <p>The browser first sends <code>blur</code> to the field, and then the click to the checkbox. If <code>closeForm</code> uses <code>render()</code>, the code makes the list again between these two events. A new checkbox replaces the checkbox that you clicked, and the click has no effect. Change only the parts that it is necessary to change.</p>
         """),
     ],
     "test": [
-        "Add three items with Enter. Reload the page. They are still there.",
-        "Tick one. It is crossed out and the footer says <code>1 of 3 done</code>. Press \"Clear done\" and it is gone.",
-        "Add an item called <code>&lt;b&gt;bold&lt;/b&gt;</code>. It shows the tags as text, not bold.",
-        "Press \"Add an item\" and then a checkbox right away. The field closes and the box is ticked.",
-        "Delete every item. \"Nothing here yet\" comes back.",
-        "Open the developer tools, Application (or Storage) tab, Local Storage. You can see the saved JSON.",
+        "Add three items with Enter. Load the page again. Make sure that the items are on the list.",
+        "Mark one item. Make sure that a line goes through it, and that the footer shows <code>1 of 3 done</code>. Push \"Clear done\". Make sure that the item goes away.",
+        "Add an item with the text <code>&lt;b&gt;bold&lt;/b&gt;</code>. Make sure that it shows the tags as text, not as bold text.",
+        "Push \"Add an item\", and then immediately a checkbox. Make sure that the field closes and the box has a mark.",
+        "Delete all the items. Make sure that the text \"Nothing here yet\" shows again.",
+        "Open the developer tools, and then the Application (or Storage) tab, Local Storage. You can see the saved JSON.",
     ],
     "try": [
-        "Double-click an item to edit its text.",
-        "Drag items to change their order with the <code>draggable</code> attribute.",
-        "Keep more than one list, each saved under its own key.",
+        "Make it possible to change the text of an item with a double-click.",
+        "Use the <code>draggable</code> attribute, so you can drag the items into a different sequence.",
+        "Keep more than one list. Save each list with a different key.",
     ],
     "after": [
         ("More about the checklist", """
             <ul>
                 <li><a href="/tools/checklist/">The checklist on this site</a></li>
-                <li>Make it an app you can install: <a href="/pwa/make-pwa/">Many apps at once</a></li>
-                <li>Make it a Firefox add-on: <a href="/firefox-plugins/make-extension/">Make an extension</a></li>
+                <li>To make an app that you can install, see <a href="/pwa/make-pwa/">Many apps at once</a>.</li>
+                <li>To make a Firefox add-on, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes.</li>
               </ul>
         """),
     ],

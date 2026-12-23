@@ -1,0 +1,698 @@
+---
+layout: default
+title: "Marble Maze"
+permalink: /tutorials/android/marble-maze/
+chapter: "14"
+chapter_title: "Mobile games"
+keywords: [kotlin, android, marble maze, accelerometer, tilt, SensorEventListener, maze generation, recursive backtracker, seeded random, mulberry32, breadth-first search, vibration, Vibrator, physics, CanvasView]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Marble Maze</h1>
+<p>This is Marble Maze. Tilt the phone to roll the marble through the maze to the green hole. It must not fall into the black holes. Each level is a larger maze, with more holes. The phone buzzes when the marble hits a wall.</p>
+  <p>The tilt comes from the accelerometer, as in <a href="/tutorials/android/bubble-level/">Bubble level</a>. The program makes the mazes, but all players have the same level 3.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/marble-maze/menu.webp" alt="The menu of Marble Maze" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/marble-maze/game.webp" alt="Marble Maze running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.marblemaze</code> and the app name <strong>Marble Maze</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a> and <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.marblemaze</code>.</p>
+<p>In <code>AndroidManifest.xml</code>, above <code>&lt;application&gt;</code>, the app asks for these permissions and features:</p>
+<ul>
+<li><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code>. It makes the phone buzz.</li>
+<li><code>&lt;uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" /&gt;</code>. The app uses this hardware, but you can install it on a phone without it.</li>
+</ul>
+
+  <h2>Step 2: The tilt</h2>
+  <p>This function reads the sensor:</p>
+<pre><code class="language-kotlin">// The accelerometer shows which way is down. Turn it into two tilt angles,
+// like the browser's gamma (left and right) and beta (forward and back).
+override fun onSensorChanged(event: SensorEvent) {
+    val g = SensorManager.GRAVITY_EARTH
+    tiltX = Math.toDegrees(asin((-event.values[0] / g).coerceIn(-1f, 1f).toDouble())).toFloat()
+    tiltY = Math.toDegrees(asin((event.values[1] / g).coerceIn(-1f, 1f).toDouble())).toFloat()
+    hasReading = true
+    if (flatten || flat == null) { flat = tiltX to tiltY; flatten = false }
+}</code></pre>
+  <p>The accelerometer measures gravity along the axes of the phone. The code divides the values by g, and changes them into angles with <code>asin</code>. They become two tilt angles, left-right and forward-back, as the <code>gamma</code> and <code>beta</code> of the browser in the web version. These functions start and give the tilt:</p>
+<pre><code class="language-kotlin">private fun start() {
+    flatten = true // the next reading is flat
+    when (screen) {
+        "menu" -&gt; startLevel(1)
+        "levelDone" -&gt; startLevel(level + 1)
+        else -&gt; message = "This is flat now."
+    }
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun tilt(): Point {
+    val f = flat ?: return Point(0f, 0f)
+    if (!hasReading) return Point(0f, 0f)
+    fun lean(degrees: Float) = sin(degrees.coerceIn(-MAX_TILT, MAX_TILT) * PI.toFloat() / 180)
+    return Point(lean(tiltX - f.first), lean(tiltY - f.second))
+}</code></pre>
+  <p>When you push Start, the angle of the phone counts as flat. The code keeps the next value, and measures the tilt from it. For this reason, you can play when you sit up, with the phone at an angle. The push on the marble is the sine of the tilt, as for a real ball on a slope. It is never more than for <code>MAX_TILT</code> degrees. These functions start and stop the sensor:</p>
+<pre><code class="language-kotlin">override fun onResume() {
+    super.onResume()
+    if (::sensors.isInitialized) sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+}</code></pre>
+<pre><code class="language-kotlin">override fun onPause() {
+    super.onPause()
+    if (::sensors.isInitialized) sensors.unregisterListener(this)
+}</code></pre>
+  <p>The code listens to the sensor only while the app is on the screen, to save the battery.</p>
+
+  <h2>Step 3: A seeded random</h2>
+  <p>This function makes seeded random numbers:</p>
+<pre><code class="language-kotlin">// A random number generator from a seed (mulberry32), so each level is always the same.
+private fun seeded(seedIn: Int): () -&gt; Float {
+    var seed = seedIn
+    return {
+        seed += 0x6D2B79F5
+        var t = (seed xor (seed ushr 15)) * (1 or seed)
+        t = (t + ((t xor (t ushr 7)) * (61 or t))) xor t
+        ((t xor (t ushr 14)).toLong() and 0xffffffffL).toFloat() / 4294967296f
+    }
+}</code></pre>
+  <p><code>Random</code> gives different numbers each time. Level 3 must be the same for all players. For this reason, the maze uses its own random numbers from a <strong>seed</strong>. The same seed always gives the same row of numbers. This is mulberry32, the same small generator as the web version. For this reason, the levels are also the same as on the web.</p>
+  <p><code>seeded</code> gives a function, <code>() -&gt; Float</code>, that keeps its own <code>seed</code> and changes it in each call.</p>
+
+  <h2>Step 4: Make a maze</h2>
+  <p>This class is a cell, and this function makes the maze:</p>
+<pre><code class="language-kotlin">private class Cell(var n: Boolean = true, var e: Boolean = true, var s: Boolean = true, var w: Boolean = true)</code></pre>
+<pre><code class="language-kotlin">private fun makeMaze(n: Int): Maze {
+    val cols = min(3 + n, 12)
+    val rows = (cols * 1.35f).roundToInt()
+    val holeCount = min(n - 1, 14)
+    val loops = max(0, min(n - 3, 8))
+    val random = seeded(n * 7919)
+    val cells = List(cols * rows) { Cell() }
+    fun at(c: Int, r: Int) = r * cols + c
+    val steps = linkedMapOf("n" to Triple(0, -1, "s"), "e" to Triple(1, 0, "w"), "s" to Triple(0, 1, "n"), "w" to Triple(-1, 0, "e"))
+    fun open(cell: Cell, side: String) = when (side) { "n" -&gt; cell.n = false; "e" -&gt; cell.e = false; "s" -&gt; cell.s = false; else -&gt; cell.w = false }
+    fun closed(cell: Cell, side: String) = when (side) { "n" -&gt; cell.n; "e" -&gt; cell.e; "s" -&gt; cell.s; else -&gt; cell.w }
+    // Walk at random, knocking down walls, and back up when stuck.
+    val visited = hashSetOf(0)
+    val stack = ArrayDeque(listOf(0))
+    while (stack.isNotEmpty()) {
+        val i = stack.last()
+        val c = i % cols
+        val r = i / cols
+        val options = steps.keys.filter { side -&gt;
+            val (dc, dr) = steps.getValue(side)
+            val nc = c + dc
+            val nr = r + dr
+            nc in 0 until cols &amp;&amp; nr in 0 until rows &amp;&amp; at(nc, nr) !in visited
+        }
+        if (options.isEmpty()) { stack.removeLast(); continue }
+        val side = options[floor(random() * options.size).toInt()]
+        val (dc, dr, back) = steps.getValue(side)
+        val next = at(c + dc, r + dr)
+        open(cells[i], side)
+        open(cells[next], back)
+        visited.add(next)
+        stack.addLast(next)
+    }
+    // A few extra openings, so there is more than one way.
+    repeat(loops) {
+        val c = floor(random() * (cols - 1)).toInt()
+        val r = floor(random() * rows).toInt()
+        cells[at(c, r)].e = false
+        cells[at(c + 1, r)].w = false
+    }
+    // The goal is the cell furthest from the start.
+    val parent = IntArray(cells.size) { -1 }
+    val distance = IntArray(cells.size) { -1 }
+    distance[0] = 0
+    val queue = ArrayDeque(listOf(0))
+    while (queue.isNotEmpty()) {
+        val i = queue.removeFirst()
+        val c = i % cols
+        val r = i / cols
+        for ((side, step) in steps) {
+            if (closed(cells[i], side)) continue
+            val next = at(c + step.first, r + step.second)
+            if (distance[next] == -1) { distance[next] = distance[i] + 1; parent[next] = i; queue.addLast(next) }
+        }
+    }
+    var goal = 0
+    distance.forEachIndexed { i, d -&gt; if (d &gt; distance[goal]) goal = i }
+    val path = HashSet&lt;Int&gt;()
+    var i = goal
+    while (i != -1) { path.add(i); i = parent[i] }
+    val size = floor(min((WIDTH - 2 * MARGIN) / cols, (HEIGHT - TOP - MARGIN) / rows))
+    val left = ((WIDTH - size * cols) / 2).roundToInt()
+    val top = TOP + ((HEIGHT - TOP - MARGIN - size * rows) / 2).roundToInt()
+    fun middle(k: Int) = Point(left + (k % cols + 0.5f) * size, top + (k / cols + 0.5f) * size)
+    val free = cells.indices.filter { it !in path }.toMutableList()
+    val holes = mutableListOf&lt;Point&gt;()
+    var k = 0
+    while (k &lt; holeCount &amp;&amp; free.isNotEmpty()) { holes.add(middle(free.removeAt(floor(random() * free.size).toInt()))); k++ }
+    val walls = mutableListOf&lt;FloatArray&gt;()
+    cells.forEachIndexed { idx, cell -&gt;
+        val x = left + (idx % cols) * size
+        val y = top + (idx / cols) * size
+        if (cell.n) walls.add(floatArrayOf(x, y, x + size, y))
+        if (cell.w) walls.add(floatArrayOf(x, y, x, y + size))
+        if (cell.s &amp;&amp; idx / cols == rows - 1) walls.add(floatArrayOf(x, y + size, x + size, y + size))
+        if (cell.e &amp;&amp; idx % cols == cols - 1) walls.add(floatArrayOf(x + size, y, x + size, y + size))
+    }
+    return Maze(walls, holes, middle(0), middle(goal), max(5f, size * 0.24f), size * 0.3f)
+}</code></pre>
+  <ol>
+    <li>Each cell starts with four walls. A walk starts in the top left corner. It goes to a random neighbor that it did not visit, and removes the wall between them. When it cannot continue, it goes back along its path. It stops at a cell with a neighbor that it did not visit. This <strong>recursive backtracker</strong> visits each cell. For this reason, all the cells of the maze connect, with exactly one path between two cells.</li>
+    <li>From level 4, the code removes some extra walls. For this reason, there is more than one path.</li>
+    <li>A <strong>breadth-first search</strong> from the start finds the distance of each cell. The cell furthest away is the goal. When you follow <code>parent</code> back from the goal, you find the path there.</li>
+    <li>The code puts the holes on cells that are not on that path. For this reason, you can always complete the maze.</li>
+  </ol>
+
+  <h2>Step 5: The roll</h2>
+  <p>These functions update the game and bounce off walls:</p>
+<pre><code class="language-kotlin">private fun update() {
+    if (screen == "falling") {
+        fallSteps++
+        levelTime += STEP_MS
+        if (fallSteps &gt; 40) { marble = Marble(maze.start.x, maze.start.y); screen = "playing" }
+        return
+    }
+    levelTime += STEP_MS
+    val lean = tilt()
+    repeat(SUBSTEPS) {
+        marble.vx += lean.x * POWER / SUBSTEPS
+        marble.vy += lean.y * POWER / SUBSTEPS
+        marble.x += marble.vx / SUBSTEPS
+        marble.y += marble.vy / SUBSTEPS
+        maze.walls.forEach { bounceOffWall(it) }
+    }
+    marble.vx *= FRICTION
+    marble.vy *= FRICTION
+    val speed = hypot(marble.vx, marble.vy)
+    if (speed &gt; MAX_SPEED) { marble.vx *= MAX_SPEED / speed; marble.vy *= MAX_SPEED / speed }
+    val hole = maze.holes.firstOrNull { hypot(marble.x - it.x, marble.y - it.y) &lt; maze.holeRadius }
+    if (hole != null) {
+        falls++
+        fallSteps = 0
+        marble.x = hole.x
+        marble.y = hole.y
+        screen = "falling"
+        vibrate(60)
+        Sound.play(Tone(400.0, 500, Wave.SINE, 0.2, toFreq = 80.0))
+        return
+    }
+    if (hypot(marble.x - maze.goal.x, marble.y - maze.goal.y) &lt; maze.holeRadius * 0.8f) finishLevel()
+}</code></pre>
+<pre><code class="language-kotlin">private fun bounceOffWall(wall: FloatArray) {
+    val (ax, ay, bx, by) = wall
+    val abx = bx - ax
+    val aby = by - ay
+    var t = ((marble.x - ax) * abx + (marble.y - ay) * aby) / (abx * abx + aby * aby)
+    t = max(0f, min(1f, t))
+    val cx = ax + abx * t
+    val cy = ay + aby * t
+    val dx = marble.x - cx
+    val dy = marble.y - cy
+    val distance = hypot(dx, dy)
+    val minimum = maze.radius + WALL / 2
+    if (distance &gt;= minimum || distance == 0f) return
+    val nx = dx / distance
+    val ny = dy / distance
+    marble.x = cx + nx * minimum
+    marble.y = cy + ny * minimum
+    val into = marble.vx * nx + marble.vy * ny
+    if (into &lt; 0) {
+        marble.vx -= (1 + BOUNCE) * into * nx
+        marble.vy -= (1 + BOUNCE) * into * ny
+        if (into &lt; -2.5f &amp;&amp; levelTime - lastBump &gt; 150) { vibrate(12); lastBump = levelTime }
+    }
+}</code></pre>
+  <p>The walls are line segments. The marble bounces off them as the ball does in <a href="/tutorials/android/mini-golf/">Mini Golf</a>. A hard hit makes the phone buzz. This function buzzes:</p>
+<pre><code class="language-kotlin">private fun vibrate(ms: Long) {
+    val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    else @Suppress("DEPRECATION") v.vibrate(ms)
+}</code></pre>
+  <p>The vibrator is a system service. From Android 8, a buzz is a <code>VibrationEffect</code>. Older phones use the milliseconds. The buzz must have the <code>VIBRATE</code> permission in the manifest. The app does not have to ask for it.</p>
+
+  <h2>Step 6: Test the app</h2>
+  <ul>
+    <li>Hold the phone at an angle, and push Start. Make sure that the marble stays still.</li>
+    <li>Tilt a little. Make sure that the marble rolls slowly. Tilt much. Make sure that it rolls fast.</li>
+    <li>Roll hard into a wall. Make sure that the phone buzzes.</li>
+    <li>Fall into a hole. Make sure that the marble goes back to the start.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/marblemaze/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.marblemaze
+
+// Marble Maze: tilt the phone to roll the marble through the maze to the
+// green hole, without falling into the black ones.
+//
+// Each level's maze is made with a random walk that backs up when it is
+// stuck (a "recursive backtracker"), from a fixed seed, so level 3 is
+// always the same level 3. The goal is the cell furthest from the start,
+// and the holes go on cells that are not on the way there.
+//
+// The tilt comes from the accelerometer. When you press Start, the way you
+// hold the phone counts as flat, and the marble speeds up with how far you
+// tilt from there. The board is a canvas of 360 x 500, like the web version.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+class MainActivity : GameActivity(), SensorEventListener {
+
+    private class Point(val x: Float, val y: Float)
+    private class Cell(var n: Boolean = true, var e: Boolean = true, var s: Boolean = true, var w: Boolean = true)
+    private class Maze(val walls: List&lt;FloatArray&gt;, val holes: List&lt;Point&gt;, val start: Point, val goal: Point, val radius: Float, val holeRadius: Float)
+    private class Marble(var x: Float, var y: Float, var vx: Float = 0f, var vy: Float = 0f)
+
+    private var screen = "menu"        // "menu", "playing", "falling", "levelDone"
+    private var level = 1
+    private var maze = makeMaze(1)
+    private var marble = Marble(maze.start.x, maze.start.y)
+    private var levelTime = 0f         // ms on this level
+    private var falls = 0
+    private var fallSteps = 0
+    private var lastBump = 0f
+    private var tiltX = 0f             // the phone's tilt, in degrees, from the sensor
+    private var tiltY = 0f
+    private var flat: Pair&lt;Float, Float&gt;? = null // the tilt that counts as flat
+    private var hasReading = false
+    private var flatten = false        // take the next reading as flat
+    private var message = "Hold your phone the way you like, and tap Start."
+    private var paused = false
+
+    private lateinit var sensors: SensorManager
+    private lateinit var board: BoardView
+    private lateinit var messageText: TextView
+    private lateinit var startButton: Button
+
+    override val canContinue get() = screen != "menu"
+
+    override fun onNewGame() {
+        screen = "menu"
+        level = 1
+        maze = makeMaze(1)
+        marble = Marble(maze.start.x, maze.start.y)
+        levelTime = 0f
+        falls = 0
+        message = "Hold your phone the way you like, and tap Start."
+    }
+
+    override fun onLeaveGame() { paused = true }
+
+    override fun buildGame(): View {
+        paused = false
+        sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val (page, card) = page()
+        card.addView(title("Marble Maze"))
+        board = BoardView(this)
+        card.addView(board, LinearLayout.LayoutParams(MATCH, resources.displayMetrics.heightPixels - dp(330)))
+        messageText = text("", 16f, C.TEXT).margins(0, 12, 0, 10)
+        messageText.minLines = 2
+        card.addView(messageText)
+        startButton = button("Start", Style.GOLD, 17f) { start() }.apply { typeface = Fonts.bold }
+        card.addView(startButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(rules(listOf(
+            "Tilt the phone to roll the marble through the maze to the green hole.",
+            "Don't roll into the black holes: the marble falls through and starts again.",
+            "When you press Start, the way you hold the phone counts as flat. Hold it still for a moment, then tilt from there. Make this flat does it again.",
+            "Every level is bigger, with more holes. Your best time for each level is saved.",
+        )))
+        if (sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) message = "This phone has no tilt sensor, so the marble can't roll."
+        show()
+        board.startLoop()
+        return page
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::sensors.isInitialized) sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::sensors.isInitialized) sensors.unregisterListener(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!::sensors.isInitialized) sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+
+    // The accelerometer shows which way is down. Turn it into two tilt angles,
+    // like the browser's gamma (left and right) and beta (forward and back).
+    override fun onSensorChanged(event: SensorEvent) {
+        val g = SensorManager.GRAVITY_EARTH
+        tiltX = Math.toDegrees(asin((-event.values[0] / g).coerceIn(-1f, 1f).toDouble())).toFloat()
+        tiltY = Math.toDegrees(asin((event.values[1] / g).coerceIn(-1f, 1f).toDouble())).toFloat()
+        hasReading = true
+        if (flatten || flat == null) { flat = tiltX to tiltY; flatten = false }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun start() {
+        flatten = true // the next reading is flat
+        when (screen) {
+            "menu" -&gt; startLevel(1)
+            "levelDone" -&gt; startLevel(level + 1)
+            else -&gt; message = "This is flat now."
+        }
+        show()
+    }
+
+    // --- The maze --------------------------------------------------------------------------
+
+    // A random number generator from a seed (mulberry32), so each level is always the same.
+    private fun seeded(seedIn: Int): () -&gt; Float {
+        var seed = seedIn
+        return {
+            seed += 0x6D2B79F5
+            var t = (seed xor (seed ushr 15)) * (1 or seed)
+            t = (t + ((t xor (t ushr 7)) * (61 or t))) xor t
+            ((t xor (t ushr 14)).toLong() and 0xffffffffL).toFloat() / 4294967296f
+        }
+    }
+
+    private fun makeMaze(n: Int): Maze {
+        val cols = min(3 + n, 12)
+        val rows = (cols * 1.35f).roundToInt()
+        val holeCount = min(n - 1, 14)
+        val loops = max(0, min(n - 3, 8))
+        val random = seeded(n * 7919)
+        val cells = List(cols * rows) { Cell() }
+        fun at(c: Int, r: Int) = r * cols + c
+        val steps = linkedMapOf("n" to Triple(0, -1, "s"), "e" to Triple(1, 0, "w"), "s" to Triple(0, 1, "n"), "w" to Triple(-1, 0, "e"))
+        fun open(cell: Cell, side: String) = when (side) { "n" -&gt; cell.n = false; "e" -&gt; cell.e = false; "s" -&gt; cell.s = false; else -&gt; cell.w = false }
+        fun closed(cell: Cell, side: String) = when (side) { "n" -&gt; cell.n; "e" -&gt; cell.e; "s" -&gt; cell.s; else -&gt; cell.w }
+        // Walk at random, knocking down walls, and back up when stuck.
+        val visited = hashSetOf(0)
+        val stack = ArrayDeque(listOf(0))
+        while (stack.isNotEmpty()) {
+            val i = stack.last()
+            val c = i % cols
+            val r = i / cols
+            val options = steps.keys.filter { side -&gt;
+                val (dc, dr) = steps.getValue(side)
+                val nc = c + dc
+                val nr = r + dr
+                nc in 0 until cols &amp;&amp; nr in 0 until rows &amp;&amp; at(nc, nr) !in visited
+            }
+            if (options.isEmpty()) { stack.removeLast(); continue }
+            val side = options[floor(random() * options.size).toInt()]
+            val (dc, dr, back) = steps.getValue(side)
+            val next = at(c + dc, r + dr)
+            open(cells[i], side)
+            open(cells[next], back)
+            visited.add(next)
+            stack.addLast(next)
+        }
+        // A few extra openings, so there is more than one way.
+        repeat(loops) {
+            val c = floor(random() * (cols - 1)).toInt()
+            val r = floor(random() * rows).toInt()
+            cells[at(c, r)].e = false
+            cells[at(c + 1, r)].w = false
+        }
+        // The goal is the cell furthest from the start.
+        val parent = IntArray(cells.size) { -1 }
+        val distance = IntArray(cells.size) { -1 }
+        distance[0] = 0
+        val queue = ArrayDeque(listOf(0))
+        while (queue.isNotEmpty()) {
+            val i = queue.removeFirst()
+            val c = i % cols
+            val r = i / cols
+            for ((side, step) in steps) {
+                if (closed(cells[i], side)) continue
+                val next = at(c + step.first, r + step.second)
+                if (distance[next] == -1) { distance[next] = distance[i] + 1; parent[next] = i; queue.addLast(next) }
+            }
+        }
+        var goal = 0
+        distance.forEachIndexed { i, d -&gt; if (d &gt; distance[goal]) goal = i }
+        val path = HashSet&lt;Int&gt;()
+        var i = goal
+        while (i != -1) { path.add(i); i = parent[i] }
+        val size = floor(min((WIDTH - 2 * MARGIN) / cols, (HEIGHT - TOP - MARGIN) / rows))
+        val left = ((WIDTH - size * cols) / 2).roundToInt()
+        val top = TOP + ((HEIGHT - TOP - MARGIN - size * rows) / 2).roundToInt()
+        fun middle(k: Int) = Point(left + (k % cols + 0.5f) * size, top + (k / cols + 0.5f) * size)
+        val free = cells.indices.filter { it !in path }.toMutableList()
+        val holes = mutableListOf&lt;Point&gt;()
+        var k = 0
+        while (k &lt; holeCount &amp;&amp; free.isNotEmpty()) { holes.add(middle(free.removeAt(floor(random() * free.size).toInt()))); k++ }
+        val walls = mutableListOf&lt;FloatArray&gt;()
+        cells.forEachIndexed { idx, cell -&gt;
+            val x = left + (idx % cols) * size
+            val y = top + (idx / cols) * size
+            if (cell.n) walls.add(floatArrayOf(x, y, x + size, y))
+            if (cell.w) walls.add(floatArrayOf(x, y, x, y + size))
+            if (cell.s &amp;&amp; idx / cols == rows - 1) walls.add(floatArrayOf(x, y + size, x + size, y + size))
+            if (cell.e &amp;&amp; idx % cols == cols - 1) walls.add(floatArrayOf(x + size, y, x + size, y + size))
+        }
+        return Maze(walls, holes, middle(0), middle(goal), max(5f, size * 0.24f), size * 0.3f)
+    }
+
+    // --- Playing ---------------------------------------------------------------------------
+
+    private fun tilt(): Point {
+        val f = flat ?: return Point(0f, 0f)
+        if (!hasReading) return Point(0f, 0f)
+        fun lean(degrees: Float) = sin(degrees.coerceIn(-MAX_TILT, MAX_TILT) * PI.toFloat() / 180)
+        return Point(lean(tiltX - f.first), lean(tiltY - f.second))
+    }
+
+    private fun bounceOffWall(wall: FloatArray) {
+        val (ax, ay, bx, by) = wall
+        val abx = bx - ax
+        val aby = by - ay
+        var t = ((marble.x - ax) * abx + (marble.y - ay) * aby) / (abx * abx + aby * aby)
+        t = max(0f, min(1f, t))
+        val cx = ax + abx * t
+        val cy = ay + aby * t
+        val dx = marble.x - cx
+        val dy = marble.y - cy
+        val distance = hypot(dx, dy)
+        val minimum = maze.radius + WALL / 2
+        if (distance &gt;= minimum || distance == 0f) return
+        val nx = dx / distance
+        val ny = dy / distance
+        marble.x = cx + nx * minimum
+        marble.y = cy + ny * minimum
+        val into = marble.vx * nx + marble.vy * ny
+        if (into &lt; 0) {
+            marble.vx -= (1 + BOUNCE) * into * nx
+            marble.vy -= (1 + BOUNCE) * into * ny
+            if (into &lt; -2.5f &amp;&amp; levelTime - lastBump &gt; 150) { vibrate(12); lastBump = levelTime }
+        }
+    }
+
+    private fun vibrate(ms: Long) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT &gt;= 26) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        else @Suppress("DEPRECATION") v.vibrate(ms)
+    }
+
+    private fun startLevel(n: Int) {
+        level = n
+        maze = makeMaze(n)
+        marble = Marble(maze.start.x, maze.start.y)
+        levelTime = 0f
+        falls = 0
+        screen = "playing"
+        message = "Level $n: roll to the green hole."
+    }
+
+    private fun update() {
+        if (screen == "falling") {
+            fallSteps++
+            levelTime += STEP_MS
+            if (fallSteps &gt; 40) { marble = Marble(maze.start.x, maze.start.y); screen = "playing" }
+            return
+        }
+        levelTime += STEP_MS
+        val lean = tilt()
+        repeat(SUBSTEPS) {
+            marble.vx += lean.x * POWER / SUBSTEPS
+            marble.vy += lean.y * POWER / SUBSTEPS
+            marble.x += marble.vx / SUBSTEPS
+            marble.y += marble.vy / SUBSTEPS
+            maze.walls.forEach { bounceOffWall(it) }
+        }
+        marble.vx *= FRICTION
+        marble.vy *= FRICTION
+        val speed = hypot(marble.vx, marble.vy)
+        if (speed &gt; MAX_SPEED) { marble.vx *= MAX_SPEED / speed; marble.vy *= MAX_SPEED / speed }
+        val hole = maze.holes.firstOrNull { hypot(marble.x - it.x, marble.y - it.y) &lt; maze.holeRadius }
+        if (hole != null) {
+            falls++
+            fallSteps = 0
+            marble.x = hole.x
+            marble.y = hole.y
+            screen = "falling"
+            vibrate(60)
+            Sound.play(Tone(400.0, 500, Wave.SINE, 0.2, toFreq = 80.0))
+            return
+        }
+        if (hypot(marble.x - maze.goal.x, marble.y - maze.goal.y) &lt; maze.holeRadius * 0.8f) finishLevel()
+    }
+
+    private fun finishLevel() {
+        screen = "levelDone"
+        val time = levelTime.roundToInt()
+        val old = prefs.getInt("best-$level", 0)
+        if (old == 0 || time &lt; old) prefs.edit().putInt("best-$level", time).apply()
+        message = "Level $level done in ${timeText(time.toFloat())}" +
+            (if (falls &gt; 0) " with $falls" + (if (falls == 1) " fall" else " falls") else " without a fall") +
+            if (old == 0 || time &lt; old) ". A new best!" else ". Your best is ${timeText(old.toFloat())}."
+        Sound.melody(listOf(523.0, 659.0, 784.0, 1046.0), 110, Wave.TRIANGLE, 0.12)
+        runOnUiThread { show() }
+    }
+
+    private fun timeText(ms: Float): String {
+        val seconds = ms / 1000
+        return "${floor(seconds / 60).toInt()}:" + String.format("%.1f", seconds % 60).padStart(4, '0')
+    }
+
+    private fun show() {
+        if (!::board.isInitialized) return
+        messageText.text = message
+        startButton.text = when (screen) { "menu" -&gt; "Start"; "levelDone" -&gt; "Next level"; else -&gt; "Make this flat" }
+    }
+
+    inner class BoardView(context: Context) : CanvasView(context, WIDTH, HEIGHT) {
+        private var leftover = 0f
+
+        init { contentDescription = "The maze" }
+
+        override fun update(dt: Float) {
+            if (paused) return
+            leftover += min(dt, 0.25f)
+            while (leftover &gt;= STEP_MS / 1000) {
+                if (screen == "playing" || screen == "falling") this@MainActivity.update()
+                leftover -= STEP_MS / 1000
+            }
+        }
+
+        override fun onPointer(action: Int, x: Float, y: Float, id: Int) {
+            if (action == MotionEvent.ACTION_DOWN &amp;&amp; paused) paused = false
+        }
+
+        private fun drawHole(ctx: Ctx, h: Point, goal: Boolean) {
+            val r = maze.holeRadius
+            val shade = ctx.createRadialGradient(h.x - r * 0.3f, h.y - r * 0.3f, r * 0.1f, h.x, h.y, r)
+            shade.addColorStop(0, if (goal) "#1b5e20" else "#000000")
+            shade.addColorStop(1, if (goal) "#43a047" else "#3b2a1a")
+            ctx.fillStyle = shade
+            ctx.beginPath()
+            ctx.arc(h.x, h.y, r, 0, PI * 2)
+            ctx.fill()
+            if (goal) { ctx.strokeStyle = "#a5d6a7"; ctx.lineWidth = 3; ctx.stroke() }
+        }
+
+        private fun drawMarble(ctx: Ctx) {
+            var r = maze.radius
+            if (screen == "falling") r *= max(0f, 1 - fallSteps / 25f) // it shrinks as it falls
+            if (r &lt;= 0) return
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"
+            ctx.beginPath()
+            ctx.arc(marble.x + r * 0.25f, marble.y + r * 0.3f, r, 0, PI * 2)
+            ctx.fill()
+            val shine = ctx.createRadialGradient(marble.x - r * 0.35f, marble.y - r * 0.35f, r * 0.1f, marble.x, marble.y, r)
+            shine.addColorStop(0, "#ffffff")
+            shine.addColorStop(0.35, "#cfd8dc")
+            shine.addColorStop(1, "#546e7a")
+            ctx.fillStyle = shine
+            ctx.beginPath()
+            ctx.arc(marble.x, marble.y, r, 0, PI * 2)
+            ctx.fill()
+        }
+
+        override fun draw(ctx: Ctx) {
+            val wood = ctx.createLinearGradient(0, 0, WIDTH, HEIGHT)
+            wood.addColorStop(0, "#e2b97f")
+            wood.addColorStop(1, "#c8995e")
+            ctx.fillStyle = wood
+            ctx.fillRect(0, 0, WIDTH, HEIGHT)
+            maze.holes.forEach { drawHole(ctx, it, false) }
+            drawHole(ctx, maze.goal, true)
+            ctx.lineCap = "round"
+            ctx.lineWidth = WALL
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.25)"
+            ctx.beginPath()
+            for ((ax, ay, bx, by) in maze.walls) { ctx.moveTo(ax + 2, ay + 2); ctx.lineTo(bx + 2, by + 2) }
+            ctx.stroke()
+            ctx.strokeStyle = "#5d3a1a"
+            ctx.beginPath()
+            for ((ax, ay, bx, by) in maze.walls) { ctx.moveTo(ax, ay); ctx.lineTo(bx, by) }
+            ctx.stroke()
+            drawMarble(ctx)
+            ctx.fillStyle = "#3b2a1a"
+            ctx.font = "bold 16px Arial"
+            ctx.textAlign = "left"
+            ctx.fillText("Level $level", 10, 22)
+            ctx.textAlign = "center"
+            ctx.fillText(timeText(levelTime), WIDTH / 2, 22)
+            ctx.textAlign = "right"
+            ctx.fillText("Falls $falls", WIDTH - 10, 22)
+            if (screen == "menu" || screen == "levelDone" || (paused &amp;&amp; screen == "playing")) {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.45)"
+                ctx.fillRect(0, 0, WIDTH, HEIGHT)
+                ctx.fillStyle = "white"
+                ctx.textAlign = "center"
+                ctx.font = "bold 32px Arial"
+                val title = when { screen == "menu" -&gt; "Marble Maze"; screen == "levelDone" -&gt; "Level $level done!"; else -&gt; "Pause" }
+                val line = when { screen == "menu" -&gt; "Tilt to roll the marble"; screen == "levelDone" -&gt; "Tap Next level"; else -&gt; "Tap to go on" }
+                ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 10)
+                ctx.font = "16px Arial"
+                ctx.fillText(line, WIDTH / 2, HEIGHT / 2 + 22)
+            }
+        }
+    }
+
+    companion object {
+        const val STEP_MS = 1000f / 60
+        const val SUBSTEPS = 4           // small steps, so the marble can't jump through a wall
+        const val POWER = 0.5f           // how fast the marble speeds up when tilted all the way
+        const val FRICTION = 0.985f      // speed kept each step
+        const val MAX_SPEED = 9f
+        const val BOUNCE = 0.3f          // speed kept when bouncing off a wall
+        const val WALL = 5f              // how thick the walls are
+        const val TOP = 34f              // room at the top for the level, time and falls
+        const val MARGIN = 8f            // room round the maze
+        const val MAX_TILT = 30f         // degrees: tilting more than this is the same as this
+        const val WIDTH = 360f
+        const val HEIGHT = 500f
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a daily maze, with the date of the day as the seed.</li>
+    <li>Add holes that move, or a second marble.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/marble-maze/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

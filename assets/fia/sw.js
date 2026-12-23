@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "fia-3a3ca0ee16";
+const CACHE = "fia-9eac3c8dad";
 
 const FILES = [
     "/assets/fia/app.html",
     "/assets/fia/fia.css",
     "/assets/fia/fia.js",
     "/assets/fia/images/apple-touch-icon.png",
+    "/assets/fia/images/favicon.svg",
     "/assets/fia/images/icon-192.png",
     "/assets/fia/images/icon-512.png",
     "/assets/fia/images/icon-maskable-512.png",
     "/assets/fia/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

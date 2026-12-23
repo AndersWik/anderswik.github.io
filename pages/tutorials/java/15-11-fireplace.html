@@ -1,0 +1,1492 @@
+---
+layout: default
+title: "Fireplace"
+permalink: /tutorials/java/fireplace/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: ["java", "swing", "screensaver", "Saver.java", "scene", "fireplace", "fire", "flames", "particles", "embers", "sparks", "value noise", "additive light", "lighter", "BufferedImage", "DataBufferInt", "pixels", "RadialGradientPaint", "white noise", "biquad filter", "javax.sound.sampled", "SourceDataLine", "thread", "ConcurrentLinkedQueue", "volatile", "Preferences", "JComboBox"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Fireplace</h1>
+<p>This is a screensaver. It is a close view of a fire in a fireplace. A line of flames rises from a bed of hot embers, and sparks fly up. The light of the fire flickers on the dark bricks behind it. You hear a soft roar, with crackles and pops.</p>
+  <p>Each flame is a soft spot of light that rises and dies. More than a thousand spots make the fire. Where many spots are on top of each other, their light adds up to yellow and white. A real fire is also white in its hot middle. Java cannot add light when it draws, so the app adds the light to the pixels itself.</p>
+  <p>The app uses the screensaver kit, <code>Saver.java</code>, from <a href="/tutorials/java/flying-blenders/">Flying Blenders</a>. That tutorial explains the page, the start and the stop.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/fireplace/app.webp" alt="Fireplace" width="345" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>fireplace</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Fireplace.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/flying-blenders/"><code>Saver.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Fireplace</code></pre>
+
+  <h2>Step 2: The settings</h2>
+  <p>This method shows the page with the settings:</p>
+<pre><code class="language-java">private void show() {
+    JCheckBox sound = new JCheckBox("Sound", prefs.getBoolean("sound", true));
+    sound.setOpaque(false);
+    sound.setFont(Ui.font(15));
+    sound.addActionListener(e -&gt; {
+        prefs.putBoolean("sound", sound.isSelected());
+        show();
+    });
+    JComponent settings = Ui.inline(10,
+        Ui.label("Fire", 15, Ui.TEXT, false), Ui.select(SIZES, prefs.getInt("amount", 1), i -&gt; {
+            prefs.putInt("amount", i);
+            show();
+        }),
+        sound);
+    Saver.page(frame, "Fireplace", Hearth::new, settings, List.of(
+        "A screensaver fills the screen with something to look at while you are away from the computer.",
+        "A close view of a fire in a fireplace. A line of flames rises from a bed of glowing embers, and sparks fly up. The light of the fire flickers on the dark bricks behind it.",
+        "Fire sets the size of the fire. Sound plays a soft roar with crackles and pops while the screensaver is on.",
+        "The picture moves a few pixels, very slowly, so it does not burn into the screen.",
+        "Move the mouse, press a key or click, and the screensaver stops. The settings are saved for the next time."));
+}</code></pre>
+  <p>Fire sets the size of the fire. It is small, normal or large. These are the names and the numbers of the sizes:</p>
+<pre><code class="language-java">static final List&lt;String&gt; SIZES = List.of("Small", "Normal", "Large");
+static final double[] SIZE_VALUES = {0.6, 1, 1.5};</code></pre>
+  <p>Sound plays the roar and the crackles on all the screen. <code>Preferences</code> keeps the settings for the next time. A change of a setting makes the page again, with a new preview.</p>
+
+  <h2>Step 3: Smooth noise</h2>
+  <p>A fire changes all the time, but not in jumps. A <code>Random</code> gives a new number each time, and that is too sudden. The app uses smooth noise. This method gives a number from 0 to 1 that looks random:</p>
+<pre><code class="language-java">// A random number from 0 to 1 that is always the same for the same n.
+static double hash(double n) {
+    double x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+}</code></pre>
+  <p>For the same <code>n</code>, <code>hash</code> always gives the same number. This method makes a smooth line from it:</p>
+<pre><code class="language-java">// A number from 0 to 1 that changes smoothly with t: a random value at each
+// integer, and a soft curve between them. Each seed gives a different line.
+static double smooth(double t, double seed) {
+    double i = Math.floor(t), f = t - i;
+    double a = hash(i + seed * 57.3), b = hash(i + 1 + seed * 57.3);
+    return a + (b - a) * f * f * (3 - 2 * f);
+}</code></pre>
+  <ol>
+    <li>At each integer of <code>t</code>, the line has a random value from <code>hash</code>.</li>
+    <li>Between two integers, <code>f * f * (3 - 2 * f)</code> makes a soft curve from one value to the next. This is a smoothstep.</li>
+    <li>Each <code>seed</code> gives a different line. So each part of the fire can have its own line.</li>
+  </ol>
+  <p>This method gives the brightness of the fire now:</p>
+<pre><code class="language-java">// How bright the fire is now: it flickers, fast and slow together.
+static double glowAt(double t) {
+    return 0.75 + 0.25 * (smooth(t * 3.7, 1) * 0.6 + smooth(t * 9.3, 2) * 0.4);
+}</code></pre>
+  <p>It adds two lines. One changes 3.7 times each second, and one changes 9.3 times each second. So the fire flickers fast and slow together. The brightness goes from 0.75 to 1.</p>
+
+  <h2>Step 4: The scene in points</h2>
+  <p>The code draws the fire in points, on an area of 800 by 500. Then it scales the area to the screen. These numbers give the hearth and the part of the area that must show:</p>
+<pre><code class="language-java">static final double FLOOR = 440;
+static final double FRAME_Y = 110, FRAME_W = 430, FRAME_H = 340;   // the part that must show</code></pre>
+  <p>The embers make a low heap on the hearth. This method gives the top of the heap at <code>x</code>:</p>
+<pre><code class="language-java">// The top of the bed of embers at x: a low heap, highest in the middle.
+static double bedTop(double x) {
+    double k = (x - 410) / 235;
+    return FLOOR - 40 * Math.max(0, 1 - k * k);
+}</code></pre>
+  <p>The heap is highest at x 410, 40 points over the floor. It goes down as a parabola to the floor at 235 points to the left and to the right. The tall flames rise from hot spots in the embers:</p>
+<pre><code class="language-java">// The tall flames rise from hot spots in the embers. Each one flares up and
+// dies down at its own time, and its flames sway together, as one tongue.
+static final double[] SPOTS = {250, 290, 330, 370, 410, 450, 490, 530, 565};</code></pre>
+  <p>These records and classes keep the embers, the flames and the sparks:</p>
+<pre><code class="language-java">record Coal(double x, double y, double r, double seed) {}</code></pre>
+<pre><code class="language-java">static final class Flame {
+    double x, y, vy, lift, age, life, size, spot;
+}</code></pre>
+<pre><code class="language-java">static final class Spark {
+    double x, y, vx, vy, age, life, seed;
+}</code></pre>
+
+  <h2>Step 5: The colors of a flame</h2>
+  <p>A flame is white-yellow at the bottom, where it is hottest. As it rises, it changes to orange, red and dark red. This table gives the color at the age of a flame, from 0 when it is new to 1 at its end:</p>
+<pre><code class="language-java">// The color of a flame from its age a, 0 when it is new and 1 at its end:
+// white-yellow at the bottom, then orange, red and dark red.
+static final double[][] RAMP = {
+    {0, 255, 245, 210}, {0.15, 255, 215, 110}, {0.4, 255, 140, 40}, {0.7, 220, 60, 15}, {1, 120, 20, 5},
+};</code></pre>
+  <p>This method gives the color between two rows of the table:</p>
+<pre><code class="language-java">static int[] rampColor(double a) {
+    for (int i = 1; i &lt; RAMP.length; i++) {
+        if (a &lt;= RAMP[i][0]) {
+            double[] p = RAMP[i - 1], q = RAMP[i];
+            double k = (a - p[0]) / (q[0] - p[0]);
+            int[] rgb = new int[3];
+            for (int j = 0; j &lt; 3; j++) rgb[j] = (int) Math.round(p[j + 1] + (q[j + 1] - p[j + 1]) * k);
+            return rgb;
+        }
+    }
+    double[] last = RAMP[RAMP.length - 1];
+    return new int[] {(int) last[1], (int) last[2], (int) last[3]};
+}</code></pre>
+  <p>A flame is a soft spot of light. This method draws one on an image:</p>
+<pre><code class="language-java">// A soft spot of light on a square image: the colors go out from the
+// point (size / 2, cy) to the edge of the circle.
+static BufferedImage spot(int size, float cy, float[] stops, Color[] colors) {
+    BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+    Graphics2D g = image.createGraphics();
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    g.setPaint(new RadialGradientPaint(size / 2f, size / 2f, size / 2f, size / 2f, cy, stops, colors,
+        RadialGradientPaint.CycleMethod.NO_CYCLE));
+    g.fill(new Ellipse2D.Double(0, 0, size, size));
+    g.dispose();
+    return image;
+}</code></pre>
+  <p>A <code>RadialGradientPaint</code> goes from the color in the middle to a color with no alpha at the edge. A gradient for each flame in each frame is slow, so the app makes the spots one time. This method makes 16 spots, one for each step of the colors:</p>
+<pre><code class="language-java">// 16 soft spots of light, one for each step of the ramp. A flame is drawn
+// as a copy of one of them, so the code makes no gradient for each flame.
+static Spot[] makeSprites() {
+    Spot[] list = new Spot[16];
+    for (int i = 0; i &lt; 16; i++) {
+        int[] c = rampColor(i / 15.0);
+        list[i] = new Spot(spot(128, 64, new float[] {0, 0.4f, 1},
+            new Color[] {new Color(c[0], c[1], c[2], 255), new Color(c[0], c[1], c[2], 128), new Color(c[0], c[1], c[2], 0)}));
+    }
+    return list;
+}</code></pre>
+  <p>The middle of a spot has full alpha. At 40% of the radius, it has half. At the edge, it has none. The embers have their own spots, for 16 steps of heat:</p>
+<pre><code class="language-java">// The embers at 16 steps of heat, from 0.2 to 1: a hot middle, a little
+// above the center, that fades out to dark red.
+static Spot[] makeCoalSprites() {
+    Spot[] list = new Spot[16];
+    for (int i = 0; i &lt; 16; i++) {
+        double heat = 0.2 + 0.8 * i / 15;
+        Color hot = new Color(255, (int) Math.round(70 + 130 * heat), (int) Math.round(20 + 40 * heat), (int) Math.round(0.9 * heat * 255));
+        list[i] = new Spot(spot(32, 16 - 16 * 0.15f, new float[] {0, 1}, new Color[] {hot, new Color(150, 25, 5, 0)}));
+    }
+    return list;
+}</code></pre>
+  <p>The middle of an ember is a little above its center, with <code>cy</code>. The light comes from the top of the coal.</p>
+
+  <h2>Step 6: Light that adds up</h2>
+  <p>A web canvas can draw with <code>"lighter"</code>. Then it adds the colors of a new shape to the colors under it. Two dim red spots make a brighter red, and many spots make yellow and white. Java has no such mode. Its <code>AlphaComposite</code> mixes the colors, and the result is never brighter than the brightest color. A <code>Composite</code> of your own is possible, but Java calls it in a slow way.</p>
+  <p>But the pixels of a <code>BufferedImage</code> are an array of integers, and the code can change them directly. This class keeps a spot as a table of colors, and adds it to the pixels:</p>
+<pre><code class="language-java">/**
+ * A soft spot of light, as a table of colors with the alpha multiplied
+ * in. Java cannot draw "lighter", as the web does: its Composites mix
+ * the colors, but do not add them. So the fire adds the spots itself, to
+ * the pixels of the picture, which is an image in memory.
+ */
+static final class Spot {
+    final int size;
+    final int[] colors;       // 0xRRGGBB, a row of size colors after the other
+
+    Spot(BufferedImage image) {
+        size = image.getWidth();
+        colors = new int[size * size];
+        for (int y = 0; y &lt; size; y++) {
+            for (int x = 0; x &lt; size; x++) {
+                int c = image.getRGB(x, y), a = c &gt;&gt;&gt; 24;
+                colors[y * size + x] = ((c &gt;&gt; 16 &amp; 255) * a / 255) &lt;&lt; 16 | ((c &gt;&gt; 8 &amp; 255) * a / 255) &lt;&lt; 8 | (c &amp; 255) * a / 255;
+            }
+        }
+    }
+
+    /**
+     * Add the spot to the pixels of an image pw x ph, on the box x, y, w, h,
+     * in pixels. alpha, from 0 to 1, makes it weaker. A color stops at 255.
+     */
+    void addTo(int[] pixels, int pw, int ph, double x, double y, double w, double h, double alpha) {
+        int k = (int) (alpha * 256);  // the alpha as a number from 0 to 256, for integer arithmetic
+        if (k &lt;= 0 || w &lt;= 0 || h &lt;= 0) return;
+        // The pixels with their middle in the box, and on the image.
+        int left = Math.max(0, (int) Math.ceil(x - 0.5)), right = Math.min(pw, (int) Math.ceil(x + w - 0.5));
+        int top = Math.max(0, (int) Math.ceil(y - 0.5)), bottom = Math.min(ph, (int) Math.ceil(y + h - 0.5));
+        double sx = size / w, sy = size / h;
+        for (int py = top; py &lt; bottom; py++) {
+            int row = Math.min(size - 1, (int) ((py + 0.5 - y) * sy)) * size;
+            for (int px = left; px &lt; right; px++) {
+                int c = colors[row + Math.min(size - 1, (int) ((px + 0.5 - x) * sx))];
+                if (c == 0) continue;
+                int i = py * pw + px, d = pixels[i];
+                int r = (d &gt;&gt; 16 &amp; 255) + ((c &gt;&gt; 16 &amp; 255) * k &gt;&gt; 8);
+                int g = (d &gt;&gt; 8 &amp; 255) + ((c &gt;&gt; 8 &amp; 255) * k &gt;&gt; 8);
+                int b = (d &amp; 255) + ((c &amp; 255) * k &gt;&gt; 8);
+                pixels[i] = Math.min(r, 255) &lt;&lt; 16 | Math.min(g, 255) &lt;&lt; 8 | Math.min(b, 255);
+            }
+        }
+    }
+}</code></pre>
+  <ol>
+    <li>The constructor reads each pixel of the image, and multiplies the color by its alpha. Then the table has the light that the pixel adds.</li>
+    <li><code>addTo</code> finds the pixels in the box. For each pixel, it finds the color at the same place in the table.</li>
+    <li><code>k</code> is the alpha as an integer from 0 to 256. <code>c * k &gt;&gt; 8</code> multiplies by <code>k</code> and divides by 256. This is faster than arithmetic with decimals.</li>
+    <li>The code adds the red, the green and the blue to the pixel. A color cannot be more than 255, so <code>Math.min</code> stops it there.</li>
+  </ol>
+  <p>The band of light along the top of the embers is also a spot:</p>
+<pre><code class="language-java">// The band of light along the top of the embers, at its brightest.
+static final Spot BAND = new Spot(spot(128, 64, new float[] {0, 1},
+    new Color[] {new Color(255, 170, 60, 140), new Color(255, 80, 20, 0)}));</code></pre>
+
+  <h2>Step 7: The scene</h2>
+  <p>This is the start of the scene:</p>
+<pre><code class="language-java">final class Hearth extends Saver.Scene {
+    final double amount = SIZE_VALUES[prefs.getInt("amount", 1)];
+    final boolean withSound = prefs.getBoolean("sound", true);
+    final Spot[] sprites = makeSprites();
+    final Spot[] coalSprites = makeCoalSprites();
+    final List&lt;Coal&gt; coals = new ArrayList&lt;&gt;();
+    final List&lt;Flame&gt; flames = new ArrayList&lt;&gt;();
+    final List&lt;Spark&gt; sparks = new ArrayList&lt;&gt;();
+    FireSound sound;
+    boolean running = false;
+    double clock = 0;           // seconds of animation
+    double emitted = 0;         // part of a flame not made yet, from the last frame
+    double scale = 1, areaX = 0, areaY = 0;
+    // The picture is drawn in an image of its own, because the light can
+    // only be added in an image, not on the screen. data is its pixels.
+    // The wall and its light do not change, so they are drawn once for
+    // each size.
+    BufferedImage picture, wall, light;
+    int[] data;
+    double pixels = 1;          // pixels of the picture for each point of the canvas
+    double left, top;           // where the area of the fire is now, with the drift</code></pre>
+  <p>The scene draws all the picture on an image of its own, because the code can only add light to the pixels of an image. <code>data</code> is the array of those pixels. The constructor makes the embers:</p>
+<pre><code class="language-java">Hearth() {
+    for (int i = 0; i &lt; 140; i++) {
+        double x = 195 + random.nextDouble() * 430;
+        coals.add(new Coal(x, bedTop(x) + 4 + random.nextDouble() * (FLOOR - bedTop(x)), 4 + random.nextDouble() * 7, random.nextDouble() * 100));
+    }
+    coals.sort((a, b) -&gt; Double.compare(a.y(), b.y()));
+    // Start with a fire that burns from the start, not an empty hearth.
+    for (int i = 0; i &lt; 90; i++) update(1 / 60.0, 0);
+}</code></pre>
+  <p>The embers are in order from the back to the front, so that the front embers are on top. Then the constructor moves the fire forward by 90 frames. So the hearth is not empty at the start. This method fits the fire to the canvas:</p>
+<pre><code class="language-java">@Override public void resize(double width, double height) {
+    super.resize(width, height);
+    // All the fire is visible. It stands on the bottom of the canvas.
+    scale = Math.min(w / FRAME_W, h / FRAME_H);
+    areaX = w / 2 - 400 * scale;
+    areaY = h - (FRAME_Y + FRAME_H) * scale;
+    picture = null;           // a new picture, in the next draw
+}</code></pre>
+  <p><code>scale</code> is the smaller of the two scales, for the width and for the height. Then all the fire is visible. The fire stands on the bottom of the canvas.</p>
+
+  <h2>Step 8: Hot spots and tongues</h2>
+  <p>A real fire has tongues of flame. Each tongue flares up and dies down at its own time. This method gives the strength of the hot spot <code>i</code> at the time <code>t</code>:</p>
+<pre><code class="language-java">// How strong the hot spot i is at the time t, from 0 to 1. The spots in
+// the middle are stronger, so the fire is highest in the middle.
+double spotStrength(int i, double t) {
+    double middle = 1 - Math.abs(SPOTS[i] - 400) / 300;
+    return (0.2 + 0.8 * smooth(t * 0.7, i * 3.1 + 11)) * middle;
+}</code></pre>
+  <p>Each spot has its own smooth line. The spots near the middle are stronger, so the fire is highest in the middle. This method makes a new flame:</p>
+<pre><code class="language-java">// A new flame, at one of the hot spots. A strong spot makes more flames,
+// and they live longer, so its tongue is higher.
+void addFlame(double t) {
+    double[] weights = new double[SPOTS.length];
+    double total = 0;
+    for (int i = 0; i &lt; SPOTS.length; i++) total += weights[i] = spotStrength(i, t);
+    double pick = random.nextDouble() * total;
+    int i = 0;
+    while (pick &gt; weights[i] &amp;&amp; i &lt; SPOTS.length - 1) pick -= weights[i++];
+    Flame f = new Flame();
+    f.x = SPOTS[i] + (smooth(t * 0.3, i + 20) - 0.5) * 30 + (random.nextDouble() - 0.5) * 28;
+    f.y = bedTop(f.x) + 2 + random.nextDouble() * 8;
+    f.vy = -(80 + random.nextDouble() * 60);
+    f.lift = 210 * (0.5 + weights[i]);
+    f.life = (0.5 + random.nextDouble() * 0.5) * (0.45 + 0.8 * weights[i]) * (0.75 + 0.25 * amount);
+    f.size = 11 + random.nextDouble() * 11;
+    f.spot = i;
+    flames.add(f);
+}</code></pre>
+  <ol>
+    <li>The code selects a hot spot. A strong spot has a larger part of the total, so it receives more flames.</li>
+    <li>The flame starts near its spot, on the top of the embers. The spot moves a little to the left and right with a slow smooth line.</li>
+    <li><code>lift</code> is the force that makes the flame go up faster. A strong spot has more lift.</li>
+    <li>A flame of a strong spot lives longer, so it goes higher. The tongue of the spot is tall.</li>
+  </ol>
+  <p>The tall tongues alone leave gaps between them. Low flames fill the gaps:</p>
+<pre><code class="language-java">// A low flame, anywhere on the embers. Many of them make a line of fire
+// along all the bed, under the tall tongues.
+void addLowFlame() {
+    Flame f = new Flame();
+    f.x = 200 + random.nextDouble() * 420;
+    f.y = bedTop(f.x) + 4 + random.nextDouble() * 6;
+    f.vy = -(30 + random.nextDouble() * 30);
+    f.lift = 60;
+    f.life = 0.25 + random.nextDouble() * 0.3;
+    f.size = 10 + random.nextDouble() * 6;
+    f.spot = f.x / 37;
+    flames.add(f);
+}</code></pre>
+  <p>A low flame starts anywhere on the embers, rises slowly and lives a short time. Many low flames make a line of fire along all the bed.</p>
+
+  <h2>Step 9: Sparks and pops</h2>
+  <p>This method makes a spark:</p>
+<pre><code class="language-java">void addSpark(double x, double y, boolean fast) {
+    double speed = fast ? 120 + random.nextDouble() * 160 : 50 + random.nextDouble() * 70;
+    double angle = -Math.PI / 2 + (random.nextDouble() - 0.5) * (fast ? 1.4 : 0.6);
+    Spark s = new Spark();
+    s.x = x;
+    s.y = y;
+    s.vx = Math.cos(angle) * speed;
+    s.vy = Math.sin(angle) * speed;
+    s.life = 0.8 + random.nextDouble() * 1.6;
+    s.seed = random.nextDouble() * 10;
+    sparks.add(s);
+}</code></pre>
+  <p>A fast spark flies in a wider angle. Sometimes a pocket of gas or water in the wood bursts. That is a pop:</p>
+<pre><code class="language-java">// A pop: a pocket of gas or water in the wood bursts. It throws sparks.
+void pop() {
+    double x = 260 + random.nextDouble() * 290;
+    int count = 6 + random.nextInt(10);
+    for (int i = 0; i &lt; count; i++) addSpark(x, bedTop(x) + random.nextDouble() * 10, true);
+    if (sound != null) sound.crackle(0, 0.5 + random.nextDouble() * 0.3, 0.15, 0.06);
+}</code></pre>
+  <p>A pop throws 6 to 15 fast sparks from one place, and plays a loud crackle.</p>
+
+  <h2>Step 10: Move the fire</h2>
+  <p>This method moves the fire forward by <code>dt</code> seconds:</p>
+<pre><code class="language-java">@Override public void update(double dt, double time) {
+    clock += dt;
+    double t = clock;
+    // The wind in the chimney: all the flames lean a little together.
+    double wind = (smooth(t * 0.4, 7) - 0.5) * 50;
+
+    emitted += 420 * amount * dt;
+    while (emitted &gt;= 1 &amp;&amp; flames.size() &lt; 1200) {
+        if (random.nextDouble() &lt; 0.35) addLowFlame();
+        else addFlame(t);
+        emitted--;
+    }
+    for (Flame f : flames) {
+        f.age += dt;
+        f.vy -= f.lift * dt;
+        // The flames of a spot sway together, and go a little to the middle
+        // as they rise. The sway is larger high in the flame.
+        double sway = Math.sin(t * 2.6 + f.spot * 1.9) * 30 * (f.age / f.life + 0.3) + (400 - f.x) * 0.35 + wind;
+        f.x += sway * dt;
+        f.y += f.vy * dt;
+    }
+    flames.removeIf(f -&gt; f.age &gt;= f.life);
+
+    for (Spark s : sparks) {
+        s.age += dt;
+        s.vy -= 30 * dt;                            // the hot air takes them up
+        s.vx += Math.sin(t * 5 + s.seed * 7) * 90 * dt;
+        s.vx *= 1 - 0.8 * dt;                       // the air slows them
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+    }
+    sparks.removeIf(s -&gt; s.age &gt;= s.life);
+
+    // Crackles: small and often, sometimes a few close together.
+    if (random.nextDouble() &lt; 6 * amount * dt) {
+        int count = random.nextDouble() &lt; 0.35 ? 2 + random.nextInt(3) : 1;
+        for (int i = 0; i &lt; count &amp;&amp; sound != null; i++) {
+            sound.crackle(i * (0.01 + random.nextDouble() * 0.05), 0.04 + random.nextDouble() * random.nextDouble() * 0.3,
+                random.nextDouble(), 0.004 + random.nextDouble() * 0.02);
+        }
+        if (random.nextDouble() &lt; 0.3) {
+            double x = 300 + random.nextDouble() * 220;
+            addSpark(x, bedTop(x), false);
+        }
+    }
+    // Pops: louder and not often.
+    if (random.nextDouble() &lt; 0.12 * amount * dt) pop();
+
+    // The roar follows the flicker of the fire.
+    if (sound != null) sound.roar = (float) (0.18 + 0.22 * (glowAt(t) - 0.75) * 4);
+}</code></pre>
+  <ol>
+    <li>The wind in the chimney is a slow smooth line. All the flames lean a little with it.</li>
+    <li>The fire makes 420 flames each second, at normal size. <code>emitted</code> keeps the part of a flame that remains from the last frame. 35% of the new flames are low flames.</li>
+    <li>Each flame goes up faster with its lift. The flames of a spot sway together with the same sine wave, so they make one tongue. The sway is larger high in the flame. Each flame also goes a little to the middle, so the fire narrows as it rises.</li>
+    <li>The hot air takes the sparks up. A sine wave moves them to the sides, and the air slows them.</li>
+    <li>Crackles come about 6 times each second, sometimes 2 to 4 close together. Pops come about once in 8 seconds.</li>
+    <li>The volume of the roar follows the brightness of the fire.</li>
+  </ol>
+
+  <h2>Step 11: The wall</h2>
+  <p>The wall does not change, so the code draws it one time for each size, on an image:</p>
+<pre><code class="language-java">// The bricks of the back wall, dark with soot.
+BufferedImage makeWall(int pw, int ph) {
+    BufferedImage image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
+    Graphics2D g = image.createGraphics();
+    g.setColor(new Color(0x0b0706));       // the mortar
+    g.fillRect(0, 0, pw, ph);
+    g.scale(pixels, pixels);
+    double bw = 64 * scale, bh = 24 * scale, gap = 3 * scale;
+    int row = 0;
+    for (double y = areaY + FLOOR * scale - bh; y &gt; -bh; y -= bh) {
+        double shift = row % 2 == 1 ? bw / 2 : 0;
+        for (double x = -bw + shift; x &lt; w + bw; x += bw) {
+            double v = 6 + hash(row * 31.7 + Math.round(x / bw) * 7.3) * 6;
+            g.setColor(new Color((int) (v + 8), (int) (v * 0.62), (int) (v * 0.48)));
+            g.fill(new java.awt.geom.Rectangle2D.Double(x + gap / 2, y + gap / 2, bw - gap, bh - gap));
+        }
+        row++;
+    }
+    g.dispose();
+    return image;
+}</code></pre>
+  <p>The bricks are dark, as with soot. Each row moves by half a brick, as in a real wall. <code>hash</code> gives each brick its own color, and the color stays the same in each frame. The light of the fire on the wall is also an image:</p>
+<pre><code class="language-java">// The light of the fire on the wall, at its brightest. In each frame
+// it is added with less alpha when the fire is lower.
+BufferedImage makeLight(int pw, int ph) {
+    BufferedImage image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_ARGB);
+    Ctx g = new Ctx();
+    Graphics2D g2 = image.createGraphics();
+    g2.scale(pixels, pixels);
+    g.begin(g2);
+    double fireX = areaX + 410 * scale, fireY = areaY + 360 * scale;
+    Ctx.Gradient glow = g.createRadialGradient(fireX, fireY, 0, fireX, fireY, 380 * scale);
+    glow.addColorStop(0, "rgba(255, 120, 40, 0.4)");
+    glow.addColorStop(0.45, "rgba(200, 70, 20, 0.1)");
+    glow.addColorStop(1, "rgba(120, 30, 10, 0)");
+    g.fillStyle(glow);
+    g.fillRect(0, 0, w, h);
+    g2.dispose();
+    return image;
+}</code></pre>
+  <p>It has the light at its brightest. In each frame, the code draws it with less alpha when the fire is lower.</p>
+
+  <h2>Step 12: Draw the fire</h2>
+  <p>This method draws the bed of embers, a dark heap of coal and ash:</p>
+<pre><code class="language-java">// The bed of embers: a dark heap of coal and ash.
+void drawBed(Ctx ctx) {
+    Ctx.Gradient bed = ctx.createLinearGradient(0, FLOOR - 40, 0, FLOOR);
+    bed.addColorStop(0, "#2a0f06");
+    bed.addColorStop(1, "#1a0b07");
+    ctx.fillStyle(bed);
+    ctx.beginPath();
+    ctx.moveTo(170, FLOOR + 2);
+    for (int x = 175; x &lt;= 645; x += 10) ctx.lineTo(x, bedTop(x));
+    ctx.lineTo(650, FLOOR + 2);
+    ctx.closePath();
+    ctx.fill();
+}</code></pre>
+  <p>This method adds the light of the fire to the pixels:</p>
+<pre><code class="language-java">// Add a spot to the picture, on the box x, y, w, h in points of the area.
+void addSpot(Spot spot, double x, double y, double w, double h, double alpha) {
+    double k = scale * pixels;
+    spot.addTo(data, picture.getWidth(), picture.getHeight(), (left + x * scale) * pixels, (top + y * scale) * pixels, w * k, h * k, alpha);
+}</code></pre>
+  <p>It changes a box in points of the area to a box in pixels of the picture. These methods draw the embers and the flames with it:</p>
+<pre><code class="language-java">// The embers: spots of light on the bed, each with its own slow pulse.
+void drawCoals(double t) {
+    for (Coal c : coals) {
+        double heat = smooth(t * 0.5 + c.seed(), c.seed());     // 0 to 1: the sprites go from 0.2 to 1
+        addSpot(coalSprites[(int) Math.round(heat * 15)], c.x() - c.r(), c.y() - c.r() * 0.7, c.r() * 2, c.r() * 1.4, 1);
+    }
+}</code></pre>
+<pre><code class="language-java">// The flames, added on top of each other. Where many overlap, the light
+// adds up to yellow and white, as in the hot middle of a real fire.
+void drawFlames() {
+    for (Flame f : flames) {
+        double a = f.age / f.life;
+        // Wide and flat at the bottom, so the flames join in a line. Thinner and
+        // longer as they rise, so the tongues end in points.
+        double size = f.size * (1 - 0.75 * a);
+        double wide = 1.7 - a, tall = 1.2 + 3.8 * a;
+        double alpha = Math.min(1, a * 5) * Math.pow(1 - a, 0.7) * 0.42;
+        addSpot(sprites[Math.min(15, (int) (a * 16))], f.x - size * wide, f.y - size * tall / 2, size * 2 * wide, size * tall, alpha);
+    }
+}</code></pre>
+  <ol>
+    <li>Each ember has its own slow smooth line for its heat. The heat selects one of the 16 spots.</li>
+    <li>A new flame is wide and flat. Then the flames at the bottom join in a line.</li>
+    <li>As a flame rises, it becomes thinner and taller. Then the tongues end in points.</li>
+    <li>The alpha goes up fast at the start, and down slowly to the end. Each flame is weak, but many flames add up.</li>
+  </ol>
+  <p>The sparks are short lines:</p>
+<pre><code class="language-java">// The sparks are drawn as usual, not added: they are small, and most of
+// them fly over the dark wall, where it looks the same.
+void drawSparks(Graphics2D g) {
+    g.setStroke(new java.awt.BasicStroke(1.8f));
+    for (Spark s : sparks) {
+        double a = s.age / s.life;
+        double flicker = 0.6 + 0.4 * Math.sin(s.age * 40 + s.seed * 9);
+        g.setColor(new Color(255, (int) Math.round(210 - 120 * a), (int) Math.round(120 - 100 * a),
+            (int) Math.round(Math.max(0, (1 - a) * flicker) * 255)));
+        g.draw(new java.awt.geom.Line2D.Double(s.x, s.y, s.x - s.vx * 0.025, s.y - s.vy * 0.025));   // a short trail
+    }
+}</code></pre>
+  <p>This method draws a frame:</p>
+<pre><code class="language-java">@Override public void draw(Ctx screen, double time) {
+    double t = clock;
+    double glow = glowAt(t);
+    // The slow drift: a few pixels in a few minutes, only in the screensaver.
+    left = areaX;
+    top = areaY;
+    if (running) {
+        left += Math.sin(t / 47) * w * 0.01;
+        top += (Math.cos(t / 61) - 1) * h * 0.005;
+    }
+
+    // A new picture when the size changes. It has as many pixels as the
+    // screen shows, so it is sharp.
+    double ratio = screen.graphics().getTransform().getScaleX();
+    int pw = (int) Math.ceil(w * ratio), ph = (int) Math.ceil(h * ratio);
+    if (picture == null || picture.getWidth() != pw || picture.getHeight() != ph) {
+        pixels = ratio;
+        picture = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
+        data = ((DataBufferInt) picture.getRaster().getDataBuffer()).getData();
+        wall = makeWall(pw, ph);
+        light = makeLight(pw, ph);
+    }
+
+    // The wall, lit by the fire. The light moves with the fire. It is
+    // drawn as usual, not added: the bricks are so dark that the
+    // difference does not show.
+    Graphics2D g = picture.createGraphics();
+    g.drawImage(wall, 0, 0, null);
+    g.setComposite(AlphaComposite.SrcOver.derive((float) glow));
+    g.drawImage(light, (int) Math.round((left - areaX) * pixels), (int) Math.round((top - areaY) * pixels), null);
+    g.setComposite(AlphaComposite.SrcOver);
+    g.scale(pixels, pixels);
+    Ctx ctx = new Ctx();
+    ctx.begin(g);
+
+    // The hearth under the fire, with ash.
+    double floorY = top + FLOOR * scale;
+    Ctx.Gradient floor = ctx.createLinearGradient(0, floorY, 0, h);
+    floor.addColorStop(0, "#2a1f1a");
+    floor.addColorStop(1, "#0c0908");
+    ctx.fillStyle(floor);
+    ctx.fillRect(0, floorY, w, h - floorY);
+
+    ctx.save();
+    ctx.translate(left, top);
+    ctx.scale(scale, scale);
+    drawBed(ctx);
+    ctx.restore();
+    // The light of the fire, added to the pixels.
+    drawCoals(t);
+    // A band of light along the top of the embers, where the flames start.
+    addSpot(BAND, 410 - 240, FLOOR - 32 - 36, 480, 72, glow);
+    drawFlames();
+    ctx.save();
+    ctx.translate(left, top);
+    ctx.scale(scale, scale);
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    drawSparks(g);
+    ctx.restore();
+
+    // Darker at the top, where the light of the fire does not go.
+    Ctx.Gradient shade = ctx.createLinearGradient(0, 0, 0, h);
+    shade.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+    shade.addColorStop(0.45, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle(shade);
+    ctx.fillRect(0, 0, w, h * 0.45);
+    g.dispose();
+
+    screen.drawImage(picture, 0, 0, w, h);
+}</code></pre>
+  <ol>
+    <li>In the screensaver, the fire moves 1% of the screen, very slowly. Then it does not burn into the screen.</li>
+    <li><code>getScaleX</code> gives the pixels of the screen for each point of the canvas. The picture has as many pixels as the screen shows, so it is sharp.</li>
+    <li><code>getRaster</code> gives the pixels of the image, and <code>getDataBuffer</code> gives the memory under them. <code>getData</code> of a <code>DataBufferInt</code> gives that memory as an array. Each integer is a pixel, with the red, the green and the blue in its bytes.</li>
+    <li>The code draws the wall and its light, the hearth and the bed as usual. Then the code adds the embers, the band of light and the flames to the pixels.</li>
+    <li>A gradient makes the top darker, where the light of the fire does not go.</li>
+    <li>At the end, the code draws the picture on the screen.</li>
+  </ol>
+
+  <h2>Step 13: The sound of the fire</h2>
+  <p>The sound of a fire does not repeat, as a sound in a <code>Clip</code> does. The app makes the samples while the sound plays, on a thread of its own. This is the start of the class:</p>
+<pre><code class="language-java">static final class FireSound {
+    static final int RATE = 16000;
+    final Random random = new Random();
+    // Two seconds of white noise, used again and again, as on the web.
+    final float[] noise = new float[2 * RATE];
+    // The crackles that update asks for, until the thread takes them.
+    final ConcurrentLinkedQueue&lt;Crackle&gt; waiting = new ConcurrentLinkedQueue&lt;&gt;();
+    volatile float roar = 0.3f;       // the volume that the roar goes to
+    volatile boolean stopping = false;</code></pre>
+  <ol>
+    <li>White noise is random samples from -1 to 1. <code>nextFloat</code> gives a number from 0 to 1, so <code>nextFloat() * 2 - 1</code> is from -1 to 1. The app makes two seconds of noise, and uses it again and again, as the web version does.</li>
+    <li>The scene asks for crackles on the thread of the screen. The sound thread takes them from a <code>ConcurrentLinkedQueue</code>, which two threads can use at the same time. <code>poll</code> takes the first crackle from the queue, or gives <code>null</code> when the queue is empty.</li>
+    <li><code>volatile</code> makes sure that the sound thread sees a new value of <code>roar</code> and <code>stopping</code> at once.</li>
+  </ol>
+  <p>A filter changes the noise to a roar or a hiss:</p>
+<pre><code class="language-java">/**
+ * A filter of the second order, as the BiquadFilterNode of the web. For the
+ * low-pass and high-pass filters, the web has a Q of 1 dB. For the band-pass
+ * filter, Q is 1.
+ */
+static final class Filter {
+    static final int LOWPASS = 0, HIGHPASS = 1, BANDPASS = 2;
+    final double b0, b1, b2, a1, a2;
+    double x1, x2, y1, y2;
+
+    Filter(int type, double freq) {
+        double w = 2 * Math.PI * freq / FireSound.RATE;
+        double alpha = type == BANDPASS ? Math.sin(w) / 2 : Math.sin(w) / (2 * Math.pow(10, 1 / 20.0));
+        double a0 = 1 + alpha;
+        if (type == BANDPASS) {
+            b0 = alpha / a0;
+            b1 = 0;
+            b2 = -alpha / a0;
+        } else {
+            double k = type == HIGHPASS ? (1 + Math.cos(w)) / 2 : (1 - Math.cos(w)) / 2;
+            b0 = k / a0;
+            b1 = (type == HIGHPASS ? -2 * k : 2 * k) / a0;
+            b2 = k / a0;
+        }
+        a1 = -2 * Math.cos(w) / a0;
+        a2 = (1 - alpha) / a0;
+    }
+
+    double next(double x) {
+        double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        return y;
+    }
+}</code></pre>
+  <ol>
+    <li>This is a biquad filter, the same filter as the <code>BiquadFilterNode</code> of the web. Each new sample comes from the last two input samples and the last two output samples.</li>
+    <li>A lowpass filter removes the high frequencies, and a highpass filter removes the low frequencies. A bandpass filter keeps the frequencies near <code>freq</code>.</li>
+    <li>The numbers come from the frequency of the filter and its Q, as in the browser. So the fire has the same sound as in the web version.</li>
+  </ol>
+
+  <h2>Step 14: Crackles</h2>
+  <p>A crackle is a very short click of noise. This class makes one:</p>
+<pre><code class="language-java">/** One crackle: a short click of noise through a high-pass filter, that dies away fast. */
+final class Crackle {
+    final double delay, strength, length;
+    final Filter filter;
+    final double speed = 0.7 + random.nextDouble() * 0.8;   // a faster or slower copy of the noise
+    double at = random.nextDouble() * 1.9 * RATE;           // the place in the noise
+    long start;                   // the sample where it starts
+    boolean done;
+
+    Crackle(double delay, double strength, double bright, double length) {
+        this.delay = delay;
+        this.strength = strength;
+        this.length = length;
+        filter = new Filter(Filter.HIGHPASS, 700 + bright * 3500);
+    }
+
+    double next(long n) {
+        if (n &lt; start) return 0;
+        double t = (n - start) / (double) RATE;
+        if (t &gt; length) {
+            done = true;
+            return 0;
+        }
+        // The noise between two samples, and the volume that falls from
+        // strength to 0.0005 in length seconds.
+        int i = (int) at;
+        float a = noise[i % noise.length], b = noise[(i + 1) % noise.length];
+        double v = a + (b - a) * (at - i);
+        at += speed;
+        return filter.next(v) * strength * Math.pow(0.0005 / strength, t / length);
+    }
+}</code></pre>
+  <ol>
+    <li>A crackle starts at a random place in the noise. It reads the noise a little faster or slower, with <code>speed</code>. Between two samples, it takes a value between the two.</li>
+    <li>A highpass filter makes it sharp. A brighter crackle has a higher filter.</li>
+    <li>The volume falls from <code>strength</code> to almost 0 in <code>length</code> seconds, as <code>exponentialRampToValueAtTime</code> on the web.</li>
+  </ol>
+  <p>These methods start the thread, ask for a crackle and stop the sound:</p>
+<pre><code class="language-java">FireSound() {
+    for (int i = 0; i &lt; noise.length; i++) noise[i] = random.nextFloat() * 2 - 1;
+    Thread thread = new Thread(this::run, "fire-sound");
+    thread.setDaemon(true);
+    thread.start();
+}</code></pre>
+<pre><code class="language-java">/** A crackle, delay seconds from now. bright, from 0 to 1, makes it sharper. */
+void crackle(double delay, double strength, double bright, double length) {
+    waiting.add(new Crackle(delay, strength, bright, length));
+}</code></pre>
+<pre><code class="language-java">/** The fire fades out in 0.2 seconds, and then the thread stops. */
+void stop() {
+    stopping = true;
+}</code></pre>
+
+  <h2>Step 15: The sound thread</h2>
+  <p>This method makes the sound and plays it:</p>
+<pre><code class="language-java">private void run() {
+    AudioFormat format = new AudioFormat(RATE, 16, 1, true, false);
+    try (SourceDataLine line = AudioSystem.getSourceDataLine(format)) {
+        line.open(format, 4096);   // a quarter of a second of sound waits in the line
+        line.start();
+        byte[] block = new byte[256 * 2];
+        Filter low = new Filter(Filter.LOWPASS, 380);
+        Filter hiss = new Filter(Filter.BANDPASS, 2600);
+        List&lt;Crackle&gt; crackles = new ArrayList&lt;&gt;();
+        // The roar goes to its new volume in about 0.15 seconds, as setTargetAtTime on the web.
+        double follow = 1 - Math.exp(-1.0 / (0.15 * RATE));
+        double roarNow = roar;
+        int roarAt = random.nextInt(noise.length), hissAt = random.nextInt(noise.length);
+        long n = 0;                // the samples made since the start
+        double fade = 1;
+        while (fade &gt; 0) {
+            for (Crackle c; (c = waiting.poll()) != null; ) {
+                c.start = n + (long) (c.delay * RATE);
+                crackles.add(c);
+            }
+            for (int i = 0; i &lt; block.length / 2; i++) {
+                roarNow += (roar - roarNow) * follow;
+                double v = low.next(noise[roarAt]) * roarNow + hiss.next(noise[hissAt]) * 0.025;
+                roarAt = (roarAt + 1) % noise.length;
+                hissAt = (hissAt + 1) % noise.length;
+                for (Crackle c : crackles) v += c.next(n);
+                // The fire fades in over 1.5 seconds, to a volume of 0.7.
+                if (stopping) fade = Math.max(0, fade - 1 / (0.2 * RATE));
+                double master = Math.min(1, n / (1.5 * RATE)) * 0.7 * fade;
+                int s = (int) (Math.max(-1, Math.min(1, v * master)) * Short.MAX_VALUE);
+                block[i * 2] = (byte) s;              // 16-bit samples, the low byte first
+                block[i * 2 + 1] = (byte) (s &gt;&gt; 8);
+                n++;
+            }
+            crackles.removeIf(c -&gt; c.done);
+            line.write(block, 0, block.length);
+        }
+        line.drain();
+        line.stop();
+    } catch (Exception e) {
+        // No sound on this computer: the fire burns without it.
+    }
+}</code></pre>
+  <ol>
+    <li><code>getSourceDataLine</code> gives a <code>SourceDataLine</code> for the format. The line plays the samples that the code writes to it. The format has 16000 samples each second, of 16 bits, with the low byte first.</li>
+    <li><code>Short.MAX_VALUE</code> is 32767, the largest number in a <code>short</code>. The code changes each sample from -1 to 1 to a number from -32767 to 32767.</li>
+    <li>Each turn of the loop makes 256 samples. <code>write</code> waits when the line is full, so the thread does not make the sound faster than it plays.</li>
+    <li>The roar is noise through a lowpass filter at 380 Hz. Its volume goes to <code>roar</code> in about 0.15 seconds, so it does not jump.</li>
+    <li>The hiss of the gas from the wood is noise through a bandpass filter at 2600 Hz.</li>
+    <li>The sound fades in over 1.5 seconds. After <code>stop</code>, it fades out in 0.2 seconds, and the loop ends. <code>drain</code> waits until the line has played all the samples.</li>
+    <li>A computer with no sound card gives an exception. Then the fire burns with no sound.</li>
+  </ol>
+  <p>The sound must play only on all the screen, not in the preview. The kit calls <code>start</code> and <code>stop</code> of the scene for this:</p>
+<pre><code class="language-java">@Override public void start() {
+    running = true;
+    if (withSound) sound = new FireSound();
+}</code></pre>
+<pre><code class="language-java">@Override public void stop() {
+    if (sound != null) sound.stop();
+    sound = null;
+}</code></pre>
+
+  <h2>Step 16: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the flames rise from the embers in a line, with taller tongues in the middle.</li>
+    <li>Make sure that the middle of the fire is yellow and white, and the tips are red.</li>
+    <li>Set Fire to Small and to Large. Make sure that the fire changes size.</li>
+    <li>Set the volume of the computer low. Click Start screensaver. Make sure that you hear the roar and the crackles, and that sparks fly up at a pop.</li>
+    <li>Move the mouse. Make sure that the sound fades out and stops.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Fireplace.java</strong></p>
+<pre><code class="language-java">// Fireplace: a screensaver. A close view of a fire in a fireplace: a line of
+// flames that rise from a bed of glowing embers, and sparks that fly up. The
+// light of the fire flickers faintly on the dark bricks behind it. The sound
+// is a soft roar with crackles and pops, made as samples while it plays.
+
+import java.awt.AlphaComposite;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RadialGradientPaint;
+import java.awt.RenderingHints;
+import java.awt.geom.Ellipse2D;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.prefs.Preferences;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.SourceDataLine;
+import javax.swing.*;
+
+public class Fireplace {
+    static final List&lt;String&gt; SIZES = List.of("Small", "Normal", "Large");
+    static final double[] SIZE_VALUES = {0.6, 1, 1.5};
+
+    private final JFrame frame = Ui.frame("Fireplace");
+    private final Preferences prefs = Ui.prefs(Fireplace.class);
+    private final Random random = new Random();
+
+    public Fireplace() {
+        show();
+    }
+
+    private void show() {
+        JCheckBox sound = new JCheckBox("Sound", prefs.getBoolean("sound", true));
+        sound.setOpaque(false);
+        sound.setFont(Ui.font(15));
+        sound.addActionListener(e -&gt; {
+            prefs.putBoolean("sound", sound.isSelected());
+            show();
+        });
+        JComponent settings = Ui.inline(10,
+            Ui.label("Fire", 15, Ui.TEXT, false), Ui.select(SIZES, prefs.getInt("amount", 1), i -&gt; {
+                prefs.putInt("amount", i);
+                show();
+            }),
+            sound);
+        Saver.page(frame, "Fireplace", Hearth::new, settings, List.of(
+            "A screensaver fills the screen with something to look at while you are away from the computer.",
+            "A close view of a fire in a fireplace. A line of flames rises from a bed of glowing embers, and sparks fly up. The light of the fire flickers on the dark bricks behind it.",
+            "Fire sets the size of the fire. Sound plays a soft roar with crackles and pops while the screensaver is on.",
+            "The picture moves a few pixels, very slowly, so it does not burn into the screen.",
+            "Move the mouse, press a key or click, and the screensaver stops. The settings are saved for the next time."));
+    }
+
+    // --- Noise -----------------------------------------------------------------
+
+    // A random number from 0 to 1 that is always the same for the same n.
+    static double hash(double n) {
+        double x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+        return x - Math.floor(x);
+    }
+
+    // A number from 0 to 1 that changes smoothly with t: a random value at each
+    // integer, and a soft curve between them. Each seed gives a different line.
+    static double smooth(double t, double seed) {
+        double i = Math.floor(t), f = t - i;
+        double a = hash(i + seed * 57.3), b = hash(i + 1 + seed * 57.3);
+        return a + (b - a) * f * f * (3 - 2 * f);
+    }
+
+    // How bright the fire is now: it flickers, fast and slow together.
+    static double glowAt(double t) {
+        return 0.75 + 0.25 * (smooth(t * 3.7, 1) * 0.6 + smooth(t * 9.3, 2) * 0.4);
+    }
+
+    // --- Light that adds up ----------------------------------------------------
+
+    /**
+     * A soft spot of light, as a table of colors with the alpha multiplied
+     * in. Java cannot draw "lighter", as the web does: its Composites mix
+     * the colors, but do not add them. So the fire adds the spots itself, to
+     * the pixels of the picture, which is an image in memory.
+     */
+    static final class Spot {
+        final int size;
+        final int[] colors;       // 0xRRGGBB, a row of size colors after the other
+
+        Spot(BufferedImage image) {
+            size = image.getWidth();
+            colors = new int[size * size];
+            for (int y = 0; y &lt; size; y++) {
+                for (int x = 0; x &lt; size; x++) {
+                    int c = image.getRGB(x, y), a = c &gt;&gt;&gt; 24;
+                    colors[y * size + x] = ((c &gt;&gt; 16 &amp; 255) * a / 255) &lt;&lt; 16 | ((c &gt;&gt; 8 &amp; 255) * a / 255) &lt;&lt; 8 | (c &amp; 255) * a / 255;
+                }
+            }
+        }
+
+        /**
+         * Add the spot to the pixels of an image pw x ph, on the box x, y, w, h,
+         * in pixels. alpha, from 0 to 1, makes it weaker. A color stops at 255.
+         */
+        void addTo(int[] pixels, int pw, int ph, double x, double y, double w, double h, double alpha) {
+            int k = (int) (alpha * 256);  // the alpha as a number from 0 to 256, for integer arithmetic
+            if (k &lt;= 0 || w &lt;= 0 || h &lt;= 0) return;
+            // The pixels with their middle in the box, and on the image.
+            int left = Math.max(0, (int) Math.ceil(x - 0.5)), right = Math.min(pw, (int) Math.ceil(x + w - 0.5));
+            int top = Math.max(0, (int) Math.ceil(y - 0.5)), bottom = Math.min(ph, (int) Math.ceil(y + h - 0.5));
+            double sx = size / w, sy = size / h;
+            for (int py = top; py &lt; bottom; py++) {
+                int row = Math.min(size - 1, (int) ((py + 0.5 - y) * sy)) * size;
+                for (int px = left; px &lt; right; px++) {
+                    int c = colors[row + Math.min(size - 1, (int) ((px + 0.5 - x) * sx))];
+                    if (c == 0) continue;
+                    int i = py * pw + px, d = pixels[i];
+                    int r = (d &gt;&gt; 16 &amp; 255) + ((c &gt;&gt; 16 &amp; 255) * k &gt;&gt; 8);
+                    int g = (d &gt;&gt; 8 &amp; 255) + ((c &gt;&gt; 8 &amp; 255) * k &gt;&gt; 8);
+                    int b = (d &amp; 255) + ((c &amp; 255) * k &gt;&gt; 8);
+                    pixels[i] = Math.min(r, 255) &lt;&lt; 16 | Math.min(g, 255) &lt;&lt; 8 | Math.min(b, 255);
+                }
+            }
+        }
+    }
+
+    // --- The scene -------------------------------------------------------------
+
+    // The fire is drawn in points, on an area of 800 by 500, and scaled to the
+    // canvas. The middle of the fire is at x 400. The hearth is at y 440.
+    static final double FLOOR = 440;
+    static final double FRAME_Y = 110, FRAME_W = 430, FRAME_H = 340;   // the part that must show
+
+    // The top of the bed of embers at x: a low heap, highest in the middle.
+    static double bedTop(double x) {
+        double k = (x - 410) / 235;
+        return FLOOR - 40 * Math.max(0, 1 - k * k);
+    }
+
+    // The tall flames rise from hot spots in the embers. Each one flares up and
+    // dies down at its own time, and its flames sway together, as one tongue.
+    static final double[] SPOTS = {250, 290, 330, 370, 410, 450, 490, 530, 565};
+
+    record Coal(double x, double y, double r, double seed) {}
+
+    static final class Flame {
+        double x, y, vy, lift, age, life, size, spot;
+    }
+
+    static final class Spark {
+        double x, y, vx, vy, age, life, seed;
+    }
+
+    // The color of a flame from its age a, 0 when it is new and 1 at its end:
+    // white-yellow at the bottom, then orange, red and dark red.
+    static final double[][] RAMP = {
+        {0, 255, 245, 210}, {0.15, 255, 215, 110}, {0.4, 255, 140, 40}, {0.7, 220, 60, 15}, {1, 120, 20, 5},
+    };
+
+    static int[] rampColor(double a) {
+        for (int i = 1; i &lt; RAMP.length; i++) {
+            if (a &lt;= RAMP[i][0]) {
+                double[] p = RAMP[i - 1], q = RAMP[i];
+                double k = (a - p[0]) / (q[0] - p[0]);
+                int[] rgb = new int[3];
+                for (int j = 0; j &lt; 3; j++) rgb[j] = (int) Math.round(p[j + 1] + (q[j + 1] - p[j + 1]) * k);
+                return rgb;
+            }
+        }
+        double[] last = RAMP[RAMP.length - 1];
+        return new int[] {(int) last[1], (int) last[2], (int) last[3]};
+    }
+
+    // A soft spot of light on a square image: the colors go out from the
+    // point (size / 2, cy) to the edge of the circle.
+    static BufferedImage spot(int size, float cy, float[] stops, Color[] colors) {
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = image.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setPaint(new RadialGradientPaint(size / 2f, size / 2f, size / 2f, size / 2f, cy, stops, colors,
+            RadialGradientPaint.CycleMethod.NO_CYCLE));
+        g.fill(new Ellipse2D.Double(0, 0, size, size));
+        g.dispose();
+        return image;
+    }
+
+    // 16 soft spots of light, one for each step of the ramp. A flame is drawn
+    // as a copy of one of them, so the code makes no gradient for each flame.
+    static Spot[] makeSprites() {
+        Spot[] list = new Spot[16];
+        for (int i = 0; i &lt; 16; i++) {
+            int[] c = rampColor(i / 15.0);
+            list[i] = new Spot(spot(128, 64, new float[] {0, 0.4f, 1},
+                new Color[] {new Color(c[0], c[1], c[2], 255), new Color(c[0], c[1], c[2], 128), new Color(c[0], c[1], c[2], 0)}));
+        }
+        return list;
+    }
+
+    // The embers at 16 steps of heat, from 0.2 to 1: a hot middle, a little
+    // above the center, that fades out to dark red.
+    static Spot[] makeCoalSprites() {
+        Spot[] list = new Spot[16];
+        for (int i = 0; i &lt; 16; i++) {
+            double heat = 0.2 + 0.8 * i / 15;
+            Color hot = new Color(255, (int) Math.round(70 + 130 * heat), (int) Math.round(20 + 40 * heat), (int) Math.round(0.9 * heat * 255));
+            list[i] = new Spot(spot(32, 16 - 16 * 0.15f, new float[] {0, 1}, new Color[] {hot, new Color(150, 25, 5, 0)}));
+        }
+        return list;
+    }
+
+    // The band of light along the top of the embers, at its brightest.
+    static final Spot BAND = new Spot(spot(128, 64, new float[] {0, 1},
+        new Color[] {new Color(255, 170, 60, 140), new Color(255, 80, 20, 0)}));
+
+    final class Hearth extends Saver.Scene {
+        final double amount = SIZE_VALUES[prefs.getInt("amount", 1)];
+        final boolean withSound = prefs.getBoolean("sound", true);
+        final Spot[] sprites = makeSprites();
+        final Spot[] coalSprites = makeCoalSprites();
+        final List&lt;Coal&gt; coals = new ArrayList&lt;&gt;();
+        final List&lt;Flame&gt; flames = new ArrayList&lt;&gt;();
+        final List&lt;Spark&gt; sparks = new ArrayList&lt;&gt;();
+        FireSound sound;
+        boolean running = false;
+        double clock = 0;           // seconds of animation
+        double emitted = 0;         // part of a flame not made yet, from the last frame
+        double scale = 1, areaX = 0, areaY = 0;
+        // The picture is drawn in an image of its own, because the light can
+        // only be added in an image, not on the screen. data is its pixels.
+        // The wall and its light do not change, so they are drawn once for
+        // each size.
+        BufferedImage picture, wall, light;
+        int[] data;
+        double pixels = 1;          // pixels of the picture for each point of the canvas
+        double left, top;           // where the area of the fire is now, with the drift
+
+        Hearth() {
+            for (int i = 0; i &lt; 140; i++) {
+                double x = 195 + random.nextDouble() * 430;
+                coals.add(new Coal(x, bedTop(x) + 4 + random.nextDouble() * (FLOOR - bedTop(x)), 4 + random.nextDouble() * 7, random.nextDouble() * 100));
+            }
+            coals.sort((a, b) -&gt; Double.compare(a.y(), b.y()));
+            // Start with a fire that burns from the start, not an empty hearth.
+            for (int i = 0; i &lt; 90; i++) update(1 / 60.0, 0);
+        }
+
+        @Override public void resize(double width, double height) {
+            super.resize(width, height);
+            // All the fire is visible. It stands on the bottom of the canvas.
+            scale = Math.min(w / FRAME_W, h / FRAME_H);
+            areaX = w / 2 - 400 * scale;
+            areaY = h - (FRAME_Y + FRAME_H) * scale;
+            picture = null;           // a new picture, in the next draw
+        }
+
+        @Override public void start() {
+            running = true;
+            if (withSound) sound = new FireSound();
+        }
+
+        @Override public void stop() {
+            if (sound != null) sound.stop();
+            sound = null;
+        }
+
+        // The bricks of the back wall, dark with soot.
+        BufferedImage makeWall(int pw, int ph) {
+            BufferedImage image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = image.createGraphics();
+            g.setColor(new Color(0x0b0706));       // the mortar
+            g.fillRect(0, 0, pw, ph);
+            g.scale(pixels, pixels);
+            double bw = 64 * scale, bh = 24 * scale, gap = 3 * scale;
+            int row = 0;
+            for (double y = areaY + FLOOR * scale - bh; y &gt; -bh; y -= bh) {
+                double shift = row % 2 == 1 ? bw / 2 : 0;
+                for (double x = -bw + shift; x &lt; w + bw; x += bw) {
+                    double v = 6 + hash(row * 31.7 + Math.round(x / bw) * 7.3) * 6;
+                    g.setColor(new Color((int) (v + 8), (int) (v * 0.62), (int) (v * 0.48)));
+                    g.fill(new java.awt.geom.Rectangle2D.Double(x + gap / 2, y + gap / 2, bw - gap, bh - gap));
+                }
+                row++;
+            }
+            g.dispose();
+            return image;
+        }
+
+        // The light of the fire on the wall, at its brightest. In each frame
+        // it is added with less alpha when the fire is lower.
+        BufferedImage makeLight(int pw, int ph) {
+            BufferedImage image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_ARGB);
+            Ctx g = new Ctx();
+            Graphics2D g2 = image.createGraphics();
+            g2.scale(pixels, pixels);
+            g.begin(g2);
+            double fireX = areaX + 410 * scale, fireY = areaY + 360 * scale;
+            Ctx.Gradient glow = g.createRadialGradient(fireX, fireY, 0, fireX, fireY, 380 * scale);
+            glow.addColorStop(0, "rgba(255, 120, 40, 0.4)");
+            glow.addColorStop(0.45, "rgba(200, 70, 20, 0.1)");
+            glow.addColorStop(1, "rgba(120, 30, 10, 0)");
+            g.fillStyle(glow);
+            g.fillRect(0, 0, w, h);
+            g2.dispose();
+            return image;
+        }
+
+        // How strong the hot spot i is at the time t, from 0 to 1. The spots in
+        // the middle are stronger, so the fire is highest in the middle.
+        double spotStrength(int i, double t) {
+            double middle = 1 - Math.abs(SPOTS[i] - 400) / 300;
+            return (0.2 + 0.8 * smooth(t * 0.7, i * 3.1 + 11)) * middle;
+        }
+
+        // A new flame, at one of the hot spots. A strong spot makes more flames,
+        // and they live longer, so its tongue is higher.
+        void addFlame(double t) {
+            double[] weights = new double[SPOTS.length];
+            double total = 0;
+            for (int i = 0; i &lt; SPOTS.length; i++) total += weights[i] = spotStrength(i, t);
+            double pick = random.nextDouble() * total;
+            int i = 0;
+            while (pick &gt; weights[i] &amp;&amp; i &lt; SPOTS.length - 1) pick -= weights[i++];
+            Flame f = new Flame();
+            f.x = SPOTS[i] + (smooth(t * 0.3, i + 20) - 0.5) * 30 + (random.nextDouble() - 0.5) * 28;
+            f.y = bedTop(f.x) + 2 + random.nextDouble() * 8;
+            f.vy = -(80 + random.nextDouble() * 60);
+            f.lift = 210 * (0.5 + weights[i]);
+            f.life = (0.5 + random.nextDouble() * 0.5) * (0.45 + 0.8 * weights[i]) * (0.75 + 0.25 * amount);
+            f.size = 11 + random.nextDouble() * 11;
+            f.spot = i;
+            flames.add(f);
+        }
+
+        // A low flame, anywhere on the embers. Many of them make a line of fire
+        // along all the bed, under the tall tongues.
+        void addLowFlame() {
+            Flame f = new Flame();
+            f.x = 200 + random.nextDouble() * 420;
+            f.y = bedTop(f.x) + 4 + random.nextDouble() * 6;
+            f.vy = -(30 + random.nextDouble() * 30);
+            f.lift = 60;
+            f.life = 0.25 + random.nextDouble() * 0.3;
+            f.size = 10 + random.nextDouble() * 6;
+            f.spot = f.x / 37;
+            flames.add(f);
+        }
+
+        void addSpark(double x, double y, boolean fast) {
+            double speed = fast ? 120 + random.nextDouble() * 160 : 50 + random.nextDouble() * 70;
+            double angle = -Math.PI / 2 + (random.nextDouble() - 0.5) * (fast ? 1.4 : 0.6);
+            Spark s = new Spark();
+            s.x = x;
+            s.y = y;
+            s.vx = Math.cos(angle) * speed;
+            s.vy = Math.sin(angle) * speed;
+            s.life = 0.8 + random.nextDouble() * 1.6;
+            s.seed = random.nextDouble() * 10;
+            sparks.add(s);
+        }
+
+        // A pop: a pocket of gas or water in the wood bursts. It throws sparks.
+        void pop() {
+            double x = 260 + random.nextDouble() * 290;
+            int count = 6 + random.nextInt(10);
+            for (int i = 0; i &lt; count; i++) addSpark(x, bedTop(x) + random.nextDouble() * 10, true);
+            if (sound != null) sound.crackle(0, 0.5 + random.nextDouble() * 0.3, 0.15, 0.06);
+        }
+
+        @Override public void update(double dt, double time) {
+            clock += dt;
+            double t = clock;
+            // The wind in the chimney: all the flames lean a little together.
+            double wind = (smooth(t * 0.4, 7) - 0.5) * 50;
+
+            emitted += 420 * amount * dt;
+            while (emitted &gt;= 1 &amp;&amp; flames.size() &lt; 1200) {
+                if (random.nextDouble() &lt; 0.35) addLowFlame();
+                else addFlame(t);
+                emitted--;
+            }
+            for (Flame f : flames) {
+                f.age += dt;
+                f.vy -= f.lift * dt;
+                // The flames of a spot sway together, and go a little to the middle
+                // as they rise. The sway is larger high in the flame.
+                double sway = Math.sin(t * 2.6 + f.spot * 1.9) * 30 * (f.age / f.life + 0.3) + (400 - f.x) * 0.35 + wind;
+                f.x += sway * dt;
+                f.y += f.vy * dt;
+            }
+            flames.removeIf(f -&gt; f.age &gt;= f.life);
+
+            for (Spark s : sparks) {
+                s.age += dt;
+                s.vy -= 30 * dt;                            // the hot air takes them up
+                s.vx += Math.sin(t * 5 + s.seed * 7) * 90 * dt;
+                s.vx *= 1 - 0.8 * dt;                       // the air slows them
+                s.x += s.vx * dt;
+                s.y += s.vy * dt;
+            }
+            sparks.removeIf(s -&gt; s.age &gt;= s.life);
+
+            // Crackles: small and often, sometimes a few close together.
+            if (random.nextDouble() &lt; 6 * amount * dt) {
+                int count = random.nextDouble() &lt; 0.35 ? 2 + random.nextInt(3) : 1;
+                for (int i = 0; i &lt; count &amp;&amp; sound != null; i++) {
+                    sound.crackle(i * (0.01 + random.nextDouble() * 0.05), 0.04 + random.nextDouble() * random.nextDouble() * 0.3,
+                        random.nextDouble(), 0.004 + random.nextDouble() * 0.02);
+                }
+                if (random.nextDouble() &lt; 0.3) {
+                    double x = 300 + random.nextDouble() * 220;
+                    addSpark(x, bedTop(x), false);
+                }
+            }
+            // Pops: louder and not often.
+            if (random.nextDouble() &lt; 0.12 * amount * dt) pop();
+
+            // The roar follows the flicker of the fire.
+            if (sound != null) sound.roar = (float) (0.18 + 0.22 * (glowAt(t) - 0.75) * 4);
+        }
+
+        // --- Drawing -------------------------------------------------------------
+
+        // The bed of embers: a dark heap of coal and ash.
+        void drawBed(Ctx ctx) {
+            Ctx.Gradient bed = ctx.createLinearGradient(0, FLOOR - 40, 0, FLOOR);
+            bed.addColorStop(0, "#2a0f06");
+            bed.addColorStop(1, "#1a0b07");
+            ctx.fillStyle(bed);
+            ctx.beginPath();
+            ctx.moveTo(170, FLOOR + 2);
+            for (int x = 175; x &lt;= 645; x += 10) ctx.lineTo(x, bedTop(x));
+            ctx.lineTo(650, FLOOR + 2);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Add a spot to the picture, on the box x, y, w, h in points of the area.
+        void addSpot(Spot spot, double x, double y, double w, double h, double alpha) {
+            double k = scale * pixels;
+            spot.addTo(data, picture.getWidth(), picture.getHeight(), (left + x * scale) * pixels, (top + y * scale) * pixels, w * k, h * k, alpha);
+        }
+
+        // The embers: spots of light on the bed, each with its own slow pulse.
+        void drawCoals(double t) {
+            for (Coal c : coals) {
+                double heat = smooth(t * 0.5 + c.seed(), c.seed());     // 0 to 1: the sprites go from 0.2 to 1
+                addSpot(coalSprites[(int) Math.round(heat * 15)], c.x() - c.r(), c.y() - c.r() * 0.7, c.r() * 2, c.r() * 1.4, 1);
+            }
+        }
+
+        // The flames, added on top of each other. Where many overlap, the light
+        // adds up to yellow and white, as in the hot middle of a real fire.
+        void drawFlames() {
+            for (Flame f : flames) {
+                double a = f.age / f.life;
+                // Wide and flat at the bottom, so the flames join in a line. Thinner and
+                // longer as they rise, so the tongues end in points.
+                double size = f.size * (1 - 0.75 * a);
+                double wide = 1.7 - a, tall = 1.2 + 3.8 * a;
+                double alpha = Math.min(1, a * 5) * Math.pow(1 - a, 0.7) * 0.42;
+                addSpot(sprites[Math.min(15, (int) (a * 16))], f.x - size * wide, f.y - size * tall / 2, size * 2 * wide, size * tall, alpha);
+            }
+        }
+
+        // The sparks are drawn as usual, not added: they are small, and most of
+        // them fly over the dark wall, where it looks the same.
+        void drawSparks(Graphics2D g) {
+            g.setStroke(new java.awt.BasicStroke(1.8f));
+            for (Spark s : sparks) {
+                double a = s.age / s.life;
+                double flicker = 0.6 + 0.4 * Math.sin(s.age * 40 + s.seed * 9);
+                g.setColor(new Color(255, (int) Math.round(210 - 120 * a), (int) Math.round(120 - 100 * a),
+                    (int) Math.round(Math.max(0, (1 - a) * flicker) * 255)));
+                g.draw(new java.awt.geom.Line2D.Double(s.x, s.y, s.x - s.vx * 0.025, s.y - s.vy * 0.025));   // a short trail
+            }
+        }
+
+        @Override public void draw(Ctx screen, double time) {
+            double t = clock;
+            double glow = glowAt(t);
+            // The slow drift: a few pixels in a few minutes, only in the screensaver.
+            left = areaX;
+            top = areaY;
+            if (running) {
+                left += Math.sin(t / 47) * w * 0.01;
+                top += (Math.cos(t / 61) - 1) * h * 0.005;
+            }
+
+            // A new picture when the size changes. It has as many pixels as the
+            // screen shows, so it is sharp.
+            double ratio = screen.graphics().getTransform().getScaleX();
+            int pw = (int) Math.ceil(w * ratio), ph = (int) Math.ceil(h * ratio);
+            if (picture == null || picture.getWidth() != pw || picture.getHeight() != ph) {
+                pixels = ratio;
+                picture = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
+                data = ((DataBufferInt) picture.getRaster().getDataBuffer()).getData();
+                wall = makeWall(pw, ph);
+                light = makeLight(pw, ph);
+            }
+
+            // The wall, lit by the fire. The light moves with the fire. It is
+            // drawn as usual, not added: the bricks are so dark that the
+            // difference does not show.
+            Graphics2D g = picture.createGraphics();
+            g.drawImage(wall, 0, 0, null);
+            g.setComposite(AlphaComposite.SrcOver.derive((float) glow));
+            g.drawImage(light, (int) Math.round((left - areaX) * pixels), (int) Math.round((top - areaY) * pixels), null);
+            g.setComposite(AlphaComposite.SrcOver);
+            g.scale(pixels, pixels);
+            Ctx ctx = new Ctx();
+            ctx.begin(g);
+
+            // The hearth under the fire, with ash.
+            double floorY = top + FLOOR * scale;
+            Ctx.Gradient floor = ctx.createLinearGradient(0, floorY, 0, h);
+            floor.addColorStop(0, "#2a1f1a");
+            floor.addColorStop(1, "#0c0908");
+            ctx.fillStyle(floor);
+            ctx.fillRect(0, floorY, w, h - floorY);
+
+            ctx.save();
+            ctx.translate(left, top);
+            ctx.scale(scale, scale);
+            drawBed(ctx);
+            ctx.restore();
+            // The light of the fire, added to the pixels.
+            drawCoals(t);
+            // A band of light along the top of the embers, where the flames start.
+            addSpot(BAND, 410 - 240, FLOOR - 32 - 36, 480, 72, glow);
+            drawFlames();
+            ctx.save();
+            ctx.translate(left, top);
+            ctx.scale(scale, scale);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            drawSparks(g);
+            ctx.restore();
+
+            // Darker at the top, where the light of the fire does not go.
+            Ctx.Gradient shade = ctx.createLinearGradient(0, 0, 0, h);
+            shade.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+            shade.addColorStop(0.45, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle(shade);
+            ctx.fillRect(0, 0, w, h * 0.45);
+            g.dispose();
+
+            screen.drawImage(picture, 0, 0, w, h);
+        }
+    }
+
+    // --- The sound ---------------------------------------------------------------
+
+    /**
+     * The sound of the fire, made while it plays, the same as in the web
+     * version: a roar of low noise, a soft hiss, and short clicks of noise for
+     * the crackles. A thread makes the samples, 256 at a time, and writes them
+     * to a SourceDataLine. 16000 samples a second are sufficient for these sounds.
+     */
+    static final class FireSound {
+        static final int RATE = 16000;
+        final Random random = new Random();
+        // Two seconds of white noise, used again and again, as on the web.
+        final float[] noise = new float[2 * RATE];
+        // The crackles that update asks for, until the thread takes them.
+        final ConcurrentLinkedQueue&lt;Crackle&gt; waiting = new ConcurrentLinkedQueue&lt;&gt;();
+        volatile float roar = 0.3f;       // the volume that the roar goes to
+        volatile boolean stopping = false;
+
+        /** One crackle: a short click of noise through a high-pass filter, that dies away fast. */
+        final class Crackle {
+            final double delay, strength, length;
+            final Filter filter;
+            final double speed = 0.7 + random.nextDouble() * 0.8;   // a faster or slower copy of the noise
+            double at = random.nextDouble() * 1.9 * RATE;           // the place in the noise
+            long start;                   // the sample where it starts
+            boolean done;
+
+            Crackle(double delay, double strength, double bright, double length) {
+                this.delay = delay;
+                this.strength = strength;
+                this.length = length;
+                filter = new Filter(Filter.HIGHPASS, 700 + bright * 3500);
+            }
+
+            double next(long n) {
+                if (n &lt; start) return 0;
+                double t = (n - start) / (double) RATE;
+                if (t &gt; length) {
+                    done = true;
+                    return 0;
+                }
+                // The noise between two samples, and the volume that falls from
+                // strength to 0.0005 in length seconds.
+                int i = (int) at;
+                float a = noise[i % noise.length], b = noise[(i + 1) % noise.length];
+                double v = a + (b - a) * (at - i);
+                at += speed;
+                return filter.next(v) * strength * Math.pow(0.0005 / strength, t / length);
+            }
+        }
+
+        FireSound() {
+            for (int i = 0; i &lt; noise.length; i++) noise[i] = random.nextFloat() * 2 - 1;
+            Thread thread = new Thread(this::run, "fire-sound");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        /** A crackle, delay seconds from now. bright, from 0 to 1, makes it sharper. */
+        void crackle(double delay, double strength, double bright, double length) {
+            waiting.add(new Crackle(delay, strength, bright, length));
+        }
+
+        /** The fire fades out in 0.2 seconds, and then the thread stops. */
+        void stop() {
+            stopping = true;
+        }
+
+        private void run() {
+            AudioFormat format = new AudioFormat(RATE, 16, 1, true, false);
+            try (SourceDataLine line = AudioSystem.getSourceDataLine(format)) {
+                line.open(format, 4096);   // a quarter of a second of sound waits in the line
+                line.start();
+                byte[] block = new byte[256 * 2];
+                Filter low = new Filter(Filter.LOWPASS, 380);
+                Filter hiss = new Filter(Filter.BANDPASS, 2600);
+                List&lt;Crackle&gt; crackles = new ArrayList&lt;&gt;();
+                // The roar goes to its new volume in about 0.15 seconds, as setTargetAtTime on the web.
+                double follow = 1 - Math.exp(-1.0 / (0.15 * RATE));
+                double roarNow = roar;
+                int roarAt = random.nextInt(noise.length), hissAt = random.nextInt(noise.length);
+                long n = 0;                // the samples made since the start
+                double fade = 1;
+                while (fade &gt; 0) {
+                    for (Crackle c; (c = waiting.poll()) != null; ) {
+                        c.start = n + (long) (c.delay * RATE);
+                        crackles.add(c);
+                    }
+                    for (int i = 0; i &lt; block.length / 2; i++) {
+                        roarNow += (roar - roarNow) * follow;
+                        double v = low.next(noise[roarAt]) * roarNow + hiss.next(noise[hissAt]) * 0.025;
+                        roarAt = (roarAt + 1) % noise.length;
+                        hissAt = (hissAt + 1) % noise.length;
+                        for (Crackle c : crackles) v += c.next(n);
+                        // The fire fades in over 1.5 seconds, to a volume of 0.7.
+                        if (stopping) fade = Math.max(0, fade - 1 / (0.2 * RATE));
+                        double master = Math.min(1, n / (1.5 * RATE)) * 0.7 * fade;
+                        int s = (int) (Math.max(-1, Math.min(1, v * master)) * Short.MAX_VALUE);
+                        block[i * 2] = (byte) s;              // 16-bit samples, the low byte first
+                        block[i * 2 + 1] = (byte) (s &gt;&gt; 8);
+                        n++;
+                    }
+                    crackles.removeIf(c -&gt; c.done);
+                    line.write(block, 0, block.length);
+                }
+                line.drain();
+                line.stop();
+            } catch (Exception e) {
+                // No sound on this computer: the fire burns without it.
+            }
+        }
+    }
+
+    /**
+     * A filter of the second order, as the BiquadFilterNode of the web. For the
+     * low-pass and high-pass filters, the web has a Q of 1 dB. For the band-pass
+     * filter, Q is 1.
+     */
+    static final class Filter {
+        static final int LOWPASS = 0, HIGHPASS = 1, BANDPASS = 2;
+        final double b0, b1, b2, a1, a2;
+        double x1, x2, y1, y2;
+
+        Filter(int type, double freq) {
+            double w = 2 * Math.PI * freq / FireSound.RATE;
+            double alpha = type == BANDPASS ? Math.sin(w) / 2 : Math.sin(w) / (2 * Math.pow(10, 1 / 20.0));
+            double a0 = 1 + alpha;
+            if (type == BANDPASS) {
+                b0 = alpha / a0;
+                b1 = 0;
+                b2 = -alpha / a0;
+            } else {
+                double k = type == HIGHPASS ? (1 + Math.cos(w)) / 2 : (1 - Math.cos(w)) / 2;
+                b0 = k / a0;
+                b1 = (type == HIGHPASS ? -2 * k : 2 * k) / a0;
+                b2 = k / a0;
+            }
+            a1 = -2 * Math.cos(w) / a0;
+            a2 = (1 - alpha) / a0;
+        }
+
+        double next(double x) {
+            double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = y;
+            return y;
+        }
+    }
+
+    public static void main(String[] args) {
+        Ui.start(Fireplace::new);
+    }
+}</code></pre>
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add logs. They are dark shapes on the embers, with bright edges.</li>
+    <li>Add a setting for the color of the fire, for example a blue gas flame.</li>
+    <li>Make the fire burn down slowly over an hour, and then start again.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/fireplace/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/android/fireplace/">the Android tutorial</a> builds the Android version. The rules and the computer players are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

@@ -1,0 +1,702 @@
+---
+layout: default
+title: "Test Card"
+permalink: /tutorials/android/test-card/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, Saver.kt, settingsRow, scene, test card, aspect ratio, scale, translate, clip, Calendar, padStart, AudioTrack, MODE_STATIC, setLoopPoints, sine wave, start and stop, burn-in, SharedPreferences, CheckBox]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Test Card</h1>
+<p>This is a screensaver. It is the test card of an old television station. The station showed it when there were no programs. Engineers used it to adjust the picture. The grid is for the shape, and the color bars are for the colors. The stripes are for the sharpness, and the gray steps are for the brightness.</p>
+  <p>A test tone of 1000 Hz played with the card, and this app can play it too. A clock can show the time in the lower box. The card also moves a few pixels, very slowly, so that it does not burn into the screen.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/test-card/app.webp" alt="Test Card" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.testcard</code> and the app name <strong>Test Card</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.testcard</code>.</p>
+
+  <h2>Step 2: The settings</h2>
+  <p>This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    val box = CheckBox(this).apply {
+        text = "Tone"
+        isChecked = prefs.getBoolean("tone", true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("tone", on).apply(); showPage() }
+    }
+    card.addView(settingsRow(
+        select(LOOKS, prefs.getInt("look", 0)) { prefs.edit().putInt("look", it).apply(); showPage() },
+        select(BOXES, prefs.getInt("box", 0)) { prefs.edit().putInt("box", it).apply(); showPage() },
+    ).margins(0, 14, 0, 0))
+    card.addView(row(Gravity.CENTER, box).margins(0, 6, 0, 0))
+}</code></pre>
+  <p>The settings are the look, the text in the lower box and the tone. <code>settingsRow</code> from the kit puts the two lists next to each other. The check box is on its own row under them. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 3: The grid</h2>
+  <p>The code draws the card in points, on a grid of 768 by 576. That is the 4:3 shape of an old television. Later, the code scales the points to the canvas. These are the numbers of the card:</p>
+<pre><code class="language-kotlin">const val CARD_W = 768f
+const val CARD_H = 576f
+const val X0 = 37f        // the left and right ends of the grid
+const val X1 = 731f
+const val Y0 = 16f        // the top and bottom of the grid
+const val Y1 = 558f
+const val COLUMNS = 17
+const val ROWS = 13
+const val DX = (X1 - X0) / COLUMNS
+const val DY = (Y1 - Y0) / ROWS
+const val CX = 384f       // the circle
+const val CY = 287f
+const val RADIUS = 252f
+const val GRAY = "#7a7a7a"
+const val NAME = "WIKTV"     // the name of the station, in the top box
+const val PLACE = "SVERIGE"  // the text in the lower box</code></pre>
+  <p>The radius of the circle has the name <code>RADIUS</code>, not <code>R</code>. In an Android app, <code>R</code> is the class with the resources of the app. These two functions give the x of the vertical line <code>i</code>, and the y of the horizontal line <code>j</code>:</p>
+<pre><code class="language-kotlin">// The x of grid line i and the y of grid line j.
+fun gx(i: Number) = X0 + DX * i.toFloat()</code></pre>
+<pre><code class="language-kotlin">fun gy(j: Number) = Y0 + DY * j.toFloat()</code></pre>
+  <p>This function draws the grid:</p>
+<pre><code class="language-kotlin">// The gray grid, its border, and the colored blocks at the sides.
+fun drawGrid(ctx: Ctx) {
+    box(ctx, 0, 0, CARD_W, CARD_H, GRAY)
+    // The border: black and white blocks, one for each square of the grid.
+    for (i in 0 until COLUMNS) {
+        val color = if (i % 2 == 1) "#ffffff" else "#000000"
+        box(ctx, gx(i), 0, DX, Y0, color)
+        box(ctx, gx(i), Y1, DX, CARD_H - Y1, color)
+    }
+    for (j in 0 until ROWS) {
+        val color = if (j % 2 == 1) "#ffffff" else "#000000"
+        box(ctx, 0, gy(j), X0, DY, color)
+        box(ctx, X1, gy(j), CARD_W - X1, DY, color)
+    }
+    // The white lines of the grid.
+    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    for (i in 0..COLUMNS) {
+        ctx.moveTo(gx(i), Y0)
+        ctx.lineTo(gx(i), Y1)
+    }
+    for (j in 0..ROWS) {
+        ctx.moveTo(X0, gy(j))
+        ctx.lineTo(X1, gy(j))
+    }
+    ctx.stroke()
+    // Next to a black border block, the gray square goes to the black, with
+    // no white line between them.
+    for (j in 0 until ROWS step 2) {
+        box(ctx, X0 - 2.5f, gy(j) + 1.5f, 4.5f, DY - 3, GRAY)
+        box(ctx, X1 - 2, gy(j) + 1.5f, 4.5f, DY - 3, GRAY)
+    }
+    // The colored blocks cover the white lines inside them, but not the
+    // lines round them.
+    val blocks = listOf(
+        Block(1, gy(1), CY, "#1f9a8a"), Block(1, CY, gy(12), "#c8507a"),
+        Block(2, gy(1), gy(3), "#3a6ae0"), Block(2, gy(10), gy(12), "#c87a10"),
+        Block(14, gy(1), gy(3), "#3a6ae0"), Block(14, gy(10), gy(12), "#c87a10"),
+        Block(15, gy(1), CY, "#8a9a20"), Block(15, CY, gy(12), "#7a5ae0"),
+    )
+    for (b in blocks) {
+        val y0 = if (b.from == CY) CY else b.from + 1.5f
+        val y1 = if (b.to == CY) CY else b.to - 1.5f
+        box(ctx, gx(b.column) + 1.5f, y0, DX - 3, y1 - y0, b.color)
+    }
+}</code></pre>
+  <ol>
+    <li>The border has a black or a white block for each square of the grid.</li>
+    <li>One path has all the white lines. One <code>stroke</code> draws them all.</li>
+    <li>Next to a black block of the border, a small gray box covers the white line. On the real card, the gray goes to the black there.</li>
+    <li>The colored blocks are 1.5 points smaller on each side than their squares. For this reason, they cover the white lines in them, but not the lines around them. Where a block changes color, in the middle, there is no line.</li>
+  </ol>
+
+  <h2>Step 4: The circle</h2>
+  <p>This function draws the circle, from the top to the bottom:</p>
+<pre><code class="language-kotlin">// Everything in the circle, from the top to the bottom.
+fun drawCircle(ctx: Ctx) {
+    val left = CX - RADIUS
+    val width = 2 * RADIUS
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(CX, CY, RADIUS, 0, PI * 2)
+    ctx.clip()
+    // White at the top, with black at the sides and a thin black line.
+    box(ctx, left, 0, width, gy(3), "#ffffff")
+    box(ctx, left, gy(2), 262 - left, DY, "#000000")
+    box(ctx, 505, gy(2), CX + RADIUS - 505, DY, "#000000")
+    box(ctx, 278, gy(2), 4, DY, "#000000")
+    // Black and white bars, half a square wide.
+    for (i in -14 until 14) {
+        box(ctx, CX + i * DX / 2, gy(3), DX / 2, DY, if (i % 2 != 0) "#ffffff" else "#000000")
+    }
+    // Six color bars, two squares wide. The first and last go to the edge.
+    val bars = listOf("#c8c000", "#10b8c8", "#10b010", "#d010d0", "#d81010", "#1010e0")
+    for ((k, color) in bars.withIndex()) {
+        var x0 = CX + 2 * DX * (k - 3)
+        var x1 = x0 + 2 * DX
+        if (k == 0) x0 = left
+        if (k == bars.size - 1) x1 = CX + RADIUS
+        box(ctx, x0, gy(4), x1 - x0, gy(6) - gy(4), color)
+    }
+    // A black band, and stripes that get thinner from left to right.
+    box(ctx, left, gy(6), width, gy(9) - gy(6), "#000000")
+    var x = 186f
+    for ((period, end) in listOf(16f to 262f, 10f to 340f, 7f to 420f, 5f to 500f, 3.4f to 585f)) {
+        box(ctx, x, gy(7), end - x, gy(9) - gy(7), "#6a6a6a")
+        var s = x
+        while (s &lt; end) {
+            box(ctx, s, gy(7), min(period / 2, end - s), gy(9) - gy(7), "#e8e8e8")
+            s += period
+        }
+        x = end
+    }
+    box(ctx, 585, gy(7), CX + RADIUS - 585, gy(9) - gy(7), "#4a4a4a")
+    // Eleven steps of gray, from black to white.
+    for (k in 0 until 11) {
+        val v = (255 * k / 10f).roundToInt()
+        box(ctx, left + k * width / 11, gy(9), width / 11 + 0.5f, DY, "rgb($v, $v, $v)")
+    }
+    // White behind the lower box, and yellow and red at the bottom.
+    box(ctx, left, gy(10), width, DY, "#ffffff")
+    box(ctx, left, gy(11), width, CARD_H, "#d8c000")
+    box(ctx, CX - 18, gy(11), 36, CARD_H, "#d81010")
+    // The white lines across the black band, and the cross in the middle.
+    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    for (i in 0..COLUMNS) {
+        ctx.moveTo(gx(i), gy(6))
+        ctx.lineTo(gx(i), gy(7))
+    }
+    ctx.stroke()
+    box(ctx, CX - 18, gy(5), 36, 350 - gy(5), "#000000")
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(CX, gy(5) + 4)
+    ctx.lineTo(CX, 346)
+    ctx.stroke()
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(left, CY)
+    ctx.lineTo(CX + RADIUS, CY)
+    ctx.stroke()
+    ctx.restore()
+}</code></pre>
+  <p><code>clip</code> keeps all the boxes in the circle. For this reason, each box can be a simple rectangle, also at the round edge. The boxes go from the top to the bottom:</p>
+  <ul>
+    <li>White, with black at the two sides and a thin black line.</li>
+    <li>Black and white bars, half a square wide.</li>
+    <li>Six color bars: yellow, cyan, green, magenta, red and blue.</li>
+    <li>A black band, and stripes that become thinner from left to right. A sharp picture shows all the stripes. A soft picture shows the thin stripes as gray.</li>
+    <li>Eleven steps of gray, from black to white.</li>
+    <li>White behind the lower box, and yellow and red at the bottom.</li>
+  </ul>
+  <p>The white lines and the cross in the middle come last, on top of the boxes.</p>
+
+  <h2>Step 5: The boxes with text</h2>
+  <p>This function draws a black box with white text in the middle:</p>
+<pre><code class="language-kotlin">// A black box with white text in the middle of it.
+fun drawLabel(ctx: Ctx, x: Float, y: Float, w: Float, text: String, size: Int) {
+    box(ctx, x, y, w, DY, "#000000")
+    ctx.fillStyle = "#ffffff"
+    ctx.font = "${size}px sans-serif"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    ctx.fillText(text, x + w / 2, y + DY / 2 + 1)
+}</code></pre>
+  <p><code>textAlign</code> and <code>textBaseline</code> put the middle of the text at the point. This function gives the text of the lower box:</p>
+<pre><code class="language-kotlin">// The lower box: the place, or the time now.
+private fun lowerText(): String {
+    if (!showClock) return PLACE
+    val now = Calendar.getInstance()
+    return listOf(Calendar.HOUR_OF_DAY, Calendar.MINUTE, Calendar.SECOND)
+        .joinToString(":") { now.get(it).toString().padStart(2, '0') }
+}</code></pre>
+  <p>With the setting Clock, the box shows the time now. <code>padStart(2, '0')</code> writes each number with two digits, as 09:05:00.</p>
+
+  <h2>Step 6: The shape and the drift</h2>
+  <p>This function fits the card to the canvas:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    // The card keeps its 4:3 shape. On a long phone screen there is black
+    // above and below it. In the screensaver it is a little smaller, so
+    // that it can move.
+    scale = min(w / CARD_W, h / CARD_H) * (if (moving) 0.98f else 1f)
+    cardX = (w - CARD_W * scale) / 2
+    cardY = (h - CARD_H * scale) / 2
+}</code></pre>
+  <p><code>scale</code> is the smaller of the two scales, for the width and for the height. Then all the card is visible, and it keeps its shape. On a long phone screen, there is black above and below the card. This function draws a frame:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    ctx.fillStyle = "#000000"
+    ctx.fillRect(0, 0, w, h)
+    // The slow drift: a few pixels in a few minutes, only in the screensaver.
+    var x = cardX
+    var y = cardY
+    if (moving) {
+        x += sin(time / 47) * w * 0.008f
+        y += cos(time / 61) * h * 0.008f
+    }
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(scale, scale)
+    drawGrid(ctx)
+    drawCircle(ctx)
+    drawLabel(ctx, 300f, gy(1), 166f, NAME, 34)
+    drawLabel(ctx, 262f, gy(10), 243f, lowerText(), 36)
+    ctx.restore()
+    if (oldTv) drawOldTv(ctx, x, y, CARD_W * scale, CARD_H * scale, time)
+}</code></pre>
+  <ol>
+    <li>In the screensaver, <code>sin</code> and <code>cos</code> move the card. With <code>time / 47</code>, one movement takes almost 5 minutes. The card moves less than 1% of the screen, and you do not see it move.</li>
+    <li><code>translate</code> and <code>scale</code> change the canvas to the points of the card. Then the code draws the card with the numbers of the card.</li>
+    <li><code>restore</code> changes the canvas back, and the code adds the old TV on top.</li>
+  </ol>
+  <p>The phone's screen saver makes the card with <code>moving = true</code>. A screen saver can show for many hours, so the movement is important there:</p>
+<pre><code class="language-kotlin">/**
+ * The phone's screen saver, with the settings of the app. The card moves, as
+ * in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Card(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}</code></pre>
+
+  <h2>Step 7: Old TV</h2>
+  <p>This function makes the card look as on an old television:</p>
+<pre><code class="language-kotlin">// Lines across the picture, a band of light that rolls down slowly, a
+// little flicker, and darker corners.
+private fun drawOldTv(ctx: Ctx, x: Float, y: Float, w: Float, h: Float, t: Float) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.18)"
+    var line = y
+    while (line &lt; y + h) {
+        ctx.fillRect(x, line, w, 1)
+        line += 3
+    }
+    val bandY = y + ((t / 7) % 1.3f - 0.15f) * h
+    val band = ctx.createLinearGradient(0, bandY - h * 0.08f, 0, bandY + h * 0.08f)
+    band.addColorStop(0, "rgba(255, 255, 255, 0)")
+    band.addColorStop(0.5, "rgba(255, 255, 255, 0.07)")
+    band.addColorStop(1, "rgba(255, 255, 255, 0)")
+    ctx.fillStyle = band
+    ctx.fillRect(x, bandY - h * 0.08f, w, h * 0.16f)
+    ctx.fillStyle = "rgba(0, 0, 0, ${Random.nextFloat() * 0.04f})"
+    ctx.fillRect(x, y, w, h)
+    val shade = ctx.createRadialGradient(x + w / 2, y + h / 2, h * 0.4f, x + w / 2, y + h / 2, w * 0.65f)
+    shade.addColorStop(0, "rgba(0, 0, 0, 0)")
+    shade.addColorStop(1, "rgba(0, 0, 0, 0.45)")
+    ctx.fillStyle = shade
+    ctx.fillRect(x, y, w, h)
+}</code></pre>
+  <ol>
+    <li>A thin dark line on each third pixel.</li>
+    <li>A band of light from a linear gradient. It moves down the picture in 7 seconds, and then starts again at the top.</li>
+    <li>A flicker: in each frame, a black layer with a random strength from 0 to 0.04.</li>
+    <li>A radial gradient makes the corners darker, as on the round glass of an old television.</li>
+  </ol>
+
+  <h2>Step 8: The tone</h2>
+  <p>This class plays the tone:</p>
+<pre><code class="language-kotlin">/** The 1000 Hz tone: one second of a sine wave, played again and again. */
+class Tone {
+    private val rate = 48000
+    private val track: AudioTrack
+
+    init {
+        // 1000 Hz fits 1000 times in one second, so the end joins the start
+        // with no click. 0.126 is -18 dB, the level that stations used.
+        val samples = ShortArray(rate) { i -&gt; (sin(2 * PI * 1000 * i / rate) * 0.126 * Short.MAX_VALUE).toInt().toShort() }
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(samples.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(samples, 0, samples.size)
+        track.setLoopPoints(0, samples.size, -1)
+    }
+
+    fun play() = track.play()
+
+    fun stop() {
+        track.stop()
+        track.release()
+    }
+}</code></pre>
+  <ol>
+    <li>The array has one second of a sine wave, with 48000 samples.</li>
+    <li>1000 Hz fits 1000 times in one second. For this reason, the end joins the start, and the loop has no click.</li>
+    <li>0.126 is -18 dB, the level that stations used to adjust their sound.</li>
+    <li>An <code>AudioTrack</code> in <code>MODE_STATIC</code> keeps the sound in memory. <code>setLoopPoints</code> with -1 plays it again and again.</li>
+  </ol>
+  <p>The tone must play only on all the screen, not in the preview, and not in the phone's screen saver. The kit calls <code>start</code> and <code>stop</code> of the scene for this:</p>
+<pre><code class="language-kotlin">override fun start() {
+    moving = true
+    resize(w, h)
+    if (withTone) tone = Tone().also { it.play() }
+}</code></pre>
+<pre><code class="language-kotlin">override fun stop() {
+    tone?.stop()
+    tone = null
+}</code></pre>
+  <p>The kit also stops the screensaver when the app goes to the background. Then the tone stops when you press Home.</p>
+
+  <h2>Step 9: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that it shows all the card. The border, the grid, the circle and the two boxes with text must be visible.</li>
+    <li>Set the lower box to Clock. Make sure that the time shows in the lower box, and that the seconds change.</li>
+    <li>Set the volume of the phone low. Tap Start screensaver. Make sure that you hear the tone, and that it stops when you tap the screen.</li>
+    <li>Start the screensaver again, and press Home. Make sure that the tone stops.</li>
+    <li>In the settings of the phone, select Test Card as the screen saver. Make sure that the preview shows the card, with no tone.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/testcard/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.testcard
+
+// Test Card: a screensaver. The test card that television stations showed
+// when there were no programs: a gray grid, color bars and a circle, with
+// the name of the station at the top. A clock can show the time in the lower
+// box, and a 1000 Hz tone can play, as on a real test card.
+//
+// A picture that does not move can burn into some screens. For this reason
+// the card moves a few pixels, very slowly.
+
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import java.util.Calendar
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Test Card"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "The test card that television stations showed when there were no programs. Engineers used it to adjust the picture: the grid for the shape, the color bars for the colors, the stripes for the sharpness and the gray steps for the brightness.",
+        "Tone plays the test tone of 1000 Hz while the screensaver is on. The tone is loud: set the volume low before you start.",
+        "The picture moves a few pixels, very slowly, so it does not burn into the screen.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Card(prefs)
+
+    override fun settings(card: LinearLayout) {
+        val box = CheckBox(this).apply {
+            text = "Tone"
+            isChecked = prefs.getBoolean("tone", true)
+            setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean("tone", on).apply(); showPage() }
+        }
+        card.addView(settingsRow(
+            select(LOOKS, prefs.getInt("look", 0)) { prefs.edit().putInt("look", it).apply(); showPage() },
+            select(BOXES, prefs.getInt("box", 0)) { prefs.edit().putInt("box", it).apply(); showPage() },
+        ).margins(0, 14, 0, 0))
+        card.addView(row(Gravity.CENTER, box).margins(0, 6, 0, 0))
+    }
+}
+
+/**
+ * The phone's screen saver, with the settings of the app. The card moves, as
+ * in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Card(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}
+
+// The card is drawn on a grid of 768 by 576 points, the 4:3 shape of an old
+// television. The code scales it to the canvas.
+const val CARD_W = 768f
+const val CARD_H = 576f
+const val X0 = 37f        // the left and right ends of the grid
+const val X1 = 731f
+const val Y0 = 16f        // the top and bottom of the grid
+const val Y1 = 558f
+const val COLUMNS = 17
+const val ROWS = 13
+const val DX = (X1 - X0) / COLUMNS
+const val DY = (Y1 - Y0) / ROWS
+const val CX = 384f       // the circle
+const val CY = 287f
+const val RADIUS = 252f
+const val GRAY = "#7a7a7a"
+const val NAME = "WIKTV"     // the name of the station, in the top box
+const val PLACE = "SVERIGE"  // the text in the lower box
+
+// The x of grid line i and the y of grid line j.
+fun gx(i: Number) = X0 + DX * i.toFloat()
+fun gy(j: Number) = Y0 + DY * j.toFloat()
+
+fun box(ctx: Ctx, x: Number, y: Number, w: Number, h: Number, color: String) {
+    ctx.fillStyle = color
+    ctx.fillRect(x, y, w, h)
+}
+
+// The gray grid, its border, and the colored blocks at the sides.
+fun drawGrid(ctx: Ctx) {
+    box(ctx, 0, 0, CARD_W, CARD_H, GRAY)
+    // The border: black and white blocks, one for each square of the grid.
+    for (i in 0 until COLUMNS) {
+        val color = if (i % 2 == 1) "#ffffff" else "#000000"
+        box(ctx, gx(i), 0, DX, Y0, color)
+        box(ctx, gx(i), Y1, DX, CARD_H - Y1, color)
+    }
+    for (j in 0 until ROWS) {
+        val color = if (j % 2 == 1) "#ffffff" else "#000000"
+        box(ctx, 0, gy(j), X0, DY, color)
+        box(ctx, X1, gy(j), CARD_W - X1, DY, color)
+    }
+    // The white lines of the grid.
+    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    for (i in 0..COLUMNS) {
+        ctx.moveTo(gx(i), Y0)
+        ctx.lineTo(gx(i), Y1)
+    }
+    for (j in 0..ROWS) {
+        ctx.moveTo(X0, gy(j))
+        ctx.lineTo(X1, gy(j))
+    }
+    ctx.stroke()
+    // Next to a black border block, the gray square goes to the black, with
+    // no white line between them.
+    for (j in 0 until ROWS step 2) {
+        box(ctx, X0 - 2.5f, gy(j) + 1.5f, 4.5f, DY - 3, GRAY)
+        box(ctx, X1 - 2, gy(j) + 1.5f, 4.5f, DY - 3, GRAY)
+    }
+    // The colored blocks cover the white lines inside them, but not the
+    // lines round them.
+    val blocks = listOf(
+        Block(1, gy(1), CY, "#1f9a8a"), Block(1, CY, gy(12), "#c8507a"),
+        Block(2, gy(1), gy(3), "#3a6ae0"), Block(2, gy(10), gy(12), "#c87a10"),
+        Block(14, gy(1), gy(3), "#3a6ae0"), Block(14, gy(10), gy(12), "#c87a10"),
+        Block(15, gy(1), CY, "#8a9a20"), Block(15, CY, gy(12), "#7a5ae0"),
+    )
+    for (b in blocks) {
+        val y0 = if (b.from == CY) CY else b.from + 1.5f
+        val y1 = if (b.to == CY) CY else b.to - 1.5f
+        box(ctx, gx(b.column) + 1.5f, y0, DX - 3, y1 - y0, b.color)
+    }
+}
+
+class Block(val column: Int, val from: Float, val to: Float, val color: String)
+
+// Everything in the circle, from the top to the bottom.
+fun drawCircle(ctx: Ctx) {
+    val left = CX - RADIUS
+    val width = 2 * RADIUS
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(CX, CY, RADIUS, 0, PI * 2)
+    ctx.clip()
+    // White at the top, with black at the sides and a thin black line.
+    box(ctx, left, 0, width, gy(3), "#ffffff")
+    box(ctx, left, gy(2), 262 - left, DY, "#000000")
+    box(ctx, 505, gy(2), CX + RADIUS - 505, DY, "#000000")
+    box(ctx, 278, gy(2), 4, DY, "#000000")
+    // Black and white bars, half a square wide.
+    for (i in -14 until 14) {
+        box(ctx, CX + i * DX / 2, gy(3), DX / 2, DY, if (i % 2 != 0) "#ffffff" else "#000000")
+    }
+    // Six color bars, two squares wide. The first and last go to the edge.
+    val bars = listOf("#c8c000", "#10b8c8", "#10b010", "#d010d0", "#d81010", "#1010e0")
+    for ((k, color) in bars.withIndex()) {
+        var x0 = CX + 2 * DX * (k - 3)
+        var x1 = x0 + 2 * DX
+        if (k == 0) x0 = left
+        if (k == bars.size - 1) x1 = CX + RADIUS
+        box(ctx, x0, gy(4), x1 - x0, gy(6) - gy(4), color)
+    }
+    // A black band, and stripes that get thinner from left to right.
+    box(ctx, left, gy(6), width, gy(9) - gy(6), "#000000")
+    var x = 186f
+    for ((period, end) in listOf(16f to 262f, 10f to 340f, 7f to 420f, 5f to 500f, 3.4f to 585f)) {
+        box(ctx, x, gy(7), end - x, gy(9) - gy(7), "#6a6a6a")
+        var s = x
+        while (s &lt; end) {
+            box(ctx, s, gy(7), min(period / 2, end - s), gy(9) - gy(7), "#e8e8e8")
+            s += period
+        }
+        x = end
+    }
+    box(ctx, 585, gy(7), CX + RADIUS - 585, gy(9) - gy(7), "#4a4a4a")
+    // Eleven steps of gray, from black to white.
+    for (k in 0 until 11) {
+        val v = (255 * k / 10f).roundToInt()
+        box(ctx, left + k * width / 11, gy(9), width / 11 + 0.5f, DY, "rgb($v, $v, $v)")
+    }
+    // White behind the lower box, and yellow and red at the bottom.
+    box(ctx, left, gy(10), width, DY, "#ffffff")
+    box(ctx, left, gy(11), width, CARD_H, "#d8c000")
+    box(ctx, CX - 18, gy(11), 36, CARD_H, "#d81010")
+    // The white lines across the black band, and the cross in the middle.
+    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    for (i in 0..COLUMNS) {
+        ctx.moveTo(gx(i), gy(6))
+        ctx.lineTo(gx(i), gy(7))
+    }
+    ctx.stroke()
+    box(ctx, CX - 18, gy(5), 36, 350 - gy(5), "#000000")
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(CX, gy(5) + 4)
+    ctx.lineTo(CX, 346)
+    ctx.stroke()
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(left, CY)
+    ctx.lineTo(CX + RADIUS, CY)
+    ctx.stroke()
+    ctx.restore()
+}
+
+// A black box with white text in the middle of it.
+fun drawLabel(ctx: Ctx, x: Float, y: Float, w: Float, text: String, size: Int) {
+    box(ctx, x, y, w, DY, "#000000")
+    ctx.fillStyle = "#ffffff"
+    ctx.font = "${size}px sans-serif"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    ctx.fillText(text, x + w / 2, y + DY / 2 + 1)
+}
+
+/** The 1000 Hz tone: one second of a sine wave, played again and again. */
+class Tone {
+    private val rate = 48000
+    private val track: AudioTrack
+
+    init {
+        // 1000 Hz fits 1000 times in one second, so the end joins the start
+        // with no click. 0.126 is -18 dB, the level that stations used.
+        val samples = ShortArray(rate) { i -&gt; (sin(2 * PI * 1000 * i / rate) * 0.126 * Short.MAX_VALUE).toInt().toShort() }
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(samples.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(samples, 0, samples.size)
+        track.setLoopPoints(0, samples.size, -1)
+    }
+
+    fun play() = track.play()
+
+    fun stop() {
+        track.stop()
+        track.release()
+    }
+}
+
+class Card(prefs: SharedPreferences, private var moving: Boolean = false) : SaverScene() {
+    private val oldTv = prefs.getInt("look", 0) == 1
+    private val showClock = prefs.getInt("box", 0) == 1
+    private val withTone = prefs.getBoolean("tone", true)
+    private var tone: Tone? = null
+    private var scale = 1f
+    private var cardX = 0f
+    private var cardY = 0f
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        // The card keeps its 4:3 shape. On a long phone screen there is black
+        // above and below it. In the screensaver it is a little smaller, so
+        // that it can move.
+        scale = min(w / CARD_W, h / CARD_H) * (if (moving) 0.98f else 1f)
+        cardX = (w - CARD_W * scale) / 2
+        cardY = (h - CARD_H * scale) / 2
+    }
+
+    override fun start() {
+        moving = true
+        resize(w, h)
+        if (withTone) tone = Tone().also { it.play() }
+    }
+
+    override fun stop() {
+        tone?.stop()
+        tone = null
+    }
+
+    // Nothing on the card moves. The clock and the drift come from the time.
+    override fun update(dt: Float, time: Float) {}
+
+    // The lower box: the place, or the time now.
+    private fun lowerText(): String {
+        if (!showClock) return PLACE
+        val now = Calendar.getInstance()
+        return listOf(Calendar.HOUR_OF_DAY, Calendar.MINUTE, Calendar.SECOND)
+            .joinToString(":") { now.get(it).toString().padStart(2, '0') }
+    }
+
+    // Lines across the picture, a band of light that rolls down slowly, a
+    // little flicker, and darker corners.
+    private fun drawOldTv(ctx: Ctx, x: Float, y: Float, w: Float, h: Float, t: Float) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.18)"
+        var line = y
+        while (line &lt; y + h) {
+            ctx.fillRect(x, line, w, 1)
+            line += 3
+        }
+        val bandY = y + ((t / 7) % 1.3f - 0.15f) * h
+        val band = ctx.createLinearGradient(0, bandY - h * 0.08f, 0, bandY + h * 0.08f)
+        band.addColorStop(0, "rgba(255, 255, 255, 0)")
+        band.addColorStop(0.5, "rgba(255, 255, 255, 0.07)")
+        band.addColorStop(1, "rgba(255, 255, 255, 0)")
+        ctx.fillStyle = band
+        ctx.fillRect(x, bandY - h * 0.08f, w, h * 0.16f)
+        ctx.fillStyle = "rgba(0, 0, 0, ${Random.nextFloat() * 0.04f})"
+        ctx.fillRect(x, y, w, h)
+        val shade = ctx.createRadialGradient(x + w / 2, y + h / 2, h * 0.4f, x + w / 2, y + h / 2, w * 0.65f)
+        shade.addColorStop(0, "rgba(0, 0, 0, 0)")
+        shade.addColorStop(1, "rgba(0, 0, 0, 0.45)")
+        ctx.fillStyle = shade
+        ctx.fillRect(x, y, w, h)
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        ctx.fillStyle = "#000000"
+        ctx.fillRect(0, 0, w, h)
+        // The slow drift: a few pixels in a few minutes, only in the screensaver.
+        var x = cardX
+        var y = cardY
+        if (moving) {
+            x += sin(time / 47) * w * 0.008f
+            y += cos(time / 61) * h * 0.008f
+        }
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(scale, scale)
+        drawGrid(ctx)
+        drawCircle(ctx)
+        drawLabel(ctx, 300f, gy(1), 166f, NAME, 34)
+        drawLabel(ctx, 262f, gy(10), 243f, lowerText(), 36)
+        ctx.restore()
+        if (oldTv) drawOldTv(ctx, x, y, CARD_W * scale, CARD_H * scale, time)
+    }
+}
+
+val LOOKS = listOf("Clean", "Old TV")
+val BOXES = listOf("SVERIGE", "Clock")</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Put the date in the top box, and the time in the lower box.</li>
+    <li>Add a setting for the name of the station, and write it in the top box.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/test-card/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/test-card/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

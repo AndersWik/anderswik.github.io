@@ -5,18 +5,18 @@ SPEC = {
     "page": "pages/tools/crontab.html",
     "chapter": "02", "chapter_title": "Developer tools",
     "keywords": ["javascript", "cron", "crontab", "validation", "parser", "split", "regex", "classList", "hidden", "config object"],
-    "open": "<a href=\"/assets/tutorials/crontab.html\">Open the finished crontab checker</a>",
+    "open": "<a href=\"/assets/tutorials/crontab.html\">Open the complete crontab checker</a>",
     "keep_finished": True,
     "intro": [
-        "We build a crontab checker. There are five boxes, one per time field of a crontab line. Each box gets a red border when what you typed isn't valid, and the help for the field you are editing is shown below.",
-        "This is the biggest tutorial in the series. The main lesson is how to keep it small: the five fields follow the same rules with different limits, so we write the rules <strong>once</strong> and describe each field with a little data.",
+        "This tutorial makes a crontab checker. It has five boxes, one for each time field of a crontab line. When the text in a box is not valid, the box has a red border. Below the boxes, the page shows the help for the field that you change.",
+        "This is the largest tutorial in the series. The most important lesson is how to keep the code small. The five fields have the same rules with different limits. For this reason, the code has the rules only <strong>one time</strong>, and some data for each field.",
     ],
     "steps": [
         ("The crontab format", """
             <pre><code class="language-plaintext">minute  hour  day(month)  month  day(week)  command
             30      6     *           *      1-5        /home/me/backup.sh    at 06:30 Monday-Friday
             */15    *     *           *      *          /home/me/check.sh     every 15 minutes</code></pre>
-            <p>Every field is a list separated by commas, and each part of the list is one of:</p>
+            <p>Each field is a list with commas between the parts. Each part of the list is one of these forms:</p>
             <pre><code class="language-plaintext">*          every value
             */step     every step:th value       */15     -&gt; 0, 15, 30, 45
             n          one value                 5
@@ -31,10 +31,10 @@ SPEC = {
                 <li>month: 1-12, or <code>JAN-DEC</code></li>
                 <li>day of week: 0-7, or <code>SUN-SAT</code>. Both 0 and 7 are Sunday.</li>
               </ul>
-            <p>Some cron programs also have special symbols for the day fields, like <code>L</code> (last), <code>W</code> (weekday) and <code>#</code> (the n-th weekday). We accept those, but only on their own.</p>
+            <p>Some cron programs also have special symbols for the day fields, for example <code>L</code> (last), <code>W</code> (weekday) and <code>#</code> (the n-th weekday). The checker accepts these symbols, but only as the full part.</p>
         """),
         ("Step 1: The page", """
-            <p>Create <code>crontab.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. There are five inputs, and a header and a help list for each field. The ids follow a pattern: for the field <code>minute</code> there is <code>minute-header</code> and <code>minute-txt</code>. Because of that pattern, the script can find them all from the field name.</p>
+            <p>Make <code>crontab.html</code> from the skeleton in <a href="/tutorials/web/utility-page/">Building a utility page</a>. The page has five inputs, and a header and a help list for each field. The ids have a pattern. For the field <code>minute</code>, the ids are <code>minute-header</code> and <code>minute-txt</code>. Because of this pattern, the script can find all the elements from the name of the field. This is the HTML:</p>
             <pre><code class="language-html">&lt;h1&gt;Crontab checker&lt;/h1&gt;
 
             &lt;div class="fields"&gt;
@@ -106,7 +106,7 @@ SPEC = {
                 &lt;li&gt;&lt;code&gt;1#3&lt;/code&gt; the third Monday of the month&lt;/li&gt;
               &lt;/ul&gt;
             &lt;/div&gt;</code></pre>
-            <p>The <code>hidden</code> attribute hides an element. In JavaScript, <code>element.hidden = true</code> and <code>element.hidden = false</code> toggle it, which is simpler than changing <code>style.display</code>. At the start only the minute help is shown.</p>
+            <p>The <code>hidden</code> attribute hides an element. In JavaScript, <code>element.hidden = true</code> hides it, and <code>element.hidden = false</code> shows it. This is simpler than a change to <code>style.display</code>. At the start, the page shows only the help for the minute. This is the CSS:</p>
             <pre><code class="language-css">body {
                 font-family: sans-serif;
                 max-width: 800px;
@@ -130,9 +130,10 @@ SPEC = {
             .not-valid {
                 border: 3px dashed #ff0000;
             }</code></pre>
-            <p>The <code>.not-valid</code> class is the red border. The five boxes share the width with <code>flex: 1</code>. <code>min-width: 0</code> lets them shrink below their normal size on a narrow screen.</p>
+            <p>The <code>.not-valid</code> class is the red border. With <code>flex: 1</code>, the five boxes have equal parts of the width. With <code>min-width: 0</code>, the boxes can become smaller than their usual size on a narrow screen.</p>
         """),
         ("Step 2: Describe the fields with data", """
+            <p>This data describes the five fields:</p>
             <pre><code class="language-javascript">const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
             const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
@@ -149,11 +150,11 @@ SPEC = {
                     special: /^(\\?|L|[0-7]L|[0-7]#[1-5])$/
                 }
             ];</code></pre>
-            <p>To add a sixth field, for example seconds, you would add one line here. No new code is needed.</p>
-            <p>The <code>special</code> regular expressions list the extra forms. In a regular expression <code>|</code> means "or", <code>[12][0-9]</code> is 10-29, and <code>\\?</code> is a real question mark. Plain <code>?</code> means "optional".</p>
+            <p>To add a sixth field, for example seconds, add one line here. New code is not necessary.</p>
+            <p>The <code>special</code> regular expressions list the special forms. In a regular expression, <code>|</code> is "or", <code>[12][0-9]</code> is 10-29, and <code>\\?</code> is a question mark. A plain <code>?</code> is "optional".</p>
         """),
         ("Step 3: One value", """
-            <p><code>toNumber()</code> turns one value into a number, or <code>NaN</code> if it isn't allowed in this field. Names are looked up in the field's list. <code>MONTHS</code> starts at 1 (JAN) and <code>DAYS</code> at 0 (SUN), the same as the field's <code>min</code>, so the position in the list plus <code>min</code> is the right number.</p>
+            <p><code>toNumber()</code> changes one value into a number. If the field does not permit the value, the result is <code>NaN</code>. The code finds names in the list of the field. <code>MONTHS</code> starts at 1 (JAN), and <code>DAYS</code> starts at 0 (SUN). This is the same as the <code>min</code> of the field. For this reason, the position in the list plus <code>min</code> is the correct number:</p>
             <pre><code class="language-javascript">function toNumber(text, field) {
                 if (field.names &amp;&amp; field.names.includes(text)) {
                     return field.names.indexOf(text) + field.min;
@@ -167,10 +168,10 @@ SPEC = {
                 }
                 return number;
             }</code></pre>
-            <p>We check for digits with a regular expression first, because <code>Number()</code> also accepts things like <code>" 5"</code>, <code>"1e1"</code> and <code>"0x10"</code>, which cron doesn't.</p>
+            <p>First, the code looks for digits with a regular expression. <code>Number()</code> also accepts text such as <code>" 5"</code>, <code>"1e1"</code> and <code>"0x10"</code>, but cron does not.</p>
         """),
         ("Step 4: One part of the list", """
-            <p><code>split("/")</code> cuts <code>"0-30/10"</code> into <code>["0-30", "10"]</code>. With destructuring, <code>const [range, step, extra] = ...</code> gives the pieces names. A piece that isn't there is <code>undefined</code>.</p>
+            <p><code>split("/")</code> cuts <code>"0-30/10"</code> into <code>["0-30", "10"]</code>. With destructuring, <code>const [range, step, extra] = ...</code> gives names to the pieces. A piece that is not there is <code>undefined</code>. This function examines one part:</p>
             <pre><code class="language-javascript">function isValidPart(part, field) {
                 const [range, step, extra] = part.split("/");
 
@@ -200,9 +201,10 @@ SPEC = {
 
                 return first &lt;= last;
             }</code></pre>
-            <p>The last line does two jobs. It checks that the range goes up, so <code>10-5</code> is not allowed. And any comparison with <code>NaN</code> is false, so it also fails when either end isn't allowed in this field. Note that <code>NaN === NaN</code> is false too, which is why we need <code>isNaN()</code> to check for it.</p>
+            <p>The last line does two tasks. It makes sure that the range goes up, so <code>10-5</code> is not valid. Also, all comparisons with <code>NaN</code> are false. For this reason, the test also fails when the field does not permit one of the ends. <code>NaN === NaN</code> is also false. For this reason, the code uses <code>isNaN()</code> to find <code>NaN</code>.</p>
         """),
-        ("Step 5: The whole field", """
+        ("Step 5: The full field", """
+            <p>This function examines a full field:</p>
             <pre><code class="language-javascript">function isValidField(text, field) {
                 const value = text.trim().toUpperCase();
 
@@ -213,14 +215,14 @@ SPEC = {
                     return isValidPart(part, field);
                 });
             }</code></pre>
-            <p><code>toUpperCase()</code> lets you type <code>mon</code> as well as <code>MON</code>. <code>every()</code> is true only if the function is true for every part of the list. Because each part is checked on its own, mixed lists like <code>1,5-10,*/20</code> just work. <code>"1,,2"</code> fails, because the empty part between the commas isn't a valid value.</p>
-            <p>Try it in the console:</p>
+            <p>Because of <code>toUpperCase()</code>, you can type <code>mon</code> and also <code>MON</code>. <code>every()</code> is true only if the function is true for all the parts of the list. The code examines each part separately, so mixed lists such as <code>1,5-10,*/20</code> also work. <code>"1,,2"</code> fails, because the empty part between the commas is not a valid value.</p>
+            <p>Do a test in the console:</p>
             <pre><code class="language-javascript">isValidField("1,5-10", fields[0])     // true
             isValidField("60", fields[0])         // false
             isValidField("mon-fri", fields[4])    // true</code></pre>
         """),
         ("Step 6: Connect the page", """
-            <p>One loop sets up all five boxes:</p>
+            <p>One loop prepares all five boxes:</p>
             <pre><code class="language-javascript">function showHelp(id) {
                 fields.forEach(function (field) {
                     document.getElementById(field.id + "-header").hidden = field.id !== id;
@@ -239,7 +241,7 @@ SPEC = {
                     input.classList.toggle("not-valid", !isValidField(input.value, field));
                 });
             });</code></pre>
-            <p><code>field.id !== id</code> is <code>true</code> for every field except the one we want, so all the others are hidden. <code>classList.toggle(name, true)</code> adds the class and <code>toggle(name, false)</code> removes it, so one line replaces an if/else.</p>
+            <p><code>field.id !== id</code> is <code>true</code> for all fields but the current field, so the code hides all the other fields. <code>classList.toggle(name, true)</code> adds the class, and <code>toggle(name, false)</code> removes it. For this reason, one line replaces an if/else.</p>
         """),
     ],
     "test": [
@@ -249,21 +251,21 @@ SPEC = {
         "day of week: <code>8</code>, <code>1#6</code>, <code>JAN</code>",
     ],
     "test_intro": """
-            <p>These should be valid (no red border):</p>
+            <p>Make sure that these values are valid, with no red border:</p>
             <ul>
                 <li>minute: <code>*</code>, <code>*/15</code>, <code>0</code>, <code>59</code>, <code>1,5-10</code>, <code>0-30/10</code>, <code>0~30</code>, <code>5-9,10-20/2</code></li>
                 <li>day of month: <code>24</code>, <code>31</code>, <code>L</code>, <code>LW</code>, <code>L-3</code>, <code>15W</code>, <code>?</code></li>
                 <li>month: <code>jan</code>, <code>JAN-MAR</code>, <code>1-12/3</code></li>
                 <li>day of week: <code>MON-FRI</code>, <code>0</code>, <code>7</code>, <code>5L</code>, <code>1#3</code>, <code>mon,wed,fri</code></li>
               </ul>
-            <p>These should be red:</p>
+            <p>Make sure that these values have a red border:</p>
         """,
     "test_more": """
-            <p>Click in each box and check that the right help table is shown.</p>
+            <p>Click in each box. Make sure that the page shows the correct help table.</p>
         """,
     "try": [
-        "Show the whole line below the boxes, like <code>30 6 * * 1-5</code>, ready to copy.",
-        "Write the line in plain English, for example \"At 06:30, Monday to Friday\". Start with the simple cases: <code>*</code> and single values.",
-        "Show the next five times the line will run. Count forward minute by minute from now and check each minute against the five fields.",
+        "Below the boxes, show the full line, for example <code>30 6 * * 1-5</code>, so that you can copy it.",
+        "Write the line in plain English, for example \"At 06:30, Monday to Friday\". Start with the simple forms, <code>*</code> and single values.",
+        "Show the next five times that the line runs. Count forward one minute at a time from now. Compare each minute with the five fields.",
     ],
 }

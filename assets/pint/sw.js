@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pint-3de26e6689";
+const CACHE = "pint-9d7e5ce387";
 
 const FILES = [
     "/assets/pint/app.html",
     "/assets/pint/images/apple-touch-icon.png",
+    "/assets/pint/images/favicon.svg",
     "/assets/pint/images/icon-192.png",
     "/assets/pint/images/icon-512.png",
     "/assets/pint/images/icon-maskable-512.png",
     "/assets/pint/manifest.webmanifest",
     "/assets/pint/pint.css",
     "/assets/pint/pint.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

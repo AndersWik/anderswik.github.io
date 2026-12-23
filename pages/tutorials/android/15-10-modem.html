@@ -1,0 +1,1088 @@
+---
+layout: default
+title: "Modem"
+permalink: /tutorials/android/modem/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [kotlin, android, screensaver, DreamService, Saver.kt, scene, modem, dial-up, 56k, time line, AT commands, DTMF, FSK, white noise, biquad filter, AudioTrack, MODE_STATIC, playbackHeadPosition, samples, inline function, SharedPreferences, CheckBox]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Modem</h1>
+<p>This is a screensaver. It is an old white dial-up modem. Before broadband, a modem connected the computer to the internet through the telephone line. It called a number, and the modem at the other end answered. Then the two modems tested the line with whistles and hiss, and you heard all of it from the speaker of the modem.</p>
+  <p>In this app, the modem calls, connects and hangs up, again and again. The green lights on the front come on in the order of a real call, and the app plays the sound of a 56k modem. The modem also moves a few pixels, very slowly, so that it does not burn into the screen.</p>
+  <p>The app uses the screensaver kit, <code>Saver.kt</code>, from <a href="/tutorials/android/flying-blenders/">Flying Blenders</a>. It is also a screen saver for the phone, with a <code>Dream</code> class and a <code>service</code> in the manifest, as in that tutorial.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/modem/app.webp" alt="Modem" width="135" height="300" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.modem</code> and the app name <strong>Modem</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/slot-machine/"><code>Ctx.kt</code></a> and <a href="/tutorials/android/flying-blenders/"><code>Saver.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.modem</code>.</p>
+
+  <h2>Step 2: The settings</h2>
+  <p>This function shows the settings:</p>
+<pre><code class="language-kotlin">override fun settings(card: LinearLayout) {
+    card.addView(row(Gravity.CENTER, check("Sound", "sound"), check("Commands", "commands")).margins(0, 14, 0, 0))
+}</code></pre>
+  <p>This function makes a check box for each setting:</p>
+<pre><code class="language-kotlin">// A check box for a setting that is on at the start.
+private fun check(label: String, key: String) = CheckBox(this).apply {
+    text = label
+    isChecked = prefs.getBoolean(key, true)
+    setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean(key, on).apply(); showPage() }
+}</code></pre>
+  <p>Sound plays the call, and Commands shows the text over the modem. A change of a setting calls <code>showPage</code>, which makes the page again with a new preview.</p>
+
+  <h2>Step 3: The time line of a call</h2>
+  <p>One call takes 54 seconds. Then it starts again. These numbers give the time of each part, in seconds from the start of the call:</p>
+<pre><code class="language-kotlin">const val CYCLE = 54f
+const val DIAL = 2.8f       // the modem goes off hook, and the dial tone starts
+const val DIGITS = 4.4f     // the number, in touch-tones
+const val RING = 6.4f       // the other end rings
+const val ANSWER = 8.0f     // the other modem answers with a high tone
+const val AGREE = 9.1f      // the two modems agree on a standard
+const val PROBE = 11.3f     // they test the line
+const val TRAIN = 13.1f     // they train, a long hiss
+const val DIGITAL = 20.2f   // they test the digital line: a metallic buzz
+const val SETTLE = 22.9f    // a last hiss, as the modems settle
+const val CONNECT = 26.1f   // connected: a click, and the speaker goes off
+const val HANGUP = 49.0f    // the other end hangs up
+const val NUMBER = "0812345678"</code></pre>
+  <p>The times from <code>ANSWER</code> to <code>CONNECT</code> come from a sound file of a real 56k modem. The lights, the text and the sound use these names. So all three stay together.</p>
+  <p>A modem has a row of lights on the front, each with a short name:</p>
+<pre><code class="language-kotlin">// The lights on the front, from the left. All are green.
+val LIGHTS = listOf("HS", "AA", "CD", "OH", "RD", "SD", "TR", "MR")</code></pre>
+  <ul>
+    <li>MR, modem ready: the modem has power.</li>
+    <li>TR, terminal ready: the computer uses the modem.</li>
+    <li>OH, off hook: the modem has the line, as a telephone that you lift.</li>
+    <li>CD, carrier detect: the modem hears the other modem.</li>
+    <li>HS, high speed: the connection is fast.</li>
+    <li>SD and RD, send data and receive data. They blink when data goes out and comes in.</li>
+    <li>AA, auto answer: the modem answers calls. This modem only calls, so AA stays off.</li>
+  </ul>
+  <p>The computer controls the modem with text commands. Each command starts with AT. A small class keeps the time, the text and the type of each line:</p>
+<pre><code class="language-kotlin">class Line(val at: Float, val text: String, val typed: Boolean = false)
+
+val LINES = listOf(
+    Line(1.2f, "ATZ", typed = true),
+    Line(1.9f, "OK"),
+    Line(2.2f, "ATDT $NUMBER", typed = true),
+    Line(CONNECT, "CONNECT 53333/V90"),
+    Line(HANGUP, "NO CARRIER"),
+)</code></pre>
+  <p><code>ATZ</code> resets the modem, and the modem replies <code>OK</code>. <code>ATDT</code> dials a number with touch-tones. <code>CONNECT</code> gives the speed. <code>NO CARRIER</code> means that the other end hung up.</p>
+
+  <h2>Step 4: The lights</h2>
+  <p>This function gives the lights that are on at the time <code>t</code> of the call:</p>
+<pre><code class="language-kotlin">// Which lights are on at time t of the call.
+fun lightsAt(t: Float): Map&lt;String, Boolean&gt; {
+    val sendCommand = (t &gt;= 1.2f &amp;&amp; t &lt; 1.5f) || (t &gt;= 2.2f &amp;&amp; t &lt; 2.9f)
+    val sendData = t &gt;= CONNECT + 0.5f &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 1, 0.3)
+    val reply = (t &gt;= 1.9f &amp;&amp; t &lt; 2.05f) || (t &gt;= CONNECT &amp;&amp; t &lt; CONNECT + 0.3f) || (t &gt;= HANGUP &amp;&amp; t &lt; HANGUP + 0.2f)
+    val receive = t &gt;= CONNECT + 0.5f &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 3, 0.55)
+    val connected = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP
+    return mapOf(
+        "MR" to true,
+        "TR" to (t &gt;= 1.0f),
+        "OH" to (t &gt;= DIAL &amp;&amp; t &lt; HANGUP),
+        "CD" to connected,
+        "HS" to connected,
+        "AA" to false,
+        "SD" to if (sendCommand) busy(t, 2, 0.8) else sendData,
+        "RD" to if (reply) busy(t, 4, 0.8) else receive,
+    )
+}</code></pre>
+  <p>Most lights are on from one time to another time. For example, OH comes on when the modem dials, and goes off when the line hangs up. SD and RD blink with the commands, the replies and the data. These two functions make the blinks:</p>
+<pre><code class="language-kotlin">// A random number from 0 to 1 that is always the same for the same n.
+fun hash(n: Double): Double {
+    val x = sin(n * 127.1 + 311.7) * 43758.5453
+    return x - floor(x)
+}</code></pre>
+<pre><code class="language-kotlin">// A light that blinks with data: on in some of the 40 ms steps.
+fun busy(t: Float, seed: Int, density: Double) = hash(floor(t * 25.0) * 7.13 + seed) &lt; density</code></pre>
+  <ol>
+    <li><code>hash</code> gives a number from 0 to 1 that looks random. But for the same <code>n</code>, it always gives the same number.</li>
+    <li><code>busy</code> cuts the time into steps of 40 ms, 25 steps each second. In each step, the light is on if the hash is less than <code>density</code>.</li>
+    <li>With a density of 0.55, RD is on in more steps than SD with 0.3. A phone receives more data than it sends.</li>
+  </ol>
+  <p><code>Random</code> gives a new number in each frame. Then a light changes 60 times each second, and that is too fast for the eye. <code>busy</code> gives the same answer for all of a step.</p>
+
+  <h2>Step 5: The box</h2>
+  <p>The code draws the modem in points, on an area of 800 by 500. These are the four corners of the top:</p>
+<pre><code class="language-kotlin">// The modem is drawn in points, on an area of 800 by 500, and scaled to the
+// canvas. The corners of the top: front left, front right, back right, back left.
+val TOP = listOf(floatArrayOf(110f, 300f), floatArrayOf(690f, 300f), floatArrayOf(630f, 150f), floatArrayOf(170f, 150f))</code></pre>
+  <p>The back of the top is shorter than the front. So the top goes away from you, in perspective. This function gives a point on the top:</p>
+<pre><code class="language-kotlin">// A point on the top, from u (0 left, 1 right) and v (0 front, 1 back).
+fun onTop(u: Float, v: Float): FloatArray {
+    val fx = TOP[0][0] + (TOP[1][0] - TOP[0][0]) * u
+    val bx = TOP[3][0] + (TOP[2][0] - TOP[3][0]) * u
+    return floatArrayOf(fx + (bx - fx) * v, TOP[0][1] + (TOP[3][1] - TOP[0][1]) * v)
+}</code></pre>
+  <p><code>u</code> goes from 0 at the left to 1 at the right, and <code>v</code> goes from 0 at the front to 1 at the back. The function finds the point at <code>u</code> on the front edge and on the back edge. Then it finds the point at <code>v</code> between the two. This function draws the box:</p>
+<pre><code class="language-kotlin">fun drawBody(ctx: Ctx) {
+    // A soft shadow on the desk.
+    val shadow = ctx.createRadialGradient(400, 372, 20, 400, 372, 330)
+    shadow.addColorStop(0, "rgba(0, 0, 0, 0.55)")
+    shadow.addColorStop(1, "rgba(0, 0, 0, 0)")
+    ctx.fillStyle = shadow
+    ctx.beginPath()
+    ctx.ellipse(400, 372, 330, 26, 0, 0, PI * 2)
+    ctx.fill()
+
+    // The base, a little darker, under the front.
+    ctx.fillStyle = "#bdb6a4"
+    ctx.beginPath()
+    ctx.roundRect(122, 355, 556, 18, 6)
+    ctx.fill()
+
+    // The front.
+    val front = ctx.createLinearGradient(0, 300, 0, 362)
+    front.addColorStop(0, "#efeadd")
+    front.addColorStop(1, "#d6cfbe")
+    ctx.fillStyle = front
+    ctx.beginPath()
+    ctx.roundRect(110, 298, 580, 64, 10)
+    ctx.fill()
+
+    // The top: lighter at the back.
+    val top = ctx.createLinearGradient(0, 150, 0, 300)
+    top.addColorStop(0, "#f4f0e6")
+    top.addColorStop(1, "#e4ddcd")
+    ctx.fillStyle = top
+    ctx.beginPath()
+    ctx.moveTo(TOP[0][0] + 6, TOP[0][1])
+    ctx.lineTo(TOP[1][0] - 6, TOP[1][1])
+    ctx.quadraticCurveTo(TOP[1][0], TOP[1][1], TOP[1][0] - 3, TOP[1][1] - 8)
+    ctx.lineTo(TOP[2][0] + 1, TOP[2][1] + 6)
+    ctx.quadraticCurveTo(TOP[2][0], TOP[2][1], TOP[2][0] - 8, TOP[2][1])
+    ctx.lineTo(TOP[3][0] + 8, TOP[3][1])
+    ctx.quadraticCurveTo(TOP[3][0], TOP[3][1], TOP[3][0] - 1, TOP[3][1] + 6)
+    ctx.lineTo(TOP[0][0] + 3, TOP[0][1] - 8)
+    ctx.quadraticCurveTo(TOP[0][0], TOP[0][1], TOP[0][0] + 6, TOP[0][1])
+    ctx.fill()
+
+    // The raised lid on the right, with a curved edge.
+    ctx.fillStyle = "#f7f4ec"
+    ctx.beginPath()
+    ctx.moveTo(372, 152)
+    ctx.bezierCurveTo(318, 196, 300, 262, 336, 298)
+    ctx.lineTo(680, 298)
+    ctx.lineTo(624, 152)
+    ctx.closePath()
+    ctx.fill()
+    // A shadow along the curved edge, and light on the top of it.
+    ctx.lineWidth = 3
+    ctx.strokeStyle = "rgba(90, 80, 60, 0.18)"
+    ctx.beginPath()
+    ctx.moveTo(369, 153)
+    ctx.bezierCurveTo(315, 197, 297, 262, 332, 298)
+    ctx.stroke()
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"
+    ctx.beginPath()
+    ctx.moveTo(374, 152)
+    ctx.bezierCurveTo(321, 196, 303, 262, 339, 298)
+    ctx.stroke()
+
+    // The air holes, in rows, smaller at the back.
+    ctx.fillStyle = "#9d9584"
+    for (row in 0 until 4) {
+        for (col in 0 until 6) {
+            val u = 0.07f + col * 0.045f + (row % 2) * 0.022f
+            val v = 0.2f + row * 0.15f
+            val (x, y) = onTop(u, v)
+            val size = 1 - v * 0.35f
+            ctx.beginPath()
+            ctx.ellipse(x, y, 4.2f * size, 2.2f * size, 0, 0, PI * 2)
+            ctx.fill()
+        }
+    }
+
+    // A bright line along the front edge of the top.
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.moveTo(118, 300)
+    ctx.lineTo(682, 300)
+    ctx.stroke()
+
+    // The name of the model, at the right of the front.
+    ctx.textBaseline = "middle"
+    ctx.textAlign = "right"
+    ctx.font = "bold 21px $FONT"
+    ctx.fillStyle = "#48443b"
+    ctx.fillText("Faxmodem", 668, 336)
+    val width = ctx.measureText("Faxmodem").width
+    ctx.fillStyle = "#c62a20"
+    ctx.fillText("56K ", 668 - width, 336)
+}</code></pre>
+  <ol>
+    <li>A radial gradient in an ellipse makes a soft shadow on the desk.</li>
+    <li><code>roundRect</code> draws the base and the front, with round corners.</li>
+    <li>The top is the shape of the four corners. <code>quadraticCurveTo</code> makes each corner a little round.</li>
+    <li><code>bezierCurveTo</code> draws the curved edge of the lid. A dark line and a white line along the edge make it look raised.</li>
+    <li><code>onTop</code> puts the air holes in rows on the top. <code>val (x, y)</code> takes the two numbers out of the array. The holes at the back are smaller.</li>
+    <li><code>measureText</code> gives the width of "Faxmodem". Then the code writes "56K " in red before it.</li>
+  </ol>
+
+  <h2>Step 6: The lights and the text</h2>
+  <p>This function draws the lights:</p>
+<pre><code class="language-kotlin">// The lights, with their names over them. A light that is on glows.
+fun drawLights(ctx: Ctx, on: Map&lt;String, Boolean&gt;) {
+    for ((i, name) in LIGHTS.withIndex()) {
+        val x = 150f + i * 34
+        val lit = on[name] == true
+        ctx.fillStyle = "#6f6a5e"
+        ctx.font = "bold 10px $FONT"
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        ctx.fillText(name, x, 318)
+        // The window of the light: a small triangle.
+        ctx.fillStyle = if (lit) "#7dff9a" else "#3d4038"
+        ctx.beginPath()
+        ctx.moveTo(x, 331)
+        ctx.lineTo(x + 6, 341)
+        ctx.lineTo(x - 6, 341)
+        ctx.closePath()
+        ctx.fill()
+        if (lit) {
+            val glow = ctx.createRadialGradient(x, 337, 0, x, 337, 16)
+            glow.addColorStop(0, "rgba(90, 255, 130, 0.55)")
+            glow.addColorStop(1, "rgba(90, 255, 130, 0)")
+            ctx.fillStyle = glow
+            ctx.fillRect(x - 16, 321, 32, 32)
+        }
+    }
+}</code></pre>
+  <p>Each light is a small triangle under its name. A light that is on is light green, with a radial gradient round it for the glow. A light that is off is dark. This function draws the commands over the modem:</p>
+<pre><code class="language-kotlin">// The lines of the terminal, over the modem. A command is typed, a few
+// letters at a time. Only the last five lines show.
+fun drawLines(ctx: Ctx, t: Float) {
+    val shown = LINES.filter { t &gt;= it.at }.map { line -&gt;
+        val letters = if (line.typed) floor((t - line.at) * 14).toInt() else line.text.length
+        line.text.take(letters)
+    }.takeLast(5)
+    ctx.font = "16px monospace"
+    ctx.textAlign = "left"
+    ctx.textBaseline = "top"
+    ctx.fillStyle = "rgba(110, 255, 150, 0.8)"
+    shown.forEachIndexed { i, text -&gt; ctx.fillText(text, 120, 30 + i * 22) }
+}</code></pre>
+  <p>A line shows when its time comes. The computer types the commands at 14 letters each second. <code>takeLast(5)</code> keeps only the last five lines.</p>
+
+  <h2>Step 7: Fit and draw</h2>
+  <p>This function fits the modem and the text to the canvas:</p>
+<pre><code class="language-kotlin">override fun resize(width: Float, height: Float) {
+    super.resize(width, height)
+    // In the screensaver the modem is a little smaller, so that it can move.
+    scale = min(w / FRAME_W, h / FRAME_H) * (if (moving) 0.92f else 0.96f)
+    areaX = (w - FRAME_W * scale) / 2 - FRAME_X * scale
+    areaY = (h - FRAME_H * scale) / 2 - FRAME_Y * scale
+}</code></pre>
+  <p>The frame is the part of the area with the modem, its shadow and the text. <code>scale</code> is the smaller of the two scales, for the width and for the height. Then all the modem is visible. In the screensaver, the modem is 92% of its size, so it can move. This function draws a frame:</p>
+<pre><code class="language-kotlin">override fun draw(ctx: Ctx, time: Float) {
+    // A dark room, a little lighter round the modem.
+    val room = ctx.createRadialGradient(w / 2, h * 0.6f, 0, w / 2, h * 0.6f, max(w, h) * 0.7f)
+    room.addColorStop(0, "#2a2c31")
+    room.addColorStop(1, "#08090b")
+    ctx.fillStyle = room
+    ctx.fillRect(0, 0, w, h)
+    // The slow drift: a few pixels in a few minutes, only in the screensaver.
+    var x = areaX
+    var y = areaY
+    if (moving) {
+        x += sin(time / 47) * w * 0.01f
+        y += cos(time / 61) * h * 0.01f
+    }
+    val t = time % CYCLE
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(scale, scale)
+    drawBody(ctx)
+    drawLights(ctx, lightsAt(t))
+    if (showCommands) drawLines(ctx, t)
+    ctx.restore()
+}</code></pre>
+  <ol>
+    <li>A radial gradient makes the room dark, a little lighter round the modem.</li>
+    <li>In the screensaver, the modem moves 1% of the screen, very slowly. Then it does not burn into the screen.</li>
+    <li><code>time % CYCLE</code> is the time in the call now. The lights and the text use this time.</li>
+  </ol>
+  <p>The phone's screen saver makes the room with <code>moving = true</code>. It is quiet, because the kit does not call <code>start</code> there:</p>
+<pre><code class="language-kotlin">/**
+ * The phone's screen saver, with the settings of the app. The modem moves, as
+ * in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Room(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}</code></pre>
+
+  <h2>Step 8: A call made as samples</h2>
+  <p>Android has no sound nodes, as the Web Audio API has. For this reason, the app makes all the sound of a call as samples in an array, one time. Then an <code>AudioTrack</code> plays the array. This is the start of the class:</p>
+<pre><code class="language-kotlin">class Call {
+    private val rate = 16000
+    private val out = FloatArray((CONNECT * rate).toInt() + rate / 10)
+    private val track: AudioTrack
+
+    init {
+        make()
+        val samples = ShortArray(out.size) { i -&gt;
+            (max(-1f, min(1f, out[i] * 0.5f)) * Short.MAX_VALUE).toInt().toShort()   // the volume of the call
+        }
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(samples.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(samples, 0, samples.size)
+    }</code></pre>
+  <ol>
+    <li>16000 samples each second are sufficient. A telephone line carries only the frequencies up to about 3400 Hz.</li>
+    <li>The array ends at the click of <code>CONNECT</code>. After that, the speaker of the modem is off.</li>
+    <li><code>make</code> adds all the sounds to the array. Then the code changes each sample to a <code>Short</code>, a number of 16 bits.</li>
+    <li>An <code>AudioTrack</code> in <code>MODE_STATIC</code> keeps all the sound in memory.</li>
+  </ol>
+  <p>These functions play and stop the call:</p>
+<pre><code class="language-kotlin">/** Play the call from the start. */
+fun play() {
+    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
+    track.playbackHeadPosition = 0
+    track.play()
+}</code></pre>
+<pre><code class="language-kotlin">fun stop() {
+    track.stop()
+    track.release()
+}</code></pre>
+  <p><code>playbackHeadPosition = 0</code> moves the track back to the first sample. Before that, <code>pause</code> stops the track if it plays. The scene calls <code>play</code> at the start of each call.</p>
+
+  <h2>Step 9: Tones</h2>
+  <p>This function gives the volume of a sound at the time <code>t</code>:</p>
+<pre><code class="language-kotlin">// The volume at time t of a sound from start to end, that comes up and
+// goes down in ramp seconds.
+private fun envelope(t: Float, start: Float, end: Float, ramp: Float) =
+    max(0f, min(1f, min((t - start) / ramp, (end - t) / ramp)))</code></pre>
+  <p>The volume goes up at the start, and down at the end. A sound that starts or stops at full volume makes a click. This function goes through the samples from one time to another time:</p>
+<pre><code class="language-kotlin">// The samples from start to end, with the time of each.
+private inline fun each(start: Float, end: Float, body: (i: Int, t: Float) -&gt; Unit) {
+    for (i in (start * rate).toInt() until min((end * rate).toInt(), out.size)) body(i, i / rate.toFloat())
+}</code></pre>
+  <p><code>each</code> is an <code>inline</code> function. The compiler puts the code of <code>body</code> in the loop, so there is no call for each sample. This function adds one or more tones to the array:</p>
+<pre><code class="language-kotlin">// A tone of one or more frequencies, from start to end.
+private fun tone(freqs: List&lt;Number&gt;, start: Float, end: Float, level: Float) = each(start, end) { i, t -&gt;
+    var v = 0.0
+    for (f in freqs) v += sin(2 * PI * f.toDouble() * (t - start))
+    out[i] += (v * level * envelope(t, start, end, 0.01f)).toFloat()
+}</code></pre>
+  <p>For each sample, the function adds the sine waves of all the frequencies. A touch-tone key plays two tones together. One tone is for its row, and one tone is for its column. This function gives the two tones of a key:</p>
+<pre><code class="language-kotlin">// The two frequencies of each touch-tone key: a row and a column.
+private fun dtmf(key: Char): List&lt;Int&gt; {
+    val keys = listOf("123", "456", "789", "*0#")
+    for ((r, keysOfRow) in keys.withIndex()) {
+        val c = keysOfRow.indexOf(key)
+        if (c &gt;= 0) return listOf(listOf(697, 770, 852, 941)[r], listOf(1209, 1336, 1477)[c])
+    }
+    return emptyList()
+}</code></pre>
+  <p>For example, the key 5 is in the row 770 Hz and the column 1336 Hz.</p>
+
+  <h2>Step 10: Data tones</h2>
+  <p>This function sends data as tones:</p>
+<pre><code class="language-kotlin">// Data sent as two tones, one for 0 and one for 1, 300 bits a second. The
+// phase goes on from bit to bit, so the jumps make no clicks.
+private fun fsk(low: Float, high: Float, start: Float, end: Float, level: Float) {
+    var phase = 0.0
+    var f = low
+    val bit = rate / 300
+    var n = 0
+    each(start, end) { i, t -&gt;
+        if (n++ % bit == 0) f = if (Random.nextBoolean()) low else high
+        phase += 2 * PI * f / rate
+        out[i] += (sin(phase) * level * envelope(t, start, end, 0.01f)).toFloat()
+    }
+}</code></pre>
+  <p>This is FSK. One tone is a 0 and another tone is a 1. Each bit takes 1/300 of a second. The bits are random, but they sound like real data.</p>
+  <p>The function does not use <code>sin(2 * PI * f * t)</code>, because the wave jumps when the frequency changes, and a jump makes a click. The function adds a part of a turn to <code>phase</code> for each sample. A higher frequency adds a larger part. Then the wave continues smoothly from bit to bit.</p>
+
+  <h2>Step 11: Noise and filters</h2>
+  <p>After a test of the line, the modems train. They send data at full speed, and to the ear, it is a loud hiss. White noise is random samples from -1 to 1. A filter changes the noise to the hiss of a telephone line:</p>
+<pre><code class="language-kotlin">/** A filter of the second order, as the BiquadFilterNode of the web, with its Q of 1 dB. */
+private inner class Filter(highpass: Boolean, freq: Float) {
+    private val b0: Double
+    private val b1: Double
+    private val b2: Double
+    private val a1: Double
+    private val a2: Double
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    init {
+        val w = 2 * PI * freq / rate
+        val alpha = sin(w) / (2 * 10.0.pow(1 / 20.0))
+        val a0 = 1 + alpha
+        val k = if (highpass) (1 + cos(w)) / 2 else (1 - cos(w)) / 2
+        b0 = k / a0
+        b1 = (if (highpass) -2 * k else 2 * k) / a0
+        b2 = k / a0
+        a1 = -2 * cos(w) / a0
+        a2 = (1 - alpha) / a0
+    }
+
+    fun next(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y
+    }
+}</code></pre>
+  <ol>
+    <li>This is a biquad filter, the same filter as the <code>BiquadFilterNode</code> of the web. Each new sample comes from the last two input samples and the last two output samples.</li>
+    <li>A highpass filter removes the low frequencies, and a lowpass filter removes the high frequencies.</li>
+    <li>The numbers come from the frequency of the filter and its Q of 1 dB, as in the browser. So the hiss has the same sound as in the web version.</li>
+    <li>It is an <code>inner</code> class, so it can use <code>rate</code> of the <code>Call</code>.</li>
+  </ol>
+  <p>This function adds the hiss:</p>
+<pre><code class="language-kotlin">// White noise through two filters: the hiss of the training. The level
+// goes from level to endLevel.
+private fun hiss(start: Float, end: Float, level: Float, endLevel: Float, low: Float, high: Float) {
+    val lowCut = Filter(true, low)
+    val highCut = Filter(false, high)
+    each(start, end) { i, t -&gt;
+        val gain = level + (endLevel - level) * (t - start) / (end - start)
+        val v = highCut.next(lowCut.next(Random.nextDouble() * 2 - 1))
+        out[i] += (v * gain * envelope(t, start, end, 0.04f)).toFloat()
+    }
+}</code></pre>
+  <p>The level goes slowly from <code>level</code> to <code>endLevel</code>. So the hiss can fade.</p>
+
+  <h2>Step 12: The digital test</h2>
+  <p>A 56k modem uses the digital part of the telephone network. That part sends 8000 numbers each second. The modem tests it with a short pattern, again and again. This function makes that sound:</p>
+<pre><code class="language-kotlin">// The test of the digital line: a short random pattern, played again and
+// again, 126 samples at 8000 samples a second. A sound that repeats 63.5
+// times a second sounds metallic.
+private fun digitalTest(start: Float, end: Float, level: Float) {
+    val pattern = DoubleArray(126) { Random.nextDouble() * 2 - 1 }
+    val highCut = Filter(false, 3400f)
+    var n = 0
+    each(start, end) { i, t -&gt;
+        val v = highCut.next(pattern[(n++ * 8000 / rate) % pattern.size])
+        out[i] += (v * level * envelope(t, start, end, 0.04f)).toFloat()
+    }
+}</code></pre>
+  <ol>
+    <li>The pattern has 126 random samples, at 8000 samples each second.</li>
+    <li><code>n * 8000 / rate</code> changes the sample of the array to a sample of the pattern. At 16000 samples each second, each sample of the pattern plays two times.</li>
+    <li>A sound that repeats 63.5 times each second has tones at all the multiples of 63.5 Hz. To the ear, it is a metallic buzz.</li>
+  </ol>
+  <p>The line test plays all the multiples of 150 Hz together, but four tones are not in the test. The modems use those four tones for other signals. This function gives the tones of the test:</p>
+<pre><code class="language-kotlin">// The tones of the line test: all the multiples of 150 Hz up to 3750 Hz,
+// but not 900, 1200, 1800 and 2400 Hz.
+private fun probeTones() = (150..3750 step 150).filter { it !in listOf(900, 1200, 1800, 2400) }</code></pre>
+
+  <h2>Step 13: The call</h2>
+  <p>This function adds all the sounds of the call to the array:</p>
+<pre><code class="language-kotlin">private fun make() {
+    // The dial tone, the number and one ring.
+    tone(listOf(350, 440), DIAL, DIGITS - 0.2f, 0.25f)
+    for ((i, key) in NUMBER.withIndex()) {
+        val start = DIGITS + i * 0.17f
+        tone(dtmf(key), start, start + 0.1f, 0.25f)
+    }
+    tone(listOf(440, 480), RING, RING + 1.2f, 0.15f)
+    // The answer: 2100 Hz, which gets louder and softer 15 times a second.
+    each(ANSWER, ANSWER + 2.1f) { i, t -&gt;
+        val level = 0.1 + 0.02 * sin(2 * PI * 15 * (t - ANSWER))
+        out[i] += (sin(2 * PI * 2100 * (t - ANSWER)) * level * envelope(t, ANSWER, ANSWER + 2.1f, 0.01f)).toFloat()
+    }
+    // The two modems agree on a standard, at the same time.
+    fsk(980f, 1180f, AGREE, PROBE - 0.1f, 0.4f)
+    fsk(1650f, 1850f, AGREE + 1.0f, PROBE - 0.1f, 0.3f)
+    // The line test.
+    tone(listOf(1800, 2400), PROBE, PROBE + 0.25f, 0.4f)
+    tone(probeTones(), PROBE + 0.3f, PROBE + 0.75f, 0.07f)
+    tone(probeTones(), PROBE + 0.8f, PROBE + 1.3f, 0.05f)
+    tone(listOf(1800, 2400), PROBE + 1.3f, PROBE + 1.7f, 0.4f)
+    // The training: a loud burst, then two long parts of hiss.
+    hiss(TRAIN, TRAIN + 0.7f, 0.55f, 0.55f, 100f, 4000f)
+    hiss(TRAIN + 0.7f, TRAIN + 2.9f, 0.33f, 0.33f, 200f, 3500f)
+    hiss(TRAIN + 2.9f, DIGITAL, 0.33f, 0.3f, 80f, 3800f)
+    // The test of the digital line, a short tone, and a short gap.
+    digitalTest(DIGITAL, DIGITAL + 2.2f, 0.17f)
+    tone(listOf(1334), DIGITAL + 2.2f, DIGITAL + 2.5f, 0.15f)
+    // The last hiss fades. Then the speaker goes off with a click.
+    hiss(SETTLE, CONNECT - 0.05f, 0.37f, 0.12f, 150f, 3600f)
+    each(CONNECT - 0.05f, CONNECT - 0.038f) { i, _ -&gt; out[i] += (Random.nextFloat() * 2 - 1) * 0.6f }
+}</code></pre>
+  <ol>
+    <li>The dial tone is 350 Hz and 440 Hz together. Each key of the number plays for 0.1 seconds. The ring at the other end is 440 Hz and 480 Hz.</li>
+    <li>The other modem answers with 2100 Hz. Its volume goes up and down 15 times each second. On a real line, this tone stops the echo cancelers of the telephone network.</li>
+    <li>The two modems send a list of their standards with FSK, at the same time. The modem that answers uses higher tones, so the two modems can hear each other.</li>
+    <li>The line test, the hiss of the modems that train, the digital test and a last hiss that fades.</li>
+    <li>A short burst of noise is the click of the speaker, when it goes off.</li>
+  </ol>
+
+  <h2>Step 14: Start and stop</h2>
+  <p>The sound must play only on all the screen, not in the preview, and not in the phone's screen saver. The kit calls <code>start</code> and <code>stop</code> of the scene for this:</p>
+<pre><code class="language-kotlin">override fun start() {
+    moving = true
+    resize(w, h)
+    if (withSound) call = Call().also { it.play() }
+}</code></pre>
+<pre><code class="language-kotlin">override fun stop() {
+    call?.stop()
+    call = null
+}</code></pre>
+  <p>In the screensaver, <code>start</code> also makes the modem a little smaller, so that it can move. This function starts a new call with the clock:</p>
+<pre><code class="language-kotlin">// A new call: the sound starts again with the lights.
+override fun update(dt: Float, time: Float) {
+    if (time &gt; dt &amp;&amp; time % CYCLE &lt; dt) call?.play()
+}</code></pre>
+  <p>At the start of each call, <code>time % CYCLE</code> is less than the time of one frame. Then the sound starts again with the lights. The kit also stops the screensaver when the app goes to the background. Then the sound stops when you press Home.</p>
+
+  <h2>Step 15: Test the app</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the modem, its lights and the commands are visible.</li>
+    <li>Look at the lights for one call. Make sure that MR and TR come on first, then OH. Make sure that CD and HS come on with CONNECT.</li>
+    <li>Set the volume of the phone low. Tap Start screensaver. Make sure that you hear the dial tone, the number, the ring and the handshake.</li>
+    <li>Make sure that the sound stops when CONNECT shows, and that it stops when you tap the screen.</li>
+    <li>In the settings of the phone, select Modem as the screen saver. Make sure that the preview shows the modem, with no sound.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/modem/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.modem
+
+// Modem: a screensaver. An old white dial-up modem on a desk. It dials, you
+// hear the sounds of a 56k modem that connects, and the green lights on the
+// front come on and blink in the order of a real call. Then the line hangs
+// up, and after a short time the modem dials again.
+//
+// The lights are those of the classic modems: HS high speed, AA auto answer,
+// CD carrier detect, OH off hook, RD receive data, SD send data, TR terminal
+// ready and MR modem ready.
+
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.view.Gravity
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : SaverActivity() {
+    override val saverName = "Modem"
+    override val about = listOf(
+        "A screensaver fills the screen with something to look at while you are away from the phone.",
+        "An old dial-up modem calls the internet. You hear the dial tone, the number, and the whistles and hiss of two 56k modems that connect. Then the speaker goes quiet.",
+        "The green lights come on in the order of a real call: MR modem ready, TR terminal ready, OH off hook when it dials, and CD carrier detect and HS high speed when it connects. RD and SD blink when data comes in and goes out.",
+        "Sound plays the sounds while the screensaver is on. Set the volume low before you start. Commands shows what the computer and the modem write to each other.",
+        "After a while the other end hangs up, the modem writes NO CARRIER, and it calls again.",
+        "The picture moves a few pixels, very slowly, so it does not burn into the screen.",
+        "The settings are saved for the next time.",
+    )
+
+    override fun makeScene(): SaverScene = Room(prefs)
+
+    override fun settings(card: LinearLayout) {
+        card.addView(row(Gravity.CENTER, check("Sound", "sound"), check("Commands", "commands")).margins(0, 14, 0, 0))
+    }
+
+    // A check box for a setting that is on at the start.
+    private fun check(label: String, key: String) = CheckBox(this).apply {
+        text = label
+        isChecked = prefs.getBoolean(key, true)
+        setOnCheckedChangeListener { _, on -&gt; prefs.edit().putBoolean(key, on).apply(); showPage() }
+    }
+}
+
+/**
+ * The phone's screen saver, with the settings of the app. The modem moves, as
+ * in the screensaver. It is quiet: the kit does not call start() here.
+ */
+class Dream : SaverDream() {
+    override fun makeScene(): SaverScene = Room(getSharedPreferences("app", MODE_PRIVATE), moving = true)
+}
+
+// One call, from the start to the hang-up, in seconds. Then it starts again.
+// From ANSWER on, the times follow a recording of a real 56k modem.
+const val CYCLE = 54f
+const val DIAL = 2.8f       // the modem goes off hook, and the dial tone starts
+const val DIGITS = 4.4f     // the number, in touch-tones
+const val RING = 6.4f       // the other end rings
+const val ANSWER = 8.0f     // the other modem answers with a high tone
+const val AGREE = 9.1f      // the two modems agree on a standard
+const val PROBE = 11.3f     // they test the line
+const val TRAIN = 13.1f     // they train, a long hiss
+const val DIGITAL = 20.2f   // they test the digital line: a metallic buzz
+const val SETTLE = 22.9f    // a last hiss, as the modems settle
+const val CONNECT = 26.1f   // connected: a click, and the speaker goes off
+const val HANGUP = 49.0f    // the other end hangs up
+const val NUMBER = "0812345678"
+
+// The lights on the front, from the left. All are green.
+val LIGHTS = listOf("HS", "AA", "CD", "OH", "RD", "SD", "TR", "MR")
+
+// What the computer and the modem write, and when.
+class Line(val at: Float, val text: String, val typed: Boolean = false)
+
+val LINES = listOf(
+    Line(1.2f, "ATZ", typed = true),
+    Line(1.9f, "OK"),
+    Line(2.2f, "ATDT $NUMBER", typed = true),
+    Line(CONNECT, "CONNECT 53333/V90"),
+    Line(HANGUP, "NO CARRIER"),
+)
+
+// --- The lights ------------------------------------------------------------
+
+// A random number from 0 to 1 that is always the same for the same n.
+fun hash(n: Double): Double {
+    val x = sin(n * 127.1 + 311.7) * 43758.5453
+    return x - floor(x)
+}
+
+// A light that blinks with data: on in some of the 40 ms steps.
+fun busy(t: Float, seed: Int, density: Double) = hash(floor(t * 25.0) * 7.13 + seed) &lt; density
+
+// Which lights are on at time t of the call.
+fun lightsAt(t: Float): Map&lt;String, Boolean&gt; {
+    val sendCommand = (t &gt;= 1.2f &amp;&amp; t &lt; 1.5f) || (t &gt;= 2.2f &amp;&amp; t &lt; 2.9f)
+    val sendData = t &gt;= CONNECT + 0.5f &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 1, 0.3)
+    val reply = (t &gt;= 1.9f &amp;&amp; t &lt; 2.05f) || (t &gt;= CONNECT &amp;&amp; t &lt; CONNECT + 0.3f) || (t &gt;= HANGUP &amp;&amp; t &lt; HANGUP + 0.2f)
+    val receive = t &gt;= CONNECT + 0.5f &amp;&amp; t &lt; HANGUP &amp;&amp; busy(t, 3, 0.55)
+    val connected = t &gt;= CONNECT &amp;&amp; t &lt; HANGUP
+    return mapOf(
+        "MR" to true,
+        "TR" to (t &gt;= 1.0f),
+        "OH" to (t &gt;= DIAL &amp;&amp; t &lt; HANGUP),
+        "CD" to connected,
+        "HS" to connected,
+        "AA" to false,
+        "SD" to if (sendCommand) busy(t, 2, 0.8) else sendData,
+        "RD" to if (reply) busy(t, 4, 0.8) else receive,
+    )
+}
+
+// --- The modem -------------------------------------------------------------
+
+// The modem is drawn in points, on an area of 800 by 500, and scaled to the
+// canvas. The corners of the top: front left, front right, back right, back left.
+val TOP = listOf(floatArrayOf(110f, 300f), floatArrayOf(690f, 300f), floatArrayOf(630f, 150f), floatArrayOf(170f, 150f))
+const val FONT = "Helvetica, Arial, sans-serif"
+
+// A point on the top, from u (0 left, 1 right) and v (0 front, 1 back).
+fun onTop(u: Float, v: Float): FloatArray {
+    val fx = TOP[0][0] + (TOP[1][0] - TOP[0][0]) * u
+    val bx = TOP[3][0] + (TOP[2][0] - TOP[3][0]) * u
+    return floatArrayOf(fx + (bx - fx) * v, TOP[0][1] + (TOP[3][1] - TOP[0][1]) * v)
+}
+
+fun drawBody(ctx: Ctx) {
+    // A soft shadow on the desk.
+    val shadow = ctx.createRadialGradient(400, 372, 20, 400, 372, 330)
+    shadow.addColorStop(0, "rgba(0, 0, 0, 0.55)")
+    shadow.addColorStop(1, "rgba(0, 0, 0, 0)")
+    ctx.fillStyle = shadow
+    ctx.beginPath()
+    ctx.ellipse(400, 372, 330, 26, 0, 0, PI * 2)
+    ctx.fill()
+
+    // The base, a little darker, under the front.
+    ctx.fillStyle = "#bdb6a4"
+    ctx.beginPath()
+    ctx.roundRect(122, 355, 556, 18, 6)
+    ctx.fill()
+
+    // The front.
+    val front = ctx.createLinearGradient(0, 300, 0, 362)
+    front.addColorStop(0, "#efeadd")
+    front.addColorStop(1, "#d6cfbe")
+    ctx.fillStyle = front
+    ctx.beginPath()
+    ctx.roundRect(110, 298, 580, 64, 10)
+    ctx.fill()
+
+    // The top: lighter at the back.
+    val top = ctx.createLinearGradient(0, 150, 0, 300)
+    top.addColorStop(0, "#f4f0e6")
+    top.addColorStop(1, "#e4ddcd")
+    ctx.fillStyle = top
+    ctx.beginPath()
+    ctx.moveTo(TOP[0][0] + 6, TOP[0][1])
+    ctx.lineTo(TOP[1][0] - 6, TOP[1][1])
+    ctx.quadraticCurveTo(TOP[1][0], TOP[1][1], TOP[1][0] - 3, TOP[1][1] - 8)
+    ctx.lineTo(TOP[2][0] + 1, TOP[2][1] + 6)
+    ctx.quadraticCurveTo(TOP[2][0], TOP[2][1], TOP[2][0] - 8, TOP[2][1])
+    ctx.lineTo(TOP[3][0] + 8, TOP[3][1])
+    ctx.quadraticCurveTo(TOP[3][0], TOP[3][1], TOP[3][0] - 1, TOP[3][1] + 6)
+    ctx.lineTo(TOP[0][0] + 3, TOP[0][1] - 8)
+    ctx.quadraticCurveTo(TOP[0][0], TOP[0][1], TOP[0][0] + 6, TOP[0][1])
+    ctx.fill()
+
+    // The raised lid on the right, with a curved edge.
+    ctx.fillStyle = "#f7f4ec"
+    ctx.beginPath()
+    ctx.moveTo(372, 152)
+    ctx.bezierCurveTo(318, 196, 300, 262, 336, 298)
+    ctx.lineTo(680, 298)
+    ctx.lineTo(624, 152)
+    ctx.closePath()
+    ctx.fill()
+    // A shadow along the curved edge, and light on the top of it.
+    ctx.lineWidth = 3
+    ctx.strokeStyle = "rgba(90, 80, 60, 0.18)"
+    ctx.beginPath()
+    ctx.moveTo(369, 153)
+    ctx.bezierCurveTo(315, 197, 297, 262, 332, 298)
+    ctx.stroke()
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"
+    ctx.beginPath()
+    ctx.moveTo(374, 152)
+    ctx.bezierCurveTo(321, 196, 303, 262, 339, 298)
+    ctx.stroke()
+
+    // The air holes, in rows, smaller at the back.
+    ctx.fillStyle = "#9d9584"
+    for (row in 0 until 4) {
+        for (col in 0 until 6) {
+            val u = 0.07f + col * 0.045f + (row % 2) * 0.022f
+            val v = 0.2f + row * 0.15f
+            val (x, y) = onTop(u, v)
+            val size = 1 - v * 0.35f
+            ctx.beginPath()
+            ctx.ellipse(x, y, 4.2f * size, 2.2f * size, 0, 0, PI * 2)
+            ctx.fill()
+        }
+    }
+
+    // A bright line along the front edge of the top.
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.moveTo(118, 300)
+    ctx.lineTo(682, 300)
+    ctx.stroke()
+
+    // The name of the model, at the right of the front.
+    ctx.textBaseline = "middle"
+    ctx.textAlign = "right"
+    ctx.font = "bold 21px $FONT"
+    ctx.fillStyle = "#48443b"
+    ctx.fillText("Faxmodem", 668, 336)
+    val width = ctx.measureText("Faxmodem").width
+    ctx.fillStyle = "#c62a20"
+    ctx.fillText("56K ", 668 - width, 336)
+}
+
+// The lights, with their names over them. A light that is on glows.
+fun drawLights(ctx: Ctx, on: Map&lt;String, Boolean&gt;) {
+    for ((i, name) in LIGHTS.withIndex()) {
+        val x = 150f + i * 34
+        val lit = on[name] == true
+        ctx.fillStyle = "#6f6a5e"
+        ctx.font = "bold 10px $FONT"
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        ctx.fillText(name, x, 318)
+        // The window of the light: a small triangle.
+        ctx.fillStyle = if (lit) "#7dff9a" else "#3d4038"
+        ctx.beginPath()
+        ctx.moveTo(x, 331)
+        ctx.lineTo(x + 6, 341)
+        ctx.lineTo(x - 6, 341)
+        ctx.closePath()
+        ctx.fill()
+        if (lit) {
+            val glow = ctx.createRadialGradient(x, 337, 0, x, 337, 16)
+            glow.addColorStop(0, "rgba(90, 255, 130, 0.55)")
+            glow.addColorStop(1, "rgba(90, 255, 130, 0)")
+            ctx.fillStyle = glow
+            ctx.fillRect(x - 16, 321, 32, 32)
+        }
+    }
+}
+
+// The lines of the terminal, over the modem. A command is typed, a few
+// letters at a time. Only the last five lines show.
+fun drawLines(ctx: Ctx, t: Float) {
+    val shown = LINES.filter { t &gt;= it.at }.map { line -&gt;
+        val letters = if (line.typed) floor((t - line.at) * 14).toInt() else line.text.length
+        line.text.take(letters)
+    }.takeLast(5)
+    ctx.font = "16px monospace"
+    ctx.textAlign = "left"
+    ctx.textBaseline = "top"
+    ctx.fillStyle = "rgba(110, 255, 150, 0.8)"
+    shown.forEachIndexed { i, text -&gt; ctx.fillText(text, 120, 30 + i * 22) }
+}
+
+// --- The sound -------------------------------------------------------------
+
+/**
+ * The sounds of one call, made as samples at the start, the same as in the
+ * web version. The sound ends with the click at CONNECT. 16000 samples a
+ * second are sufficient for a telephone line, which carries only up to about
+ * 3400 Hz.
+ */
+class Call {
+    private val rate = 16000
+    private val out = FloatArray((CONNECT * rate).toInt() + rate / 10)
+    private val track: AudioTrack
+
+    init {
+        make()
+        val samples = ShortArray(out.size) { i -&gt;
+            (max(-1f, min(1f, out[i] * 0.5f)) * Short.MAX_VALUE).toInt().toShort()   // the volume of the call
+        }
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(samples.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(samples, 0, samples.size)
+    }
+
+    /** Play the call from the start. */
+    fun play() {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
+        track.playbackHeadPosition = 0
+        track.play()
+    }
+
+    fun stop() {
+        track.stop()
+        track.release()
+    }
+
+    // The volume at time t of a sound from start to end, that comes up and
+    // goes down in ramp seconds.
+    private fun envelope(t: Float, start: Float, end: Float, ramp: Float) =
+        max(0f, min(1f, min((t - start) / ramp, (end - t) / ramp)))
+
+    // The samples from start to end, with the time of each.
+    private inline fun each(start: Float, end: Float, body: (i: Int, t: Float) -&gt; Unit) {
+        for (i in (start * rate).toInt() until min((end * rate).toInt(), out.size)) body(i, i / rate.toFloat())
+    }
+
+    // A tone of one or more frequencies, from start to end.
+    private fun tone(freqs: List&lt;Number&gt;, start: Float, end: Float, level: Float) = each(start, end) { i, t -&gt;
+        var v = 0.0
+        for (f in freqs) v += sin(2 * PI * f.toDouble() * (t - start))
+        out[i] += (v * level * envelope(t, start, end, 0.01f)).toFloat()
+    }
+
+    // The two frequencies of each touch-tone key: a row and a column.
+    private fun dtmf(key: Char): List&lt;Int&gt; {
+        val keys = listOf("123", "456", "789", "*0#")
+        for ((r, keysOfRow) in keys.withIndex()) {
+            val c = keysOfRow.indexOf(key)
+            if (c &gt;= 0) return listOf(listOf(697, 770, 852, 941)[r], listOf(1209, 1336, 1477)[c])
+        }
+        return emptyList()
+    }
+
+    // Data sent as two tones, one for 0 and one for 1, 300 bits a second. The
+    // phase goes on from bit to bit, so the jumps make no clicks.
+    private fun fsk(low: Float, high: Float, start: Float, end: Float, level: Float) {
+        var phase = 0.0
+        var f = low
+        val bit = rate / 300
+        var n = 0
+        each(start, end) { i, t -&gt;
+            if (n++ % bit == 0) f = if (Random.nextBoolean()) low else high
+            phase += 2 * PI * f / rate
+            out[i] += (sin(phase) * level * envelope(t, start, end, 0.01f)).toFloat()
+        }
+    }
+
+    /** A filter of the second order, as the BiquadFilterNode of the web, with its Q of 1 dB. */
+    private inner class Filter(highpass: Boolean, freq: Float) {
+        private val b0: Double
+        private val b1: Double
+        private val b2: Double
+        private val a1: Double
+        private val a2: Double
+        private var x1 = 0.0
+        private var x2 = 0.0
+        private var y1 = 0.0
+        private var y2 = 0.0
+
+        init {
+            val w = 2 * PI * freq / rate
+            val alpha = sin(w) / (2 * 10.0.pow(1 / 20.0))
+            val a0 = 1 + alpha
+            val k = if (highpass) (1 + cos(w)) / 2 else (1 - cos(w)) / 2
+            b0 = k / a0
+            b1 = (if (highpass) -2 * k else 2 * k) / a0
+            b2 = k / a0
+            a1 = -2 * cos(w) / a0
+            a2 = (1 - alpha) / a0
+        }
+
+        fun next(x: Double): Double {
+            val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = x
+            y2 = y1
+            y1 = y
+            return y
+        }
+    }
+
+    // White noise through two filters: the hiss of the training. The level
+    // goes from level to endLevel.
+    private fun hiss(start: Float, end: Float, level: Float, endLevel: Float, low: Float, high: Float) {
+        val lowCut = Filter(true, low)
+        val highCut = Filter(false, high)
+        each(start, end) { i, t -&gt;
+            val gain = level + (endLevel - level) * (t - start) / (end - start)
+            val v = highCut.next(lowCut.next(Random.nextDouble() * 2 - 1))
+            out[i] += (v * gain * envelope(t, start, end, 0.04f)).toFloat()
+        }
+    }
+
+    // The test of the digital line: a short random pattern, played again and
+    // again, 126 samples at 8000 samples a second. A sound that repeats 63.5
+    // times a second sounds metallic.
+    private fun digitalTest(start: Float, end: Float, level: Float) {
+        val pattern = DoubleArray(126) { Random.nextDouble() * 2 - 1 }
+        val highCut = Filter(false, 3400f)
+        var n = 0
+        each(start, end) { i, t -&gt;
+            val v = highCut.next(pattern[(n++ * 8000 / rate) % pattern.size])
+            out[i] += (v * level * envelope(t, start, end, 0.04f)).toFloat()
+        }
+    }
+
+    // The tones of the line test: all the multiples of 150 Hz up to 3750 Hz,
+    // but not 900, 1200, 1800 and 2400 Hz.
+    private fun probeTones() = (150..3750 step 150).filter { it !in listOf(900, 1200, 1800, 2400) }
+
+    private fun make() {
+        // The dial tone, the number and one ring.
+        tone(listOf(350, 440), DIAL, DIGITS - 0.2f, 0.25f)
+        for ((i, key) in NUMBER.withIndex()) {
+            val start = DIGITS + i * 0.17f
+            tone(dtmf(key), start, start + 0.1f, 0.25f)
+        }
+        tone(listOf(440, 480), RING, RING + 1.2f, 0.15f)
+        // The answer: 2100 Hz, which gets louder and softer 15 times a second.
+        each(ANSWER, ANSWER + 2.1f) { i, t -&gt;
+            val level = 0.1 + 0.02 * sin(2 * PI * 15 * (t - ANSWER))
+            out[i] += (sin(2 * PI * 2100 * (t - ANSWER)) * level * envelope(t, ANSWER, ANSWER + 2.1f, 0.01f)).toFloat()
+        }
+        // The two modems agree on a standard, at the same time.
+        fsk(980f, 1180f, AGREE, PROBE - 0.1f, 0.4f)
+        fsk(1650f, 1850f, AGREE + 1.0f, PROBE - 0.1f, 0.3f)
+        // The line test.
+        tone(listOf(1800, 2400), PROBE, PROBE + 0.25f, 0.4f)
+        tone(probeTones(), PROBE + 0.3f, PROBE + 0.75f, 0.07f)
+        tone(probeTones(), PROBE + 0.8f, PROBE + 1.3f, 0.05f)
+        tone(listOf(1800, 2400), PROBE + 1.3f, PROBE + 1.7f, 0.4f)
+        // The training: a loud burst, then two long parts of hiss.
+        hiss(TRAIN, TRAIN + 0.7f, 0.55f, 0.55f, 100f, 4000f)
+        hiss(TRAIN + 0.7f, TRAIN + 2.9f, 0.33f, 0.33f, 200f, 3500f)
+        hiss(TRAIN + 2.9f, DIGITAL, 0.33f, 0.3f, 80f, 3800f)
+        // The test of the digital line, a short tone, and a short gap.
+        digitalTest(DIGITAL, DIGITAL + 2.2f, 0.17f)
+        tone(listOf(1334), DIGITAL + 2.2f, DIGITAL + 2.5f, 0.15f)
+        // The last hiss fades. Then the speaker goes off with a click.
+        hiss(SETTLE, CONNECT - 0.05f, 0.37f, 0.12f, 150f, 3600f)
+        each(CONNECT - 0.05f, CONNECT - 0.038f) { i, _ -&gt; out[i] += (Random.nextFloat() * 2 - 1) * 0.6f }
+    }
+}
+
+// --- The scene -------------------------------------------------------------
+
+// The part of the area with the modem, its shadow and the commands.
+const val FRAME_X = 90f
+const val FRAME_Y = 10f
+const val FRAME_W = 620f
+const val FRAME_H = 390f
+
+class Room(prefs: SharedPreferences, private var moving: Boolean = false) : SaverScene() {
+    private val withSound = prefs.getBoolean("sound", true)
+    private val showCommands = prefs.getBoolean("commands", true)
+    private var call: Call? = null
+    private var scale = 1f
+    private var areaX = 0f
+    private var areaY = 0f
+
+    override fun resize(width: Float, height: Float) {
+        super.resize(width, height)
+        // In the screensaver the modem is a little smaller, so that it can move.
+        scale = min(w / FRAME_W, h / FRAME_H) * (if (moving) 0.92f else 0.96f)
+        areaX = (w - FRAME_W * scale) / 2 - FRAME_X * scale
+        areaY = (h - FRAME_H * scale) / 2 - FRAME_Y * scale
+    }
+
+    override fun start() {
+        moving = true
+        resize(w, h)
+        if (withSound) call = Call().also { it.play() }
+    }
+
+    override fun stop() {
+        call?.stop()
+        call = null
+    }
+
+    // A new call: the sound starts again with the lights.
+    override fun update(dt: Float, time: Float) {
+        if (time &gt; dt &amp;&amp; time % CYCLE &lt; dt) call?.play()
+    }
+
+    override fun draw(ctx: Ctx, time: Float) {
+        // A dark room, a little lighter round the modem.
+        val room = ctx.createRadialGradient(w / 2, h * 0.6f, 0, w / 2, h * 0.6f, max(w, h) * 0.7f)
+        room.addColorStop(0, "#2a2c31")
+        room.addColorStop(1, "#08090b")
+        ctx.fillStyle = room
+        ctx.fillRect(0, 0, w, h)
+        // The slow drift: a few pixels in a few minutes, only in the screensaver.
+        var x = areaX
+        var y = areaY
+        if (moving) {
+            x += sin(time / 47) * w * 0.01f
+            y += cos(time / 61) * h * 0.01f
+        }
+        val t = time % CYCLE
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(scale, scale)
+        drawBody(ctx)
+        drawLights(ctx, lightsAt(t))
+        if (showCommands) drawLines(ctx, t)
+        ctx.restore()
+    }
+}</code></pre>
+<p>The other files are the same in each app. These are the shared files from Step 1, and the Gradle files, the manifest and the resources from <a href="/tutorials/android/first-app/">Your first Android app</a>.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add a setting for the telephone number.</li>
+    <li>Make an old 14.4k modem. It does not have the digital test, and its handshake is shorter.</li>
+    <li>Make the line busy on some calls. Play the busy tone, 480 Hz and 620 Hz, and show BUSY.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/modem/">The web tutorial</a> builds the web version of this app, and <a href="/tutorials/java/modem/">the Java tutorial</a> builds the desktop version. The rules are the same. Read those tutorials for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

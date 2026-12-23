@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "timezone-converter-f47b16a609";
+const CACHE = "timezone-converter-c96c694a2e";
 
 const FILES = [
     "/assets/timezone-converter/app.html",
     "/assets/timezone-converter/images/apple-touch-icon.png",
+    "/assets/timezone-converter/images/favicon.svg",
     "/assets/timezone-converter/images/icon-192.png",
     "/assets/timezone-converter/images/icon-512.png",
     "/assets/timezone-converter/images/icon-maskable-512.png",

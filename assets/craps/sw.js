@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "craps-308a3ebb68";
+const CACHE = "craps-4a8b3c7812";
 
 const FILES = [
     "/assets/craps/app.html",
     "/assets/craps/craps.css",
     "/assets/craps/craps.js",
     "/assets/craps/images/apple-touch-icon.png",
+    "/assets/craps/images/favicon.svg",
     "/assets/craps/images/icon-192.png",
     "/assets/craps/images/icon-512.png",
     "/assets/craps/images/icon-maskable-512.png",
     "/assets/craps/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

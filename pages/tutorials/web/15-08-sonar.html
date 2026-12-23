@@ -1,0 +1,934 @@
+---
+layout: default
+title: Sonar
+permalink: /tutorials/web/sonar/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [javascript, screensaver, canvas, Fullscreen API, Screen Wake Lock API, sonar, radar, sweep, Math.atan2, bearing, degrees and radians, arc, clip, Math.exp, fade, padStart, localStorage, display-mode]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Sonar</h1>
+  <p>A screensaver shows a picture that moves while you are away from the computer. This one is the round green screen of a submarine sonar. A sweep line turns round and round, with a trail of light behind it. When the line passes a contact, the contact lights up. Then it fades slowly until the line comes round again.</p>
+  <p>The screensaver has the same start, stop and settings as <a href="/tutorials/web/terminal/">Terminal</a> and <a href="/tutorials/web/bubbles/">Bubbles</a>, with different drawings. These are the new parts:</p>
+  <ul><li>Bearings, as on a compass, and how to change them to the angles of the canvas.</li><li>A sweep that finds the contacts that it passes in each step.</li><li>An echo that lights up fast and fades slowly.</li><li>A trail of light from slices of a circle that overlap.</li><li>A frame with marks and numbers around a circle.</li></ul>
+  <p><a href="/assets/tutorials/sonar.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>sonar.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The page has a small canvas for the preview, three settings and a button. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Sonar&lt;/h1&gt;
+  &lt;canvas id="saverCanvas" width="400" height="300" aria-label="The round green screen of a submarine sonar, with a sweep line that turns and contacts that light up and fade"&gt;&lt;/canvas&gt;
+  &lt;div class="settings"&gt;
+    &lt;label&gt;Contacts
+      &lt;select id="amountInput"&gt;
+        &lt;option value="0.5"&gt;Few&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Many&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label&gt;Speed
+      &lt;select id="speedInput"&gt;
+        &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label class="check"&gt;&lt;input id="bearingsInput" type="checkbox" checked&gt; Bearings&lt;/label&gt;
+  &lt;/div&gt;
+  &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+  &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;About&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+      &lt;li&gt;The round screen of a submarine sonar. A sweep line turns round and round. When it passes a contact, the contact lights up, and then fades slowly until the sweep comes round again.&lt;/li&gt;
+      &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+      &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+      &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>The CSS is the same as in <a href="/tutorials/web/terminal/">Terminal</a>. In fullscreen, the canvas fills the screen, and the mouse pointer is not visible.</p>
+
+  <h2>Step 2: Bearings</h2>
+  <p>A sonar gives directions as bearings, as a compass does. 0 is straight up, and the bearing increases clockwise, to 90 at the right. These two functions change between bearings and the canvas:</p>
+  <pre><code class="language-javascript">function bearingOf(x, y) {
+  return (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+}</code></pre>
+  <pre><code class="language-javascript">function toRadians(bearing) {
+  return (bearing - 90) * Math.PI / 180;
+}</code></pre>
+  <ul>
+  <li><code>Math.atan2(y, x)</code> usually gives the angle from the right, counterclockwise. With <code>x</code> and <code>-y</code> in the other order, it gives the angle from the top, clockwise. The y of the canvas goes down. For this reason, up is <code>-y</code>.</li>
+  <li>The canvas measures angles in radians from the right. For this reason, <code>toRadians</code> subtracts 90 degrees, and multiplies by <code>Math.PI / 180</code>.</li>
+</ul>
+
+  <h2>Step 3: The contacts</h2>
+  <p>This function makes a contact:</p>
+  <pre><code class="language-javascript">function makeContact(x, y) {
+  const heading = Math.random() * Math.PI * 2;
+  const speed = 0.006 + Math.random() * 0.02;      // parts of the radius a second
+  return {
+    x: x,
+    y: y,
+    dx: Math.cos(heading) * speed,
+    dy: Math.sin(heading) * speed,
+    echoX: x,             // where it was when the sweep last passed
+    echoY: y,
+    lastEcho: -100,       // when that was, in seconds of animation
+  };
+}</code></pre>
+  <p>The position is in parts of the radius, from -1 to 1. For this reason, the contacts stay at the same places on the screen when the size changes. Each contact moves slowly in a straight line. The echo is a copy of the position at the last time that the sweep passed. This function makes the scene:</p>
+  <pre><code class="language-javascript">function makeScene() {
+  // The scope fills most of the canvas, with room for the numbers round it.
+  cx = width / 2;
+  cy = height / 2;
+  radius = Math.min(width, height) / 2 * 0.8;
+  const count = Math.round(7 * settings.amount);
+  if (contacts.length !== count) {
+    contacts = [];
+    for (let i = 0; i &lt; count; i++) {
+      const p = randomPlace();
+      const c = makeContact(p[0], p[1]);
+      // As if the sweep had already passed it: then the screen does not
+      // start empty, and each contact has faded as far as it would have.
+      c.lastEcho = clock - ((sweep - bearingOf(c.x, c.y) + 360) % 360) / 360 * TURN;
+      contacts.push(c);
+    }
+  }
+}</code></pre>
+  <p>The code makes new contacts only when their number changes. A new contact starts as if the sweep passed it some time ago. Then the screen is not empty at the start.</p>
+
+  <h2>Step 4: The sweep</h2>
+  <p>This function moves the sweep and the contacts:</p>
+  <pre><code class="language-javascript">function update(dt) {
+  const before = sweep;
+  sweep = (sweep + 360 / TURN * dt) % 360;
+  // The part of the circle that the sweep passed in this step. It can go
+  // past 360 and start again at 0.
+  const passed = (sweep - before + 360) % 360;
+  for (const c of contacts) {
+    c.x += c.dx * dt;
+    c.y += c.dy * dt;
+    // A contact that goes out of the scope comes back at a new place.
+    if (Math.hypot(c.x, c.y) &gt; 0.95) {
+      const p = randomPlace();
+      Object.assign(c, makeContact(p[0], p[1]));
+    }
+    // The sweep passed the contact: a new echo, where the contact is now.
+    if ((bearingOf(c.x, c.y) - before + 360) % 360 &lt; passed) {
+      c.echoX = c.x;
+      c.echoY = c.y;
+      c.lastEcho = clock;
+    }
+  }
+}</code></pre>
+<ol>
+  <li>The sweep turns 360 degrees in 4 seconds, or faster or slower with the setting Speed.</li>
+  <li><code>passed</code> is the part of the circle that the sweep passed in this step. The modulo makes it correct also when the sweep goes past 360 and starts again at 0.</li>
+  <li>A contact is in that part if its bearing minus the old bearing of the sweep is less than <code>passed</code>. Then the contact receives a new echo.</li>
+  <li>A contact that goes out of the scope starts again at a new place.</li>
+</ol>
+  <p>The echo keeps the position at the time of the sweep, not the position now. On a real sonar, the screen also shows where the sound came back from.</p>
+
+  <h2>Step 5: Stronger, then weaker</h2>
+  <p>This function gives the brightness of an echo:</p>
+  <pre><code class="language-javascript">function brightness(c, t) {
+  const age = t - c.lastEcho;
+  if (age &lt; 0) return 0;
+  if (age &lt; RISE) return age / RISE;
+  return Math.exp(-(age - RISE) / FADE);
+}</code></pre>
+  <p>For the first 0.12 seconds, the echo becomes brighter, from 0 to 1. Then <code>Math.exp</code> makes it fade. After 1.6 seconds it has a third of its light, and after 4 seconds it is almost dark. Then the sweep comes round, and the echo lights up again. This function draws the echoes:</p>
+  <pre><code class="language-javascript">function drawContacts(t) {
+  for (const c of contacts) {
+    const b = brightness(c, t);
+    if (b &lt; 0.01) continue;
+    const x = cx + c.echoX * radius;
+    const y = cy + c.echoY * radius;
+    // A soft glow round the dot, bigger when it is bright.
+    const size = radius * (0.03 + 0.03 * b);
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, size);
+    glow.addColorStop(0, "rgba(150, 255, 180, " + b + ")");
+    glow.addColorStop(0.3, "rgba(60, 255, 120, " + (0.6 * b) + ")");
+    glow.addColorStop(1, "rgba(60, 255, 120, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - size, y - size, size * 2, size * 2);
+    // A ring that grows out from a new echo, and fades.
+    const age = t - c.lastEcho;
+    if (age &lt; 1) {
+      ctx.strokeStyle = "rgba(120, 255, 160, " + (0.6 * (1 - age)) + ")";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * (0.02 + 0.06 * age), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+}</code></pre>
+  <p>Each echo is a soft glow from a radial gradient. A bright echo has a larger glow. For one second after a new echo, a ring grows out from it and fades.</p>
+
+  <h2>Step 6: The screen and the sweep</h2>
+  <p>This function draws the round screen and its grid:</p>
+  <pre><code class="language-javascript">function drawScreen() {
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, width, height);
+  // The round screen: dark green, a little lighter in the middle.
+  const glass = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  glass.addColorStop(0, "#0b3d1d");
+  glass.addColorStop(0.7, "#04230f");
+  glass.addColorStop(1, "#011207");
+  ctx.fillStyle = glass;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // The grid: four rings, and a line every 15 degrees.
+  ctx.strokeStyle = "rgba(80, 255, 140, 0.14)";
+  ctx.lineWidth = 1;
+  for (let i = 1; i &lt;= 4; i++) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * i / 5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  for (let bearing = 0; bearing &lt; 360; bearing += 15) {
+    const a = toRadians(bearing);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+    ctx.stroke();
+  }
+}</code></pre>
+  <p>This function draws the sweep line and its trail:</p>
+  <pre><code class="language-javascript">function drawSweep() {
+  const slices = 30;
+  ctx.fillStyle = "rgba(60, 255, 120, 0.012)";
+  for (let k = 1; k &lt;= slices; k++) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, radius, toRadians(sweep - TRAIL * k / slices), toRadians(sweep));
+    ctx.closePath();
+    ctx.fill();
+  }
+  // The line itself, bright, with a soft glow.
+  const a = toRadians(sweep);
+  ctx.strokeStyle = "rgba(170, 255, 200, 0.95)";
+  ctx.lineWidth = 2;
+  ctx.shadowColor = "rgba(80, 255, 140, 0.9)";
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}</code></pre>
+  <p>The trail is 30 slices of the circle. Each slice starts at the line and goes back a little further than the one before it. Each slice is almost clear. Near the line, all the slices overlap, so the light is strongest there. Far behind the line, only the longest slice covers the screen.</p>
+  <p>Slices that only touch each other show thin dark lines between them. For this reason, they overlap.</p>
+
+  <h2>Step 7: The frame</h2>
+  <p>This function draws the frame around the screen:</p>
+  <pre><code class="language-javascript">function drawBezel() {
+  ctx.strokeStyle = "#2fd46a";
+  ctx.lineWidth = Math.max(2, radius * 0.012);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  for (let bearing = 0; bearing &lt; 360; bearing += 5) {
+    const a = toRadians(bearing);
+    const inner = radius * 1.03;
+    const outer = radius * (bearing % 10 === 0 ? 1.08 : 1.055);
+    ctx.strokeStyle = bearing % 10 === 0 ? "rgba(80, 255, 140, 0.8)" : "rgba(80, 255, 140, 0.45)";
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+    ctx.stroke();
+  }
+  if (settings.bearings) {
+    ctx.fillStyle = "rgba(120, 255, 160, 0.85)";
+    ctx.font = Math.max(8, Math.round(radius * 0.055)) + 'px "DejaVu Sans Mono", Consolas, Menlo, monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let bearing = 0; bearing &lt; 360; bearing += 10) {
+      const a = toRadians(bearing);
+      const text = String(bearing).padStart(3, "0");
+      ctx.fillText(text, cx + Math.cos(a) * radius * 1.15, cy + Math.sin(a) * radius * 1.15);
+    }
+  }
+  ctx.fillStyle = "#5dff8f";
+  for (let bearing = 0; bearing &lt; 360; bearing += 90) {
+    const a = toRadians(bearing);
+    const tipX = cx + Math.cos(a) * radius * 0.94, tipY = cy + Math.sin(a) * radius * 0.94;
+    const side = radius * 0.035;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(cx + Math.cos(a) * radius - Math.sin(a) * side, cy + Math.sin(a) * radius + Math.cos(a) * side);
+    ctx.lineTo(cx + Math.cos(a) * radius + Math.sin(a) * side, cy + Math.sin(a) * radius - Math.cos(a) * side);
+    ctx.closePath();
+    ctx.fill();
+  }
+}</code></pre>
+  <p>A mark is at each 5 degrees, and a longer mark at each 10 degrees. <code>padStart(3, "0")</code> writes each bearing with three digits, as 010 and 090. Four small arrows point in at 0, 90, 180 and 270. This function draws a frame:</p>
+  <pre><code class="language-javascript">function draw(t) {
+  drawScreen();
+  // The sweep and the echoes stay on the round screen.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  drawSweep();
+  drawContacts(t);
+  ctx.restore();
+  // A small light in the middle, where the submarine is.
+  ctx.fillStyle = "#aaffc4";
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(2, radius * 0.012), 0, Math.PI * 2);
+  ctx.fill();
+  drawBezel();
+}</code></pre>
+  <p><code>clip</code> keeps the trail and the echoes in the circle. <code>save</code> and <code>restore</code> remove the clip again before the frame.</p>
+
+  <h2>Step 8: Start and stop</h2>
+  <p>The loop, the start, the stop, the wake lock and the settings are the same as in <a href="/tutorials/web/bubbles/">Bubbles</a>. This is the loop:</p>
+  <pre><code class="language-javascript">function frame(now) {
+  if (lastTime === null) lastTime = now;
+  // After a hidden tab, don't jump far: at most a quarter of a second.
+  const dt = Math.min((now - lastTime) / 1000, 0.25) * settings.speed;
+  lastTime = now;
+  clock += dt;
+  update(dt);
+  draw(clock);
+  requestAnimationFrame(frame);
+}</code></pre>
+  <p>The setting Speed multiplies the time of each step. For this reason, the sweep turns faster, and the echoes also fade faster.</p>
+
+  <h2>Step 9: Test it</h2>
+  <ul>
+    <li>Look at the preview. Make sure that the sweep line turns clockwise, and that the trail is behind it.</li>
+    <li>Look at one contact. Make sure that it lights up when the line passes it, and then fades slowly.</li>
+    <li>Wait for one minute. Make sure that the contacts move a little.</li>
+    <li>Clear the box Bearings. Make sure that the numbers go away, and the marks stay.</li>
+    <li>Start the screensaver on a narrow phone screen. Make sure that all the circle and the numbers are visible.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>sonar.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Sonar&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The preview. In fullscreen the same canvas fills the screen. */
+    canvas {
+        display: block;
+        width: 420px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        background-color: #000000;
+    }
+
+    canvas:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    /* Browsers without fullscreen for a canvas, like Safari on an iPhone:
+       the canvas covers the window instead. */
+    canvas.full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100vw;
+        height: 100vh !important;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    .settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 10px 18px;
+        margin: 16px 0 12px;
+        color: #333333;
+    }
+
+    .settings label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .keys {
+        margin: 12px 0 0;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the canvas, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- About -------------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+
+    .settings label.check {
+        gap: 4px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Sonar&lt;/h1&gt;
+    &lt;canvas id="saverCanvas" width="400" height="300" aria-label="The round green screen of a submarine sonar, with a sweep line that turns and contacts that light up and fade"&gt;&lt;/canvas&gt;
+    &lt;div class="settings"&gt;
+      &lt;label&gt;Contacts
+        &lt;select id="amountInput"&gt;
+          &lt;option value="0.5"&gt;Few&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Many&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label&gt;Speed
+        &lt;select id="speedInput"&gt;
+          &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label class="check"&gt;&lt;input id="bearingsInput" type="checkbox" checked&gt; Bearings&lt;/label&gt;
+    &lt;/div&gt;
+    &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+    &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;About&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+        &lt;li&gt;The round screen of a submarine sonar. A sweep line turns round and round. When it passes a contact, the contact lights up, and then fades slowly until the sweep comes round again.&lt;/li&gt;
+        &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+        &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+        &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Sonar: a screensaver. The round green screen of a submarine's sonar. A
+     * sweep line turns round and round. When it passes a contact, the contact
+     * lights up, and then fades slowly until the sweep comes round again.
+     *
+     * The contacts move slowly through the water. Each echo shows where the
+     * contact was when the sweep passed it, as on a real screen.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SETTINGS_KEY = "sonar-settings";
+
+    const canvas = document.getElementById("saverCanvas");
+    const ctx = canvas.getContext("2d");
+    const amountInput = document.getElementById("amountInput");
+    const speedInput = document.getElementById("speedInput");
+    const bearingsInput = document.getElementById("bearingsInput");
+    const startButton = document.getElementById("startButton");
+
+    let width = 400;          // the size of the canvas in CSS pixels
+    let height = 300;
+    let settings = loadSettings();
+    let lastTime = null;
+    let clock = 0;            // seconds of animation, faster or slower with the speed
+    let running = false;      // true while the screensaver fills the screen
+    let startedAt = 0;
+    let firstMouse = null;
+    let wakeLock = null;
+
+    function loadSettings() {
+      const fallback = { amount: 1, speed: 1, bearings: true };
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        return Object.assign(fallback, saved || {});
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        // Private windows can block storage. The screensaver works without it.
+      }
+    }
+
+    function showSettings() {
+      amountInput.value = String(settings.amount);
+      speedInput.value = String(settings.speed);
+      bearingsInput.checked = settings.bearings;
+    }
+
+    // --- Size ----------------------------------------------------------------
+
+    // The canvas has as many pixels as the screen shows, times the pixel ratio
+    // of the screen, so it is sharp. The code draws in CSS pixels.
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      if (running) {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = canvas.clientWidth || 400;
+        height = Math.round(width * 0.75);
+      }
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      if (!running) canvas.style.height = height + "px";
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      makeScene();
+    }
+
+    // --- The scene -------------------------------------------------------------
+
+    const TURN = 4;            // seconds for one turn of the sweep, at normal speed
+    const TRAIL = 70;          // degrees of fading light behind the sweep line
+    const RISE = 0.12;         // seconds for a contact to light up
+    const FADE = 1.6;          // seconds for its light to fade to about a third
+
+    let contacts = [];         // things in the water: where they are, and their last echo
+    let sweep = 0;             // the bearing of the sweep line, in degrees: 0 is up, 90 is right
+    let cx = 0, cy = 0, radius = 0;
+
+    // A contact moves slowly in a straight line. Its position is in parts of
+    // the radius, from -1 to 1, so it stays the same when the size changes.
+    function makeContact(x, y) {
+      const heading = Math.random() * Math.PI * 2;
+      const speed = 0.006 + Math.random() * 0.02;      // parts of the radius a second
+      return {
+        x: x,
+        y: y,
+        dx: Math.cos(heading) * speed,
+        dy: Math.sin(heading) * speed,
+        echoX: x,             // where it was when the sweep last passed
+        echoY: y,
+        lastEcho: -100,       // when that was, in seconds of animation
+      };
+    }
+
+    // A random place inside the scope, not too near the middle.
+    function randomPlace() {
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 0.2 + Math.random() * 0.7;
+      return [Math.cos(angle) * distance, Math.sin(angle) * distance];
+    }
+
+    function makeScene() {
+      // The scope fills most of the canvas, with room for the numbers round it.
+      cx = width / 2;
+      cy = height / 2;
+      radius = Math.min(width, height) / 2 * 0.8;
+      const count = Math.round(7 * settings.amount);
+      if (contacts.length !== count) {
+        contacts = [];
+        for (let i = 0; i &lt; count; i++) {
+          const p = randomPlace();
+          const c = makeContact(p[0], p[1]);
+          // As if the sweep had already passed it: then the screen does not
+          // start empty, and each contact has faded as far as it would have.
+          c.lastEcho = clock - ((sweep - bearingOf(c.x, c.y) + 360) % 360) / 360 * TURN;
+          contacts.push(c);
+        }
+      }
+    }
+
+    // The bearing of a point, in degrees: 0 is up, 90 is right, as on a compass.
+    function bearingOf(x, y) {
+      return (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+    }
+
+    function update(dt) {
+      const before = sweep;
+      sweep = (sweep + 360 / TURN * dt) % 360;
+      // The part of the circle that the sweep passed in this step. It can go
+      // past 360 and start again at 0.
+      const passed = (sweep - before + 360) % 360;
+      for (const c of contacts) {
+        c.x += c.dx * dt;
+        c.y += c.dy * dt;
+        // A contact that goes out of the scope comes back at a new place.
+        if (Math.hypot(c.x, c.y) &gt; 0.95) {
+          const p = randomPlace();
+          Object.assign(c, makeContact(p[0], p[1]));
+        }
+        // The sweep passed the contact: a new echo, where the contact is now.
+        if ((bearingOf(c.x, c.y) - before + 360) % 360 &lt; passed) {
+          c.echoX = c.x;
+          c.echoY = c.y;
+          c.lastEcho = clock;
+        }
+      }
+    }
+
+    // How bright an echo is: it lights up fast, then fades slowly until the
+    // sweep comes round again.
+    function brightness(c, t) {
+      const age = t - c.lastEcho;
+      if (age &lt; 0) return 0;
+      if (age &lt; RISE) return age / RISE;
+      return Math.exp(-(age - RISE) / FADE);
+    }
+
+    // Radians for the canvas from a bearing: the canvas has 0 to the right.
+    function toRadians(bearing) {
+      return (bearing - 90) * Math.PI / 180;
+    }
+
+    function drawScreen() {
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+      // The round screen: dark green, a little lighter in the middle.
+      const glass = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      glass.addColorStop(0, "#0b3d1d");
+      glass.addColorStop(0.7, "#04230f");
+      glass.addColorStop(1, "#011207");
+      ctx.fillStyle = glass;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // The grid: four rings, and a line every 15 degrees.
+      ctx.strokeStyle = "rgba(80, 255, 140, 0.14)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i &lt;= 4; i++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * i / 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let bearing = 0; bearing &lt; 360; bearing += 15) {
+        const a = toRadians(bearing);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+        ctx.stroke();
+      }
+    }
+
+    // The light behind the sweep line: slices of the circle that all start at
+    // the line, each one a little longer. Where they overlap, near the line, the
+    // light is strongest. Slices that only touched would show thin dark seams.
+    function drawSweep() {
+      const slices = 30;
+      ctx.fillStyle = "rgba(60, 255, 120, 0.012)";
+      for (let k = 1; k &lt;= slices; k++) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, toRadians(sweep - TRAIL * k / slices), toRadians(sweep));
+        ctx.closePath();
+        ctx.fill();
+      }
+      // The line itself, bright, with a soft glow.
+      const a = toRadians(sweep);
+      ctx.strokeStyle = "rgba(170, 255, 200, 0.95)";
+      ctx.lineWidth = 2;
+      ctx.shadowColor = "rgba(80, 255, 140, 0.9)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    function drawContacts(t) {
+      for (const c of contacts) {
+        const b = brightness(c, t);
+        if (b &lt; 0.01) continue;
+        const x = cx + c.echoX * radius;
+        const y = cy + c.echoY * radius;
+        // A soft glow round the dot, bigger when it is bright.
+        const size = radius * (0.03 + 0.03 * b);
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, size);
+        glow.addColorStop(0, "rgba(150, 255, 180, " + b + ")");
+        glow.addColorStop(0.3, "rgba(60, 255, 120, " + (0.6 * b) + ")");
+        glow.addColorStop(1, "rgba(60, 255, 120, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - size, y - size, size * 2, size * 2);
+        // A ring that grows out from a new echo, and fades.
+        const age = t - c.lastEcho;
+        if (age &lt; 1) {
+          ctx.strokeStyle = "rgba(120, 255, 160, " + (0.6 * (1 - age)) + ")";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, radius * (0.02 + 0.06 * age), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // The frame round the screen: a ring, a mark every 5 degrees, a number every
+    // 10 degrees, and four arrows at north, east, south and west.
+    function drawBezel() {
+      ctx.strokeStyle = "#2fd46a";
+      ctx.lineWidth = Math.max(2, radius * 0.012);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      for (let bearing = 0; bearing &lt; 360; bearing += 5) {
+        const a = toRadians(bearing);
+        const inner = radius * 1.03;
+        const outer = radius * (bearing % 10 === 0 ? 1.08 : 1.055);
+        ctx.strokeStyle = bearing % 10 === 0 ? "rgba(80, 255, 140, 0.8)" : "rgba(80, 255, 140, 0.45)";
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+        ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+        ctx.stroke();
+      }
+      if (settings.bearings) {
+        ctx.fillStyle = "rgba(120, 255, 160, 0.85)";
+        ctx.font = Math.max(8, Math.round(radius * 0.055)) + 'px "DejaVu Sans Mono", Consolas, Menlo, monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let bearing = 0; bearing &lt; 360; bearing += 10) {
+          const a = toRadians(bearing);
+          const text = String(bearing).padStart(3, "0");
+          ctx.fillText(text, cx + Math.cos(a) * radius * 1.15, cy + Math.sin(a) * radius * 1.15);
+        }
+      }
+      ctx.fillStyle = "#5dff8f";
+      for (let bearing = 0; bearing &lt; 360; bearing += 90) {
+        const a = toRadians(bearing);
+        const tipX = cx + Math.cos(a) * radius * 0.94, tipY = cy + Math.sin(a) * radius * 0.94;
+        const side = radius * 0.035;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(cx + Math.cos(a) * radius - Math.sin(a) * side, cy + Math.sin(a) * radius + Math.cos(a) * side);
+        ctx.lineTo(cx + Math.cos(a) * radius + Math.sin(a) * side, cy + Math.sin(a) * radius - Math.cos(a) * side);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    function draw(t) {
+      drawScreen();
+      // The sweep and the echoes stay on the round screen.
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.clip();
+      drawSweep();
+      drawContacts(t);
+      ctx.restore();
+      // A small light in the middle, where the submarine is.
+      ctx.fillStyle = "#aaffc4";
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2, radius * 0.012), 0, Math.PI * 2);
+      ctx.fill();
+      drawBezel();
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    function frame(now) {
+      if (lastTime === null) lastTime = now;
+      // After a hidden tab, don't jump far: at most a quarter of a second.
+      const dt = Math.min((now - lastTime) / 1000, 0.25) * settings.speed;
+      lastTime = now;
+      clock += dt;
+      update(dt);
+      draw(clock);
+      requestAnimationFrame(frame);
+    }
+
+    // --- The screensaver -----------------------------------------------------
+
+    async function startSaver() {
+      running = true;
+      startedAt = performance.now();
+      firstMouse = null;
+      if (canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+        } catch (e) {
+          canvas.classList.add("full");   // no fullscreen: cover the window instead
+        }
+      } else {
+        canvas.classList.add("full");
+      }
+      resize();
+      // Keep the screen on, where the browser can.
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        wakeLock = null;
+      }
+    }
+
+    function stopSaver() {
+      if (!running) return;
+      running = false;
+      canvas.classList.remove("full");
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release().catch(function () {});
+      wakeLock = null;
+      resize();
+    }
+
+    // The first half second is for the click on Start and the change to
+    // fullscreen. After that, any key, click, tap or real mouse movement stops it.
+    function wakeUp(event) {
+      if (!running || performance.now() - startedAt &lt; 500) return;
+      if (event.type === "mousemove") {
+        if (!firstMouse) {
+          firstMouse = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+      }
+      if (event.type === "keydown") event.preventDefault();
+      stopSaver();
+    }
+
+    // --- Events --------------------------------------------------------------
+
+    amountInput.addEventListener("change", function () {
+      settings.amount = Number(amountInput.value);
+      saveSettings();
+      makeScene();
+    });
+
+    speedInput.addEventListener("change", function () {
+      settings.speed = Number(speedInput.value);
+      saveSettings();
+    });
+
+    bearingsInput.addEventListener("change", function () {
+      settings.bearings = bearingsInput.checked;
+      saveSettings();
+    });
+
+    startButton.addEventListener("click", startSaver);
+
+    for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+      document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+    }
+
+    // The user can also leave fullscreen with Esc, which the browser handles.
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+    });
+
+    window.addEventListener("resize", resize);
+
+    // The wake lock goes when the tab is hidden. Ask again when it comes back.
+    document.addEventListener("visibilitychange", async function () {
+      if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+        } catch (e) {
+          wakeLock = null;
+        }
+      }
+    });
+
+    showSettings();
+    resize();
+    requestAnimationFrame(frame);
+
+    // Installed as an app that opens on the whole screen: start at once. A
+    // browser only gives fullscreen after a click, so this covers the window.
+    if (window.matchMedia("(display-mode: fullscreen)").matches) startSaver();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Play a soft ping with the Web Audio API when the sweep finds a contact.</li>
+    <li>Show a small label with the bearing and the distance next to the brightest echo.</li>
+    <li>Add a large contact that moves slowly, as another submarine.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>As an app, an old phone or tablet can show the sonar all the time. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes. In <code>_data/pwa.yml</code>, <code>display: fullscreen</code> opens the app with no status bar. Then the last line of the code starts the screensaver immediately.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

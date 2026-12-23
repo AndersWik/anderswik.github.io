@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "scratch-card-4aae1f6493";
+const CACHE = "scratch-card-58f2e1a067";
 
 const FILES = [
     "/assets/scratch-card/app.html",
     "/assets/scratch-card/images/apple-touch-icon.png",
+    "/assets/scratch-card/images/favicon.svg",
     "/assets/scratch-card/images/icon-192.png",
     "/assets/scratch-card/images/icon-512.png",
     "/assets/scratch-card/images/icon-maskable-512.png",
     "/assets/scratch-card/manifest.webmanifest",
     "/assets/scratch-card/scratch-card.css",
     "/assets/scratch-card/scratch-card.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

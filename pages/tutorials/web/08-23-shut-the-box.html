@@ -1,0 +1,1015 @@
+---
+layout: default
+title: Shut the Box
+permalink: /tutorials/web/shut-the-box/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [javascript, game, shut the box, dice, bits, bitmask, probability, expected value, dynamic programming, memo, computer player, hint, localStorage]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Shut the Box</h1>
+  <p>Shut the Box is an old pub game. It has a wooden box with tiles from 1 to 9, and two dice. Roll, and turn down tiles with a sum that is equal to the roll. When no tiles give the sum, the open tiles are your score, and lower is better. When you shut all of them, you shut the box.</p>
+  <p>The game is very small, but it has a clever subject. The open tiles fit in one number, a bit for each tile. For this reason, there are only 512 positions. The computer can calculate the best play for each of them, and give you a hint.</p>
+  <p><a href="/assets/tutorials/shut-the-box.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>shut-the-box.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The tiles and the dice go in a box with green felt. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Shut the Box&lt;/h1&gt;
+  &lt;p id="scoreline" class="scoreline"&gt;&lt;/p&gt;
+  &lt;div class="box"&gt;
+    &lt;div id="tiles" class="tiles"&gt;&lt;/div&gt;
+    &lt;div id="dice" class="dice" aria-live="polite"&gt;&lt;/div&gt;
+  &lt;/div&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;div class="buttons"&gt;
+    &lt;button type="button" id="roll2"&gt;Roll two dice&lt;/button&gt;
+    &lt;button type="button" id="roll1"&gt;Roll one die&lt;/button&gt;
+    &lt;button type="button" id="hint"&gt;Hint&lt;/button&gt;
+  &lt;/div&gt;
+  &lt;p class="new"&gt;&lt;button type="button" id="restart"&gt;New game&lt;/button&gt;&lt;/p&gt;
+  &lt;p&gt;
+    &lt;label for="mode"&gt;Play:&lt;/label&gt;
+    &lt;select id="mode"&gt;
+      &lt;option value="solo" selected&gt;On your own&lt;/option&gt;
+      &lt;option value="easy"&gt;Against the computer (easy)&lt;/option&gt;
+      &lt;option value="medium"&gt;Against the computer (medium)&lt;/option&gt;
+      &lt;option value="hard"&gt;Against the computer (hard)&lt;/option&gt;
+      &lt;option value="pvp"&gt;Two players, taking turns&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;How to play&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;Roll the dice, then shut tiles that add up to the roll: for a 9, shut the 9, or 8 and 1, or 2, 3 and 4, or any other tiles that make 9.&lt;/li&gt;
+      &lt;li&gt;Click the tiles to shut them. When the ones you picked add up to the roll, they flip down.&lt;/li&gt;
+      &lt;li&gt;Once the 7, 8 and 9 are shut, you may roll just one die.&lt;/li&gt;
+      &lt;li&gt;When no open tiles add up to your roll, your turn is over. Your score is the open tiles added up: lower is better, and shutting every tile, 0, is shutting the box.&lt;/li&gt;
+      &lt;li&gt;Against the computer or a friend, you each play a turn, and the lower score wins. &lt;strong&gt;Hint&lt;/strong&gt; shows the tiles that give the best chance of a low score.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>A 3D rotation turns down a shut tile. <code>transform-origin</code> puts the hinge at its bottom edge. The <code>perspective</code> on the row of tiles makes it look deep:</p>
+  <pre><code class="language-css">.tile.shut {
+    transform: rotateX(75deg);
+    background: linear-gradient(#a57a46, #7a5226);
+    color: transparent;
+    cursor: default;
+}</code></pre>
+
+  <h2>Step 2: Tiles as bits</h2>
+  <p>The open tiles are one number. Bit 0 is for tile 1, bit 1 is for tile 2, and so on. 511, which is nine ones in binary, is all tiles open. To shut tiles, set their bits to 0, <code>open &amp; ~mask</code>. At the start, the code calculates the sum of the tiles of each possible number one time:</p>
+  <pre><code class="language-javascript">const SUMS = [];
+for (let mask = 0; mask &lt;= ALL; mask++) {
+    let sum = 0;
+    for (let tile = 1; tile &lt;= TILES; tile++) {
+        if (isOpen(mask, tile)) {
+            sum += tile;
+        }
+    }
+    SUMS.push(sum);
+}
+</code></pre>
+  <p>The ways to make a roll are the parts of the open tiles with a sum that is equal to it. <code>(c - 1) &amp; mask</code> is a classic method that goes through each part of a mask, from the full mask down to a single tile:</p>
+  <pre><code class="language-javascript">function choices(mask, total) {
+    const result = [];
+    for (let c = mask; c &gt; 0; c = (c - 1) &amp; mask) {
+        if (SUMS[c] === total) {
+            result.push(c);
+        }
+    }
+    return result;
+}</code></pre>
+  <p>With all tiles open, there are 8 ways to make 9:</p>
+  <ul><li>9</li><li>8 and 1</li><li>7 and 2</li><li>6 and 3</li><li>5 and 4</li><li>6, 2 and 1</li><li>5, 3 and 1</li><li>4, 3 and 2</li></ul>
+
+  <h2>Step 3: Playing a turn</h2>
+  <p>Roll. If no tiles give the sum of the roll, the turn ends. If tiles give the sum, you click tiles. When the sum of the tiles that you selected is equal to the roll, they turn down:</p>
+  <pre><code class="language-javascript">function rollDice(n) {
+    if (phase !== "roll") {
+        return;
+    }
+    dice = n === 1 ? [rollDie()] : [rollDie(), rollDie()];
+    roll = dice.reduce(function (a, b) { return a + b; }, 0);
+    picked = 0;
+    hint = 0;
+    rattle();
+    if (choices(open, roll).length === 0) {
+        endTurn();
+        return;
+    }
+    phase = "pick";
+    if (!player().computer) {
+        say("You rolled " + roll + ". Shut tiles that add up to " + roll + ".");
+    }
+    show(true);
+}
+
+function clickTile(tile) {
+    if (phase !== "pick" || !yourTurn() || !isOpen(open, tile)) {
+        return;
+    }
+    picked ^= 1 &lt;&lt; (tile - 1);
+    const sum = SUMS[picked];
+    if (sum === roll) {
+        shut(picked);
+        return;
+    }
+    say(sum &gt; roll ? "That's " + sum + ": too much for " + roll + ". Click a tile to put it back." :
+        "You rolled " + roll + ". Picked " + sum + " so far.");
+    show();
+}</code></pre>
+  <p><code>picked ^= bit</code> sets a bit to 1, or back to 0 if it was 1. For this reason, a click selects a tile, and a second click cancels the selection.</p>
+
+  <h2>Step 4: The best play</h2>
+  <p>Which tiles must you shut for a 9? The answer comes from the rolls that are possible later. The computer calculates it for each set of open tiles. It calculates the score to expect, with the best play. For each roll, it takes the best choice, and multiplies it by the probability of that roll:</p>
+  <pre><code class="language-javascript">const TWO_DICE = [];
+for (let a = 1; a &lt;= 6; a++) {
+    for (let b = 1; b &lt;= 6; b++) {
+        TWO_DICE[a + b] = (TWO_DICE[a + b] || 0) + 1 / 36;
+    }
+}
+const ONE_DIE = [0, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
+
+
+function expected(mask) {
+    if (mask === 0) {
+        return 0;
+    }
+    if (memo.has(mask)) {
+        return memo.get(mask);
+    }
+    let best = rollValue(mask, TWO_DICE);
+    if (oneDieAllowed(mask)) {
+        best = Math.min(best, rollValue(mask, ONE_DIE));
+    }
+    memo.set(mask, best);
+    return best;
+}
+
+function rollValue(mask, chances) {
+    let value = 0;
+    chances.forEach(function (chance, total) {
+        if (!chance) {
+            return;
+        }
+        const options = choices(mask, total);
+        // No way to shut tiles: the turn ends, and the open tiles count.
+        value += chance * (options.length === 0 ? SUMS[mask] : Math.min.apply(null, options.map(function (c) {
+            return expected(mask &amp; ~c);
+        })));
+    });
+    return value;
+}</code></pre>
+  <p><code>expected</code> uses itself for the open tiles after each choice. It keeps each answer in a <code>Map</code>. For this reason, the code calculates each of the 512 positions only one time. The name of this method is dynamic programming. From the start, the best play expects a score of 11.0. This function gives the best choice:</p>
+  <pre><code class="language-javascript">function bestChoice(mask, total) {
+    let best = 0;
+    choices(mask, total).forEach(function (c) {
+        if (best === 0 || expected(mask &amp; ~c) &lt; expected(mask &amp; ~best)) {
+            best = c;
+        }
+    });
+    return best;
+}</code></pre>
+
+  <h2>Step 5: The computer and the hint</h2>
+  <p>The hard computer plays <code>bestChoice</code>, and rolls one die when that is better. Medium uses a simple rule of thumb, which shuts the largest possible tiles. Easy selects any choice:</p>
+  <pre><code class="language-javascript">function computerChoice(mask, total, level) {
+    const options = choices(mask, total);
+    if (level === "hard") {
+        return bestChoice(mask, total);
+    }
+    if (level === "medium") {
+        // A simple rule of thumb: shut the biggest tiles you can.
+        return options.reduce(function (a, b) {
+            return highest(b) &gt; highest(a) || (highest(b) === highest(a) &amp;&amp; count(b) &lt; count(a)) ? b : a;
+        });
+    }
+    return options[Math.floor(Math.random() * options.length)];
+}</code></pre>
+  <p>In 20,000 turns each, the average of the hard computer was 11.1, near the 11.0 that it expects. It shut the box 9.3% of the times. The rule of thumb was almost as good, 11.2, but random choices gave an average of 20.4. The Hint button shows you the same best choice. It makes the tiles glow.</p>
+
+  <h2>Step 6: The end of a turn</h2>
+  <p>When the turn ends, the code adds the open tiles. When you play alone, the code saves the best score in <code>localStorage</code>. Against a different player, the lower score wins:</p>
+  <pre><code class="language-javascript">function endTurn() {
+    const p = player();
+    p.score = SUMS[open];
+    const who = p.name === "You" ? "You" : p.name;
+    let text = open === 0 ? who + " shut the box! 🎉 Score 0." :
+        (roll ? "No tiles add up to " + roll + ". " : "") + who + " scored " + p.score + ".";
+    if (players.length === 1) {
+        const best = bestScore();
+        if (best === null || p.score &lt; best) {
+            saveBest(p.score);
+            text += best === null ? "" : " A new best!";
+        } else {
+            text += " Your best is " + best + ".";
+        }
+    }
+    phase = "between";
+    show(true);
+    current++;
+    if (current &lt; players.length) {
+        say(text + " Next: " + player().name + ".");
+        const thisGame = game;
+        setTimeout(function () {
+            if (thisGame === game) {
+                startTurn();
+            }
+        }, 2200);
+        return;
+    }
+    phase = "over";
+    if (players.length &gt; 1) {
+        const [a, b] = players;
+        const winner = a.score &lt; b.score ? a : b;
+        text += " " + (a.score === b.score ? "A tie!" : winner.name === "You" ? "You win!" : winner.name + " wins!");
+    }
+    say(text);
+    show();
+}</code></pre>
+
+  <h2>Step 7: Test it</h2>
+  <ul>
+    <li>Roll, select tiles with a sum that is too large, and cancel one selection with a second click.</li>
+    <li>Shut the 7, 8 and 9. Make sure that the one-die button becomes active.</li>
+    <li>After a roll, push Hint. Make sure that the sum of the tiles that glow is equal to the roll.</li>
+    <li>In the console, make sure that <code>expected(ALL)</code> is approximately 11.</li>
+    <li>Play against the computer. Make sure that it plays its turn after your turn, and that the lower score wins.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>shut-the-box.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Shut the Box&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 520px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    .scoreline {
+        min-height: 1.4em;
+        margin: 12px 0;
+        font-size: 16px;
+        font-weight: bold;
+    }
+
+    /* --- The box --------------------------------------------------------------- */
+
+    /* A wooden box with green felt inside, and the tiles along its back. */
+    .box {
+        padding: 16px 14px 20px;
+        border-radius: 12px;
+        background: radial-gradient(circle at 50% 70%, #3a8060, #24563f 80%);
+        box-shadow: inset 0 0 0 10px #7a4a22, inset 0 0 0 12px #4e2d12, inset 0 0 24px rgba(0, 0, 0, 0.5);
+    }
+
+    .tiles {
+        display: grid;
+        grid-template-columns: repeat(9, 1fr);
+        gap: 5px;
+        perspective: 300px;
+    }
+
+    /* A tile: a cream wooden block with its number. It is a button. */
+    .tile {
+        height: 64px;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: linear-gradient(#fbf1d8, #e6cf9c);
+        box-shadow: 0 3px 0 #b8935a, 0 4px 6px rgba(0, 0, 0, 0.35);
+        color: #4a2c10;
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-size: 24px;
+        font-weight: bold;
+        cursor: pointer;
+        transform-origin: 50% 100%;
+        transition: transform 0.35s, background 0.2s;
+    }
+
+    /* Picked: gold, waiting to make up the roll. */
+    .tile.picked {
+        background: linear-gradient(#fff2b8, #ffd23f);
+        transform: translateY(-4px);
+    }
+
+    /* The hint: a soft green glow. */
+    .tile.hint {
+        box-shadow: 0 0 0 3px #7cf0a8, 0 3px 0 #b8935a, 0 4px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Shut: flipped down flat, showing its plain back. */
+    .tile.shut {
+        transform: rotateX(75deg);
+        background: linear-gradient(#a57a46, #7a5226);
+        color: transparent;
+        cursor: default;
+    }
+
+    .tile:disabled {
+        cursor: default;
+    }
+
+    .dice {
+        display: flex;
+        justify-content: center;
+        gap: 14px;
+        min-height: 56px;
+        margin-top: 18px;
+    }
+
+    /* A die, drawn with a grid of dots. */
+    .die {
+        display: grid;
+        grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+        width: 54px;
+        height: 54px;
+        padding: 6px;
+        box-sizing: border-box;
+        border-radius: 10px;
+        background: linear-gradient(145deg, #ffffff, #e4e4e4);
+        box-shadow: 0 3px 6px rgba(0, 0, 0, 0.4);
+    }
+
+    .die.rolling {
+        animation: tumble 0.4s ease-out;
+    }
+
+    @keyframes tumble {
+        from {
+            transform: rotate(-200deg) scale(0.6);
+        }
+    }
+
+    .die span {
+        width: 9px;
+        height: 9px;
+        margin: auto;
+        border-radius: 50%;
+        background-color: #222222;
+    }
+
+    #status {
+        min-height: 3em;
+        margin: 14px 0 10px;
+        font-size: 17px;
+    }
+
+    .buttons {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    button:not(.tile) {
+        padding: 10px 18px;
+        border: none;
+        border-radius: 6px;
+        background-color: #222222;
+        color: #ffffff;
+        font-size: 16px;
+        cursor: pointer;
+    }
+
+    button:not(.tile):hover:not(:disabled) {
+        background-color: #444444;
+    }
+
+    #roll2:not(:disabled),
+    #roll1:not(:disabled) {
+        background-color: #e8b455;
+        color: #222222;
+    }
+
+    button:not(.tile):disabled {
+        opacity: 0.35;
+        cursor: default;
+    }
+
+    .new {
+        margin-top: 12px;
+    }
+
+    select {
+        margin-top: 6px;
+        padding: 6px;
+        font-size: 15px;
+    }
+
+    .rules {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        text-align: center;
+        font-weight: bold;
+        cursor: pointer;
+    }
+
+    .rules ul {
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin: 8px 0;
+        line-height: 1.45;
+    }
+
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            padding: 12px;
+            margin: 8px;
+        }
+
+        .tiles {
+            gap: 3px;
+        }
+
+        .tile {
+            height: 52px;
+            font-size: 19px;
+        }
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Shut the Box&lt;/h1&gt;
+    &lt;p id="scoreline" class="scoreline"&gt;&lt;/p&gt;
+    &lt;div class="box"&gt;
+      &lt;div id="tiles" class="tiles"&gt;&lt;/div&gt;
+      &lt;div id="dice" class="dice" aria-live="polite"&gt;&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+    &lt;div class="buttons"&gt;
+      &lt;button type="button" id="roll2"&gt;Roll two dice&lt;/button&gt;
+      &lt;button type="button" id="roll1"&gt;Roll one die&lt;/button&gt;
+      &lt;button type="button" id="hint"&gt;Hint&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;p class="new"&gt;&lt;button type="button" id="restart"&gt;New game&lt;/button&gt;&lt;/p&gt;
+    &lt;p&gt;
+      &lt;label for="mode"&gt;Play:&lt;/label&gt;
+      &lt;select id="mode"&gt;
+        &lt;option value="solo" selected&gt;On your own&lt;/option&gt;
+        &lt;option value="easy"&gt;Against the computer (easy)&lt;/option&gt;
+        &lt;option value="medium"&gt;Against the computer (medium)&lt;/option&gt;
+        &lt;option value="hard"&gt;Against the computer (hard)&lt;/option&gt;
+        &lt;option value="pvp"&gt;Two players, taking turns&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;How to play&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Roll the dice, then shut tiles that add up to the roll: for a 9, shut the 9, or 8 and 1, or 2, 3 and 4, or any other tiles that make 9.&lt;/li&gt;
+        &lt;li&gt;Click the tiles to shut them. When the ones you picked add up to the roll, they flip down.&lt;/li&gt;
+        &lt;li&gt;Once the 7, 8 and 9 are shut, you may roll just one die.&lt;/li&gt;
+        &lt;li&gt;When no open tiles add up to your roll, your turn is over. Your score is the open tiles added up: lower is better, and shutting every tile, 0, is shutting the box.&lt;/li&gt;
+        &lt;li&gt;Against the computer or a friend, you each play a turn, and the lower score wins. &lt;strong&gt;Hint&lt;/strong&gt; shows the tiles that give the best chance of a low score.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Shut the Box: roll the dice and shut tiles that add up to the roll. When
+     * no open tiles add up to it, the turn is over, and the open tiles are the
+     * score: lower is better, and 0 is shutting the box.
+     *
+     * The open tiles are kept as one number: bit 0 for tile 1, bit 1 for tile
+     * 2, and so on. With 9 tiles there are only 512 such numbers, so the
+     * computer can work out the best play for every one of them.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const TILES = 9;
+    const ALL = (1 &lt;&lt; TILES) - 1;          // all 9 bits set: every tile open
+    const HIGH = (1 &lt;&lt; 6) | (1 &lt;&lt; 7) | (1 &lt;&lt; 8);   // the 7, 8 and 9
+    const STEP_PAUSE = 800;                // ms between the computer's moves
+
+    const tilesBox = document.getElementById("tiles");
+    const diceBox = document.getElementById("dice");
+    const statusText = document.getElementById("status");
+    const scoreLine = document.getElementById("scoreline");
+    const roll2Button = document.getElementById("roll2");
+    const roll1Button = document.getElementById("roll1");
+    const hintButton = document.getElementById("hint");
+    const restartButton = document.getElementById("restart");
+    const modeSelect = document.getElementById("mode");
+
+    // --- State ---------------------------------------------------------------
+
+    let open = ALL;          // the open tiles, as bits
+    let picked = 0;          // the tiles you have picked, as bits
+    let dice = [];
+    let roll = 0;            // the dice added up, or 0 before rolling
+    let phase = "roll";      // "roll", "pick", "between", "over"
+    let players = [];        // { name, computer, score }
+    let current = 0;
+    let hint = 0;            // tiles to glow for a hint, as bits
+    let game = 0;            // goes up with every new game, to stop old timers
+
+    // --- Tiles as bits ---------------------------------------------------------
+
+    function isOpen(mask, tile) {
+        return (mask &amp; (1 &lt;&lt; (tile - 1))) !== 0;
+    }
+
+    // The tiles of a mask added up: tile 1 is bit 0, worth 1, and so on.
+    const SUMS = [];
+    for (let mask = 0; mask &lt;= ALL; mask++) {
+        let sum = 0;
+        for (let tile = 1; tile &lt;= TILES; tile++) {
+            if (isOpen(mask, tile)) {
+                sum += tile;
+            }
+        }
+        SUMS.push(sum);
+    }
+
+    // Every way to shut open tiles that add up to the roll: each a mask of the
+    // tiles to shut. (c - 1) &amp; mask steps through every part of the mask.
+    function choices(mask, total) {
+        const result = [];
+        for (let c = mask; c &gt; 0; c = (c - 1) &amp; mask) {
+            if (SUMS[c] === total) {
+                result.push(c);
+            }
+        }
+        return result;
+    }
+
+    function oneDieAllowed(mask) {
+        return (mask &amp; HIGH) === 0;
+    }
+
+    // --- The best play -----------------------------------------------------------
+
+    // The chance of each total with two dice: 1 way to roll 2, 6 ways to roll 7.
+    const TWO_DICE = [];
+    for (let a = 1; a &lt;= 6; a++) {
+        for (let b = 1; b &lt;= 6; b++) {
+            TWO_DICE[a + b] = (TWO_DICE[a + b] || 0) + 1 / 36;
+        }
+    }
+    const ONE_DIE = [0, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
+
+    const memo = new Map();
+
+    // The score to expect from these open tiles, playing as well as possible:
+    // for each roll, the best choice, weighted by how likely the roll is.
+    function expected(mask) {
+        if (mask === 0) {
+            return 0;
+        }
+        if (memo.has(mask)) {
+            return memo.get(mask);
+        }
+        let best = rollValue(mask, TWO_DICE);
+        if (oneDieAllowed(mask)) {
+            best = Math.min(best, rollValue(mask, ONE_DIE));
+        }
+        memo.set(mask, best);
+        return best;
+    }
+
+    function rollValue(mask, chances) {
+        let value = 0;
+        chances.forEach(function (chance, total) {
+            if (!chance) {
+                return;
+            }
+            const options = choices(mask, total);
+            // No way to shut tiles: the turn ends, and the open tiles count.
+            value += chance * (options.length === 0 ? SUMS[mask] : Math.min.apply(null, options.map(function (c) {
+                return expected(mask &amp; ~c);
+            })));
+        });
+        return value;
+    }
+
+    // The best tiles to shut for a roll: the ones that leave the lowest
+    // expected score.
+    function bestChoice(mask, total) {
+        let best = 0;
+        choices(mask, total).forEach(function (c) {
+            if (best === 0 || expected(mask &amp; ~c) &lt; expected(mask &amp; ~best)) {
+                best = c;
+            }
+        });
+        return best;
+    }
+
+    // Roll one die, when allowed, if that leaves a lower expected score.
+    function bestDice(mask) {
+        return oneDieAllowed(mask) &amp;&amp; rollValue(mask, ONE_DIE) &lt; rollValue(mask, TWO_DICE) ? 1 : 2;
+    }
+
+    // --- The computer at each level ------------------------------------------------
+
+    function computerChoice(mask, total, level) {
+        const options = choices(mask, total);
+        if (level === "hard") {
+            return bestChoice(mask, total);
+        }
+        if (level === "medium") {
+            // A simple rule of thumb: shut the biggest tiles you can.
+            return options.reduce(function (a, b) {
+                return highest(b) &gt; highest(a) || (highest(b) === highest(a) &amp;&amp; count(b) &lt; count(a)) ? b : a;
+            });
+        }
+        return options[Math.floor(Math.random() * options.length)];
+    }
+
+    function computerDice(mask, level) {
+        if (level === "hard") {
+            return bestDice(mask);
+        }
+        return oneDieAllowed(mask) &amp;&amp; SUMS[mask] &lt;= 6 ? 1 : 2;
+    }
+
+    function highest(mask) {
+        return 31 - Math.clz32(mask);
+    }
+
+    function count(mask) {
+        let n = 0;
+        for (let m = mask; m &gt; 0; m &amp;= m - 1) {
+            n++;
+        }
+        return n;
+    }
+
+    // --- The game ------------------------------------------------------------------
+
+    function newGame() {
+        game++;
+        const mode = modeSelect.value;
+        if (mode === "solo") {
+            players = [{ name: "You" }];
+        } else if (mode === "pvp") {
+            players = [{ name: "Player 1" }, { name: "Player 2" }];
+        } else {
+            players = [{ name: "You" }, { name: "Computer", computer: mode }];
+        }
+        current = 0;
+        startTurn();
+    }
+
+    function player() {
+        return players[current];
+    }
+
+    function startTurn() {
+        open = ALL;
+        picked = 0;
+        roll = 0;
+        dice = [];
+        hint = 0;
+        phase = "roll";
+        const p = player();
+        say(p.computer ? "The computer's turn." : (p.name === "You" ? "Your" : p.name + "'s") + " turn: roll the dice.");
+        show();
+        if (p.computer) {
+            computerStep();
+        }
+    }
+
+    function say(text) {
+        statusText.textContent = text;
+    }
+
+    function rollDice(n) {
+        if (phase !== "roll") {
+            return;
+        }
+        dice = n === 1 ? [rollDie()] : [rollDie(), rollDie()];
+        roll = dice.reduce(function (a, b) { return a + b; }, 0);
+        picked = 0;
+        hint = 0;
+        rattle();
+        if (choices(open, roll).length === 0) {
+            endTurn();
+            return;
+        }
+        phase = "pick";
+        if (!player().computer) {
+            say("You rolled " + roll + ". Shut tiles that add up to " + roll + ".");
+        }
+        show(true);
+    }
+
+    function rollDie() {
+        return 1 + Math.floor(Math.random() * 6);
+    }
+
+    // Shut the picked tiles, once they add up to the roll.
+    function shut(mask) {
+        open &amp;= ~mask;
+        picked = 0;
+        hint = 0;
+        roll = 0;
+        clack();
+        if (open === 0) {
+            endTurn();
+            return;
+        }
+        phase = "roll";
+        if (!player().computer) {
+            say("Roll again" + (oneDieAllowed(open) ? ": with one die or two." : "."));
+        }
+        show();
+    }
+
+    // No tiles add up to the roll, or every tile is shut: the turn's score.
+    function endTurn() {
+        const p = player();
+        p.score = SUMS[open];
+        const who = p.name === "You" ? "You" : p.name;
+        let text = open === 0 ? who + " shut the box! 🎉 Score 0." :
+            (roll ? "No tiles add up to " + roll + ". " : "") + who + " scored " + p.score + ".";
+        if (players.length === 1) {
+            const best = bestScore();
+            if (best === null || p.score &lt; best) {
+                saveBest(p.score);
+                text += best === null ? "" : " A new best!";
+            } else {
+                text += " Your best is " + best + ".";
+            }
+        }
+        phase = "between";
+        show(true);
+        current++;
+        if (current &lt; players.length) {
+            say(text + " Next: " + player().name + ".");
+            const thisGame = game;
+            setTimeout(function () {
+                if (thisGame === game) {
+                    startTurn();
+                }
+            }, 2200);
+            return;
+        }
+        phase = "over";
+        if (players.length &gt; 1) {
+            const [a, b] = players;
+            const winner = a.score &lt; b.score ? a : b;
+            text += " " + (a.score === b.score ? "A tie!" : winner.name === "You" ? "You win!" : winner.name + " wins!");
+        }
+        say(text);
+        show();
+    }
+
+    // The computer plays a step at a time: roll, then pick, then shut.
+    function computerStep() {
+        const thisGame = game;
+        const level = player().computer;
+        setTimeout(function () {
+            if (thisGame !== game || phase !== "roll") {
+                return;
+            }
+            const n = computerDice(open, level);
+            rollDice(n);
+            if (phase !== "pick") {
+                return;   // the roll ended its turn
+            }
+            say("The computer rolled " + roll + (n === 1 ? " with one die." : "."));
+            const choice = computerChoice(open, roll, level);
+            setTimeout(function () {
+                if (thisGame !== game) {
+                    return;
+                }
+                picked = choice;
+                show();
+                setTimeout(function () {
+                    if (thisGame === game) {
+                        shut(choice);
+                        if (phase === "roll") {
+                            computerStep();
+                        }
+                    }
+                }, STEP_PAUSE);
+            }, STEP_PAUSE);
+        }, STEP_PAUSE);
+    }
+
+    // --- Your clicks -------------------------------------------------------------
+
+    function yourTurn() {
+        return !player().computer &amp;&amp; (phase === "roll" || phase === "pick");
+    }
+
+    function clickTile(tile) {
+        if (phase !== "pick" || !yourTurn() || !isOpen(open, tile)) {
+            return;
+        }
+        picked ^= 1 &lt;&lt; (tile - 1);
+        const sum = SUMS[picked];
+        if (sum === roll) {
+            shut(picked);
+            return;
+        }
+        say(sum &gt; roll ? "That's " + sum + ": too much for " + roll + ". Click a tile to put it back." :
+            "You rolled " + roll + ". Picked " + sum + " so far.");
+        show();
+    }
+
+    function showHint() {
+        if (!yourTurn()) {
+            return;
+        }
+        if (phase === "roll") {
+            say(bestDice(open) === 1 ? "Roll one die: it gives the better chance here." : "Roll two dice.");
+            return;
+        }
+        hint = bestChoice(open, roll);
+        picked = 0;
+        say("Shut the glowing tiles: they leave the best chance of a low score.");
+        show();
+    }
+
+    // --- Saving the best score -------------------------------------------------------
+
+    function bestScore() {
+        try {
+            const best = localStorage.getItem("shut-the-box-best");
+            return best === null ? null : Number(best);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function saveBest(score) {
+        try {
+            localStorage.setItem("shut-the-box-best", String(score));
+        } catch (e) {
+            // No saving in this browser: the game works without it.
+        }
+    }
+
+    // --- Sound -----------------------------------------------------------------------
+
+    let audio = null;
+
+    function startAudio() {
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+    }
+
+    function tone(type, from, to, seconds, loudness, delay = 0) {
+        if (!audio) {
+            return;
+        }
+        const start = audio.currentTime + delay;
+        const osc = audio.createOscillator();
+        const volume = audio.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(from, start);
+        osc.frequency.exponentialRampToValueAtTime(to, start + seconds);
+        volume.gain.setValueAtTime(loudness, start);
+        volume.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+        osc.connect(volume).connect(audio.destination);
+        osc.start(start);
+        osc.stop(start + seconds);
+    }
+
+    function rattle() {
+        for (let k = 0; k &lt; 5; k++) {
+            tone("square", 700 + Math.random() * 600, 300, 0.03, 0.05, k * 0.05);
+        }
+    }
+
+    // A wooden tile flipping down.
+    function clack() {
+        tone("triangle", 600, 250, 0.08, 0.25);
+    }
+
+    // --- Showing it --------------------------------------------------------------------
+
+    // The dots of a die, as places in a 3 by 3 grid, counted from the top left.
+    const DOTS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+
+    function show(rolled) {
+        tilesBox.innerHTML = "";
+        for (let tile = 1; tile &lt;= TILES; tile++) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "tile";
+            button.textContent = tile;
+            if (!isOpen(open, tile)) {
+                button.classList.add("shut");
+                button.setAttribute("aria-label", tile + ", shut");
+            }
+            if (isOpen(picked, tile)) {
+                button.classList.add("picked");
+            }
+            if (isOpen(hint, tile)) {
+                button.classList.add("hint");
+            }
+            button.disabled = !isOpen(open, tile) || phase !== "pick" || !yourTurn();
+            button.addEventListener("click", function () {
+                clickTile(tile);
+            });
+            tilesBox.appendChild(button);
+        }
+        diceBox.innerHTML = "";
+        dice.forEach(function (value) {
+            const die = document.createElement("div");
+            die.className = "die" + (rolled ? " rolling" : "");
+            die.setAttribute("aria-label", "A die showing " + value);
+            for (let k = 0; k &lt; 9; k++) {
+                const spot = document.createElement("i");
+                die.appendChild(DOTS[value].includes(k) ? document.createElement("span") : spot);
+            }
+            diceBox.appendChild(die);
+        });
+        const mine = yourTurn() &amp;&amp; phase === "roll";
+        roll2Button.disabled = !mine;
+        roll1Button.disabled = !mine || !oneDieAllowed(open);
+        hintButton.disabled = !yourTurn();
+        scoreLine.textContent = players.length === 1 ?
+            (bestScore() === null ? "Shut all nine tiles for a perfect 0." : "Your best: " + bestScore()) :
+            players.map(function (p, n) {
+                return p.name + ": " + (p.score === undefined ? (n === current &amp;&amp; phase !== "over" ? "playing" : "–") : p.score);
+            }).join("   ·   ");
+    }
+
+    roll2Button.addEventListener("click", function () {
+        startAudio();
+        rollDice(2);
+    });
+    roll1Button.addEventListener("click", function () {
+        startAudio();
+        rollDice(1);
+    });
+    hintButton.addEventListener("click", showHint);
+    restartButton.addEventListener("click", newGame);
+    modeSelect.addEventListener("change", newGame);
+
+    // --- Start -------------------------------------------------------------------------
+
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Play with 12 tiles and the same two dice. <code>TILES = 12</code> works with the same code, with 4096 positions.</li>
+    <li>Change the goal from the lowest score to the best chance to shut the box. Only <code>expected</code> changes.</li>
+    <li>Next to the tiles, show the expected score for each possible choice, as a lesson in probability.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>In Shut the Box, you touch the tiles to play, so the game works well on a phone. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

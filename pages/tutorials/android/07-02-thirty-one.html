@@ -1,0 +1,735 @@
+---
+layout: default
+title: "31 (Scat)"
+permalink: /tutorials/android/thirty-one/
+chapter: "07"
+chapter_title: "Card games"
+keywords: [kotlin, android, 31, thirty-one, scat, blitz, card game, Cards.kt, PlayingCard, best suit, maxOf, maxBy, all, data class, companion object, computer player, Handler, InsetDrawable, foreground]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>31 (Scat)</h1>
+<p>This is the card game 31, against the computer. Other names for 31 are Scat and Blitz. Each player has three cards. The value of a hand is the sum of the cards in its best suit. An ace is 11, a picture card is 10, and the other cards are their number. Three of a kind is 30½.</p>
+  <p>On your turn, take a card from the deck or the pile, and then throw a card. When you have a good hand, knock. The other player has one last turn, and the lower hand loses a life. Each player has three lives.</p>
+<p class="android-shots"><img src="/assets/tutorials/android/thirty-one/menu.webp" alt="The menu of 31" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/android/thirty-one/game.webp" alt="31 running" width="270" height="600" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a new project as <a href="/tutorials/android/first-app/">Your first Android app</a> shows. Use the package <code>io.github.anderswik.thirtyone</code> and the app name <strong>31</strong>. Copy the shared files next to <code>MainActivity.kt</code>. These are <a href="/tutorials/android/toolkit/"><code>Ui.kt</code></a>, <a href="/tutorials/android/blackjack/"><code>Cards.kt</code></a> and <a href="/tutorials/android/egg-clock/"><code>Sound.kt</code></a>. Change the <code>package</code> line at the top of each to <code>io.github.anderswik.thirtyone</code>.</p>
+
+  <h2>Step 2: The value of a hand</h2>
+  <p>The count does not use the screen. For this reason, it is in the <code>companion object</code>, as static methods in Java. An ace is 11, and each picture card is 10. <code>minOf(c.rank, 10)</code> changes the jack (11), the queen (12) and the king (13) into 10. This code counts the points:</p>
+<pre><code class="language-kotlin">// Ace 11, picture cards 10, the rest their number.
+fun cardPoints(c: PlayingCard) = if (c.rank == 1) 11 else minOf(c.rank, 10)</code></pre>
+<pre><code class="language-kotlin">// The points of one suit in a hand.
+fun suitPoints(hand: List&lt;PlayingCard&gt;, suit: String) = hand.filter { it.suit == suit }.sumOf { cardPoints(it) }</code></pre>
+<pre><code class="language-kotlin">// The points of a hand: the best suit, or 30½ for three of a kind.
+fun handValue(hand: List&lt;PlayingCard&gt;): Double {
+    if (hand.size == 3 &amp;&amp; hand.all { it.rank == hand[0].rank }) return 30.5
+    return Cards.suits.maxOf { suitPoints(hand, it) }.toDouble()
+}</code></pre>
+  <p>Only the best suit counts. For this reason, <code>handValue</code> calculates all four suits with <code>maxOf</code>, and keeps the highest value. Three cards of the same rank are a special hand, with a value of 30½. For this reason, the value is a <code>Double</code>.</p>
+  <p><code>all</code> is true when each card has the rank of the first card. A♥ K♥ 4♣ is 21 in hearts and 4 in clubs. The value of the hand is 21. This code writes the value as text:</p>
+<pre><code class="language-kotlin">fun valueText(value: Double) = if (value == 30.5) "30½" else value.toInt().toString()</code></pre>
+
+  <h2>Step 3: A round</h2>
+  <p>This code starts a round:</p>
+<pre><code class="language-kotlin">private fun newRound() {
+    deck = Cards.deck()
+    hands = MutableList(2) { MutableList(3) { deck.removeAt(0) } }
+    pile = mutableListOf(deck.removeAt(deck.size - 1))
+    turns = intArrayOf(0, 0)
+    knocker = -1
+    taken = null
+    fresh = null
+    dealer = 1 - dealer
+    current = 1 - dealer
+    // A hand of 31 from the deal wins straight away.
+    val blitz = (0..1).filter { handValue(hands[it]) == 31.0 }
+    if (blitz.isNotEmpty()) {
+        endRound(if (blitz.size == 2) -1 else blitz[0], fromDeal = true)
+        return
+    }
+    say(if (current == 0) "New round. You start." else "New round. Ada starts.")
+    startTurn()
+}</code></pre>
+  <p>Each player receives three cards, made with <code>MutableList(3) { deck.removeAt(0) }</code>. The game turns one card up to start the pile. In each round, the other player deals, and the player after the dealer starts. Three cards with a value of 31 from the deal win immediately. This code draws a card:</p>
+<pre><code class="language-kotlin">// Take the top card of the deck. When the deck is empty, the pile, all
+// but its top card, is shuffled into a new deck.
+private fun drawCard(): PlayingCard {
+    if (deck.isEmpty()) {
+        val top = pile.removeAt(pile.size - 1)
+        deck = pile.shuffled().toMutableList()
+        pile = mutableListOf(top)
+    }
+    return deck.removeAt(deck.size - 1)
+}</code></pre>
+  <p>When the deck is empty, the game shuffles the pile into a new deck. The top card of the pile stays on the pile.</p>
+
+  <h2>Step 4: Your turn, in two parts</h2>
+  <p>A turn has two parts, and <code>phase</code> keeps the current part. First you take a card (<code>"take"</code>), and then you throw a card (<code>"throw"</code>). When you take the top card of the pile, <code>taken</code> keeps that card. You cannot throw it back immediately. This code takes and throws a card:</p>
+<pre><code class="language-kotlin">private fun takeFromPile() {
+    if (!yourTurn("take")) return
+    val c = pile.removeAt(pile.size - 1)
+    hands[0].add(c)
+    taken = c
+    fresh = c
+    phase = "throw"
+    flick()
+    say("You take ${name(c)}. Now throw another card on the pile.")
+    show()
+}</code></pre>
+<pre><code class="language-kotlin">private fun throwCard(c: PlayingCard) {
+    if (!yourTurn("throw")) return
+    if (c === taken) {
+        say("You can't throw back the card you took from the pile. Throw another one.")
+        return
+    }
+    hands[0].remove(c)
+    pile.add(c)
+    fresh = null
+    snap()
+    say("You throw ${name(c)}.")
+    endTurn(0)
+}</code></pre>
+  <p><code>===</code> asks if two names point to the same object. Each card in the deck is its own object. For this reason, <code>c === taken</code> is the card that you took.</p>
+<pre><code class="language-kotlin">// After a card is thrown: 31 wins at once, else it's the other player's turn.
+private fun endTurn(player: Int) {
+    turns[player]++
+    if (handValue(hands[player]) == 31.0) {
+        endRound(player, fromDeal = false)
+        return
+    }
+    current = 1 - player
+    startTurn()
+}</code></pre>
+
+  <h2>Step 5: Knock</h2>
+  <p>This code knocks:</p>
+<pre><code class="language-kotlin">private fun canKnock() = yourTurn("take") &amp;&amp; knocker == -1 &amp;&amp; turns[0] &gt; 0</code></pre>
+<pre><code class="language-kotlin">private fun knock(player: Int) {
+    knocker = player
+    turns[player]++
+    knockSound()
+    say(if (player == 0) "You knock!" else "Ada knocks!")
+    current = 1 - player
+    startTurn()
+}</code></pre>
+  <p>After a knock, the other player has one last turn. That is easy to code. When the turn goes back to the player who knocked, the round ends, and the game shows the hands. This code compares the hands:</p>
+<pre><code class="language-kotlin">private fun startTurn() {
+    taken = null
+    // Back to the one who knocked: everyone has had their last turn.
+    if (knocker == current) {
+        showdown()
+        return
+    }
+    phase = "take"
+    show()
+    if (current == 1) {
+        later(COMPUTER_PAUSE) { computerTurn() }
+        return
+    }
+    sayMore(when {
+        knocker != -1 -&gt; "Your last turn."
+        turns[0] == 0 -&gt; "Your turn: take a card from the deck or the pile."
+        else -&gt; "Your turn: take a card, or knock."
+    })
+}</code></pre>
+<pre><code class="language-kotlin">// Both hands are shown. The lower one loses a life, or two if it's the
+// knocker's. On a tie the knocker is safe.
+private fun showdown() {
+    val k = knocker
+    val o = 1 - k
+    val kv = handValue(hands[k])
+    val ov = handValue(hands[o])
+    val loser = if (kv &lt; ov) k else o
+    val lost = if (kv &lt; ov) 2 else 1
+    lives[loser] = maxOf(0, lives[loser] - lost)
+    val text = "You have ${valueText(handValue(hands[0]))}, Ada has ${valueText(handValue(hands[1]))}. " +
+        (if (kv == ov) "A tie, and the knocker is safe. " else "") +
+        (if (loser == 0) "You lose " else "Ada loses ") +
+        (if (lost == 2) "two lives for knocking with the lower hand." else "a life.")
+    finish(loser, text)
+}</code></pre>
+  <p>The lower hand loses a life. If the player who knocked has the lower hand, that player loses two lives. If the two hands have the same value, the player who knocked is safe.</p>
+
+  <h2>Step 6: The computer player</h2>
+  <p>This code finds the card to throw:</p>
+<pre><code class="language-kotlin">/** The card to throw from four, and the points of the three left. */
+data class Throw(val card: PlayingCard, val value: Double)</code></pre>
+<pre><code class="language-kotlin">// The best three of four cards. The points decide; on a tie it keeps
+// more cards of one suit, which can grow into a better hand, and
+// throws the cheaper card. keep is the card taken from the pile,
+// which can't be thrown.
+fun bestThrow(hand: List&lt;PlayingCard&gt;, keep: PlayingCard?): Throw {
+    val best = hand.filter { it !== keep }.maxBy { c -&gt;
+        val rest = hand.filter { it !== c }
+        val most = Cards.suits.maxOf { s -&gt; rest.count { it.suit == s } }
+        handValue(rest) + most * 0.3 - cardPoints(c) * 0.01
+    }
+    return Throw(best, handValue(hand.filter { it !== best }))
+}</code></pre>
+  <p>With four cards, the computer calculates the value of the hand without each card. It keeps the three cards with the highest value. If two choices have the same value, it keeps more cards of one suit, because they can become a better hand. It also throws the card with fewer points.</p>
+  <p><code>keep</code> is the card from the pile, which the computer cannot throw. <code>maxBy</code> gives the card with the highest score. The small <code>data class</code> gives two values at the same time. This code decides when to knock:</p>
+<pre><code class="language-kotlin">// Knock when the hand is good enough. Early in a round that takes more
+// points than later, when the other hand has had time to grow.
+private fun wantsToKnock(value: Double): Boolean {
+    if (knocker != -1 || turns[1] == 0) return false
+    val need = maxOf(22, 28 - turns[1]) + (if (Math.random() &lt; 0.5) 0 else 1)
+    return value &gt;= need
+}</code></pre>
+  <p>The computer knocks when its hand is sufficiently good. At the start of a round, it waits for 27 or 28 points. After each turn, it knocks at a lower value, down to 22, because your hand can also become better. This is the turn of the computer:</p>
+<pre><code class="language-kotlin">private fun later(ms: Long, r: () -&gt; Unit) {
+    val thisGame = game
+    handler.postDelayed({ if (thisGame == game) r() }, ms)
+}</code></pre>
+<pre><code class="language-kotlin">private fun computerTurn() {
+    if (current != 1 || phase != "take") return
+    val hand = hands[1]
+    val value = handValue(hand)
+    if (wantsToKnock(value)) {
+        knock(1)
+        return
+    }
+    // Take the top of the pile if it makes the hand better, else draw.
+    val top = topCard()
+    val text: String
+    if (bestThrow(hand + top, top).value &gt; value) {
+        pile.removeAt(pile.size - 1)
+        hand.add(top)
+        taken = top
+        text = "Ada takes ${name(top)} from the pile"
+    } else {
+        hand.add(drawCard())
+        taken = null
+        text = "Ada draws from the deck"
+    }
+    flick()
+    val thrown = bestThrow(hand, taken).card
+    hand.remove(thrown)
+    pile.add(thrown)
+    later(150) { snap() }
+    say("$text and throws ${name(thrown)}.")
+    endTurn(1)
+}</code></pre>
+  <p>If the computer does not knock, it takes the top card of the pile when this card makes its hand better. If not, it draws a card from the deck. <code>hand + top</code> is a new list with the card added. For this reason, the code changes the hand itself only after the choice.</p>
+  <p><code>later</code> runs the turn of the computer after a pause. It examines <code>game</code>. For this reason, a turn from an old game does not run in the new game.</p>
+
+  <h2>Step 7: Show the cards that count</h2>
+  <p>This code finds the cards that count, and shows them:</p>
+<pre><code class="language-kotlin">// The suit that counts in a hand, to show which cards make the points.
+fun bestSuit(hand: List&lt;PlayingCard&gt;) = Cards.suits.reduce { a, b -&gt; if (suitPoints(hand, b) &gt; suitPoints(hand, a)) b else a }</code></pre>
+<pre><code class="language-kotlin">/** Which cards of a hand count: the ones in the best suit, or all three of a kind. */
+private fun counts(hand: List&lt;PlayingCard&gt;, c: PlayingCard) = handValue(hand) == 30.5 || c.suit == bestSuit(hand)</code></pre>
+<pre><code class="language-kotlin">/** A card, darker when it is not in the suit that counts. */
+private fun cardView(c: PlayingCard, faceUp: Boolean, dim: Boolean) = CardView(this, c, faceUp).apply {
+    if (dim) foreground = InsetDrawable(rounded(0x4c000000, dpf(6)), dp(2))
+}</code></pre>
+  <p>When the game shows the hands, the cards outside the best suit have a dark film. This is a <code>foreground</code> over the card, inset by the margin of the card with an <code>InsetDrawable</code>.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Take the top card of the pile, and throw it back. Make sure that the game does not permit it.</li>
+    <li>On your first turn, make sure that Knock is gray. On your second turn, knock. Make sure that the computer has one more turn before the game shows the hands.</li>
+    <li>Knock with a bad hand. Make sure that you lose two lives.</li>
+    <li>Go back to the menu and push Continue. Make sure that the game continues at the same position.</li>
+    <li>Play until a player has no lives.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>app/src/main/java/io/github/anderswik/thirtyone/MainActivity.kt</strong></p>
+<pre><code class="language-kotlin">package io.github.anderswik.thirtyone
+
+// 31, also called Scat or Blitz: three cards each, and a hand is worth the
+// points of its best suit, up to 31. An ace is 11, a picture card 10, and
+// the rest their number. Three of a kind is 30½.
+//
+// On your turn, take a card from the deck or the pile, and throw one. Or
+// knock, when you think you have the most: the other player gets one last
+// turn, and the lower hand loses a life (the knocker loses two). 31 wins at
+// once. Three lives each, against the computer.
+
+import android.graphics.Color
+import android.graphics.drawable.InsetDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+
+class MainActivity : GameActivity() {
+
+    private val names = listOf("You", "Ada")
+
+    private var deck = mutableListOf&lt;PlayingCard&gt;()
+    private var pile = mutableListOf&lt;PlayingCard&gt;() // the last one is on top
+    private var hands = mutableListOf&lt;MutableList&lt;PlayingCard&gt;&gt;() // hands[0] is yours
+    private var lives = intArrayOf(LIVES, LIVES)
+    private var turns = intArrayOf(0, 0)  // turns played this round: you can't knock on your first
+    private var current = 0               // whose turn it is
+    private var dealer = 0                // the other player starts the round
+    private var knocker = -1              // who knocked this round, or -1
+    private var taken: PlayingCard? = null // the card taken from the pile this turn: it can't go back
+    private var fresh: PlayingCard? = null // the card you just took, to show it
+    private var phase = "take"            // "take", "throw", "between", "over"
+    private var game = 0                  // goes up with every new game, to stop old timers
+    private var status = ""
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var opponentBox: LinearLayout
+    private lateinit var opponentHand: LinearLayout
+    private lateinit var deckView: CardView
+    private lateinit var discardView: CardView
+    private lateinit var handBox: LinearLayout
+    private lateinit var youBox: LinearLayout
+    private lateinit var statusText: android.widget.TextView
+    private lateinit var knockButton: Button
+    private lateinit var nextButton: Button
+    private lateinit var restartButton: Button
+
+    override val subtitle = "Also called Scat or Blitz"
+    override val canContinue get() = hands.isNotEmpty() &amp;&amp; phase != "over"
+
+    override fun onNewGame() = newGame()
+    override fun onLeaveGame() = handler.removeCallbacksAndMessages(null)
+
+    private fun later(ms: Long, r: () -&gt; Unit) {
+        val thisGame = game
+        handler.postDelayed({ if (thisGame == game) r() }, ms)
+    }
+
+    override fun buildGame(): View {
+        val (page, card) = page()
+        card.addView(title("31"))
+        card.addView(text("Also called Scat or Blitz", 14f, C.MUTED).margins(0, 0, 0, 12))
+        val table = felt().apply { setPadding(dp(16), dp(18), dp(16), dp(20)) }
+
+        opponentBox = row(Gravity.CENTER)
+        table.addView(opponentBox, lp())
+        opponentHand = row(Gravity.CENTER)
+        table.addView(opponentHand, lp().apply { topMargin = dp(8) })
+
+        val piles = row(Gravity.CENTER)
+        deckView = CardView(this, null, false).apply {
+            contentDescription = "Draw a card from the deck"
+            setOnClickListener { takeFromDeck() }
+        }
+        discardView = CardView(this).apply { setOnClickListener { takeFromPile() } }
+        piles.addView(deckView, LinearLayout.LayoutParams(dp(70), dp(100)))
+        piles.addView(discardView, LinearLayout.LayoutParams(dp(70), dp(100)).apply { marginStart = dp(28) })
+        table.addView(piles, lp().apply { setMargins(0, dp(18), 0, dp(18)) })
+
+        handBox = row(Gravity.CENTER).apply {
+            setPadding(0, dp(8), 0, 0) // room for the raised cards
+            clipToPadding = false
+        }
+        table.addView(handBox, lp())
+        youBox = row(Gravity.CENTER)
+        table.addView(youBox, lp().apply { topMargin = dp(6) })
+        card.addView(table, lp())
+
+        statusText = text("", 17f, C.TEXT).apply { minHeight = dp(66) }.margins(0, 12, 0, 8)
+        card.addView(statusText)
+        val buttons = row(Gravity.CENTER)
+        knockButton = button("Knock", Style.DARK, 16f) { if (canKnock()) knock(0) }
+        nextButton = button("Next round", Style.DARK, 16f) { if (phase == "between") newRound() }
+        for (b in listOf(knockButton, nextButton)) {
+            b.background = rounded(C.GOLD, dpf(6))
+            b.setTextColor(C.INK)
+        }
+        restartButton = button("New game", Style.DARK, 16f) { newGame() }
+        buttons.addView(knockButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(10) })
+        buttons.addView(nextButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(10) })
+        buttons.addView(restartButton, LinearLayout.LayoutParams(WRAP, WRAP))
+        card.addView(buttons, lp())
+        card.addView(rules(listOf(
+            "Get as close to 31 as you can, in cards of one suit. An ace counts 11, a king, queen and jack 10, and the rest their number. Only your best suit counts: A♥ K♥ 4♣ is 21.",
+            "Three cards of the same rank, like three 7s, are worth 30½.",
+            "Your turn: take a card from the deck or the top card of the pile, then throw one of your four cards on the pile. You can't throw back the card you just took from the pile.",
+            "Knock instead of taking a card when you think you have the most. The other player gets one last turn, then both hands are shown. You can't knock on your first turn of a round.",
+            "The lower hand loses a life. If the one who knocked has the lower hand, they lose two. On a tie the knocker is safe, and the other player loses a life.",
+            "31 (an ace and two tens of one suit) wins at once: the other player loses a life.",
+            "You each have three lives. Lose them all and you lose the game.",
+        )))
+        show()
+        // Pick up where the game was: the computer's turn.
+        handler.removeCallbacksAndMessages(null)
+        if (phase == "take" &amp;&amp; current == 1) later(COMPUTER_PAUSE) { computerTurn() }
+        return page
+    }
+
+    // --- Counting a hand -------------------------------------------------------------
+
+    private fun topCard() = pile.last()
+    private fun name(c: PlayingCard) = c.label + c.suit
+
+    // Take the top card of the deck. When the deck is empty, the pile, all
+    // but its top card, is shuffled into a new deck.
+    private fun drawCard(): PlayingCard {
+        if (deck.isEmpty()) {
+            val top = pile.removeAt(pile.size - 1)
+            deck = pile.shuffled().toMutableList()
+            pile = mutableListOf(top)
+        }
+        return deck.removeAt(deck.size - 1)
+    }
+
+    // --- Rounds ----------------------------------------------------------------------
+
+    private fun newGame() {
+        handler.removeCallbacksAndMessages(null)
+        game++
+        lives = intArrayOf(LIVES, LIVES)
+        dealer = 0 // newRound passes the deal on: Ada deals first, so you start
+        newRound()
+    }
+
+    private fun newRound() {
+        deck = Cards.deck()
+        hands = MutableList(2) { MutableList(3) { deck.removeAt(0) } }
+        pile = mutableListOf(deck.removeAt(deck.size - 1))
+        turns = intArrayOf(0, 0)
+        knocker = -1
+        taken = null
+        fresh = null
+        dealer = 1 - dealer
+        current = 1 - dealer
+        // A hand of 31 from the deal wins straight away.
+        val blitz = (0..1).filter { handValue(hands[it]) == 31.0 }
+        if (blitz.isNotEmpty()) {
+            endRound(if (blitz.size == 2) -1 else blitz[0], fromDeal = true)
+            return
+        }
+        say(if (current == 0) "New round. You start." else "New round. Ada starts.")
+        startTurn()
+    }
+
+    private fun startTurn() {
+        taken = null
+        // Back to the one who knocked: everyone has had their last turn.
+        if (knocker == current) {
+            showdown()
+            return
+        }
+        phase = "take"
+        show()
+        if (current == 1) {
+            later(COMPUTER_PAUSE) { computerTurn() }
+            return
+        }
+        sayMore(when {
+            knocker != -1 -&gt; "Your last turn."
+            turns[0] == 0 -&gt; "Your turn: take a card from the deck or the pile."
+            else -&gt; "Your turn: take a card, or knock."
+        })
+    }
+
+    // After a card is thrown: 31 wins at once, else it's the other player's turn.
+    private fun endTurn(player: Int) {
+        turns[player]++
+        if (handValue(hands[player]) == 31.0) {
+            endRound(player, fromDeal = false)
+            return
+        }
+        current = 1 - player
+        startTurn()
+    }
+
+    private fun knock(player: Int) {
+        knocker = player
+        turns[player]++
+        knockSound()
+        say(if (player == 0) "You knock!" else "Ada knocks!")
+        current = 1 - player
+        startTurn()
+    }
+
+    // Both hands are shown. The lower one loses a life, or two if it's the
+    // knocker's. On a tie the knocker is safe.
+    private fun showdown() {
+        val k = knocker
+        val o = 1 - k
+        val kv = handValue(hands[k])
+        val ov = handValue(hands[o])
+        val loser = if (kv &lt; ov) k else o
+        val lost = if (kv &lt; ov) 2 else 1
+        lives[loser] = maxOf(0, lives[loser] - lost)
+        val text = "You have ${valueText(handValue(hands[0]))}, Ada has ${valueText(handValue(hands[1]))}. " +
+            (if (kv == ov) "A tie, and the knocker is safe. " else "") +
+            (if (loser == 0) "You lose " else "Ada loses ") +
+            (if (lost == 2) "two lives for knocking with the lower hand." else "a life.")
+        finish(loser, text)
+    }
+
+    // A round won with 31, from the deal or after a turn. Winner -1 when
+    // both got 31 from the deal, and nobody loses.
+    private fun endRound(winner: Int, fromDeal: Boolean) {
+        if (winner == -1) {
+            finish(-1, "You both got 31 from the deal! Nobody loses a life.")
+            return
+        }
+        val loser = 1 - winner
+        lives[loser] = maxOf(0, lives[loser] - 1)
+        finish(loser, (if (winner == 0) "31! You win the round" else "Ada has 31 and wins the round") +
+            (if (fromDeal) " straight from the deal" else "") + ". " +
+            (if (loser == 0) "You lose a life." else "Ada loses a life."))
+    }
+
+    private fun finish(loser: Int, text: String) {
+        fresh = null
+        if (lives[0] == 0 || lives[1] == 0) {
+            phase = "over"
+            if (lives[1] == 0) {
+                say("$text Ada is out of lives: you win the game! 🎉")
+                cheer()
+            } else {
+                say("$text You are out of lives: Ada wins the game.")
+                loseSound()
+            }
+        } else {
+            phase = "between"
+            say(text)
+            if (loser == 1) cheer() else if (loser == 0) loseSound()
+        }
+        show()
+    }
+
+    private fun say(text: String) { status = text; if (::statusText.isInitialized) statusText.text = text }
+    private fun sayMore(text: String) = say((if (status.isNotEmpty()) "$status " else "") + text)
+
+    // --- Your moves ------------------------------------------------------------------
+
+    private fun yourTurn(wanted: String) = current == 0 &amp;&amp; phase == wanted
+
+    private fun takeFromDeck() {
+        if (!yourTurn("take")) return
+        val c = drawCard()
+        hands[0].add(c)
+        taken = null
+        fresh = c
+        phase = "throw"
+        flick()
+        say("You draw ${name(c)}. Now throw a card on the pile.")
+        show()
+    }
+
+    private fun takeFromPile() {
+        if (!yourTurn("take")) return
+        val c = pile.removeAt(pile.size - 1)
+        hands[0].add(c)
+        taken = c
+        fresh = c
+        phase = "throw"
+        flick()
+        say("You take ${name(c)}. Now throw another card on the pile.")
+        show()
+    }
+
+    private fun throwCard(c: PlayingCard) {
+        if (!yourTurn("throw")) return
+        if (c === taken) {
+            say("You can't throw back the card you took from the pile. Throw another one.")
+            return
+        }
+        hands[0].remove(c)
+        pile.add(c)
+        fresh = null
+        snap()
+        say("You throw ${name(c)}.")
+        endTurn(0)
+    }
+
+    private fun canKnock() = yourTurn("take") &amp;&amp; knocker == -1 &amp;&amp; turns[0] &gt; 0
+
+    // --- The computer ----------------------------------------------------------------
+
+    // Knock when the hand is good enough. Early in a round that takes more
+    // points than later, when the other hand has had time to grow.
+    private fun wantsToKnock(value: Double): Boolean {
+        if (knocker != -1 || turns[1] == 0) return false
+        val need = maxOf(22, 28 - turns[1]) + (if (Math.random() &lt; 0.5) 0 else 1)
+        return value &gt;= need
+    }
+
+    private fun computerTurn() {
+        if (current != 1 || phase != "take") return
+        val hand = hands[1]
+        val value = handValue(hand)
+        if (wantsToKnock(value)) {
+            knock(1)
+            return
+        }
+        // Take the top of the pile if it makes the hand better, else draw.
+        val top = topCard()
+        val text: String
+        if (bestThrow(hand + top, top).value &gt; value) {
+            pile.removeAt(pile.size - 1)
+            hand.add(top)
+            taken = top
+            text = "Ada takes ${name(top)} from the pile"
+        } else {
+            hand.add(drawCard())
+            taken = null
+            text = "Ada draws from the deck"
+        }
+        flick()
+        val thrown = bestThrow(hand, taken).card
+        hand.remove(thrown)
+        pile.add(thrown)
+        later(150) { snap() }
+        say("$text and throws ${name(thrown)}.")
+        endTurn(1)
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    /** A card, darker when it is not in the suit that counts. */
+    private fun cardView(c: PlayingCard, faceUp: Boolean, dim: Boolean) = CardView(this, c, faceUp).apply {
+        if (dim) foreground = InsetDrawable(rounded(0x4c000000, dpf(6)), dp(2))
+    }
+
+    /** Which cards of a hand count: the ones in the best suit, or all three of a kind. */
+    private fun counts(hand: List&lt;PlayingCard&gt;, c: PlayingCard) = handValue(hand) == 30.5 || c.suit == bestSuit(hand)
+
+    /** A name, the points when shown, and the lives as hearts, in a gold box on its turn. */
+    private fun nameLine(box: LinearLayout, player: Int, shown: Boolean) {
+        box.removeAllViews()
+        val turn = current == player &amp;&amp; (phase == "take" || phase == "throw")
+        val line = row(Gravity.CENTER).apply {
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            if (turn) background = rounded(0x40ffd23f, dpf(10), dp(2), 0xffffd23f.toInt())
+        }
+        val text = names[player] + (if (shown) " · " + valueText(handValue(hands[player])) else "") +
+            (if (knocker == player) " · knocked" else "")
+        line.addView(text(text, 14f, Color.WHITE, bold = true))
+        line.addView(text("♥".repeat(lives[player]) + "♡".repeat(LIVES - lives[player]), 18f, 0xffff8080.toInt()).apply {
+            contentDescription = "${lives[player]} " + if (lives[player] == 1) "life" else "lives"
+        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(12) })
+        box.addView(line)
+    }
+
+    private fun show() {
+        if (!::opponentBox.isInitialized || hands.isEmpty()) return
+        val reveal = phase == "between" || phase == "over"
+
+        // The computer's cards, face down until the round is over.
+        nameLine(opponentBox, 1, reveal)
+        opponentHand.removeAllViews()
+        val theirs = hands[1]
+        theirs.forEachIndexed { i, c -&gt;
+            opponentHand.addView(cardView(c, reveal, reveal &amp;&amp; !counts(theirs, c)),
+                LinearLayout.LayoutParams(dp(70), dp(100)).apply { if (i &gt; 0) marginStart = dp(8) })
+        }
+
+        // The deck and the pile, with a gold edge when you can take a card.
+        val taking = yourTurn("take")
+        val gold = if (taking) 0xffffd23f.toInt() else 0
+        deckView.highlight = gold
+        deckView.invalidate()
+        // The pile is empty for a moment when its only card is taken.
+        discardView.visibility = if (pile.isEmpty()) View.INVISIBLE else View.VISIBLE
+        if (pile.isNotEmpty()) {
+            discardView.set(topCard(), true)
+            discardView.highlight = gold
+            discardView.contentDescription = "Take ${Cards.name(topCard())} from the pile"
+        }
+
+        // Your hand, sorted by suit and rank. While throwing, every card you
+        // may throw stands up, with a gold edge.
+        handBox.removeAllViews()
+        val throwing = yourTurn("throw")
+        val mine = hands[0]
+        mine.sortedWith(compareBy({ Cards.suits.indexOf(it.suit) }, { it.rank })).forEachIndexed { i, c -&gt;
+            val can = throwing &amp;&amp; c !== taken
+            val v = cardView(c, true, !throwing &amp;&amp; !counts(mine, c))
+            if (can) {
+                v.highlight = 0xffffd23f.toInt()
+                v.translationY = -dpf(8)
+                v.contentDescription = "Throw ${Cards.name(c)}"
+            }
+            v.setOnClickListener { throwCard(c) }
+            handBox.addView(v, LinearLayout.LayoutParams(dp(70), dp(100)).apply {
+                if (i &gt; 0) marginStart = dp(if (mine.size &gt; 3) 6 else 8)
+            })
+            if (c === fresh) {
+                // Slide in from above, to its place: raised or not.
+                val place = v.translationY
+                v.alpha = 0f
+                v.translationY = place - dpf(40)
+                v.animate().alpha(1f).translationY(place).setDuration(300).start()
+            }
+        }
+        fresh = null
+        nameLine(youBox, 0, !throwing)
+
+        knockButton.enabled(canKnock(), 0.35f)
+        nextButton.visibility = if (phase == "between") View.VISIBLE else View.GONE
+        restartButton.text = if (phase == "over") "Play again" else "New game"
+        statusText.text = status
+    }
+
+    // --- Sounds ----------------------------------------------------------------------
+
+    private fun snap() = Sound.play(Tone(2500.0, 60, Wave.NOISE, 0.25, attackMs = 1))
+    private fun flick() = Sound.play(Tone(4000.0, 120, Wave.NOISE, 0.12, attackMs = 1))
+
+    // Two knocks on the table.
+    private fun knockSound() {
+        Sound.play(Tone(180.0, 80, Wave.NOISE, 0.6, attackMs = 1))
+        handler.postDelayed({ Sound.play(Tone(180.0, 80, Wave.NOISE, 0.6, attackMs = 1)) }, 140)
+    }
+
+    private fun cheer() = Sound.melody(listOf(523.0, 659.0, 784.0), 100, Wave.TRIANGLE, 0.12)
+    private fun loseSound() = Sound.melody(listOf(392.0, 330.0, 262.0), 140, Wave.TRIANGLE, 0.12)
+
+    /** The card to throw from four, and the points of the three left. */
+    data class Throw(val card: PlayingCard, val value: Double)
+
+    companion object {
+        const val LIVES = 3
+        const val COMPUTER_PAUSE = 1000L // ms before the computer plays
+
+        // Ace 11, picture cards 10, the rest their number.
+        fun cardPoints(c: PlayingCard) = if (c.rank == 1) 11 else minOf(c.rank, 10)
+
+        // The points of one suit in a hand.
+        fun suitPoints(hand: List&lt;PlayingCard&gt;, suit: String) = hand.filter { it.suit == suit }.sumOf { cardPoints(it) }
+
+        // The points of a hand: the best suit, or 30½ for three of a kind.
+        fun handValue(hand: List&lt;PlayingCard&gt;): Double {
+            if (hand.size == 3 &amp;&amp; hand.all { it.rank == hand[0].rank }) return 30.5
+            return Cards.suits.maxOf { suitPoints(hand, it) }.toDouble()
+        }
+
+        // The suit that counts in a hand, to show which cards make the points.
+        fun bestSuit(hand: List&lt;PlayingCard&gt;) = Cards.suits.reduce { a, b -&gt; if (suitPoints(hand, b) &gt; suitPoints(hand, a)) b else a }
+
+        fun valueText(value: Double) = if (value == 30.5) "30½" else value.toInt().toString()
+
+        // The best three of four cards. The points decide; on a tie it keeps
+        // more cards of one suit, which can grow into a better hand, and
+        // throws the cheaper card. keep is the card taken from the pile,
+        // which can't be thrown.
+        fun bestThrow(hand: List&lt;PlayingCard&gt;, keep: PlayingCard?): Throw {
+            val best = hand.filter { it !== keep }.maxBy { c -&gt;
+                val rest = hand.filter { it !== c }
+                val most = Cards.suits.maxOf { s -&gt; rest.count { it.suit == s } }
+                handValue(rest) + most * 0.3 - cardPoints(c) * 0.01
+            }
+            return Throw(best, handValue(hand.filter { it !== best }))
+        }
+    }
+}</code></pre>
+<p>The other files are the shared files from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Make three aces 32 points, the best hand in the game.</li>
+    <li>Add more computer players, each with three lives.</li>
+    <li>Make the computer record the cards that you take from the pile. Then make sure that it does not throw you cards of that suit.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/thirty-one/">The web tutorial</a> builds the web version of this app. The rules and the computer player are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

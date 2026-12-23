@@ -493,7 +493,7 @@ function drawPuffin() {
     ctx.ellipse(3, 6, 12, 7, -0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // The white face, the eye, and the grey line behind it.
+    // The white face, the eye, and the gray line behind it.
     ctx.beginPath();
     ctx.arc(8, -4, 7.5, 0, Math.PI * 2);
     ctx.fill();
@@ -512,7 +512,7 @@ function drawPuffin() {
     ctx.lineTo(3, -6);
     ctx.stroke();
 
-    // The beak: a grey base, a yellow stripe and an orange-red tip.
+    // The beak: a gray base, a yellow stripe and an orange-red tip.
     [["#8a8a96", 13, 15], ["#ffd23f", 15, 18], ["#ff5a1f", 18, 25]].forEach(function ([color, from, to]) {
         const top = -6 + (from - 13) * 0.45;
         const bottom = 5 - (from - 13) * 0.35;

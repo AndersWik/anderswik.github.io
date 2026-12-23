@@ -448,7 +448,7 @@ function update() {
 // --- Drawing -------------------------------------------------------------
 
 // Text in capitals, in a plain typewriter font, like an arcade screen.
-// Only white text glows: on colored or grey text the glow looks blurry.
+// Only white text glows: on colored or gray text the glow looks blurry.
 function drawText(text, x, y, size, color, align) {
     ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
     ctx.shadowBlur = color ? 0 : GLOW;
@@ -474,7 +474,7 @@ function drawStars() {
 }
 
 // The rock above the roof or below the floor: from the line out to the
-// edge of the screen, filled with a dark grey, so the cave looks solid.
+// edge of the screen, filled with a dark gray, so the cave looks solid.
 function fillRock(side, edge) {
     ctx.beginPath();
     ctx.moveTo(cave[0].x, edge);

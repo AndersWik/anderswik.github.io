@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "code-05964844f4";
+const CACHE = "code-8667b0e547";
 
 const FILES = [
     "/assets/code/app.html",
     "/assets/code/code.css",
     "/assets/code/code.js",
     "/assets/code/images/apple-touch-icon.png",
+    "/assets/code/images/favicon.svg",
     "/assets/code/images/icon-192.png",
     "/assets/code/images/icon-512.png",
     "/assets/code/images/icon-maskable-512.png",
     "/assets/code/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

@@ -1,0 +1,805 @@
+---
+layout: default
+title: Kvarn
+permalink: /tutorials/web/kvarn/
+chapter: "08"
+chapter_title: "Board games"
+keywords: [javascript, game, board game, "nine men's morris", canvas, computer player, ai, minimax, undo, rules, click on canvas]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Kvarn</h1>
+  <p>Kvarn, or Nine Men's Morris, is a very old board game. Each player has nine pieces. First, the players put them in turn on the 24 points of the board. Three of your pieces on one line are a <strong>mill</strong>. Then you remove one piece of the other player.</p>
+  <p>When all the pieces are on the board, the players in turn move a piece along a line to an empty point next to it. With only three pieces, you can jump to any empty point. You lose when you have fewer than three pieces, or when you cannot move.</p>
+  <p>The game has more rules than <a href="/tutorials/web/four-in-a-row/">Four in a Row</a>, but the code has the same parts. These are a list that holds the board, functions for the rules, and a computer that uses <a href="/tutorials/web/four-in-a-row-ai/">minimax</a> to look ahead. The new parts are a board on a canvas with clicks, and turns of more than one step.</p>
+  <p><a href="/assets/tutorials/kvarn.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>kvarn.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The board is a canvas, and the other parts are the same as in Four in a Row vs computer. This is the HTML and the CSS:</p>
+  <pre><code class="language-html">&lt;h1&gt;Kvarn&lt;/h1&gt;
+&lt;canvas id="gameCanvas" width="600" height="600"&gt;&lt;/canvas&gt;
+&lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+&lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+&lt;p&gt;
+  &lt;label for="mode"&gt;Play against:&lt;/label&gt;
+  &lt;select id="mode"&gt;
+    &lt;option value="pvp"&gt;A friend&lt;/option&gt;
+    &lt;option value="easy" selected&gt;The computer (easy)&lt;/option&gt;
+    &lt;option value="hard"&gt;The computer (hard)&lt;/option&gt;
+  &lt;/select&gt;
+&lt;/p&gt;</code></pre>
+  <pre><code class="language-css">body {
+    font-family: sans-serif;
+    max-width: 800px;
+    margin: 40px auto;
+    padding: 0 16px;
+}
+
+body {
+    text-align: center;
+}
+
+canvas {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    cursor: pointer;
+}
+
+#status {
+    font-size: 18px;
+    min-height: 1.5em;
+}</code></pre>
+
+  <h2>Step 2: The board as data</h2>
+  <p>The board is three squares, one in the other, with lines that join the middles of their sides. This fits on a 7 by 7 grid. For this reason, the code writes each point as <code>[column, row]</code> on that grid:</p>
+  <pre><code class="language-javascript">const POINTS = [
+    [0, 0], [3, 0], [6, 0],
+    [1, 1], [3, 1], [5, 1],
+    [2, 2], [3, 2], [4, 2],
+    [0, 3], [1, 3], [2, 3], [4, 3], [5, 3], [6, 3],
+    [2, 4], [3, 4], [4, 4],
+    [1, 5], [3, 5], [5, 5],
+    [0, 6], [3, 6], [6, 6]
+];</code></pre>
+  <p>In this form, the code looks like the board. Point 0 is the top left corner. Point 4 is the middle of the top side of the middle square. Point 23 is the bottom right corner. The other code uses only the numbers 0 to 23.</p>
+  <p>Then the code lists each line of three points on the board. These are the mills:</p>
+  <pre><code class="language-javascript">const MILLS = [
+    [0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11],
+    [12, 13, 14], [15, 16, 17], [18, 19, 20], [21, 22, 23],
+    [0, 9, 21], [3, 10, 18], [6, 11, 15], [1, 4, 7],
+    [16, 19, 22], [8, 12, 17], [5, 13, 20], [2, 14, 23]
+];</code></pre>
+  <p>The first eight lines go across, and the last eight go down. A third list for the points that are next to each other is not necessary. Along a mill, the middle point is next to the two ends. For this reason, the code can calculate the neighbors:</p>
+  <pre><code class="language-javascript">const NEIGHBORS = POINTS.map(function () {
+    return [];
+});
+MILLS.forEach(function ([a, b, c]) {
+    NEIGHBORS[a].push(b);
+    NEIGHBORS[b].push(a, c);
+    NEIGHBORS[c].push(b);
+});</code></pre>
+  <p>Now <code>NEIGHBORS[4]</code> is <code>[3, 5, 1, 7]</code>. The first version of this game had a list of all 32 connections, typed by hand, next to the mills. That is two times as many numbers that must be correct.</p>
+
+  <h2>Step 3: The state</h2>
+  <p>This is the state:</p>
+  <pre><code class="language-javascript">let board = [];        // board[point]: null, "red" or "blue"
+let toPlace = {};      // pieces each player has left to place
+let player = "red";    // whose turn it is
+let selected = null;   // the point of the piece picked up to move
+let removing = false;  // true after a mill, until a piece is removed
+let winner = null;</code></pre>
+  <p>The first version kept the game in CSS classes on 24 <code>&lt;div&gt;</code> elements. It used <code>classList.contains("player1")</code> to find the content of a point. When the game is in a plain list, and the code only draws it, all the other code is simpler. This is most important for the computer player, which examines thousands of boards that never show.</p>
+
+  <h2>Step 4: The rules</h2>
+  <p>Each of these small functions answers one question about the board:</p>
+  <pre><code class="language-javascript">function inMill(point, who) {
+    return MILLS.some(function (mill) {
+        return mill.includes(point) &amp;&amp; mill.every(function (p) {
+            return board[p] === who;
+        });
+    });
+}
+
+function removable(who) {
+    const pieces = piecesOf(who);
+    const free = pieces.filter(function (point) {
+        return !inMill(point, who);
+    });
+    return free.length &gt; 0 ? free : pieces;
+}</code></pre>
+  <ul>
+    <li><code>inMill</code>: is there <code>some</code> mill with this point in it, where <code>every</code> point has a piece of this color?</li>
+    <li><code>removable</code>: which pieces can a player take? Pieces in a mill are safe, if not all the pieces are in a mill. Then a player can take any of them.</li>
+    <li><code>piecesOf(who)</code> gives the points that have a piece of that color.</li>
+  </ul>
+  <p>Then comes the most important function. It gives all the moves that a player can make now:</p>
+  <pre><code class="language-javascript">function moves(who) {
+    const list = [];
+    if (toPlace[who] &gt; 0) {
+        board.forEach(function (piece, point) {
+            if (piece === null) {
+                list.push({ from: null, to: point, remove: null });
+            }
+        });
+        return list;
+    }
+
+    const pieces = piecesOf(who);
+    const flying = pieces.length === 3;
+    pieces.forEach(function (from) {
+        const targets = flying ? POINTS.map(function (p, i) { return i; }) : NEIGHBORS[from];
+        targets.forEach(function (to) {
+            if (board[to] === null) {
+                list.push({ from: from, to: to, remove: null });
+            }
+        });
+    });
+    return list;
+}</code></pre>
+  <p>A move is an object. It has the start point of the piece in <code>from</code> (<code>null</code> for a new piece), and its end point in <code>to</code>. If the move makes a mill, <code>remove</code> is the piece to remove.</p>
+  <p>While you have pieces to put on the board, you can put one on any empty point. After that, each piece can go to an empty neighbor. With three pieces, it can go to any empty point. <code>POINTS.map(function (p, i) { return i; })</code> is the list 0, 1, 2 ... 23.</p>
+  <p>With <code>moves</code>, it is easy to find a loss:</p>
+  <pre><code class="language-javascript">function hasLost(who) {
+    return toPlace[who] === 0 &amp;&amp; (piecesOf(who).length &lt; 3 || moves(who).length === 0);
+}</code></pre>
+  <p><code>toPlace[who] === 0</code> comes first. While you put pieces on the board, the rules permit two pieces on the board.</p>
+
+  <h2>Step 5: Do and undo a turn</h2>
+  <p>These functions do and undo a turn:</p>
+  <pre><code class="language-javascript">function doTurn(turn, who) {
+    if (turn.from === null) {
+        toPlace[who]--;
+    } else {
+        board[turn.from] = null;
+    }
+    board[turn.to] = who;
+    if (turn.remove !== null) {
+        board[turn.remove] = null;
+    }
+}
+
+function undoTurn(turn, who) {
+    if (turn.remove !== null) {
+        board[turn.remove] = other(who);
+    }
+    board[turn.to] = null;
+    if (turn.from === null) {
+        toPlace[who]++;
+    } else {
+        board[turn.from] = who;
+    }
+}</code></pre>
+  <p><code>undoTurn</code> does exactly the opposite of <code>doTurn</code>, step by step, in the opposite sequence. A piece that the turn removed was always a piece of the other player. For this reason, the code can find the piece to put back. The computer uses these two functions to do turns and undo them, as <code>winsIn</code> did in Four in a Row.</p>
+  <p>When a turn ends, <code>endTurn</code> changes the player, and finds if the new player lost:</p>
+  <pre><code class="language-javascript">function endTurn() {
+    selected = null;
+    removing = false;
+    player = other(player);
+    if (hasLost(player)) {
+        winner = other(player);
+    }
+    show();
+    if (!winner &amp;&amp; isComputersTurn()) {
+        computerTimer = setTimeout(computerTurn, COMPUTER_DELAY);
+    }
+}</code></pre>
+  <p>The code changes the player <strong>first</strong>. Then it examines the player who moves next. Can that player move?</p>
+  <p>The first version did this in the opposite sequence. When a player had no moves, it gave the win to <em>that</em> player. It also started the move of the computer before the test. For this reason, the computer can move after the end of the game.</p>
+
+  <h2>Step 6: Drawing the board</h2>
+  <p>The board is 600 pixels wide. With a margin of 60 on each side, the distance between the 7 grid places is 80 pixels:</p>
+  <pre><code class="language-javascript">const MARGIN = 60;
+const SPACING = (canvas.width - 2 * MARGIN) / 6;
+
+function pixel(point) {
+    return {
+        x: MARGIN + POINTS[point][0] * SPACING,
+        y: MARGIN + POINTS[point][1] * SPACING
+    };
+}</code></pre>
+  <p><code>draw()</code> fills the background. Then it draws one line from the first point to the last point of each mill. These 16 lines are all the board. Then it draws each point. A piece is a large colored circle, and an empty point is a small dark dot.</p>
+  <p>When you lift a piece, the empty points where it can go have a larger green dot. For this reason, you can see the moves. A gold ring goes around the lifted piece. After a mill, a gold ring goes around each piece that you can remove.</p>
+  <p>The <a href="/tutorials/web/paddle/">Classic arcade</a> games have a game loop, but this game does not. Nothing moves automatically. For this reason, <code>show()</code> sets the status text and uses <code>draw()</code> after each click and each computer move. That is sufficient.</p>
+
+  <h2>Step 7: Clicking on the board</h2>
+  <pre><code class="language-javascript">canvas.addEventListener("click", function (event) {
+    const box = canvas.getBoundingClientRect();
+    const x = (event.clientX - box.left) * (canvas.width / box.width);
+    const y = (event.clientY - box.top) * (canvas.height / box.height);
+
+    POINTS.forEach(function (p, point) {
+        const center = pixel(point);
+        if (Math.hypot(x - center.x, y - center.y) &lt; 30) {
+            clickPoint(point);
+        }
+    });
+});</code></pre>
+  <p>A click gives the position of the mouse on the screen. The code changes that into a position on the canvas, as in <a href="/tutorials/web/tux-shooter/">Tux Shooter</a>. On a small phone, the canvas is smaller than 600 pixels, so the code scales the position. Then it looks for a point less than 30 pixels from the click. <code>Math.hypot</code> gives the distance, as in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>.</p>
+  <p><code>clickPoint</code> does the action of the click in the current condition:</p>
+  <pre><code class="language-javascript">function clickPoint(point) {
+    if (winner || isComputersTurn()) {
+        return;
+    }
+
+    if (removing) {
+        if (board[point] === other(player) &amp;&amp; removable(other(player)).includes(point)) {
+            board[point] = null;
+            endTurn();
+        }
+        return;
+    }
+
+    if (board[point] === player &amp;&amp; toPlace[player] === 0) {
+        selected = point;
+        show();
+        return;
+    }
+
+    const from = toPlace[player] &gt; 0 ? null : selected;
+    const move = moves(player).find(function (m) {
+        return m.from === from &amp;&amp; m.to === point;
+    });
+    if (!move) {
+        return;
+    }
+    doTurn(move, player);
+    if (inMill(point, player) &amp;&amp; piecesOf(other(player)).length &gt; 0) {
+        removing = true;
+        selected = null;
+        show();
+    } else {
+        endTurn();
+    }
+}</code></pre>
+  <ol>
+    <li>After a mill, only a click on a piece that you can remove does something.</li>
+    <li>When you move, a click on one of your pieces lifts it. A click on a different piece of yours lifts that piece.</li>
+    <li>If not, is there a move from the lifted piece (or from <code>null</code>, for a new piece) to this point? The code does not examine the rules again here. If <code>moves</code> has the move, the rules permit it. If the move makes a mill, the turn continues. The code waits for the next click, which removes a piece.</li>
+  </ol>
+
+  <h2>Step 8: All the turns for the computer</h2>
+  <p>For a person, a turn with a mill is two clicks. For the computer, it is easier to see all the turn at the same time. The turn is the move <strong>and</strong> the piece that it removes. A move that makes a mill becomes one turn for each piece that it can remove:</p>
+  <pre><code class="language-javascript">function allTurns(who) {
+    const turns = [];
+    moves(who).forEach(function (move) {
+        doTurn(move, who);
+        const mill = inMill(move.to, who);
+        const targets = mill ? removable(other(who)) : [];
+        undoTurn(move, who);
+
+        if (targets.length === 0) {
+            turns.push(move);
+        }
+        targets.forEach(function (target) {
+            turns.push({ from: move.from, to: move.to, remove: target });
+        });
+    });
+    return turns;
+}</code></pre>
+
+  <h2>Step 9: The computer looks ahead</h2>
+  <p>This is the same minimax as in <a href="/tutorials/web/four-in-a-row-ai/">Four in a Row vs computer</a>. Here, <code>who</code> is the player who moves next:</p>
+  <pre><code class="language-javascript">function minimax(who, depth) {
+    if (hasLost(who)) {
+        return who === COMPUTER ? -1000 - depth : 1000 + depth;
+    }
+    if (depth === 0) {
+        return scoreBoard();
+    }
+    let best = who === COMPUTER ? -Infinity : Infinity;
+    allTurns(who).forEach(function (turn) {
+        doTurn(turn, who);
+        const score = minimax(other(who), depth - 1);
+        undoTurn(turn, who);
+        best = who === COMPUTER ? Math.max(best, score) : Math.min(best, score);
+    });
+    return best;
+}</code></pre>
+  <p>When no player has lost, <code>scoreBoard</code> estimates the score. Each piece, on the board or not on the board, has the value 10. Two pieces on a mill, with the third point empty, have the value 1, because they can become a mill in the next turn. The pieces of the human count the same, but negative.</p>
+  <p>The easy computer looks 1 turn ahead. It sees its own mills, and the piece that is most important to remove. It does not see your next mills.</p>
+  <p>The hard computer looks 3 turns ahead. These are its turn, your answer, and its answer to that. Kvarn has more possible turns than Four in a Row, up to approximately 50 when pieces can jump. For this reason, 3 is the maximum depth, if you must not wait.</p>
+  <p>Before it selects, the computer shuffles its turns:</p>
+  <pre><code class="language-javascript">const turns = allTurns(COMPUTER).sort(function () {
+    return Math.random() - 0.5;
+});</code></pre>
+  <p>Usually, <code>sort</code> uses the function to compare two items. A random answer mixes the list. It is not a perfectly fair shuffle, but it is sufficient here. Many turns have the same score, for example the first move. Without the shuffle, the computer always selects the first turn, and plays each game in the same way.</p>
+
+  <h2>Step 10: Test it</h2>
+  <ul>
+    <li>Make a mill. Make sure that you must remove a piece before the turn of the other player. Make sure that you cannot remove a piece that is in a mill.</li>
+    <li>Lift a piece. Make sure that only empty neighbors have a green dot. Then lift a different piece.</li>
+    <li>Make a player have only three pieces. Make sure that the message shows that the player can jump, and that the player can jump.</li>
+    <li>Block all the pieces of one player, so that no piece can move. Make sure that the <strong>other</strong> player wins.</li>
+    <li>Play against the two computers. Leave a mill open. Make sure that the hard computer blocks it.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>kvarn.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Kvarn&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: sans-serif;
+        max-width: 800px;
+        margin: 40px auto;
+        padding: 0 16px;
+    }
+
+    body {
+        text-align: center;
+    }
+
+    canvas {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto;
+        cursor: pointer;
+    }
+
+    #status {
+        font-size: 18px;
+        min-height: 1.5em;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Kvarn&lt;/h1&gt;
+  &lt;canvas id="gameCanvas" width="600" height="600"&gt;&lt;/canvas&gt;
+  &lt;p id="status" aria-live="polite"&gt;&lt;/p&gt;
+  &lt;button type="button" id="restart"&gt;New game&lt;/button&gt;
+  &lt;p&gt;
+    &lt;label for="mode"&gt;Play against:&lt;/label&gt;
+    &lt;select id="mode"&gt;
+      &lt;option value="pvp"&gt;A friend&lt;/option&gt;
+      &lt;option value="easy" selected&gt;The computer (easy)&lt;/option&gt;
+      &lt;option value="hard"&gt;The computer (hard)&lt;/option&gt;
+    &lt;/select&gt;
+  &lt;/p&gt;
+
+  &lt;script&gt;
+    /*
+     * Kvarn (Nine Men's Morris): each player has nine pieces. First you take
+     * turns placing them on the 24 points. Three in a line along a line on the
+     * board is a "mill", and lets you remove one of the other player's pieces.
+     * When all pieces are placed, you take turns moving a piece to a free point
+     * next to it. With only three pieces left, a player may jump anywhere.
+     * You lose with fewer than three pieces, or when you can't move.
+     *
+     * Blue can be played by the computer. Easy looks one turn ahead, hard
+     * three (minimax).
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const PIECES = 9;
+    const NAMES = { red: "Red", blue: "Blue" };
+    const COLORS = { red: "#e03030", blue: "#3050e0" };
+    const HUMAN = "red";
+    const COMPUTER = "blue";
+    const COMPUTER_DELAY = 600;   // ms before the computer moves
+
+    // The 24 points, as [column, row] on a 7 x 7 grid.
+    const POINTS = [
+        [0, 0], [3, 0], [6, 0],
+        [1, 1], [3, 1], [5, 1],
+        [2, 2], [3, 2], [4, 2],
+        [0, 3], [1, 3], [2, 3], [4, 3], [5, 3], [6, 3],
+        [2, 4], [3, 4], [4, 4],
+        [1, 5], [3, 5], [5, 5],
+        [0, 6], [3, 6], [6, 6]
+    ];
+
+    // Every line of three points. Three of your pieces on one is a mill.
+    const MILLS = [
+        [0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11],
+        [12, 13, 14], [15, 16, 17], [18, 19, 20], [21, 22, 23],
+        [0, 9, 21], [3, 10, 18], [6, 11, 15], [1, 4, 7],
+        [16, 19, 22], [8, 12, 17], [5, 13, 20], [2, 14, 23]
+    ];
+
+    // The points next to each point. The middle of a mill is next to both ends.
+    const NEIGHBORS = POINTS.map(function () {
+        return [];
+    });
+    MILLS.forEach(function ([a, b, c]) {
+        NEIGHBORS[a].push(b);
+        NEIGHBORS[b].push(a, c);
+        NEIGHBORS[c].push(b);
+    });
+
+    // --- Elements on the page ------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const statusText = document.getElementById("status");
+    const restartButton = document.getElementById("restart");
+    const modeSelect = document.getElementById("mode");
+
+    const MARGIN = 60;
+    const SPACING = (canvas.width - 2 * MARGIN) / 6;
+
+    // --- State ---------------------------------------------------------------
+
+    let board = [];        // board[point]: null, "red" or "blue"
+    let toPlace = {};      // pieces each player has left to place
+    let player = "red";    // whose turn it is
+    let selected = null;   // the point of the piece picked up to move
+    let removing = false;  // true after a mill, until a piece is removed
+    let winner = null;
+    let computerTimer = null;
+
+    // --- Rules ---------------------------------------------------------------
+
+    function other(who) {
+        return who === "red" ? "blue" : "red";
+    }
+
+    function piecesOf(who) {
+        const points = [];
+        board.forEach(function (piece, point) {
+            if (piece === who) {
+                points.push(point);
+            }
+        });
+        return points;
+    }
+
+    function inMill(point, who) {
+        return MILLS.some(function (mill) {
+            return mill.includes(point) &amp;&amp; mill.every(function (p) {
+                return board[p] === who;
+            });
+        });
+    }
+
+    // The pieces of "who" that may be removed: not those in a mill, unless
+    // every piece is in a mill.
+    function removable(who) {
+        const pieces = piecesOf(who);
+        const free = pieces.filter(function (point) {
+            return !inMill(point, who);
+        });
+        return free.length &gt; 0 ? free : pieces;
+    }
+
+    // Every move "who" can make now, as { from, to, remove }. from is null when
+    // placing a new piece. remove is filled in by allTurns.
+    function moves(who) {
+        const list = [];
+        if (toPlace[who] &gt; 0) {
+            board.forEach(function (piece, point) {
+                if (piece === null) {
+                    list.push({ from: null, to: point, remove: null });
+                }
+            });
+            return list;
+        }
+
+        const pieces = piecesOf(who);
+        const flying = pieces.length === 3;
+        pieces.forEach(function (from) {
+            const targets = flying ? POINTS.map(function (p, i) { return i; }) : NEIGHBORS[from];
+            targets.forEach(function (to) {
+                if (board[to] === null) {
+                    list.push({ from: from, to: to, remove: null });
+                }
+            });
+        });
+        return list;
+    }
+
+    // A player has lost when all pieces are placed, and there are fewer than
+    // three left or none of them can move.
+    function hasLost(who) {
+        return toPlace[who] === 0 &amp;&amp; (piecesOf(who).length &lt; 3 || moves(who).length === 0);
+    }
+
+    // --- Doing a turn --------------------------------------------------------
+
+    function doTurn(turn, who) {
+        if (turn.from === null) {
+            toPlace[who]--;
+        } else {
+            board[turn.from] = null;
+        }
+        board[turn.to] = who;
+        if (turn.remove !== null) {
+            board[turn.remove] = null;
+        }
+    }
+
+    // Exactly the opposite of doTurn, in the opposite order.
+    function undoTurn(turn, who) {
+        if (turn.remove !== null) {
+            board[turn.remove] = other(who);
+        }
+        board[turn.to] = null;
+        if (turn.from === null) {
+            toPlace[who]++;
+        } else {
+            board[turn.from] = who;
+        }
+    }
+
+    function endTurn() {
+        selected = null;
+        removing = false;
+        player = other(player);
+        if (hasLost(player)) {
+            winner = other(player);
+        }
+        show();
+        if (!winner &amp;&amp; isComputersTurn()) {
+            computerTimer = setTimeout(computerTurn, COMPUTER_DELAY);
+        }
+    }
+
+    // --- The human player ----------------------------------------------------
+
+    function clickPoint(point) {
+        if (winner || isComputersTurn()) {
+            return;
+        }
+
+        if (removing) {
+            if (board[point] === other(player) &amp;&amp; removable(other(player)).includes(point)) {
+                board[point] = null;
+                endTurn();
+            }
+            return;
+        }
+
+        if (board[point] === player &amp;&amp; toPlace[player] === 0) {
+            selected = point;  // pick up a piece, or pick another one
+            show();
+            return;
+        }
+
+        const from = toPlace[player] &gt; 0 ? null : selected;
+        const move = moves(player).find(function (m) {
+            return m.from === from &amp;&amp; m.to === point;
+        });
+        if (!move) {
+            return;
+        }
+        doTurn(move, player);
+        if (inMill(point, player) &amp;&amp; piecesOf(other(player)).length &gt; 0) {
+            removing = true;   // wait for a click on a piece to remove
+            selected = null;
+            show();
+        } else {
+            endTurn();
+        }
+    }
+
+    // --- The computer --------------------------------------------------------
+
+    function isComputersTurn() {
+        return modeSelect.value !== "pvp" &amp;&amp; player === COMPUTER;
+    }
+
+    // Every turn "who" can take: each move, and if it makes a mill, once for
+    // every piece it could remove.
+    function allTurns(who) {
+        const turns = [];
+        moves(who).forEach(function (move) {
+            doTurn(move, who);
+            const mill = inMill(move.to, who);
+            const targets = mill ? removable(other(who)) : [];
+            undoTurn(move, who);
+
+            if (targets.length === 0) {
+                turns.push(move);
+            }
+            targets.forEach(function (target) {
+                turns.push({ from: move.from, to: move.to, remove: target });
+            });
+        });
+        return turns;
+    }
+
+    // A guess at how good the board is for the computer: pieces are worth a
+    // lot, and two in a mill with the third point free a little.
+    function scoreBoard() {
+        let score = 10 * (piecesOf(COMPUTER).length + toPlace[COMPUTER]);
+        score -= 10 * (piecesOf(HUMAN).length + toPlace[HUMAN]);
+        MILLS.forEach(function (mill) {
+            const mine = mill.filter(function (p) { return board[p] === COMPUTER; }).length;
+            const theirs = mill.filter(function (p) { return board[p] === HUMAN; }).length;
+            if (mine === 2 &amp;&amp; theirs === 0) {
+                score += 1;
+            } else if (theirs === 2 &amp;&amp; mine === 0) {
+                score -= 1;
+            }
+        });
+        return score;
+    }
+
+    // How good is the board for the computer, when it is "who"'s turn?
+    function minimax(who, depth) {
+        if (hasLost(who)) {
+            return who === COMPUTER ? -1000 - depth : 1000 + depth;
+        }
+        if (depth === 0) {
+            return scoreBoard();
+        }
+        let best = who === COMPUTER ? -Infinity : Infinity;
+        allTurns(who).forEach(function (turn) {
+            doTurn(turn, who);
+            const score = minimax(other(who), depth - 1);
+            undoTurn(turn, who);
+            best = who === COMPUTER ? Math.max(best, score) : Math.min(best, score);
+        });
+        return best;
+    }
+
+    function computerTurn() {
+        const depth = modeSelect.value === "easy" ? 1 : 3;
+
+        // Shuffle the turns, so the computer doesn't play the same way every
+        // time when several turns are just as good.
+        const turns = allTurns(COMPUTER).sort(function () {
+            return Math.random() - 0.5;
+        });
+
+        let best = null;
+        let bestScore = -Infinity;
+        turns.forEach(function (turn) {
+            doTurn(turn, COMPUTER);
+            const score = minimax(HUMAN, depth - 1);
+            undoTurn(turn, COMPUTER);
+            if (score &gt; bestScore) {
+                bestScore = score;
+                best = turn;
+            }
+        });
+
+        doTurn(best, COMPUTER);
+        endTurn();
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    function pixel(point) {
+        return {
+            x: MARGIN + POINTS[point][0] * SPACING,
+            y: MARGIN + POINTS[point][1] * SPACING
+        };
+    }
+
+    function circle(point, radius) {
+        const p = pixel(point);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    }
+
+    function draw() {
+        ctx.fillStyle = "#f4e3c1";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // The lines: one from the first to the last point of every mill.
+        ctx.strokeStyle = "#333333";
+        ctx.lineWidth = 4;
+        MILLS.forEach(function (mill) {
+            const start = pixel(mill[0]);
+            const end = pixel(mill[2]);
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+        });
+
+        // Where the selected piece can go.
+        const targets = selected === null ? [] : moves(player).filter(function (m) {
+            return m.from === selected;
+        }).map(function (m) {
+            return m.to;
+        });
+
+        board.forEach(function (piece, point) {
+            if (piece) {
+                circle(point, 22);
+                ctx.fillStyle = COLORS[piece];
+                ctx.fill();
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            } else {
+                circle(point, targets.includes(point) ? 10 : 7);
+                ctx.fillStyle = targets.includes(point) ? "limegreen" : "#333333";
+                ctx.fill();
+            }
+        });
+
+        // Rings around the piece picked up, or the pieces that can be removed.
+        let rings = [];
+        if (selected !== null) {
+            rings = [selected];
+        } else if (removing) {
+            rings = removable(other(player));
+        }
+        rings.forEach(function (point) {
+            circle(point, 28);
+            ctx.strokeStyle = "gold";
+            ctx.lineWidth = 4;
+            ctx.stroke();
+        });
+    }
+
+    function show() {
+        const name = NAMES[player];
+        if (winner) {
+            statusText.textContent = NAMES[winner] + " wins!";
+        } else if (isComputersTurn()) {
+            statusText.textContent = name + " is thinking...";
+        } else if (removing) {
+            statusText.textContent = name + ": a mill! Remove one of " + NAMES[other(player)] + "'s pieces.";
+        } else if (toPlace[player] &gt; 0) {
+            statusText.textContent = name + ": place a piece (" + toPlace[player] + " left).";
+        } else if (piecesOf(player).length === 3) {
+            statusText.textContent = name + ": move a piece. With three left, it can jump anywhere.";
+        } else {
+            statusText.textContent = name + ": move a piece to a free point next to it.";
+        }
+        draw();
+    }
+
+    // --- Starting ------------------------------------------------------------
+
+    function newGame() {
+        clearTimeout(computerTimer);
+        board = POINTS.map(function () {
+            return null;
+        });
+        toPlace = { red: PIECES, blue: PIECES };
+        player = "red";
+        selected = null;
+        removing = false;
+        winner = null;
+        show();
+    }
+
+    // --- Connect the page ----------------------------------------------------
+
+    // The canvas can be shown smaller than its real size on a small screen.
+    // Convert from position on the screen to position in the canvas.
+    canvas.addEventListener("click", function (event) {
+        const box = canvas.getBoundingClientRect();
+        const x = (event.clientX - box.left) * (canvas.width / box.width);
+        const y = (event.clientY - box.top) * (canvas.height / box.height);
+
+        // The points are far apart, so at most one is this close to the click.
+        POINTS.forEach(function (p, point) {
+            const center = pixel(point);
+            if (Math.hypot(x - center.x, y - center.y) &lt; 30) {
+                clickPoint(point);
+            }
+        });
+    });
+
+    restartButton.addEventListener("click", newGame);
+    modeSelect.addEventListener("change", newGame);
+
+    newGame();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Next to the board, show the pieces that each player has not put on the board, as small circles.</li>
+    <li>Add an Undo button. You have <code>undoTurn</code>, so keep a list of the turns.</li>
+    <li>In many rules, the game is a draw if no player makes a mill in 50 moves. Add that rule.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

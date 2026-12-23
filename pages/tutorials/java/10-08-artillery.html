@@ -1,0 +1,845 @@
+---
+layout: default
+title: "Artillery"
+permalink: /tutorials/java/artillery/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "artillery", "projectile", "gravity", "wind", "angle", "power", "cos", "sin", "toRadians", "turns", "JSlider", "ChangeListener", "key repeat", "hills", "random landscape", "smoke", "screen shake", "Arcade.java"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Artillery</h1>
+<p>Two tanks shoot at each other, one turn at a time. Set the angle and the power, look at the wind, and fire. After four hits, the other tank is out.</p>
+  <p>The game looks like a cartoon computer game from about the year 2000. It has colorful landscapes, letters with a thick outline, fireballs and smoke. Sliders and a Fire button under the canvas do the same work as the keys. The game uses the arcade kit from <a href="/tutorials/java/rock-blaster/">Rock Blaster</a>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/artillery/menu.webp" alt="The menu of Artillery" width="345" height="337" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/artillery/game.webp" alt="Artillery running" width="345" height="337" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>artillery</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/Artillery.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/rock-blaster/"><code>Arcade.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res Artillery</code></pre>
+
+  <h2>Step 2: The tanks</h2>
+  <p>This class is a tank:</p>
+<pre><code class="language-java">static final class Tank {
+    final double x, y = GROUND_Y;
+    final String color, dark;
+    final int direction;
+    int health = 100, angle = 45, power = 50;
+
+    Tank(double x, String color, String dark, int direction) {
+        this.x = x;
+        this.color = color;
+        this.dark = dark;
+        this.direction = direction;
+    }
+}</code></pre>
+  <p>Each tank keeps its own angle and power. The <code>direction</code> is 1 for the left tank, which shoots to the right, and -1 for the right tank. This class is the shell in the air:</p>
+<pre><code class="language-java">static final class Shell {
+    double x, y, dx, dy;
+    final Tank target;
+
+    Shell(double x, double y, double dx, double dy, Tank target) {
+        this.x = x;
+        this.y = y;
+        this.dx = dx;
+        this.dy = dy;
+        this.target = target;
+    }
+}</code></pre>
+
+  <h2>Step 3: Fire</h2>
+  <p>This method fires a shell:</p>
+<pre><code class="language-java">private void fire() {
+    if (!screen.equals("playing") || shell != null) return;
+    Tank t = tanks.get(player);
+    double radians = Math.toRadians(t.angle), speed = t.power * POWER_SCALE;
+    shell = new Shell(t.x, t.y - 10, Math.cos(radians) * speed * t.direction, -Math.sin(radians) * speed, tanks.get(1 - player));
+    bang(250, 0.4);                                         // the shot
+    tone(1400, 500, 1.4, Sound.Wave.SINE, 0.05, 0.2);       // the shell whistles as it flies
+}</code></pre>
+  <p>The angle is in degrees from 0, flat, to 90, straight up. <code>Math.toRadians</code> changes it to radians for <code>cos</code> and <code>sin</code>. The speed in x is <code>cos</code> of the angle, and the speed in y is <code>sin</code>. The y of the canvas goes down. For this reason, the speed up is negative.</p>
+
+  <h2>Step 4: The flight</h2>
+  <p>This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    // Space held: the power goes up and down, until you let go.
+    if (chargingPower &amp;&amp; shell == null) {
+        int power = tanks.get(player).power;
+        if (power &gt;= 100) powerGoingUp = false;
+        else if (power &lt;= 10) powerGoingUp = true;
+        setPower(power + (powerGoingUp ? 1 : -1));
+    }
+    if (shell == null) return;
+    shell.dy += GRAVITY;
+    shell.dx += wind * 0.01;
+    shell.x += shell.dx;
+    shell.y += shell.dy;
+    if (steps % 2 == 0) smoke.add(new double[]{shell.x, shell.y, 4, 0.6});
+    boolean landed = shell.y &gt;= GROUND_Y;
+    boolean landedOnTank = landed &amp;&amp; Math.abs(shell.x - shell.target.x) &lt; 16;
+    if (hitsTank(shell.x, shell.y, shell.target) || landedOnTank) {
+        explode(shell.x, Math.min(shell.y, GROUND_Y), shell.target);
+        shell.target.health -= DAMAGE;
+        if (shell.target.health &lt;= 0) {
+            winner = player;
+            shell = null;
+            screen = "gameOver";
+            double[] notes = {523, 659, 784, 1047};
+            for (int i = 0; i &lt; 4; i++) tone(notes[i], notes[i], i == 3 ? 0.6 : 0.15, Sound.Wave.TRIANGLE, 0.25, 0.5 + i * 0.15);
+            return;
+        }
+        endTurn();
+    } else if (landed || shell.x &lt; 0 || shell.x &gt; w) {
+        if (landed) explode(shell.x, GROUND_Y, null);
+        endTurn();   // missed
+    }
+}</code></pre>
+  <ul>
+    <li>Gravity adds 0.5 to the speed down in each step. For this reason, the shell flies in a curve.</li>
+    <li>The wind adds a small speed to the side in each step.</li>
+    <li>A hit on the other tank takes 25 health. When the health is 0, the game is over.</li>
+    <li>A shell that lands on the ground or goes off the side is a miss.</li>
+  </ul>
+  <p>While you hold the space bar, the power goes up to 100 and down to 10 again. This method ends a turn:</p>
+<pre><code class="language-java">private void endTurn() {
+    shell = null;
+    shots++;
+    if (shots % 2 == 0) wind = randomWind();   // the wind changes every second shot
+    player = 1 - player;
+    showSettings();
+}</code></pre>
+  <p>The wind changes after each second shot. For this reason, the two players have the same wind for one shot each.</p>
+
+  <h2>Step 5: The keys</h2>
+  <p>This method receives the keys:</p>
+<pre><code class="language-java">@Override protected void onKey(int code, boolean down) {
+    // The angle keys repeat while held: one degree for each repeat.
+    if (down &amp;&amp; screen.equals("playing") &amp;&amp; (code == KeyEvent.VK_LEFT || code == KeyEvent.VK_RIGHT)) {
+        setAngle(tanks.get(player).angle + (code == KeyEvent.VK_LEFT ? -1 : 1));
+    }
+    if (!down &amp;&amp; code == KeyEvent.VK_SPACE &amp;&amp; chargingPower) {
+        chargingPower = false;
+        fire();
+    }
+    super.onKey(code, down);
+}</code></pre>
+  <p>The angle keys change the angle by one degree at each repeat of the key. For this reason, the method looks at all the key pushes, also the repeats. A release of the space bar fires. Then the method calls <code>super.onKey</code>, which sends the first push to <code>press</code>.</p>
+
+  <h2>Step 6: The sliders</h2>
+  <p>This method makes the window:</p>
+<pre><code class="language-java">// The canvas, and under it the sliders and the Fire button, as on the web page.
+private void open() {
+    JFrame frame = Ui.frame("Artillery");
+    frame.setSize(880, 860);
+    Ui.Page page = Ui.page();
+    page.card().add(Ui.title("Artillery"));
+    page.card().add(this);
+    page.card().add(Ui.gap(10));
+    angleSlider = new JSlider(0, 90, 45);
+    powerSlider = new JSlider(10, 100, 50);
+    angleText = Ui.label("45°", 15, Ui.TEXT, true);
+    powerText = Ui.label("50", 15, Ui.TEXT, true);
+    for (JSlider s : new JSlider[]{angleSlider, powerSlider}) {
+        s.setOpaque(false);
+        s.setFocusable(false);
+    }
+    angleSlider.addChangeListener(e -&gt; { if (!updating &amp;&amp; !tanks.isEmpty()) setAngle(angleSlider.getValue()); });
+    powerSlider.addChangeListener(e -&gt; { if (!updating &amp;&amp; !tanks.isEmpty()) setPower(powerSlider.getValue()); });
+    Ui.Button fireButton = Ui.button("Fire!", Ui.Style.DANGER, () -&gt; {
+        fire();
+        requestFocusInWindow();
+    });
+    fireButton.setFocusable(false);
+    page.card().add(Ui.inline(10, Ui.label("Angle", 15, Ui.TEXT, false), angleSlider, angleText,
+        Ui.label("Power", 15, Ui.TEXT, false), powerSlider, powerText, fireButton));
+    page.card().add(Ui.gap(8));
+    page.card().add(Ui.text("← → angle  ·  hold Space for power, let go to fire  ·  Enter fire  ·  P pause  ·  Esc menu  ·  M sound", 14, Ui.MUTED));
+    Ui.show(frame, page.root());
+    startLoop();
+    SwingUtilities.invokeLater(this::requestFocusInWindow);
+}</code></pre>
+  <p>The sliders cannot have the focus. For this reason, the keys always go to the canvas. A <code>ChangeListener</code> sets the angle or the power when you move a slider. This method shows the settings of the tank whose turn it is:</p>
+<pre><code class="language-java">// The sliders show the angle and the power of the tank whose turn it is.
+private void showSettings() {
+    if (angleSlider == null || tanks.isEmpty()) return;
+    Tank t = tanks.get(player);
+    updating = true;
+    angleSlider.setValue(t.angle);
+    powerSlider.setValue(t.power);
+    updating = false;
+    angleText.setText(t.angle + "°");
+    powerText.setText(String.valueOf(t.power));
+}</code></pre>
+  <p>When the code sets a slider, the slider also calls its listener. The flag <code>updating</code> stops that loop.</p>
+
+  <h2>Step 7: The landscape</h2>
+  <p>This method makes the hills:</p>
+{% raw %}<pre><code class="language-java">// Three rows of hills, each a line of 41 random points.
+private void makeHills() {
+    hills.clear();
+    double[][] settings = {{300, 0.4}, {250, 0.5}, {200, 0.6}};
+    for (double[] s : settings) {
+        double[][] points = new double[41][];
+        for (int i = 0; i &lt;= 40; i++) points[i] = new double[]{i / 40.0 * w, h - s[0] - random.nextDouble() * s[0] * s[1]};
+        hills.add(points);
+    }
+}</code></pre>{% endraw %}
+  <p>Each row of hills is a line of 41 points at random heights. The rows at the back are higher and paler. Each game also selects a random landscape, with its own sky, light and colors. This method makes an explosion:</p>
+<pre><code class="language-java">private void explode(double x, double y, Tank hitTank) {
+    blasts.add(new double[]{x, y, 0});
+    for (int i = 0; i &lt; 18; i++) dirt.add(new double[]{x, y, (random.nextDouble() - 0.5) * 6, -2 - random.nextDouble() * 5, 1});
+    for (int i = 0; i &lt; 6; i++) smoke.add(new double[]{x + (random.nextDouble() - 0.5) * 30, y - random.nextDouble() * 20, 10 + random.nextDouble() * 10, 1});
+    bang(hitTank != null ? 500 : 800, hitTank != null ? 1 : 0.5);
+    if (hitTank != null) {
+        shake = 20;
+        tone(900, 600, 0.3, Sound.Wave.TRIANGLE, 0.15);   // clang
+        pops.add(new double[]{hitTank.x, hitTank.y - 50, 60});
+    }
+}</code></pre>
+  <p>An explosion adds a fireball, dirt that flies and falls, and smoke that goes up with the wind. A hit also shakes the picture for 20 steps.</p>
+
+  <h2>Step 8: Test the app</h2>
+  <ul>
+    <li>Set the angle to 45 and the power to 50 with the sliders. Click Fire. Make sure that the shell flies in a curve.</li>
+    <li>Hold the space bar. Make sure that the power goes up and down, and that the tank fires when you release the key.</li>
+    <li>Hit the other tank. Make sure that the picture shakes and the health goes down by 25.</li>
+    <li>Fire two shots. Make sure that the wind changes after the second shot.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/Artillery.java</strong></p>
+{% raw %}<pre><code class="language-java">// Artillery: two tanks take turns shooting at each other. Set the angle and the
+// power, mind the wind, and fire. Four hits and the other tank is out.
+//
+//   Arrow left/right   change the angle
+//   Space              hold to change the power, let go to fire
+//   Enter              fire
+//   P / Esc            pause / menu
+//   M                  sound on / off
+//
+// The sliders and the Fire button under the canvas do the same thing. It looks
+// like a cartoon computer game from around the year 2000: colorful
+// landscapes, chunky outlined letters, fireballs and smoke.
+
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.*;
+
+public class Artillery extends Arcade {
+    static final double GROUND_Y = 500;     // the ground; the tanks stand on it
+    static final double GRAVITY = 0.5;      // added to the shell's downward speed every step
+    static final double POWER_SCALE = 0.2;  // slider power 50 -&gt; speed 10
+    static final int DAMAGE = 25;           // health lost per hit
+    static final String FONT = "sans-serif";
+    static final List&lt;String&gt; MENU_ITEMS = List.of("Start", "Controls");
+
+    record Landscape(String name, String[] sky, String light, boolean stars, boolean clouds, String[] hills, String grass, String earth) {}
+
+    static final List&lt;Landscape&gt; LANDSCAPES = List.of(
+        new Landscape("night", new String[]{"#0b1633", "#2c4a7a"}, "moon", true, false, new String[]{"#2c3e5c", "#24344d", "#1d2a3e"}, "#3f7d4f", "#3b2f2a"),
+        new Landscape("sunset", new String[]{"#5a2a6e", "#ff9a5a"}, "sun", false, false, new String[]{"#a0587a", "#7d3f63", "#5a2d4a"}, "#7a8f3a", "#5c3a2a"),
+        new Landscape("day", new String[]{"#3a8fe0", "#cfeeff"}, "sun", false, true, new String[]{"#9cc7a4", "#6fae7c", "#4f9460"}, "#5fbf4a", "#8a5a32"));
+
+    static final class Tank {
+        final double x, y = GROUND_Y;
+        final String color, dark;
+        final int direction;
+        int health = 100, angle = 45, power = 50;
+
+        Tank(double x, String color, String dark, int direction) {
+            this.x = x;
+            this.color = color;
+            this.dark = dark;
+            this.direction = direction;
+        }
+    }
+
+    static final class Shell {
+        double x, y, dx, dy;
+        final Tank target;
+
+        Shell(double x, double y, double dx, double dy, Tank target) {
+            this.x = x;
+            this.y = y;
+            this.dx = dx;
+            this.dy = dy;
+            this.target = target;
+        }
+    }
+
+    private String screen = "menu";   // menu, controls, playing, paused, gameOver
+    private int menuIndex = 0, player = 0, shots = 0, winner = 0, shake = 0;
+    private boolean gameStarted = false, chargingPower = false, powerGoingUp = true, updating = false;
+    private final List&lt;Tank&gt; tanks = new ArrayList&lt;&gt;();
+    private Shell shell = null;
+    private double wind = 0;
+    private Landscape landscape = LANDSCAPES.get(0);
+    private final List&lt;double[][]&gt; hills = new ArrayList&lt;&gt;();
+    private final List&lt;double[]&gt; smoke = new ArrayList&lt;&gt;();   // x, y, size, life
+    private final List&lt;double[]&gt; blasts = new ArrayList&lt;&gt;();  // x, y, time
+    private final List&lt;double[]&gt; dirt = new ArrayList&lt;&gt;();    // x, y, dx, dy, life
+    private final List&lt;double[]&gt; pops = new ArrayList&lt;&gt;();    // x, y, time
+    private final double[][] stars = new double[60][];
+    private JSlider angleSlider, powerSlider;
+    private JLabel angleText, powerText;
+
+    public Artillery() {
+        super(800, 600, 0, 1);
+        for (int i = 0; i &lt; stars.length; i++) stars[i] = new double[]{random.nextDouble() * 800, random.nextDouble() * 300, random.nextDouble() &lt; 0.2 ? 2 : 1};
+        makeHills();
+    }
+
+    private double randomWind() { return random.nextDouble() * 3 - 1.5; }
+
+    // Three rows of hills, each a line of 41 random points.
+    private void makeHills() {
+        hills.clear();
+        double[][] settings = {{300, 0.4}, {250, 0.5}, {200, 0.6}};
+        for (double[] s : settings) {
+            double[][] points = new double[41][];
+            for (int i = 0; i &lt;= 40; i++) points[i] = new double[]{i / 40.0 * w, h - s[0] - random.nextDouble() * s[0] * s[1]};
+            hills.add(points);
+        }
+    }
+
+    private void newGame() {
+        tanks.clear();
+        tanks.add(new Tank(100, "#4caf50", "#1f6b2a", 1));
+        tanks.add(new Tank(700, "#4a8be0", "#1d4f9a", -1));
+        player = 0;
+        shell = null;
+        shots = 0;
+        wind = randomWind();
+        landscape = LANDSCAPES.get(random.nextInt(LANDSCAPES.size()));
+        makeHills();
+        smoke.clear();
+        blasts.clear();
+        dirt.clear();
+        pops.clear();
+        gameStarted = true;
+        screen = "playing";
+        showSettings();
+    }
+
+    // The sliders show the angle and the power of the tank whose turn it is.
+    private void showSettings() {
+        if (angleSlider == null || tanks.isEmpty()) return;
+        Tank t = tanks.get(player);
+        updating = true;
+        angleSlider.setValue(t.angle);
+        powerSlider.setValue(t.power);
+        updating = false;
+        angleText.setText(t.angle + "°");
+        powerText.setText(String.valueOf(t.power));
+    }
+
+    private void setAngle(int angle) {
+        tanks.get(player).angle = Math.min(90, Math.max(0, angle));
+        showSettings();
+    }
+
+    private void setPower(int power) {
+        tanks.get(player).power = Math.min(100, Math.max(10, power));
+        showSettings();
+    }
+
+    private void explode(double x, double y, Tank hitTank) {
+        blasts.add(new double[]{x, y, 0});
+        for (int i = 0; i &lt; 18; i++) dirt.add(new double[]{x, y, (random.nextDouble() - 0.5) * 6, -2 - random.nextDouble() * 5, 1});
+        for (int i = 0; i &lt; 6; i++) smoke.add(new double[]{x + (random.nextDouble() - 0.5) * 30, y - random.nextDouble() * 20, 10 + random.nextDouble() * 10, 1});
+        bang(hitTank != null ? 500 : 800, hitTank != null ? 1 : 0.5);
+        if (hitTank != null) {
+            shake = 20;
+            tone(900, 600, 0.3, Sound.Wave.TRIANGLE, 0.15);   // clang
+            pops.add(new double[]{hitTank.x, hitTank.y - 50, 60});
+        }
+    }
+
+    private void moveEffects() {
+        for (double[] p : smoke) {
+            p[1] -= 0.4;
+            p[0] += wind * 0.3;
+            p[2] += 0.3;
+            p[3] -= 0.012;
+        }
+        smoke.removeIf(p -&gt; p[3] &lt;= 0);
+        for (double[] b : blasts) b[2]++;
+        blasts.removeIf(b -&gt; b[2] &gt;= 30);
+        for (double[] d : dirt) {
+            d[0] += d[2];
+            d[1] += d[3];
+            d[3] += 0.25;
+            d[4] -= 0.02;
+        }
+        dirt.removeIf(d -&gt; d[4] &lt;= 0 || d[1] &gt;= GROUND_Y + 10);
+        for (double[] p : pops) {
+            p[2]--;
+            p[1] -= 0.5;
+        }
+        pops.removeIf(p -&gt; p[2] &lt;= 0);
+        if (shake &gt; 0) shake--;
+    }
+
+    private void fire() {
+        if (!screen.equals("playing") || shell != null) return;
+        Tank t = tanks.get(player);
+        double radians = Math.toRadians(t.angle), speed = t.power * POWER_SCALE;
+        shell = new Shell(t.x, t.y - 10, Math.cos(radians) * speed * t.direction, -Math.sin(radians) * speed, tanks.get(1 - player));
+        bang(250, 0.4);                                         // the shot
+        tone(1400, 500, 1.4, Sound.Wave.SINE, 0.05, 0.2);       // the shell whistles as it flies
+    }
+
+    private static boolean hitsTank(double x, double y, Tank t) { return Math.abs(x - t.x) &lt; 14 &amp;&amp; y &gt; t.y - 14 &amp;&amp; y &lt; t.y + 4; }
+
+    private void endTurn() {
+        shell = null;
+        shots++;
+        if (shots % 2 == 0) wind = randomWind();   // the wind changes every second shot
+        player = 1 - player;
+        showSettings();
+    }
+
+    private void update() {
+        // Space held: the power goes up and down, until you let go.
+        if (chargingPower &amp;&amp; shell == null) {
+            int power = tanks.get(player).power;
+            if (power &gt;= 100) powerGoingUp = false;
+            else if (power &lt;= 10) powerGoingUp = true;
+            setPower(power + (powerGoingUp ? 1 : -1));
+        }
+        if (shell == null) return;
+        shell.dy += GRAVITY;
+        shell.dx += wind * 0.01;
+        shell.x += shell.dx;
+        shell.y += shell.dy;
+        if (steps % 2 == 0) smoke.add(new double[]{shell.x, shell.y, 4, 0.6});
+        boolean landed = shell.y &gt;= GROUND_Y;
+        boolean landedOnTank = landed &amp;&amp; Math.abs(shell.x - shell.target.x) &lt; 16;
+        if (hitsTank(shell.x, shell.y, shell.target) || landedOnTank) {
+            explode(shell.x, Math.min(shell.y, GROUND_Y), shell.target);
+            shell.target.health -= DAMAGE;
+            if (shell.target.health &lt;= 0) {
+                winner = player;
+                shell = null;
+                screen = "gameOver";
+                double[] notes = {523, 659, 784, 1047};
+                for (int i = 0; i &lt; 4; i++) tone(notes[i], notes[i], i == 3 ? 0.6 : 0.15, Sound.Wave.TRIANGLE, 0.25, 0.5 + i * 0.15);
+                return;
+            }
+            endTurn();
+        } else if (landed || shell.x &lt; 0 || shell.x &gt; w) {
+            if (landed) explode(shell.x, GROUND_Y, null);
+            endTurn();   // missed
+        }
+    }
+
+    @Override protected void step() {
+        if (screen.equals("playing")) update();
+        if (!screen.equals("paused")) moveEffects();
+    }
+
+    @Override protected void press(int key) {
+        switch (screen) {
+            case "menu" -&gt; {
+                menuIndex = menuMove(key, menuIndex, MENU_ITEMS.size());
+                if (key == KeyEvent.VK_ENTER) {
+                    if (menuIndex == 0) newGame();
+                    else screen = "controls";
+                } else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+            }
+            case "controls" -&gt; { if (key == KeyEvent.VK_ESCAPE) screen = "menu"; }
+            case "playing" -&gt; {
+                if (key == KeyEvent.VK_SPACE) chargingPower = true;
+                else if (key == KeyEvent.VK_ENTER) fire();
+                else if (key == KeyEvent.VK_P) screen = "paused";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "paused" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "playing";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "gameOver" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame();
+                else if (key == KeyEvent.VK_ESCAPE) {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+            }
+            default -&gt; { }
+        }
+    }
+
+    @Override protected void onKey(int code, boolean down) {
+        // The angle keys repeat while held: one degree for each repeat.
+        if (down &amp;&amp; screen.equals("playing") &amp;&amp; (code == KeyEvent.VK_LEFT || code == KeyEvent.VK_RIGHT)) {
+            setAngle(tanks.get(player).angle + (code == KeyEvent.VK_LEFT ? -1 : 1));
+        }
+        if (!down &amp;&amp; code == KeyEvent.VK_SPACE &amp;&amp; chargingPower) {
+            chargingPower = false;
+            fire();
+        }
+        super.onKey(code, down);
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    // Chunky cartoon letters: a dark outline, a drop shadow, and a fill.
+    private void cartoon(Ctx ctx, String text, double x, double y, int size, Object color) {
+        ctx.font("bold italic " + size + "px " + FONT);
+        ctx.textAlign("center");
+        ctx.lineJoin("round");
+        ctx.lineWidth(Math.max(3, size / 7.0));
+        ctx.fillStyle("rgba(0, 0, 0, 0.35)");
+        ctx.fillText(text, x + size / 14.0, y + size / 14.0);
+        ctx.strokeStyle("#16233d");
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle(color == null ? "white" : color);
+        ctx.fillText(text, x, y);
+    }
+
+    private void panel(Ctx ctx, double x, double y, double width, double height, String top, String bottom) {
+        Ctx.Gradient fill = ctx.createLinearGradient(0, y, 0, y + height);
+        fill.addColorStop(0, top);
+        fill.addColorStop(1, bottom);
+        ctx.fillStyle(fill);
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, height, height / 2);
+        ctx.fill();
+        ctx.strokeStyle("#16233d");
+        ctx.lineWidth(2);
+        ctx.stroke();
+        ctx.fillStyle("rgba(255, 255, 255, 0.35)");
+        ctx.beginPath();
+        ctx.roundRect(x + 4, y + 2, width - 8, height / 2 - 2, height / 4);
+        ctx.fill();
+    }
+
+    private void light(Ctx ctx, double x, double y, double radius, String color, String fade) {
+        Ctx.Gradient glow = ctx.createRadialGradient(x, y, radius * 0.6, x, y, radius * 2.5);
+        glow.addColorStop(0, color);
+        glow.addColorStop(1, fade);
+        ctx.fillStyle(glow);
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle(color);
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    private void land(Ctx ctx) {
+        Ctx.Gradient sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+        sky.addColorStop(0, landscape.sky()[0]);
+        sky.addColorStop(1, landscape.sky()[1]);
+        ctx.fillStyle(sky);
+        ctx.fillRect(0, 0, w, h);
+        if (landscape.stars()) {
+            for (int i = 0; i &lt; stars.length; i++) {
+                ctx.fillStyle("rgba(255, 255, 255, " + (0.5 + 0.5 * Math.sin(steps / 20.0 + i)) + ")");
+                ctx.fillRect(stars[i][0], stars[i][1], stars[i][2], stars[i][2]);
+            }
+        }
+        if (landscape.light().equals("moon")) light(ctx, 620, 110, 32, "#f4f1d8", "rgba(244, 241, 216, 0)");
+        else if (landscape.name().equals("sunset")) light(ctx, 560, 260, 60, "#ffd27a", "rgba(255, 150, 80, 0)");
+        else light(ctx, 640, 90, 36, "#fff3b0", "rgba(255, 240, 150, 0)");
+        if (landscape.clouds()) {
+            for (double[] c : new double[][]{{120, 80, 1}, {330, 120, 0.7}, {520, 60, 0.85}}) {
+                double x = (c[0] + steps * 0.1 * c[2]) % (w + 160) - 80;
+                ctx.fillStyle("rgba(255, 255, 255, 0.9)");
+                for (double[] p : new double[][]{{0, 0, 26}, {28, -10, 32}, {58, 0, 24}, {28, 8, 24}}) {
+                    ctx.beginPath();
+                    ctx.arc(x + p[0] * c[2], c[1] + p[1] * c[2], p[2] * c[2], 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+        for (int i = 0; i &lt; hills.size(); i++) {
+            double[][] points = hills.get(i);
+            ctx.beginPath();
+            ctx.moveTo(0, h);
+            for (double[] p : points) ctx.lineTo(p[0], p[1]);
+            ctx.lineTo(w, h);
+            ctx.closePath();
+            ctx.fillStyle(landscape.hills()[i]);
+            ctx.fill();
+            ctx.beginPath();
+            for (int k = 0; k &lt; points.length; k++) {
+                if (k == 0) ctx.moveTo(points[k][0], points[k][1]);
+                else ctx.lineTo(points[k][0], points[k][1]);
+            }
+            ctx.strokeStyle("rgba(255, 255, 255, 0.18)");
+            ctx.lineWidth(2);
+            ctx.stroke();
+        }
+        ctx.fillStyle(landscape.earth());
+        ctx.fillRect(0, GROUND_Y, w, h - GROUND_Y);
+        // Small stones in the earth.
+        ctx.fillStyle("rgba(0, 0, 0, 0.2)");
+        for (int i = 0; i &lt; 60; i++) ctx.fillRect((i * 137) % w, GROUND_Y + 14 + (i * 53) % (h - GROUND_Y - 18), 4, 3);
+        ctx.fillStyle(landscape.grass());
+        ctx.fillRect(0, GROUND_Y, w, 8);
+        ctx.fillStyle("rgba(255, 255, 255, 0.25)");
+        ctx.fillRect(0, GROUND_Y, w, 2);
+    }
+
+    private void tank(Ctx ctx, Tank t, boolean active) {
+        double x = t.x, y = t.y, radians = Math.toRadians(t.angle);
+        // The barrel: an outline, then the color over it.
+        ctx.strokeStyle("#16233d");
+        ctx.lineCap("round");
+        ctx.beginPath();
+        ctx.moveTo(x, y - 16);
+        ctx.lineTo(x + Math.cos(radians) * 30 * t.direction, y - 16 - Math.sin(radians) * 30);
+        ctx.lineWidth(8);
+        ctx.stroke();
+        ctx.strokeStyle(t.color);
+        ctx.lineWidth(4);
+        ctx.stroke();
+        ctx.lineCap("butt");
+        ctx.strokeStyle("#16233d");
+        ctx.lineWidth(2);
+        Ctx.Gradient shine = ctx.createLinearGradient(0, y - 26, 0, y - 10);
+        shine.addColorStop(0, "white");
+        shine.addColorStop(0.3, t.color);
+        shine.addColorStop(1, t.dark);
+        ctx.fillStyle(shine);
+        ctx.beginPath();
+        ctx.arc(x, y - 14, 9, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x - 18, y - 14);
+        ctx.lineTo(x + 18, y - 14);
+        ctx.lineTo(x + 15, y - 7);
+        ctx.lineTo(x - 15, y - 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle("#2d2d33");
+        ctx.beginPath();
+        ctx.roundRect(x - 17, y - 8, 34, 9, 4.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle("#8a8f99");
+        for (double dx : new double[]{-10, 0, 10}) {
+            ctx.beginPath();
+            ctx.arc(x + dx, y - 3.5, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        if (active) {
+            // A yellow arrow that bobs over the tank whose turn it is.
+            double bob = Math.sin(steps / 8.0) * 4;
+            ctx.fillStyle("#ffd23f");
+            ctx.beginPath();
+            ctx.moveTo(x, y - 34 + bob);
+            ctx.lineTo(x - 9, y - 46 + bob);
+            ctx.lineTo(x + 9, y - 46 + bob);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
+    }
+
+    private void playerPanel(Ctx ctx, Tank t, int index, double x) {
+        if (index == player &amp;&amp; screen.equals("playing")) {
+            ctx.strokeStyle("#ffd23f");
+            ctx.lineWidth(4);
+            ctx.beginPath();
+            ctx.roundRect(x - 3, 11, 206, 50, 25);
+            ctx.stroke();
+        }
+        panel(ctx, x, 14, 200, 44, t.color, t.dark);
+        ctx.font("bold italic 15px " + FONT);
+        ctx.textAlign("left");
+        ctx.fillStyle("white");
+        ctx.fillText("PLAYER " + (index + 1), x + 16, 33);
+        ctx.fillStyle("rgba(0, 0, 0, 0.4)");
+        ctx.fillRect(x + 16, 39, 168, 9);
+        ctx.fillStyle(t.health &gt; 50 ? "#7dff6a" : t.health &gt; 25 ? "#ffd23f" : "#ff5a4a");
+        ctx.fillRect(x + 16, 39, 168 * t.health / 100.0, 9);
+        ctx.strokeStyle("#16233d");
+        ctx.lineWidth(1.5);
+        ctx.strokeRect(x + 16, 39, 168, 9);
+    }
+
+    private void windPanel(Ctx ctx) {
+        double cx = w / 2;
+        panel(ctx, cx - 90, 14, 180, 44, "#f2f6ff", "#b8c7e0");
+        ctx.font("bold italic 13px " + FONT);
+        ctx.textAlign("center");
+        ctx.fillStyle("#16233d");
+        ctx.fillText("WIND " + String.format("%.2f", Math.abs(wind)), cx, 31);
+        double length = 10 + Math.abs(wind) * 40;
+        int direction = wind &lt; 0 ? -1 : 1;
+        ctx.strokeStyle("#16233d");
+        ctx.lineWidth(3);
+        ctx.beginPath();
+        ctx.moveTo(cx - direction * length / 2, 45);
+        ctx.lineTo(cx + direction * length / 2, 45);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx + direction * (length / 2 + 8), 45);
+        ctx.lineTo(cx + direction * length / 2, 40);
+        ctx.lineTo(cx + direction * length / 2, 50);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    private void effects(Ctx ctx) {
+        for (double[] p : smoke) {
+            ctx.fillStyle("rgba(200, 200, 200, " + Math.max(0, p[3] * 0.5) + ")");
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], p[2], 0, Math.PI * 2);
+            ctx.fill();
+        }
+        for (double[] b : blasts) {
+            double radius = 10 + b[2] * 1.6, a = 1 - b[2] / 30;
+            Ctx.Gradient fire = ctx.createRadialGradient(b[0], b[1], 0, b[0], b[1], radius);
+            fire.addColorStop(0, "rgba(255, 255, 220, " + a + ")");
+            fire.addColorStop(0.4, "rgba(255, 190, 60, " + a + ")");
+            fire.addColorStop(1, "rgba(220, 60, 20, 0)");
+            ctx.fillStyle(fire);
+            ctx.beginPath();
+            ctx.arc(b[0], b[1], radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.fillStyle(landscape.earth());
+        for (double[] d : dirt) {
+            ctx.globalAlpha(Math.max(0, d[4]));
+            ctx.fillRect(d[0] - 2, d[1] - 2, 4, 4);
+        }
+        ctx.globalAlpha(1);
+        for (double[] p : pops) {
+            ctx.globalAlpha(Math.min(1, p[2] / 20));
+            cartoon(ctx, "-" + DAMAGE + "!", p[0], p[1], 26, "#ff5a4a");
+        }
+        ctx.globalAlpha(1);
+    }
+
+    private void message(Ctx ctx, String title, List&lt;String&gt; lines) {
+        ctx.fillStyle("rgba(10, 25, 60, 0.55)");
+        ctx.beginPath();
+        ctx.roundRect(170, 170, w - 340, 240, 20);
+        ctx.fill();
+        cartoon(ctx, title, w / 2, h / 2 - 50, 42, "#ffd23f");
+        for (int i = 0; i &lt; lines.size(); i++) cartoon(ctx, lines.get(i), w / 2, h / 2 + i * 30, 18, null);
+    }
+
+    private void menu(Ctx ctx) {
+        ctx.fillStyle("rgba(10, 25, 60, 0.45)");
+        ctx.beginPath();
+        ctx.roundRect(200, 120, w - 400, 320, 20);
+        ctx.fill();
+        Ctx.Gradient fill = ctx.createLinearGradient(0, 210 - 70, 0, 210);
+        fill.addColorStop(0, "#fff7a8");
+        fill.addColorStop(0.5, "#ffd23f");
+        fill.addColorStop(1, "#ff8c1a");
+        cartoon(ctx, "Artillery", w / 2, 210, 70, fill);
+        for (int i = 0; i &lt; MENU_ITEMS.size(); i++) {
+            double y = 280 + i * 50;
+            if (i == menuIndex) panel(ctx, w / 2 - 110, y - 27, 220, 38, "#ffb347", "#e8691a");
+            cartoon(ctx, MENU_ITEMS.get(i), w / 2, y, 24, i == menuIndex ? "white" : "#d6e6ff");
+        }
+        ctx.font("bold 14px " + FONT);
+        ctx.fillStyle("white");
+        ctx.textAlign("center");
+        ctx.fillText("Arrow keys and Enter to choose   ·   M: sound " + (sound ? "on" : "off"), w / 2, 415);
+    }
+
+    private void controls(Ctx ctx) {
+        ctx.fillStyle("rgba(10, 25, 60, 0.55)");
+        ctx.beginPath();
+        ctx.roundRect(150, 100, w - 300, 400, 20);
+        ctx.fill();
+        cartoon(ctx, "Controls", w / 2, 160, 40, "#ffd23f");
+        String[][] lines = {{"Angle", "Arrow left / right"}, {"Power and fire", "Hold Space, let go"}, {"Fire", "Enter"}, {"Pause", "P"},
+            {"Menu", "Esc"}, {"Sound", "M"}};
+        for (int i = 0; i &lt; lines.length; i++) {
+            cartoon(ctx, lines[i][0], w / 2 - 120, 230 + i * 36, 18, "#d6e6ff");
+            cartoon(ctx, lines[i][1], w / 2 + 120, 230 + i * 36, 18, null);
+        }
+        cartoon(ctx, "Esc: back", w / 2, 470, 16, "#d6e6ff");
+    }
+
+    @Override protected void draw(Ctx ctx) {
+        ctx.save();
+        // After a hit the whole picture shakes for a moment.
+        if (shake &gt; 0) ctx.translate((random.nextDouble() - 0.5) * shake * 0.6, (random.nextDouble() - 0.5) * shake * 0.6);
+        land(ctx);
+        if (screen.equals("menu")) menu(ctx);
+        else if (screen.equals("controls")) controls(ctx);
+        else {
+            for (int i = 0; i &lt; tanks.size(); i++) tank(ctx, tanks.get(i), i == player &amp;&amp; screen.equals("playing") &amp;&amp; shell == null);
+            if (shell != null) {
+                ctx.fillStyle("#222222");
+                ctx.beginPath();
+                ctx.arc(shell.x, shell.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle("rgba(255, 255, 255, 0.7)");
+                ctx.beginPath();
+                ctx.arc(shell.x - 1.5, shell.y - 1.5, 1.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            effects(ctx);
+            playerPanel(ctx, tanks.get(0), 0, 16);
+            playerPanel(ctx, tanks.get(1), 1, w - 216);
+            windPanel(ctx);
+            if (screen.equals("paused")) message(ctx, "Pause", List.of("Press P to go on"));
+            else if (screen.equals("gameOver")) message(ctx, "Player " + (winner + 1) + " wins!", List.of("Press Enter to play again", "Press Esc for the menu"));
+        }
+        ctx.restore();
+    }
+
+    // --- The window --------------------------------------------------------------------
+
+    // The canvas, and under it the sliders and the Fire button, as on the web page.
+    private void open() {
+        JFrame frame = Ui.frame("Artillery");
+        frame.setSize(880, 860);
+        Ui.Page page = Ui.page();
+        page.card().add(Ui.title("Artillery"));
+        page.card().add(this);
+        page.card().add(Ui.gap(10));
+        angleSlider = new JSlider(0, 90, 45);
+        powerSlider = new JSlider(10, 100, 50);
+        angleText = Ui.label("45°", 15, Ui.TEXT, true);
+        powerText = Ui.label("50", 15, Ui.TEXT, true);
+        for (JSlider s : new JSlider[]{angleSlider, powerSlider}) {
+            s.setOpaque(false);
+            s.setFocusable(false);
+        }
+        angleSlider.addChangeListener(e -&gt; { if (!updating &amp;&amp; !tanks.isEmpty()) setAngle(angleSlider.getValue()); });
+        powerSlider.addChangeListener(e -&gt; { if (!updating &amp;&amp; !tanks.isEmpty()) setPower(powerSlider.getValue()); });
+        Ui.Button fireButton = Ui.button("Fire!", Ui.Style.DANGER, () -&gt; {
+            fire();
+            requestFocusInWindow();
+        });
+        fireButton.setFocusable(false);
+        page.card().add(Ui.inline(10, Ui.label("Angle", 15, Ui.TEXT, false), angleSlider, angleText,
+            Ui.label("Power", 15, Ui.TEXT, false), powerSlider, powerText, fireButton));
+        page.card().add(Ui.gap(8));
+        page.card().add(Ui.text("← → angle  ·  hold Space for power, let go to fire  ·  Enter fire  ·  P pause  ·  Esc menu  ·  M sound", 14, Ui.MUTED));
+        Ui.show(frame, page.root());
+        startLoop();
+        SwingUtilities.invokeLater(this::requestFocusInWindow);
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; new Artillery().open());
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Make the shells dig holes in the ground.</li>
+    <li>Add a computer player that adjusts its power after each miss.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/artillery/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

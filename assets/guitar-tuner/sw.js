@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "guitar-tuner-91db1e01de";
+const CACHE = "guitar-tuner-7968dfd39c";
 
 const FILES = [
     "/assets/guitar-tuner/app.html",
     "/assets/guitar-tuner/guitar-tuner.css",
     "/assets/guitar-tuner/guitar-tuner.js",
     "/assets/guitar-tuner/images/apple-touch-icon.png",
+    "/assets/guitar-tuner/images/favicon.svg",
     "/assets/guitar-tuner/images/icon-192.png",
     "/assets/guitar-tuner/images/icon-512.png",
     "/assets/guitar-tuner/images/icon-maskable-512.png",

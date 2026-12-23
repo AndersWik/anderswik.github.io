@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "nim-14da76c549";
+const CACHE = "nim-4e679ef66e";
 
 const FILES = [
     "/assets/nim/app.html",
     "/assets/nim/images/apple-touch-icon.png",
+    "/assets/nim/images/favicon.svg",
     "/assets/nim/images/icon-192.png",
     "/assets/nim/images/icon-512.png",
     "/assets/nim/images/icon-maskable-512.png",
     "/assets/nim/manifest.webmanifest",
     "/assets/nim/nim.css",
     "/assets/nim/nim.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

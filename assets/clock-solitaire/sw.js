@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "clock-solitaire-004abba20c";
+const CACHE = "clock-solitaire-2f20cfc94f";
 
 const FILES = [
     "/assets/clock-solitaire/app.html",
     "/assets/clock-solitaire/clock-solitaire.css",
     "/assets/clock-solitaire/clock-solitaire.js",
     "/assets/clock-solitaire/images/apple-touch-icon.png",
+    "/assets/clock-solitaire/images/favicon.svg",
     "/assets/clock-solitaire/images/icon-192.png",
     "/assets/clock-solitaire/images/icon-512.png",
     "/assets/clock-solitaire/images/icon-maskable-512.png",
     "/assets/clock-solitaire/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

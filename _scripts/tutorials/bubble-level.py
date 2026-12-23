@@ -5,15 +5,18 @@ SPEC = {
     "page": "pages/tools/bubble-level.html",
     "chapter": "05", "chapter_title": "Phone sensors",
     "keywords": ["javascript", "deviceorientation", "sensor", "tilt", "beta", "gamma", "requestPermission", "async", "await", "smoothing", "localStorage", "vibrate", "screen.orientation", "transform"],
-    "open": "<a href=\"/assets/tutorials/bubble-level.html\">Open the finished page</a> (on a phone, a computer has no tilt sensor)",
+    "open": "<a href=\"/assets/tutorials/bubble-level.html\">Open the complete page</a> (on a phone, because a computer has no tilt sensor)",
     "keep_finished": True,
     "intro": [
-        "A bubble level for your phone: lay it on a table and the bubble floats to the high side, just like the air bubble in a real level. The new ideas are reading the phone's tilt sensor with the <code>deviceorientation</code> event, asking for permission on iPhone, and smoothing a shaky signal.",
+        "This tutorial makes a bubble level for your phone. Put the phone on a table. The bubble moves to the high side, as the air bubble in a real level does.",
+        "The new subjects are:",
+        "<ul><li>The tilt sensor of the phone, and the <code>deviceorientation</code> event.</li><li>The permission on iPhone.</li><li>A filter that makes an unstable signal smooth.</li></ul>",
         "{{open}}",
-        "Read the <a href=\"/tutorials/web/egg-clock/\">Egg clock</a> first. It explains keeping state in variables.",
+        "Read the <a href=\"/tutorials/web/egg-clock/\">Egg clock</a> tutorial first. It explains state in variables.",
     ],
     "steps": [
         ("The state", """
+            <p>This is the state:</p>
             <pre><code class="language-javascript">const MAX_ANGLE = 10;     // the bubble touches the edge at this many degrees
             const LEVEL_ANGLE = 0.5;  // closer to flat than this counts as level
             const SMOOTHING = 0.2;    // 1 = no smoothing, smaller = calmer but slower
@@ -28,7 +31,7 @@ SPEC = {
             let gotReading = false;   // true when the sensor has sent anything</code></pre>
         """),
         ("Step 1: The page", """
-            <p>Create <code>bubble-level.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The level is a round <code>div</code> with a small ring in the middle and the bubble on top:</p>
+            <p>Make <code>bubble-level.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The level is a round <code>div</code> with a small ring in the middle, and the bubble on top. This is the HTML and the CSS:</p>
             <pre><code class="language-html">&lt;h1&gt;Bubble level&lt;/h1&gt;
             &lt;p id="message"&gt;Lay your phone on a surface and press Start.&lt;/p&gt;
 
@@ -94,16 +97,18 @@ SPEC = {
             .vial.level {
                 border-color: green;
             }</code></pre>
-            <p><code>h1::after</code> adds a short line under the heading without any extra HTML. A <code>::after</code> element needs <code>content</code>, even an empty one, to show up.</p>
-            <p><code>aspect-ratio: 1</code> makes the height the same as the width, and <code>border-radius: 50%</code> makes the square a circle. <code>left: 50%; top: 50%</code> puts the ring's and the bubble's top left corner in the middle. The ring moves back by half its size with <code>transform</code>. The bubble does the same with a negative <code>margin</code>, because we will use its <code>transform</code> to move it around. A percentage margin is a percentage of the width, which here is also the height.</p>
+            <p><code>h1::after</code> adds a short line under the heading, without more HTML. A <code>::after</code> element must have <code>content</code> to show, also if the content is empty.</p>
+            <p><code>aspect-ratio: 1</code> makes the height the same as the width. <code>border-radius: 50%</code> changes the square into a circle. <code>left: 50%; top: 50%</code> puts the top left corner of the ring and of the bubble in the middle. The ring moves back by half of its size with <code>transform</code>.</p>
+            <p>The bubble does the same with a negative <code>margin</code>, because the code uses its <code>transform</code> to move it. A margin in percent is a percentage of the width. Here, the width is also the height.</p>
         """),
         ("Step 2: Read the tilt", """
-            <p>A phone sends a <code>deviceorientation</code> event many times a second. It has three angles in degrees:</p>
+            <p>A phone sends a <code>deviceorientation</code> event many times each second. The event has three angles in degrees:</p>
             <ul>
-                <li><code>beta</code>: tilt from front to back. Positive when the top edge is up. 90 when the phone stands up.</li>
-                <li><code>gamma</code>: tilt from left to right. Positive when the right edge is down.</li>
-                <li><code>alpha</code>: which way the phone points, like a compass. A level doesn't need it.</li>
+                <li><code>beta</code>: the tilt from front to back. It is positive when the top edge is up, and 90 when the phone stands up.</li>
+                <li><code>gamma</code>: the tilt from left to right. It is positive when the right edge is down.</li>
+                <li><code>alpha</code>: the direction of the phone, as a compass shows. A level does not use it.</li>
               </ul>
+            <p>This function reads the tilt:</p>
             <pre><code class="language-javascript">function onOrientation(event) {
                 if (event.beta === null || event.gamma === null) {
                     return;
@@ -113,11 +118,12 @@ SPEC = {
                 tiltY = tiltY + (event.beta - tiltY) * SMOOTHING;
                 draw();
             }</code></pre>
-            <p>So <code>tiltX</code> and <code>tiltY</code> point to the low side: right and down on the screen are positive, the same way as screen coordinates.</p>
-            <p>The sensor is noisy, and a bubble that jumps a little on every reading is hard to read. <strong>Smoothing</strong> fixes that: instead of jumping to the new reading, we only move a fifth of the way there. A few readings later we are almost there, but the small shakes cancel out. This is called a low-pass filter. Try <code>SMOOTHING = 1</code> to see the difference.</p>
+            <p>For this reason, <code>tiltX</code> and <code>tiltY</code> point to the low side. Right and down on the screen are positive, as in screen coordinates.</p>
+            <p>The signal of the sensor is not stable. A bubble that moves a little at each new value is difficult to read. A <strong>low-pass filter</strong> solves this problem. The bubble does not move fully to the new value. It moves only one fifth of the distance.</p>
+            <p>After some values, the bubble is almost at the new position, but the small movements cancel. To see the difference, set <code>SMOOTHING = 1</code>.</p>
         """),
         ("Step 3: Ask for the sensor", """
-            <p>On iPhone and iPad a page must ask before it can read the sensor, and it may only ask after a click. <code>DeviceOrientationEvent.requestPermission</code> only exists there, so we check for it first:</p>
+            <p>On iPhone and iPad, a page must ask for permission before it can read the sensor. It can ask only after a click. <code>DeviceOrientationEvent.requestPermission</code> exists only on these devices. For this reason, the code first looks for it:</p>
             <pre><code class="language-javascript">async function start() {
                 if (started) {
                     return;
@@ -149,11 +155,12 @@ SPEC = {
                     }
                 }, 2000);
             }</code></pre>
-            <p><code>requestPermission()</code> shows a question to the user, and the answer comes later. It returns a <em>promise</em>. <code>await</code> waits for the answer without freezing the page, and a function that uses <code>await</code> must be marked <code>async</code>. If something goes wrong, <code>await</code> throws an error, so it is inside <code>try</code> and <code>catch</code>.</p>
-            <p>Many computers have <code>DeviceOrientationEvent</code> but no sensor, so the event never comes. The <code>setTimeout</code> tells the user after two seconds of silence.</p>
-            <p>The sensor only works on a page served over <code>https://</code> (or <code>localhost</code>). Opened as a file, the page can't read it.</p>
+            <p><code>requestPermission()</code> shows a question to the user, and the answer comes later. It gives a <em>promise</em>. <code>await</code> waits for the answer, and the page continues to work. A function that uses <code>await</code> must be <code>async</code>. If an error occurs, <code>await</code> throws it. For this reason, the code is in <code>try</code> and <code>catch</code>.</p>
+            <p>Many computers have <code>DeviceOrientationEvent</code> but no sensor, so the event never comes. If no event comes in two seconds, the <code>setTimeout</code> shows a message to the user.</p>
+            <p>The sensor works only on a page from <code>https://</code> (or <code>localhost</code>). If you open the page as a file, it cannot read the sensor.</p>
         """),
         ("Step 4: Move the bubble", """
+            <p>This function moves the bubble:</p>
             <pre><code class="language-javascript">function draw() {
                 const tilt = toScreen(tiltX - offsetX, tiltY - offsetY);
 
@@ -174,11 +181,11 @@ SPEC = {
                 angleXText.textContent = tilt.x.toFixed(1) + "°";
                 angleYText.textContent = tilt.y.toFixed(1) + "°";
             }</code></pre>
-            <p>Dividing by <code>MAX_ANGLE</code> gives a number from -1 to 1 when the tilt is within 10 degrees. Then we multiply it by <code>room</code>, how far the bubble can move from the middle in pixels.</p>
-            <p>If we only limited <code>bx</code> and <code>by</code> to -1 and 1 each, the bubble could go into the corners of a square, outside the circle. <code>Math.hypot(bx, by)</code> is the distance from the middle (Pythagoras). If it is more than 1, we divide both by it, which keeps the direction but puts the bubble right at the edge.</p>
+            <p>When the tilt is less than 10 degrees, a division by <code>MAX_ANGLE</code> gives a number from -1 to 1. The code multiplies it by <code>room</code>, which is the maximum distance in pixels from the middle.</p>
+            <p>If the code only limits <code>bx</code> and <code>by</code> to -1 and 1, the bubble can go into the corners of a square, outside the circle. <code>Math.hypot(bx, by)</code> is the distance from the middle (Pythagoras). If it is more than 1, the code divides the two values by it. The direction stays the same, and the bubble is at the edge.</p>
         """),
         ("Step 5: When the screen turns", """
-            <p><code>beta</code> and <code>gamma</code> are measured on the phone, not on the screen. When the phone turns to landscape, the screen turns but the phone's left-right is now the screen's up-down. <code>screen.orientation.angle</code> says how far the screen has turned (0, 90, 180 or 270), and we turn the tilt back by that much:</p>
+            <p>The sensor measures <code>beta</code> and <code>gamma</code> on the phone, not on the screen. When the phone turns to landscape, the screen turns. Then left and right of the phone are up and down of the screen. <code>screen.orientation.angle</code> gives the angle of the screen (0, 90, 180 or 270). The code turns the tilt back by that angle:</p>
             <pre><code class="language-javascript">function toScreen(x, y) {
                 const angle = (screen.orientation ? screen.orientation.angle : window.orientation || 0) * Math.PI / 180;
                 return {
@@ -186,7 +193,7 @@ SPEC = {
                     y: -x * Math.sin(angle) + y * Math.cos(angle)
                 };
             }</code></pre>
-            <p>This is the usual formula for turning a point around the middle. <code>Math.cos</code> and <code>Math.sin</code> want radians, so degrees are multiplied by <code>Math.PI / 180</code>. At 90 degrees it gives <code>x = y</code> and <code>y = -x</code>. Older iPhones have no <code>screen.orientation</code>, but have <code>window.orientation</code> instead.</p>
+            <p>This is the usual formula to turn a point around the middle. <code>Math.cos</code> and <code>Math.sin</code> use radians, so the code multiplies the degrees by <code>Math.PI / 180</code>. At 90 degrees, the result is <code>x = y</code> and <code>y = -x</code>. Older iPhones have no <code>screen.orientation</code>. They have <code>window.orientation</code>.</p>
         """),
         ("Step 6: Show when it is level", """
             <p>Add this to the end of <code>draw()</code>:</p>
@@ -196,10 +203,10 @@ SPEC = {
                 navigator.vibrate(40);
             }
             wasLevel = level;</code></pre>
-            <p><code>classList.toggle("level", level)</code> adds the class when <code>level</code> is true and removes it when it is false, so the border turns green. <code>navigator.vibrate(40)</code> buzzes for 40 milliseconds on phones that can. <code>wasLevel</code> makes it buzz once when it gets level, not on every reading while it stays level.</p>
+            <p><code>classList.toggle("level", level)</code> adds the class when <code>level</code> is true, and removes it when it is false. The class makes the border green. On phones that can vibrate, <code>navigator.vibrate(40)</code> vibrates for 40 milliseconds. Because of <code>wasLevel</code>, the phone vibrates one time when it becomes level. It does not vibrate at each new value while it stays level.</p>
         """),
         ("Step 7: Calibrate", """
-            <p>A phone with a camera bump doesn't lie flat on its back. Calibrate saves the current tilt as "flat", and <code>draw()</code> subtracts it from every reading. <code>localStorage</code> remembers it until next time:</p>
+            <p>If the camera of a phone is higher than its back, the phone is not flat on a table. Calibrate saves the current tilt as "flat", and <code>draw()</code> subtracts it from each value. <code>localStorage</code> keeps it until the next time:</p>
             <pre><code class="language-javascript">function calibrate() {
                 offsetX = tiltX;
                 offsetY = tiltY;
@@ -239,22 +246,22 @@ SPEC = {
             resetButton.addEventListener("click", reset);
 
             loadOffset();</code></pre>
-            <p><code>localStorage</code> only stores text, so <code>JSON.stringify</code> turns the object into text and <code>JSON.parse</code> turns it back. In a private window <code>localStorage</code> can throw an error, so it is inside <code>try</code>.</p>
-            <p>To calibrate well: lay the phone on a surface and press Calibrate. Then turn the phone around 180 degrees on the same spot. If the bubble is still in the middle, the surface is level.</p>
+            <p><code>localStorage</code> keeps only text. For this reason, <code>JSON.stringify</code> changes the object into text, and <code>JSON.parse</code> changes it back. In a private window, <code>localStorage</code> can throw an error, so it is in <code>try</code>.</p>
+            <p>To calibrate correctly, put the phone on a surface and push Calibrate. Then turn the phone 180 degrees at the same location. If the bubble stays in the middle, the surface is level.</p>
         """),
     ],
     "test": [
-        "Put the page on a server with <code>https://</code>, or use <code>localhost</code>, and open it on a phone.",
-        "On a computer, Chrome's developer tools can fake the sensor: More tools, Sensors, Orientation.",
-        "Lift the top edge of the phone. The bubble should go up, to the high side.",
-        "Lift the right edge. The bubble should go right.",
-        "Turn the phone to landscape and do the same. The bubble should still go to the high side.",
-        "Tilt it a lot. The bubble stops at the edge of the circle, also in the diagonals.",
-        "Press Calibrate, reload the page and press Start. The bubble should be in the middle again.",
+        "Put the page on a server with <code>https://</code>, or use <code>localhost</code>. Open the page on a phone.",
+        "On a computer, the developer tools of Chrome can simulate the sensor. Go to More tools, Sensors, Orientation.",
+        "Lift the top edge of the phone. Make sure that the bubble goes up, to the high side.",
+        "Lift the right edge. Make sure that the bubble goes right.",
+        "Turn the phone to landscape, and do the same tests. Make sure that the bubble goes to the high side.",
+        "Tilt the phone very much. Make sure that the bubble stops at the edge of the circle, also on the diagonals.",
+        "Push Calibrate, load the page again, and push Start. Make sure that the bubble is in the middle.",
     ],
     "try": [
-        "Add a tube level for when the phone stands on its edge, against a wall or a picture frame. Then <code>gamma</code> is the tilt to read.",
-        "Make the bubble move more when it is close to the middle, so small tilts are easier to see: try <code>Math.sign(x) * Math.sqrt(Math.abs(x))</code>.",
-        "Make a short beep with the Web Audio API from the <a href=\"/tutorials/web/egg-clock/\">Egg clock</a> when it gets level.",
+        "Add a tube level, for when the phone stands on its edge against a wall or a picture frame. Then read the tilt from <code>gamma</code>.",
+        "Make the bubble move more near the middle, so that small tilts are easier to see. Use <code>Math.sign(x) * Math.sqrt(Math.abs(x))</code>.",
+        "When the phone becomes level, make a short beep with the Web Audio API, as in the <a href=\"/tutorials/web/egg-clock/\">Egg clock</a>.",
     ],
 }

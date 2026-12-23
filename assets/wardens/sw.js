@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "wardens-d120738fa2";
+const CACHE = "wardens-aae7dc472b";
 
 const FILES = [
     "/assets/wardens/app.html",
     "/assets/wardens/images/apple-touch-icon.png",
+    "/assets/wardens/images/favicon.svg",
     "/assets/wardens/images/icon-192.png",
     "/assets/wardens/images/icon-512.png",
     "/assets/wardens/images/icon-maskable-512.png",
     "/assets/wardens/manifest.webmanifest",
     "/assets/wardens/wardens.css",
     "/assets/wardens/wardens.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

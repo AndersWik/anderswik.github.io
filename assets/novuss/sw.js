@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "novuss-2314943244";
+const CACHE = "novuss-0bb3d3e656";
 
 const FILES = [
     "/assets/novuss/app.html",
     "/assets/novuss/images/apple-touch-icon.png",
+    "/assets/novuss/images/favicon.svg",
     "/assets/novuss/images/icon-192.png",
     "/assets/novuss/images/icon-512.png",
     "/assets/novuss/images/icon-maskable-512.png",
     "/assets/novuss/manifest.webmanifest",
     "/assets/novuss/novuss.css",
     "/assets/novuss/novuss.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "ludo-73fc7c64fa";
+const CACHE = "ludo-0441a02395";
 
 const FILES = [
     "/assets/ludo/app.html",
     "/assets/ludo/images/apple-touch-icon.png",
+    "/assets/ludo/images/favicon.svg",
     "/assets/ludo/images/icon-192.png",
     "/assets/ludo/images/icon-512.png",
     "/assets/ludo/images/icon-maskable-512.png",
     "/assets/ludo/ludo.css",
     "/assets/ludo/ludo.js",
     "/assets/ludo/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

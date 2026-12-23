@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "encode-base64-d63d5554f7";
+const CACHE = "encode-base64-81a1a3df8e";
 
 const FILES = [
     "/assets/encode-base64/app.html",

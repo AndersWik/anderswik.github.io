@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "four-in-a-row-783bfadc43";
+const CACHE = "four-in-a-row-c02f8248e3";
 
 const FILES = [
     "/assets/four-in-a-row/app.html",
@@ -20,6 +20,7 @@ const FILES = [
     "/assets/four-in-a-row/images/icon-maskable-512.png",
     "/assets/four-in-a-row/images/star.svg",
     "/assets/four-in-a-row/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

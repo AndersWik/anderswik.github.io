@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "mines-60c821541a";
+const CACHE = "mines-1da6ef1064";
 
 const FILES = [
     "/assets/mines/app.html",
     "/assets/mines/images/apple-touch-icon.png",
+    "/assets/mines/images/favicon.svg",
     "/assets/mines/images/icon-192.png",
     "/assets/mines/images/icon-512.png",
     "/assets/mines/images/icon-maskable-512.png",
     "/assets/mines/manifest.webmanifest",
     "/assets/mines/mines.css",
     "/assets/mines/mines.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

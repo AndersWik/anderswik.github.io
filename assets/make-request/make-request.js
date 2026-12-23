@@ -289,7 +289,7 @@
 
   function addToHistory(request, status, ms) {
     var entry = cleanRequest(request);
-    entry.status = status;   // a number, or "error" / "cancelled"
+    entry.status = status;   // a number, or "error" / "canceled"
     entry.ms = ms;
     entry.at = Date.now();
     history.unshift(entry);
@@ -697,8 +697,8 @@
     } catch (e) {
       responseSection.hidden = true;
       if (e.name === "AbortError") {
-        showError("The request was cancelled.");
-        addToHistory(request, "cancelled", null);
+        showError("The request was canceled.");
+        addToHistory(request, "canceled", null);
       } else {
         showError(explainNetworkError(url));
         addToHistory(request, "error", null);

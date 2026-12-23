@@ -1,0 +1,689 @@
+---
+layout: default
+title: "Cave Flyer"
+permalink: /tutorials/java/cave-flyer/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: ["java", "swing", "arcade", "cave", "side scroller", "scrolling", "list of points", "interpolation", "random walk", "levels as a formula", "record", "collision with a line", "points on a triangle", "rocks", "debris", "parallax", "Preferences", "best score", "Arcade.java"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Cave Flyer</h1>
+<p>Fly a ship through a cave that moves past from right to left. The roof and the floor are mountains, made of one white line. When the ship touches the line, the game is over. From level 2, rocks fly at you. Shoot them, or fly around them. Each level is faster and has more rocks.</p>
+  <p>The game uses the arcade kit from <a href="/tutorials/java/rock-blaster/">Rock Blaster</a>.</p>
+<p class="java-shots"><img src="/assets/tutorials/java/cave-flyer/menu.webp" alt="The menu of Cave Flyer" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded">
+<img src="/assets/tutorials/java/cave-flyer/game.webp" alt="Cave Flyer running" width="345" height="274" loading="lazy" class="me-2 mb-2 border rounded"></p>
+<h2>Step 1: The project</h2>
+<p>Make a folder <code>cave-flyer</code> with a <code>src</code> folder in it, as <a href="/tutorials/java/first-app/">Your first Java app</a> shows. The app is one class, <code>src/CaveFlyer.java</code>. It also uses the shared files of the kit. Copy them into <code>src</code>, next to the class. The kit files are <a href="/tutorials/java/toolkit/"><code>Ui.java</code></a>, <a href="/tutorials/java/egg-clock/"><code>Sound.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>Ctx.java</code></a>, <a href="/tutorials/java/slot-machine/"><code>CanvasView.java</code></a> and <a href="/tutorials/java/rock-blaster/"><code>Arcade.java</code></a>. Each link goes to the tutorial that explains the file, with its complete code.</p>
+<p>Compile and run it from the folder:</p>
+<pre><code class="language-shell">javac -d out src/*.java
+java -cp out:res CaveFlyer</code></pre>
+
+  <h2>Step 2: The levels</h2>
+  <p>This record and this method give the settings of a level:</p>
+<pre><code class="language-java">record Settings(double speed, int rocks, double rockSpeed, double minGap, double maxGap, double roughness) {}</code></pre>
+<pre><code class="language-java">static Settings levelSettings(int n) {
+    return new Settings(2 + (n - 1) * 0.6, n == 1 ? 0 : 4 + (n - 2) * 3, 1.5 + n * 0.3,
+        Math.max(120, 200 - n * 8), Math.max(190, 320 - n * 10), 18 + n * 3);
+}</code></pre>
+  <p>The settings of all the levels come from one formula. Each level is faster, has more rocks, and has a narrower cave with rougher walls. <code>Math.max</code> keeps the gap sufficiently wide for the ship.</p>
+
+  <h2>Step 3: The cave</h2>
+  <p>This class is one point of the cave:</p>
+<pre><code class="language-java">static final class Point {
+    double x;
+    final double top, bottom;
+
+    Point(double x, double top, double bottom) {
+        this.x = x;
+        this.top = top;
+        this.bottom = bottom;
+    }
+}</code></pre>
+  <p>The cave is a list of points, one each 20 pixels. Each point has the height of the roof and of the floor. This method moves the cave:</p>
+<pre><code class="language-java">private void moveCave(double speed) {
+    for (Point p : cave) p.x -= speed;
+    while (cave.size() &gt; 2 &amp;&amp; cave.get(1).x &lt; 0) cave.remove(0);
+    while (cave.get(cave.size() - 1).x &lt; w + SEGMENT) cave.add(newCavePoint(cave.get(cave.size() - 1).x + SEGMENT));
+}</code></pre>
+  <p>In each step, all the points move left. The code removes the points that go out at the left, and adds new points at the right. This method makes a new point:</p>
+<pre><code class="language-java">// A new point at the right: the middle of the cave winds a little, and the
+// gap changes a little. Never more than the ship can follow.
+private Point newCavePoint(double x) {
+    Settings s = levelSettings(level);
+    double made = levelSteps * s.speed() / SEGMENT;
+    if (made &gt; SAFE_START) {
+        double maxStep = SHIP_SPEED * (SEGMENT / s.speed()) * 0.6;
+        center += Math.max(-maxStep, Math.min(maxStep, random(-1, 1) * s.roughness()));
+        gap += random(-1, 1) * 12;
+    }
+    gap = Math.min(s.maxGap(), Math.max(s.minGap(), gap));
+    center = Math.min(h - MARGIN - gap / 2, Math.max(TOP + gap / 2, center));
+    return new Point(x, center - gap / 2 + random(-6, 6), center + gap / 2 + random(-6, 6));
+}</code></pre>
+  <p>The middle of the cave moves up or down by a random value, and the gap changes a little. This is a random walk. The ship can move a maximum of <code>SHIP_SPEED</code> pixels in each step. The code calculates how far the cave can move between two points, so that the ship can always follow. The first new points are straight and wide.</p>
+
+  <h2>Step 4: The roof and the floor at x</h2>
+  <p>This method gives the roof and the floor at x:</p>
+<pre><code class="language-java">// The roof and the floor at x, between the two points round it.
+private double[] caveAt(double x) {
+    for (int i = 0; i &lt; cave.size() - 1; i++) {
+        Point a = cave.get(i), b = cave.get(i + 1);
+        if (x &gt;= a.x &amp;&amp; x &lt;= b.x) {
+            double t = (x - a.x) / (b.x - a.x);
+            return new double[]{a.top + (b.top - a.top) * t, a.bottom + (b.bottom - a.bottom) * t};
+        }
+    }
+    return new double[]{0, h};
+}</code></pre>
+  <p>The code finds the two points on the two sides of x. <code>t</code> is how far x is from the first point to the second, from 0 to 1. The height at x is between the two heights, in the same proportion. This is linear interpolation.</p>
+
+  <h2>Step 5: A hit</h2>
+  <p>This method gives points along the sides of the ship:</p>
+<pre><code class="language-java">// Points along the three sides of the ship, to test what it touches.
+private List&lt;double[]&gt; shipPoints() {
+    List&lt;double[]&gt; points = new ArrayList&lt;&gt;();
+    for (int i = 0; i &lt; SHIP_SHAPE.length; i++) {
+        double[] a = SHIP_SHAPE[i], b = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+        for (double t = 0; t &lt; 1; t += 0.125) points.add(new double[]{shipX + a[0] + (b[0] - a[0]) * t, shipY + a[1] + (b[1] - a[1]) * t});
+    }
+    return points;
+}</code></pre>
+  <p>The ship is a triangle. The code puts eight points on each side. If one of the points is above the roof, below the floor, or in a rock, the ship crashes. This method does one step of the game:</p>
+<pre><code class="language-java">private void update() {
+    Settings s = levelSettings(level);
+    levelSteps++;
+    score += s.speed() / 10;   // points for distance flown
+    reload = Math.max(0, reload - 1);
+    moveCave(s.speed());
+    for (double[] star : stars) {
+        star[0] -= s.speed() * STAR_SPEED;
+        if (star[0] &lt; 0) star[0] += w;
+    }
+    if (held(KeyEvent.VK_UP)) shipY -= SHIP_SPEED;
+    if (held(KeyEvent.VK_DOWN)) shipY += SHIP_SPEED;
+    if (held(KeyEvent.VK_LEFT)) shipX -= SHIP_SPEED;
+    if (held(KeyEvent.VK_RIGHT)) shipX += SHIP_SPEED;
+    shipX = Math.max(14, Math.min(w - 18, shipX));
+    if (held(KeyEvent.VK_SPACE) &amp;&amp; reload == 0) {
+        bullets.add(new double[]{shipX + 18, shipY});
+        reload = FIRE_DELAY;
+        tone(1200, 300, 0.1, Sound.Wave.SQUARE, 0.04);
+    }
+    if (rockDue()) {
+        spawnRock();
+        rocksLeft--;
+    }
+    for (Rock r : rocks) {
+        r.x += r.vx;
+        r.y += r.vy;
+        r.turn += 0.02;
+    }
+    rocks.removeIf(r -&gt; r.x &lt;= -r.radius);
+    for (double[] b : bullets) b[0] += BULLET_SPEED;
+    bullets.removeIf(b -&gt; {
+        double[] at = caveAt(b[0]);
+        if (b[0] &gt; w || b[1] &lt;= at[0] || b[1] &gt;= at[1]) return true;
+        for (Rock r : rocks) {
+            if (Math.hypot(r.x - b[0], r.y - b[1]) &lt; r.radius) {
+                rocks.remove(r);
+                score += 50;
+                burst(r.x, r.y, (int) Math.round(r.radius / 2), "rgb(255, 220, 160)", 1.25, 2.5);
+                bang(1200, 0.3);
+                return true;
+            }
+        }
+        return false;
+    });
+    boolean touched = shipPoints().stream().anyMatch(p -&gt; {
+        double[] at = caveAt(p[0]);
+        if (p[1] &lt;= at[0] || p[1] &gt;= at[1]) return true;
+        return rocks.stream().anyMatch(r -&gt; Math.hypot(r.x - p[0], r.y - p[1]) &lt; r.radius * 0.85);
+    });
+    if (touched) {
+        crash();
+        return;
+    }
+    if (levelSteps &gt;= LEVEL_STEPS) {
+        score += level * 100;
+        level++;
+        screen = "levelDone";
+        fanfare();
+    }
+}</code></pre>
+  <ul>
+    <li>The distance gives points. A rock gives 50 points.</li>
+    <li>The stars move at a quarter of the speed of the cave. For this reason, they look far away.</li>
+    <li>A bullet stops at the walls of the cave.</li>
+    <li>A level lasts 30 seconds, and gives 100 points for each level number.</li>
+  </ul>
+  <p>This method finds when a rock must come:</p>
+<pre><code class="language-java">// The rocks of a level come evenly spread, from 3 seconds in to 3 seconds before the end.
+private boolean rockDue() {
+    Settings s = levelSettings(level);
+    if (rocksLeft == 0) return false;
+    int start = 180, end = LEVEL_STEPS - 180, sent = s.rocks() - rocksLeft;
+    return levelSteps &gt;= start + (double) sent * (end - start) / s.rocks();
+}</code></pre>
+  <p>The rocks of a level come at equal intervals, from 3 seconds after the start to 3 seconds before the end.</p>
+
+  <h2>Step 6: Draw the cave</h2>
+  <p>These methods draw the cave:</p>
+<pre><code class="language-java">// The dark rock behind a mountain line: from the line to the top or the bottom.
+private void fillRock(Ctx ctx, boolean top, double edge) {
+    ctx.beginPath();
+    ctx.moveTo(cave.get(0).x, edge);
+    for (Point p : cave) ctx.lineTo(p.x, top ? p.top : p.bottom);
+    ctx.lineTo(cave.get(cave.size() - 1).x, edge);
+    ctx.closePath();
+    ctx.fillStyle("#15151c");
+    ctx.fill();
+}</code></pre>
+<pre><code class="language-java">private void line(Ctx ctx, boolean top) {
+    ctx.beginPath();
+    for (int i = 0; i &lt; cave.size(); i++) {
+        Point p = cave.get(i);
+        if (i == 0) ctx.moveTo(p.x, top ? p.top : p.bottom);
+        else ctx.lineTo(p.x, top ? p.top : p.bottom);
+    }
+    glow(ctx, "rgba(255, 255, 255, 0.8)");
+    ctx.strokeStyle("white");
+    ctx.lineWidth(2);
+    ctx.stroke();
+    ctx.shadowBlur(0);
+}</code></pre>
+  <p>The dark rock is a path from the line to the top or the bottom of the screen. Then the line glows white over it. This method breaks the ship:</p>
+<pre><code class="language-java">// A crashed ship breaks into its three sides, which fly apart and turn.
+private void breakShip() {
+    for (int i = 0; i &lt; SHIP_SHAPE.length; i++) {
+        double[] a = SHIP_SHAPE[i], b = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+        double mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        debris.add(new Piece(shipX + mx, shipY + my, mx * 0.08 + random(-0.5, 0.5), my * 0.08 + random(-0.5, 0.5),
+            Math.atan2(b[1] - a[1], b[0] - a[0]), random(-0.15, 0.15), Math.hypot(b[0] - a[0], b[1] - a[1])));
+    }
+    burst(shipX, shipY, 24, "rgb(255, 220, 160)", 1.5, 3);
+}</code></pre>
+  <p>The three sides of the triangle become three pieces. Each piece flies out from the middle of the ship and turns.</p>
+
+  <h2>Step 7: Test the app</h2>
+  <ul>
+    <li>Fly into the roof. Make sure that the ship breaks into three pieces.</li>
+    <li>Fly for 30 seconds. Make sure that level 2 starts, and rocks come.</li>
+    <li>Shoot a rock. Make sure that the score goes up by 50.</li>
+    <li>Make a new best score, and start the app again. Make sure that it shows the best score.</li>
+  </ul>
+<h2>The complete code</h2>
+<p><strong>src/CaveFlyer.java</strong></p>
+{% raw %}<pre><code class="language-java">// Cave Flyer: fly a ship through a cave that scrolls past from right to left.
+// The roof and the floor are mountains drawn with one white line: touch the
+// line and the game is over. From level 2, rocks fly at you. Shoot them, or
+// fly round them. Every level is faster, with more rocks.
+//
+//   arrow keys   fly up, down, back and forward
+//   space        shoot
+//   P            pause
+//   Esc          menu
+//   M            sound on / off
+//
+// The cave is a list of points, one every SEGMENT pixels, each with the height
+// of the roof and the floor there. Every step all the points move left; new
+// ones are made at the right as the old ones leave at the left.
+
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.prefs.Preferences;
+
+public class CaveFlyer extends Arcade {
+    static final double SEGMENT = 20;          // pixels between two points of the cave
+    static final int LEVEL_STEPS = 60 * 30;    // a level lasts 30 seconds
+    static final double SHIP_SPEED = 4, BULLET_SPEED = 10;
+    static final int FIRE_DELAY = 12;          // steps between two shots
+    static final int SAFE_START = 8;           // the first new cave points are straight and wide too
+    static final double TOP = 44, MARGIN = 12; // the mountains stay below the score, and above the bottom
+    static final double STAR_SPEED = 0.25;     // the stars move this part of the cave's speed: far away
+    static final double[][] SHIP_SHAPE = {{18, 0}, {-14, -10}, {-14, 10}};
+
+    record Settings(double speed, int rocks, double rockSpeed, double minGap, double maxGap, double roughness) {}
+
+    static Settings levelSettings(int n) {
+        return new Settings(2 + (n - 1) * 0.6, n == 1 ? 0 : 4 + (n - 2) * 3, 1.5 + n * 0.3,
+            Math.max(120, 200 - n * 8), Math.max(190, 320 - n * 10), 18 + n * 3);
+    }
+
+    static final class Point {
+        double x;
+        final double top, bottom;
+
+        Point(double x, double top, double bottom) {
+            this.x = x;
+            this.top = top;
+            this.bottom = bottom;
+        }
+    }
+
+    static final class Rock {
+        double x, y, turn;
+        final double vx, vy, radius;
+        final double[] corners = new double[10];
+
+        Rock(double x, double y, double vx, double vy, double radius) {
+            this.x = x;
+            this.y = y;
+            this.vx = vx;
+            this.vy = vy;
+            this.radius = radius;
+        }
+    }
+
+    static final class Piece {
+        double x, y, dx, dy, angle;
+        final double spin, length;
+
+        Piece(double x, double y, double dx, double dy, double angle, double spin, double length) {
+            this.x = x;
+            this.y = y;
+            this.dx = dx;
+            this.dy = dy;
+            this.angle = angle;
+            this.spin = spin;
+            this.length = length;
+        }
+    }
+
+    private final Preferences prefs = Ui.prefs(CaveFlyer.class);
+    private String screen = "menu";   // menu, playing, paused, levelDone, gameOver
+    private boolean gameStarted = false;
+    private int level = 1, levelSteps = 0, rocksLeft = 0, reload = 0, best;
+    private double score = 0, shipX = 120, shipY = 250, center = 0, gap = 0;
+    private long crashTime = 0;
+    private final List&lt;Point&gt; cave = new ArrayList&lt;&gt;();
+    private final List&lt;Rock&gt; rocks = new ArrayList&lt;&gt;();
+    private final List&lt;double[]&gt; bullets = new ArrayList&lt;&gt;();
+    private final List&lt;Piece&gt; debris = new ArrayList&lt;&gt;();
+    private final List&lt;double[]&gt; stars = new ArrayList&lt;&gt;();   // x, y, size
+
+    public CaveFlyer() {
+        super(800, 500, 0, 1);
+        best = prefs.getInt("best", 0);
+        for (int i = 0; i &lt; 70; i++) stars.add(new double[]{random.nextDouble() * 800, random.nextDouble() * 500, random.nextDouble() &lt; 0.2 ? 2 : 1});
+    }
+
+    private double random(double min, double max) { return min + random.nextDouble() * (max - min); }
+
+    // --- Starting ----------------------------------------------------------------
+
+    private void newGame() {
+        level = 1;
+        score = 0;
+        gameStarted = true;
+        startLevel();
+    }
+
+    private void startLevel() {
+        Settings s = levelSettings(level);
+        levelSteps = 0;
+        shipX = 120;
+        shipY = h / 2;
+        rocks.clear();
+        bullets.clear();
+        sparks.clear();
+        debris.clear();
+        reload = 0;
+        rocksLeft = s.rocks();
+        center = (TOP + h - MARGIN) / 2;
+        gap = s.maxGap();
+        cave.clear();
+        // A straight, wide cave to start in.
+        for (double x = 0; x &lt;= w + SEGMENT; x += SEGMENT) cave.add(new Point(x, center - gap / 2, center + gap / 2));
+        screen = "playing";
+    }
+
+    // A crashed ship breaks into its three sides, which fly apart and turn.
+    private void breakShip() {
+        for (int i = 0; i &lt; SHIP_SHAPE.length; i++) {
+            double[] a = SHIP_SHAPE[i], b = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+            double mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+            debris.add(new Piece(shipX + mx, shipY + my, mx * 0.08 + random(-0.5, 0.5), my * 0.08 + random(-0.5, 0.5),
+                Math.atan2(b[1] - a[1], b[0] - a[0]), random(-0.15, 0.15), Math.hypot(b[0] - a[0], b[1] - a[1])));
+        }
+        burst(shipX, shipY, 24, "rgb(255, 220, 160)", 1.5, 3);
+    }
+
+    // --- The cave ----------------------------------------------------------------
+
+    // A new point at the right: the middle of the cave winds a little, and the
+    // gap changes a little. Never more than the ship can follow.
+    private Point newCavePoint(double x) {
+        Settings s = levelSettings(level);
+        double made = levelSteps * s.speed() / SEGMENT;
+        if (made &gt; SAFE_START) {
+            double maxStep = SHIP_SPEED * (SEGMENT / s.speed()) * 0.6;
+            center += Math.max(-maxStep, Math.min(maxStep, random(-1, 1) * s.roughness()));
+            gap += random(-1, 1) * 12;
+        }
+        gap = Math.min(s.maxGap(), Math.max(s.minGap(), gap));
+        center = Math.min(h - MARGIN - gap / 2, Math.max(TOP + gap / 2, center));
+        return new Point(x, center - gap / 2 + random(-6, 6), center + gap / 2 + random(-6, 6));
+    }
+
+    // The roof and the floor at x, between the two points round it.
+    private double[] caveAt(double x) {
+        for (int i = 0; i &lt; cave.size() - 1; i++) {
+            Point a = cave.get(i), b = cave.get(i + 1);
+            if (x &gt;= a.x &amp;&amp; x &lt;= b.x) {
+                double t = (x - a.x) / (b.x - a.x);
+                return new double[]{a.top + (b.top - a.top) * t, a.bottom + (b.bottom - a.bottom) * t};
+            }
+        }
+        return new double[]{0, h};
+    }
+
+    private void moveCave(double speed) {
+        for (Point p : cave) p.x -= speed;
+        while (cave.size() &gt; 2 &amp;&amp; cave.get(1).x &lt; 0) cave.remove(0);
+        while (cave.get(cave.size() - 1).x &lt; w + SEGMENT) cave.add(newCavePoint(cave.get(cave.size() - 1).x + SEGMENT));
+    }
+
+    // Points along the three sides of the ship, to test what it touches.
+    private List&lt;double[]&gt; shipPoints() {
+        List&lt;double[]&gt; points = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; SHIP_SHAPE.length; i++) {
+            double[] a = SHIP_SHAPE[i], b = SHIP_SHAPE[(i + 1) % SHIP_SHAPE.length];
+            for (double t = 0; t &lt; 1; t += 0.125) points.add(new double[]{shipX + a[0] + (b[0] - a[0]) * t, shipY + a[1] + (b[1] - a[1]) * t});
+        }
+        return points;
+    }
+
+    // --- Update --------------------------------------------------------------------
+
+    private void spawnRock() {
+        Settings s = levelSettings(level);
+        double radius = random(12, 26);
+        double[] at = caveAt(w - SEGMENT);
+        Rock r = new Rock(w + radius, random(at[0] + radius + 10, at[1] - radius - 10), -(s.speed() + s.rockSpeed() * random(0.8, 1.3)),
+            random(-0.5, 0.5), radius);
+        for (int i = 0; i &lt; 10; i++) r.corners[i] = radius * random(0.7, 1.1);
+        r.turn = random(0, Math.PI * 2);
+        rocks.add(r);
+    }
+
+    // The rocks of a level come evenly spread, from 3 seconds in to 3 seconds before the end.
+    private boolean rockDue() {
+        Settings s = levelSettings(level);
+        if (rocksLeft == 0) return false;
+        int start = 180, end = LEVEL_STEPS - 180, sent = s.rocks() - rocksLeft;
+        return levelSteps &gt;= start + (double) sent * (end - start) / s.rocks();
+    }
+
+    private void crash() {
+        crashTime = System.currentTimeMillis();
+        breakShip();
+        bang(500, 1.2);
+        score = Math.floor(score);
+        if (score &gt; best) {
+            best = (int) score;
+            prefs.putInt("best", best);
+        }
+        screen = "gameOver";
+    }
+
+    private void update() {
+        Settings s = levelSettings(level);
+        levelSteps++;
+        score += s.speed() / 10;   // points for distance flown
+        reload = Math.max(0, reload - 1);
+        moveCave(s.speed());
+        for (double[] star : stars) {
+            star[0] -= s.speed() * STAR_SPEED;
+            if (star[0] &lt; 0) star[0] += w;
+        }
+        if (held(KeyEvent.VK_UP)) shipY -= SHIP_SPEED;
+        if (held(KeyEvent.VK_DOWN)) shipY += SHIP_SPEED;
+        if (held(KeyEvent.VK_LEFT)) shipX -= SHIP_SPEED;
+        if (held(KeyEvent.VK_RIGHT)) shipX += SHIP_SPEED;
+        shipX = Math.max(14, Math.min(w - 18, shipX));
+        if (held(KeyEvent.VK_SPACE) &amp;&amp; reload == 0) {
+            bullets.add(new double[]{shipX + 18, shipY});
+            reload = FIRE_DELAY;
+            tone(1200, 300, 0.1, Sound.Wave.SQUARE, 0.04);
+        }
+        if (rockDue()) {
+            spawnRock();
+            rocksLeft--;
+        }
+        for (Rock r : rocks) {
+            r.x += r.vx;
+            r.y += r.vy;
+            r.turn += 0.02;
+        }
+        rocks.removeIf(r -&gt; r.x &lt;= -r.radius);
+        for (double[] b : bullets) b[0] += BULLET_SPEED;
+        bullets.removeIf(b -&gt; {
+            double[] at = caveAt(b[0]);
+            if (b[0] &gt; w || b[1] &lt;= at[0] || b[1] &gt;= at[1]) return true;
+            for (Rock r : rocks) {
+                if (Math.hypot(r.x - b[0], r.y - b[1]) &lt; r.radius) {
+                    rocks.remove(r);
+                    score += 50;
+                    burst(r.x, r.y, (int) Math.round(r.radius / 2), "rgb(255, 220, 160)", 1.25, 2.5);
+                    bang(1200, 0.3);
+                    return true;
+                }
+            }
+            return false;
+        });
+        boolean touched = shipPoints().stream().anyMatch(p -&gt; {
+            double[] at = caveAt(p[0]);
+            if (p[1] &lt;= at[0] || p[1] &gt;= at[1]) return true;
+            return rocks.stream().anyMatch(r -&gt; Math.hypot(r.x - p[0], r.y - p[1]) &lt; r.radius * 0.85);
+        });
+        if (touched) {
+            crash();
+            return;
+        }
+        if (levelSteps &gt;= LEVEL_STEPS) {
+            score += level * 100;
+            level++;
+            screen = "levelDone";
+            fanfare();
+        }
+    }
+
+    @Override protected void step() {
+        if (screen.equals("playing")) update();
+        if (!screen.equals("paused")) {
+            moveSparks(0, 0.025);
+            for (Piece p : debris) {
+                p.x += p.dx;
+                p.y += p.dy;
+                p.angle += p.spin;
+                p.dx *= 0.98;
+                p.dy *= 0.98;
+            }
+        }
+    }
+
+    @Override protected void press(int key) {
+        switch (screen) {
+            case "menu" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame();
+                else if (key == KeyEvent.VK_ESCAPE &amp;&amp; gameStarted) screen = "paused";
+            }
+            case "playing" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "paused";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "paused" -&gt; {
+                if (key == KeyEvent.VK_P) screen = "playing";
+                else if (key == KeyEvent.VK_ESCAPE) screen = "menu";
+            }
+            case "levelDone" -&gt; { if (key == KeyEvent.VK_ENTER) startLevel(); }
+            case "gameOver" -&gt; {
+                if (key == KeyEvent.VK_ENTER) newGame();
+                else if (key == KeyEvent.VK_ESCAPE) {
+                    gameStarted = false;
+                    screen = "menu";
+                }
+            }
+            default -&gt; { }
+        }
+    }
+
+    // --- Drawing ---------------------------------------------------------------------
+
+    // The dark rock behind a mountain line: from the line to the top or the bottom.
+    private void fillRock(Ctx ctx, boolean top, double edge) {
+        ctx.beginPath();
+        ctx.moveTo(cave.get(0).x, edge);
+        for (Point p : cave) ctx.lineTo(p.x, top ? p.top : p.bottom);
+        ctx.lineTo(cave.get(cave.size() - 1).x, edge);
+        ctx.closePath();
+        ctx.fillStyle("#15151c");
+        ctx.fill();
+    }
+
+    private void line(Ctx ctx, boolean top) {
+        ctx.beginPath();
+        for (int i = 0; i &lt; cave.size(); i++) {
+            Point p = cave.get(i);
+            if (i == 0) ctx.moveTo(p.x, top ? p.top : p.bottom);
+            else ctx.lineTo(p.x, top ? p.top : p.bottom);
+        }
+        glow(ctx, "rgba(255, 255, 255, 0.8)");
+        ctx.strokeStyle("white");
+        ctx.lineWidth(2);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    private void ship(Ctx ctx) {
+        ctx.beginPath();
+        for (int i = 0; i &lt; SHIP_SHAPE.length; i++) {
+            if (i == 0) ctx.moveTo(shipX + SHIP_SHAPE[i][0], shipY + SHIP_SHAPE[i][1]);
+            else ctx.lineTo(shipX + SHIP_SHAPE[i][0], shipY + SHIP_SHAPE[i][1]);
+        }
+        ctx.closePath();
+        glow(ctx, "rgba(255, 255, 255, 0.9)");
+        ctx.strokeStyle("white");
+        ctx.lineWidth(2);
+        ctx.stroke();
+        if (screen.equals("playing")) {
+            // A flame behind the ship that flickers.
+            double flame = random(8, 14);
+            glow(ctx, "orange");
+            ctx.beginPath();
+            ctx.moveTo(shipX - 14, shipY - 5);
+            ctx.lineTo(shipX - 14 - flame, shipY);
+            ctx.lineTo(shipX - 14, shipY + 5);
+            ctx.strokeStyle("orange");
+            ctx.stroke();
+        }
+        ctx.shadowBlur(0);
+    }
+
+    private void debris(Ctx ctx) {
+        glow(ctx, "rgba(255, 120, 100, 0.9)");
+        ctx.strokeStyle("#ff8a75");
+        ctx.lineWidth(2);
+        for (Piece p : debris) {
+            double dx = Math.cos(p.angle) * p.length / 2, dy = Math.sin(p.angle) * p.length / 2;
+            ctx.beginPath();
+            ctx.moveTo(p.x - dx, p.y - dy);
+            ctx.lineTo(p.x + dx, p.y + dy);
+            ctx.stroke();
+        }
+        ctx.shadowBlur(0);
+    }
+
+    private void rock(Ctx ctx, Rock r) {
+        ctx.beginPath();
+        for (int i = 0; i &lt; r.corners.length; i++) {
+            double a = r.turn + (double) i / r.corners.length * Math.PI * 2;
+            double x = r.x + Math.cos(a) * r.corners[i], y = r.y + Math.sin(a) * r.corners[i];
+            if (i == 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle("#15151c");
+        ctx.fill();
+        glow(ctx, "rgba(200, 200, 200, 0.8)");
+        ctx.strokeStyle("#c8c8c8");
+        ctx.lineWidth(2);
+        ctx.stroke();
+        ctx.shadowBlur(0);
+    }
+
+    private void hud(Ctx ctx) {
+        text(ctx, "Score " + (int) Math.floor(score), 20, 28, 18, null, "left");
+        text(ctx, "Level " + level, 220, 28, 18, "#999999", "left");
+        // How far into the level: a bar that fills.
+        ctx.fillStyle("white");
+        ctx.fillRect(w - 168, 18, 146 * Math.min(1, levelSteps / (double) LEVEL_STEPS), 8);
+        ctx.strokeStyle("white");
+        ctx.lineWidth(1);
+        ctx.strokeRect(w - 170.5, 15.5, 151, 13);
+    }
+
+    private void message(Ctx ctx, String title, List&lt;String&gt; lines) { message(ctx, title, lines, 0.65, h / 2 - 50); }
+
+    private void menu(Ctx ctx) {
+        text(ctx, "Cave Flyer", w / 2, h / 2 - 80, 56, null);
+        text(ctx, "Fly through the cave. Don't touch the walls.", w / 2, h / 2 - 20, 16, "#bbbbbb");
+        text(ctx, "From level 2, rocks fly at you: shoot them or fly round them.", w / 2, h / 2 + 8, 16, "#bbbbbb");
+        if ((System.currentTimeMillis() / 500) % 2 == 0) text(ctx, "&gt; Press Enter to start", w / 2, h / 2 + 70, 22, null);
+        List&lt;String&gt; bottom = new ArrayList&lt;&gt;();
+        if (best &gt; 0) bottom.add("Best " + best);
+        bottom.add("M: sound " + (sound ? "on" : "off"));
+        if (gameStarted) bottom.add("Esc: back to the game");
+        text(ctx, String.join("    ", bottom), w / 2, h - 30, 16, "#999999");
+    }
+
+    @Override protected void draw(Ctx ctx) {
+        ctx.fillStyle("black");
+        ctx.fillRect(0, 0, w, h);
+        for (double[] s : stars) {
+            ctx.fillStyle(s[2] == 2 ? "rgba(255, 255, 255, 0.6)" : "rgba(255, 255, 255, 0.35)");
+            ctx.fillRect(s[0], s[1], s[2], s[2]);
+        }
+        if (screen.equals("menu")) {
+            menu(ctx);
+            return;
+        }
+        fillRock(ctx, true, 0);
+        fillRock(ctx, false, h);
+        line(ctx, true);
+        line(ctx, false);
+        for (Rock r : rocks) rock(ctx, r);
+        drawSparks(ctx);
+        glow(ctx, "white");
+        ctx.fillStyle("white");
+        for (double[] b : bullets) ctx.fillRect(b[0] - 4, b[1] - 1, 8, 2);
+        ctx.shadowBlur(0);
+        if (screen.equals("gameOver")) debris(ctx);
+        else ship(ctx);
+        hud(ctx);
+        if (screen.equals("paused")) message(ctx, "Pause", List.of("Press P to go on"));
+        else if (screen.equals("levelDone")) message(ctx, "Level " + (level - 1) + " done!",
+            List.of("Next: faster, with " + levelSettings(level).rocks() + " rocks", "Press Enter for level " + level));
+        else if (screen.equals("gameOver") &amp;&amp; System.currentTimeMillis() - crashTime &gt; 1000) message(ctx, "Game over",
+            List.of("Score " + (int) Math.floor(score) + "   Level " + level, "Best " + best, "Enter: play again   Esc: menu"));
+    }
+
+    public static void main(String[] args) {
+        Ui.start(() -&gt; Arcade.open("Cave Flyer", new CaveFlyer(), "Arrow keys fly  ·  Space shoot  ·  P pause  ·  Esc menu  ·  M sound", 880, 700));
+    }
+}</code></pre>{% endraw %}
+<p>The other files in <code>src</code> are the kit from Step 1, the same in each app.</p>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add fuel that goes down, and fuel cans to catch in the cave.</li>
+    <li>Add parts of the cave where the roof and the floor come near, with a door that opens.</li>
+  </ul>
+  <p class="mt-4"><a href="/tutorials/web/cave-flyer/">The web tutorial</a> builds the web version of this app. The rules and the computer players are the same. Read that tutorial for more information about how they work.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

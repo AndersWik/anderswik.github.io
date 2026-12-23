@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "px-em-converter-7c36390271";
+const CACHE = "px-em-converter-b427f50dff";
 
 const FILES = [
     "/assets/px-em-converter/app.html",
     "/assets/px-em-converter/images/apple-touch-icon.png",
+    "/assets/px-em-converter/images/favicon.svg",
     "/assets/px-em-converter/images/icon-192.png",
     "/assets/px-em-converter/images/icon-512.png",
     "/assets/px-em-converter/images/icon-maskable-512.png",

@@ -1,0 +1,753 @@
+---
+layout: default
+title: Paddle
+permalink: /tutorials/web/paddle/
+chapter: "10"
+chapter_title: "Classic arcade"
+keywords: [javascript, game, canvas, game loop, two players, keyboard, held keys, computer player, angles, bounce, pixel font, shadowBlur, Web Audio, OscillatorNode, square wave, "::after"]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Paddle</h1>
+  <p>Hit the ball back with your paddle. If the ball goes past the other player, you receive a point. The first player with five points wins. You can play against the computer, or against a friend on the same keyboard.</p>
+  <p>Paddle is <a href="/tutorials/web/brick-breaker/">Brick Breaker</a> turned on its side, with a second paddle and no bricks. It uses the same game loop, screens, held keys and bounce. The new parts are two players on one keyboard, a computer player that can miss, and a ball that becomes faster.</p>
+  <p>It also looks and sounds like the arcade game from 1972. It has scores of blocks, a square ball, a soft TV glow, and a blip at each hit.</p>
+  <p><a href="/assets/tutorials/paddle.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>paddle.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. All the game is one canvas, in a frame like an old TV screen, with the keys below it. This is the HTML and the CSS:</p>
+  <pre><code class="language-html">&lt;div class="screen"&gt;
+  &lt;canvas id="gameCanvas" width="800" height="400"&gt;&lt;/canvas&gt;
+&lt;/div&gt;
+&lt;p class="keys"&gt;W / S or ↑ / ↓ move &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;</code></pre>
+  <pre><code class="language-css">body {
+    background: #111111;
+    color: #999999;
+    text-align: center;
+    font-family: "Courier New", monospace;
+    padding-block: 8px 16px;
+}
+
+/* The screen: a dark, rounded frame round the canvas, like an old TV. */
+.screen {
+    position: relative;
+    width: 800px;
+    max-width: calc(100% - 32px);
+    margin: 20px auto 0;
+    padding: 14px;
+    box-sizing: content-box;
+    background: #1c1c1c;
+    border-radius: 18px;
+    box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #000000;
+    border-radius: 6px;
+}
+
+/* Faint lines across the screen, and darker corners, laid over the canvas.
+   pointer-events: none lets clicks through to the canvas. */
+.screen::after {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border-radius: 6px;
+    pointer-events: none;
+    background:
+        repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+        radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+.keys {
+    margin: 14px 0 0;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}</code></pre>
+  <p>The pale lines across the screen are a <code>::after</code> box on top of the canvas. It has a <code>repeating-linear-gradient</code> that is transparent for 2 pixels and a little dark for 1, again and again. It also has a <code>radial-gradient</code> that makes the corners darker. With <code>pointer-events: none</code>, clicks go through it to the canvas.</p>
+
+  <h2>Step 2: Paddles and ball</h2>
+  <pre><code class="language-javascript">const left = { x: 20, y: 0, score: 0 };
+const right = { x: WIDTH - 20 - PADDLE_WIDTH, y: 0, score: 0 };
+const ball = { x: 0, y: 0, dx: 0, dy: 0 };</code></pre>
+  <p>Each paddle is an object with its position and the score of its player. Then the same code can move, draw and examine the two paddles, <code>ballTouches(left)</code> and <code>ballTouches(right)</code>.</p>
+
+  <h2>Step 3: Serve</h2>
+  <p>This function serves the ball:</p>
+  <pre><code class="language-javascript">function serve(direction) {
+    ball.x = WIDTH / 2;
+    ball.y = HEIGHT / 2;
+    const angle = (Math.random() - 0.5) * Math.PI / 3;
+    ball.dx = direction * START_SPEED * Math.cos(angle);
+    ball.dy = START_SPEED * Math.sin(angle);
+    serveTimer = SERVE_TIME;
+}</code></pre>
+  <p>The ball starts in the middle, and goes left (<code>direction</code> -1) or right (1). <code>Math.random() - 0.5</code> is between -0.5 and 0.5. Times π/3 (60°), it gives an angle between -30° and 30°. The cosine gives the part across, and the sine gives the part up or down, as in <a href="/tutorials/web/artillery/">Artillery</a>.</p>
+  <p>For one second (<code>SERVE_TIME</code> = 60 steps), the ball waits. For this reason, the players can prepare. While <code>serveTimer</code> is more than 0, <code>update</code> counts it down and moves only the paddles.</p>
+
+  <h2>Step 4: Two players, one keyboard</h2>
+  <p>The code keeps the held keys in <code>keys</code>, as in <a href="/tutorials/web/rock-blaster/">Rock Blaster</a>. A list of keys moves a paddle up, and a list of keys moves it down:</p>
+  <pre><code class="language-javascript">function movePlayer(paddle, upKeys, downKeys) {
+    if (upKeys.some(function (key) { return keys[key]; })) {
+        paddle.y -= PADDLE_SPEED;
+    }
+    if (downKeys.some(function (key) { return keys[key]; })) {
+        paddle.y += PADDLE_SPEED;
+    }
+}</code></pre>
+  <pre><code class="language-javascript">if (twoPlayers) {
+    movePlayer(left, ["w", "W"], ["s", "S"]);
+    movePlayer(right, ["ArrowUp"], ["ArrowDown"]);
+} else {
+    movePlayer(left, ["w", "W", "ArrowUp"], ["s", "S", "ArrowDown"]);
+    moveComputer(right);
+}</code></pre>
+  <p>With two players, the left player uses W and S on the left of the keyboard. The right player uses the arrow keys on the right. The first version gave A and Z to the right paddle, so the hands of the two players crossed. <code>"W"</code> is also there, for when Caps Lock is on. When you play alone, you can use the two sets of keys.</p>
+  <p>The <code>keyup</code> listener sets <code>keys[event.key] = false</code> on each screen. The first version did that only during the game. If you released a key during the pause, the key stayed held when the game continued.</p>
+
+  <h2>Step 5: A computer that can miss</h2>
+  <pre><code class="language-javascript">function moveComputer(paddle) {
+    const coming = ball.dx &gt; 0 &amp;&amp; ball.x &gt; WIDTH / 3;
+    const target = coming ? ball.y : HEIGHT / 2;
+    const middle = paddle.y + PADDLE_HEIGHT / 2;
+    if (target &lt; middle - 10) {
+        paddle.y -= COMPUTER_SPEED;
+    } else if (target &gt; middle + 10) {
+        paddle.y += COMPUTER_SPEED;
+    }
+}</code></pre>
+  <p>The computer moves its paddle toward the ball. But it does this only when the ball comes toward it, and is past the first third of the table. At other times, it goes back to the middle. Because of the <code>10</code>, it stands still when it is sufficiently near. Without it, the paddle moves up and down by one step all the time.</p>
+  <p>The important number is <code>COMPUTER_SPEED = 4</code>. In the first version, the computer moved 5 pixels each step, and the ball only 3. It always arrived at the ball in time, and it never missed. For this reason, you can never win. Now the computer is slower than the fast ball. For this reason, a fast ball at a steep angle can go past.</p>
+
+  <h2>Step 6: Hitting the ball</h2>
+  <p>The test for a ball that touches a paddle is the same as in Brick Breaker. Find the point of the rectangle nearest to the center of the ball. The point of the hit sets the new direction, as with the paddle of Brick Breaker, but to the side:</p>
+  <pre><code class="language-javascript">function bounceOff(paddle, direction) {
+    const hit = clamp((ball.y - paddle.y) / PADDLE_HEIGHT, 0, 1);
+    const angle = (hit - 0.5) * 2 * (50 * Math.PI / 180);
+    const speed = Math.min(MAX_SPEED, Math.hypot(ball.dx, ball.dy) + SPEED_UP);
+    ball.dx = direction * speed * Math.cos(angle);
+    ball.dy = speed * Math.sin(angle);
+    beep(PADDLE_SOUND);
+}</code></pre>
+  <ul>
+    <li><code>hit</code> is 0 at the top of the paddle and 1 at the bottom. The middle sends the ball directly across, and the ends send it at 50°. For this reason, you can aim, and beat the computer.</li>
+    <li><code>50 * Math.PI / 180</code> changes 50 degrees into radians, which <code>Math.sin</code> and <code>Math.cos</code> use.</li>
+    <li>Each hit makes the ball a little faster, up to <code>MAX_SPEED</code>. A long rally becomes more and more difficult, until a player misses. In the first version, the ball always had the same speed. It hit the paddle at the same angle as it came in. For this reason, nothing ever changed.</li>
+  </ul>
+  <p>This code bounces the ball off the paddles:</p>
+  <pre><code class="language-javascript">if (ball.dx &lt; 0 &amp;&amp; ball.x &gt; left.x &amp;&amp; ballTouches(left)) {
+    bounceOff(left, 1);
+} else if (ball.dx &gt; 0 &amp;&amp; ball.x &lt; right.x + PADDLE_WIDTH &amp;&amp; ballTouches(right)) {
+    bounceOff(right, -1);
+}</code></pre>
+  <p>Only a ball that moves toward the paddle, and is in front of it, bounces. The first version bounced any ball near the edge of the canvas that was level with the paddle, also a ball behind it.</p>
+
+  <h2>Step 7: Points</h2>
+  <p>This code gives the points:</p>
+  <pre><code class="language-javascript">if (ball.x &lt; -BALL_RADIUS) {
+    right.score++;
+    beep(POINT_SOUND);
+    serve(-1);
+} else if (ball.x &gt; WIDTH + BALL_RADIUS) {
+    left.score++;
+    beep(POINT_SOUND);
+    serve(1);
+}</code></pre>
+  <p>A ball that goes off the canvas on the left is a point for the right player, and the opposite. Each point has a long blip (step 9). The next serve goes toward the player who lost the point. At <code>WIN_SCORE</code>, the game ends. <code>winnerText()</code> shows "You win!" or "The computer wins" with one player. With two players, it shows "Left player wins!" or "Right player wins!".</p>
+
+  <h2>Step 8: The classic look</h2>
+  <p>The first arcade tennis game, from 1972, had no letters. Its scores were blocks. The code does the same with a very small <strong>pixel font</strong>. Each letter is some rows of 1s and 0s, where 1 is a block:</p>
+  <pre><code class="language-javascript">"0": ["111", "101", "101", "101", "111"],
+"2": ["111", "001", "111", "100", "111"],
+...
+"P": ["1110", "1001", "1110", "1000", "1000"],</code></pre>
+  <p>Look at the 2. It goes across the top, down the right, across the middle, down the left, and across the bottom. <code>drawBlocks</code> goes through each letter, one row and one block at a time. It draws a square for each 1:</p>
+  <pre><code class="language-javascript">function drawBlocks(text, x, y, block) {
+    const glyphs = String(text).split("").map(function (letter) { return BLOCK_FONT[letter]; });
+    const width = glyphs.reduce(function (sum, glyph) { return sum + (glyph[0].length + 1) * block; }, -block);
+    let left = x - width / 2;
+    ctx.fillStyle = "white";
+    glyphs.forEach(function (glyph) {
+        glyph.forEach(function (row, r) {
+            row.split("").forEach(function (cell, c) {
+                if (cell === "1") {
+                    ctx.fillRect(left + c * block, y + r * block, block, block);
+                }
+            });
+        });
+        left += (glyph[0].length + 1) * block;
+    });
+}</code></pre>
+  <p><code>width</code> adds the letters and the gaps between them. For this reason, the code can put the text in the center on <code>x</code>. The scores use blocks of 10 pixels, and PADDLE on the menu uses blocks of 14.</p>
+  <p>The ball is also a square, as in the arcade game from 1972. But it bounces as a circle with radius <code>BALL_RADIUS</code>. At this speed, no person can see the difference.</p>
+  <p>An old TV screen glows a little round all bright parts. The canvas can do that with a shadow that has no offset, only blur:</p>
+  <pre><code class="language-javascript">ctx.shadowColor = GLOW;
+ctx.shadowBlur = 8;</code></pre>
+  <p>All the drawings after this have a soft white light round them, until the code sets <code>shadowBlur</code> back to 0. Only white parts glow. On gray text, the glow only looks unclear. The other text is in capitals, in a plain typewriter font, <code>'Courier New', monospace</code>. All computers have this font, and it is the most similar to an arcade screen.</p>
+
+  <h2>Step 9: Blips</h2>
+  <p>That arcade game made three sounds. They were a blip when the ball hits a paddle, a lower blip off a wall, and a long blip for a point. The Web Audio API can make the same sounds with an <strong>oscillator</strong>, which is a tone generator, as in the <a href="/tutorials/web/egg-clock/">Egg clock</a>. A <code>"square"</code> wave sounds like old game machines:</p>
+  <pre><code class="language-javascript">const PADDLE_SOUND = [460, 40];
+const WALL_SOUND = [230, 30];
+const POINT_SOUND = [490, 250];
+
+function beep(blip) {
+    if (!sound || audio === null) {
+        return;
+    }
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.type = "square";
+    tone.frequency.value = blip[0];
+    volume.gain.value = 0.08;   // square waves are loud
+    tone.connect(volume).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + blip[1] / 1000);
+}</code></pre>
+  <p>Each sound is a pitch in hertz and a length in milliseconds. <code>bounceOff</code>, the wall bounce and each point use <code>beep</code>.</p>
+  <p>A page can make sound only after the player does something. For this reason, the code makes the <code>AudioContext</code> at the first key push, in the <code>keydown</code> listener. <strong>M</strong> turns the sound off and on:</p>
+  <pre><code class="language-javascript">// Browsers only allow sound after the player has pressed something.
+if (audio === null &amp;&amp; window.AudioContext) {
+    audio = new AudioContext();
+}
+if (key === "m" || key === "M") {
+    sound = !sound;
+}</code></pre>
+  <p>The wall bounce changed a little for the sound. Before, it set the direction away from the wall at each step when the ball was near the wall. Now it turns the ball, and blips, only when the ball moves into the wall. For this reason, there is exactly one blip for each bounce:</p>
+  <pre><code class="language-javascript">if (ball.y &lt; BALL_RADIUS &amp;&amp; ball.dy &lt; 0) {
+    ball.dy = -ball.dy;
+    beep(WALL_SOUND);
+} else if (ball.y &gt; HEIGHT - BALL_RADIUS &amp;&amp; ball.dy &gt; 0) {
+    ball.dy = -ball.dy;
+    beep(WALL_SOUND);
+}</code></pre>
+
+  <h2>Step 10: Test it</h2>
+  <ul>
+    <li>Hit the ball with the middle and with the ends of your paddle. Make sure that it goes straight, and out at an angle.</li>
+    <li>Continue a rally. Make sure that the ball becomes faster.</li>
+    <li>Hit steep, fast balls at the computer. Make sure that it sometimes misses.</li>
+    <li>Play with two players, W/S on the left and the arrows on the right.</li>
+    <li>Hold a key, push P, release the key, and push P again. Make sure that the paddle does not move automatically.</li>
+    <li>Listen. There must be a blip at each paddle hit, and a lower blip at each wall. There must be a long blip at each point. Push M, and make sure that there is no sound.</li>
+  </ul>
+  <p>A test played a full game automatically, with a bad autopilot on the left paddle. It counted 66 paddle blips, 63 wall blips and 5 point blips, one for each point of the 5 to 0.</p>
+
+  <h2>The complete page</h2>
+  <p><strong>paddle.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Paddle&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        background: #111111;
+        color: #999999;
+        text-align: center;
+        font-family: "Courier New", monospace;
+        padding-block: 8px 16px;
+    }
+
+    /* The screen: a dark, rounded frame round the canvas, like an old TV. */
+    .screen {
+        position: relative;
+        width: 800px;
+        max-width: calc(100% - 32px);
+        margin: 20px auto 0;
+        padding: 14px;
+        box-sizing: content-box;
+        background: #1c1c1c;
+        border-radius: 18px;
+        box-shadow: 0 0 0 2px #2e2e2e, 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #000000;
+        border-radius: 6px;
+    }
+
+    /* Faint lines across the screen, and darker corners, laid over the canvas.
+       pointer-events: none lets clicks through to the canvas. */
+    .screen::after {
+        content: "";
+        position: absolute;
+        inset: 14px;
+        border-radius: 6px;
+        pointer-events: none;
+        background:
+            repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.2) 2px 3px),
+            radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+    }
+
+    .keys {
+        margin: 14px 0 0;
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="screen"&gt;
+    &lt;canvas id="gameCanvas" width="800" height="400"&gt;&lt;/canvas&gt;
+  &lt;/div&gt;
+  &lt;p class="keys"&gt;W / S or ↑ / ↓ move &amp;nbsp;·&amp;nbsp; P pause &amp;nbsp;·&amp;nbsp; Esc menu &amp;nbsp;·&amp;nbsp; M sound&lt;/p&gt;
+
+  &lt;script&gt;
+    /*
+     * Paddle: hit the ball back with your paddle. If it gets past the other
+     * player, you get a point. First to five wins. Play against the computer,
+     * or against a friend on the same keyboard.
+     *
+     *   1 player    W / S or arrow up / down
+     *   2 players   left: W / S, right: arrow up / down
+     *   P / Esc     pause / menu
+     *   M           sound on / off
+     *
+     * It looks like the arcade game from 1972: a square ball, a net of
+     * squares, scores made of blocks, and a short blip at every hit.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const STEP = 1000 / 60;       // one update step, in milliseconds
+    const WIN_SCORE = 5;
+    const PADDLE_WIDTH = 10;
+    const PADDLE_HEIGHT = 80;
+    const PADDLE_SPEED = 6;
+    const COMPUTER_SPEED = 4;     // slower than the ball, so it can miss
+    const BALL_RADIUS = 8;
+    const START_SPEED = 5;
+    const SPEED_UP = 0.4;         // faster after every hit...
+    const MAX_SPEED = 12;         // ...up to this
+    const SERVE_TIME = 60;        // steps to wait before a serve
+    const GLOW = "rgba(255, 255, 255, 0.7)";   // the soft light round everything, like an old TV
+
+    // The blips: how high (Hz) and how long (ms).
+    const PADDLE_SOUND = [460, 40];
+    const WALL_SOUND = [230, 30];
+    const POINT_SOUND = [490, 250];
+
+    // Letters and digits made of blocks: 1 is a block, 0 is empty.
+    const BLOCK_FONT = {
+        "0": ["111", "101", "101", "101", "111"],
+        "1": ["001", "001", "001", "001", "001"],
+        "2": ["111", "001", "111", "100", "111"],
+        "3": ["111", "001", "111", "001", "111"],
+        "4": ["101", "101", "111", "001", "001"],
+        "5": ["111", "100", "111", "001", "111"],
+        "6": ["111", "100", "111", "101", "111"],
+        "7": ["111", "001", "001", "001", "001"],
+        "8": ["111", "101", "111", "101", "111"],
+        "9": ["111", "101", "111", "001", "111"],
+        "P": ["1110", "1001", "1110", "1000", "1000"],
+        "A": ["0110", "1001", "1111", "1001", "1001"],
+            "D": ["1110", "1001", "1001", "1001", "1110"],
+        "E": ["1111", "1000", "1110", "1000", "1111"],
+        "L": ["1000", "1000", "1000", "1000", "1111"]
+    };
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // --- State ---------------------------------------------------------------
+
+    let screen = "menu";   // menu, controls, playing, paused, gameOver
+    let menuIndex = 0;
+    let gameStarted = false;
+    let twoPlayers = false;
+
+    const left = { x: 20, y: 0, score: 0 };
+    const right = { x: WIDTH - 20 - PADDLE_WIDTH, y: 0, score: 0 };
+    const ball = { x: 0, y: 0, dx: 0, dy: 0 };
+    let serveTimer = 0;    // steps left before the ball starts moving
+
+    const keys = {};       // keys held down right now
+    let sound = true;      // M turns the sound off and on
+    let audio = null;      // the AudioContext, made at the first key press
+
+    const MENU_ITEMS = ["1 player", "2 players", "Controls"];
+
+    // --- Starting ------------------------------------------------------------
+
+    function newGame(withTwoPlayers) {
+        twoPlayers = withTwoPlayers;
+        left.score = 0;
+        right.score = 0;
+        left.y = (HEIGHT - PADDLE_HEIGHT) / 2;
+        right.y = (HEIGHT - PADDLE_HEIGHT) / 2;
+        gameStarted = true;
+        serve(Math.random() &lt; 0.5 ? 1 : -1);
+        screen = "playing";
+    }
+
+    // Put the ball in the middle. After a short wait it goes towards
+    // "direction" (1 = right, -1 = left), at a random angle up to 30 degrees.
+    function serve(direction) {
+        ball.x = WIDTH / 2;
+        ball.y = HEIGHT / 2;
+        const angle = (Math.random() - 0.5) * Math.PI / 3;
+        ball.dx = direction * START_SPEED * Math.cos(angle);
+        ball.dy = START_SPEED * Math.sin(angle);
+        serveTimer = SERVE_TIME;
+    }
+
+    // --- Sound ---------------------------------------------------------------
+
+    // A short square-wave beep, the sound of the old arcade machines.
+    function beep(blip) {
+        if (!sound || audio === null) {
+            return;
+        }
+        const tone = audio.createOscillator();
+        const volume = audio.createGain();
+        tone.type = "square";
+        tone.frequency.value = blip[0];
+        volume.gain.value = 0.08;   // square waves are loud
+        tone.connect(volume).connect(audio.destination);
+        tone.start();
+        tone.stop(audio.currentTime + blip[1] / 1000);
+    }
+
+    // --- Helpers -------------------------------------------------------------
+
+    function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+    }
+
+    // Does the ball touch a paddle? The same test as in Brick Breaker.
+    function ballTouches(paddle) {
+        const nearestX = clamp(ball.x, paddle.x, paddle.x + PADDLE_WIDTH);
+        const nearestY = clamp(ball.y, paddle.y, paddle.y + PADDLE_HEIGHT);
+        return Math.hypot(ball.x - nearestX, ball.y - nearestY) &lt; BALL_RADIUS;
+    }
+
+    // Send the ball back. Where it hits the paddle decides the angle: the
+    // middle sends it straight, the ends at up to 50 degrees.
+    function bounceOff(paddle, direction) {
+        const hit = clamp((ball.y - paddle.y) / PADDLE_HEIGHT, 0, 1);
+        const angle = (hit - 0.5) * 2 * (50 * Math.PI / 180);
+        const speed = Math.min(MAX_SPEED, Math.hypot(ball.dx, ball.dy) + SPEED_UP);
+        ball.dx = direction * speed * Math.cos(angle);
+        ball.dy = speed * Math.sin(angle);
+        beep(PADDLE_SOUND);
+    }
+
+    // --- Update --------------------------------------------------------------
+
+    function movePlayer(paddle, upKeys, downKeys) {
+        if (upKeys.some(function (key) { return keys[key]; })) {
+            paddle.y -= PADDLE_SPEED;
+        }
+        if (downKeys.some(function (key) { return keys[key]; })) {
+            paddle.y += PADDLE_SPEED;
+        }
+    }
+
+    // The computer follows the ball once it is past the first third of the
+    // table and coming its way. Otherwise it goes back to the middle.
+    function moveComputer(paddle) {
+        const coming = ball.dx &gt; 0 &amp;&amp; ball.x &gt; WIDTH / 3;
+        const target = coming ? ball.y : HEIGHT / 2;
+        const middle = paddle.y + PADDLE_HEIGHT / 2;
+        if (target &lt; middle - 10) {
+            paddle.y -= COMPUTER_SPEED;
+        } else if (target &gt; middle + 10) {
+            paddle.y += COMPUTER_SPEED;
+        }
+    }
+
+    function update() {
+        if (twoPlayers) {
+            movePlayer(left, ["w", "W"], ["s", "S"]);
+            movePlayer(right, ["ArrowUp"], ["ArrowDown"]);
+        } else {
+            movePlayer(left, ["w", "W", "ArrowUp"], ["s", "S", "ArrowDown"]);
+            moveComputer(right);
+        }
+        left.y = clamp(left.y, 0, HEIGHT - PADDLE_HEIGHT);
+        right.y = clamp(right.y, 0, HEIGHT - PADDLE_HEIGHT);
+
+        if (serveTimer &gt; 0) {
+            serveTimer--;
+            return;
+        }
+
+        ball.x += ball.dx;
+        ball.y += ball.dy;
+
+        // Top and bottom: turn the ball away from the wall, if it is going
+        // into it.
+        if (ball.y &lt; BALL_RADIUS &amp;&amp; ball.dy &lt; 0) {
+            ball.dy = -ball.dy;
+            beep(WALL_SOUND);
+        } else if (ball.y &gt; HEIGHT - BALL_RADIUS &amp;&amp; ball.dy &gt; 0) {
+            ball.dy = -ball.dy;
+            beep(WALL_SOUND);
+        }
+
+        // Paddles: only a ball on its way towards the paddle, and still in
+        // front of it, bounces.
+        if (ball.dx &lt; 0 &amp;&amp; ball.x &gt; left.x &amp;&amp; ballTouches(left)) {
+            bounceOff(left, 1);
+        } else if (ball.dx &gt; 0 &amp;&amp; ball.x &lt; right.x + PADDLE_WIDTH &amp;&amp; ballTouches(right)) {
+            bounceOff(right, -1);
+        }
+
+        // Out at one side: a point to the other player. The next serve goes
+        // towards the player who lost the point.
+        if (ball.x &lt; -BALL_RADIUS) {
+            right.score++;
+            beep(POINT_SOUND);
+            serve(-1);
+        } else if (ball.x &gt; WIDTH + BALL_RADIUS) {
+            left.score++;
+            beep(POINT_SOUND);
+            serve(1);
+        }
+
+        if (left.score === WIN_SCORE || right.score === WIN_SCORE) {
+            screen = "gameOver";
+        }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // Text in capitals, in a plain typewriter font, like an arcade screen.
+    // Only white text glows: on gray text the glow would look blurry.
+    function drawText(text, x, y, size, color) {
+        ctx.shadowBlur = color ? 0 : 8;
+        ctx.fillStyle = color || "white";
+        ctx.font = "bold " + size + "px 'Courier New', monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(text).toUpperCase(), x, y);
+    }
+
+    // Text made of blocks, centered on x, with its top at y. "block" is the
+    // size of one block in pixels.
+    function drawBlocks(text, x, y, block) {
+        const glyphs = String(text).split("").map(function (letter) { return BLOCK_FONT[letter]; });
+        const width = glyphs.reduce(function (sum, glyph) { return sum + (glyph[0].length + 1) * block; }, -block);
+        let left = x - width / 2;
+        ctx.fillStyle = "white";
+        glyphs.forEach(function (glyph) {
+            glyph.forEach(function (row, r) {
+                row.split("").forEach(function (cell, c) {
+                    if (cell === "1") {
+                        ctx.fillRect(left + c * block, y + r * block, block, block);
+                    }
+                });
+            });
+            left += (glyph[0].length + 1) * block;
+        });
+    }
+
+    function drawWorld() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Everything white glows a little, like on an old TV.
+        ctx.shadowColor = GLOW;
+        ctx.shadowBlur = 8;
+
+        // The net in the middle: a line of squares.
+        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+        for (let y = 6; y &lt; HEIGHT; y += 24) {
+            ctx.fillRect(WIDTH / 2 - 3, y, 6, 12);
+        }
+
+        if (gameStarted) {
+            drawBlocks(left.score, WIDTH / 4, 24, 10);
+            drawBlocks(right.score, WIDTH * 3 / 4, 24, 10);
+
+            ctx.fillStyle = "white";
+            ctx.fillRect(left.x, left.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+            ctx.fillRect(right.x, right.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // The ball is a square, as in the arcade game from 1972.
+            ctx.fillRect(ball.x - BALL_RADIUS, ball.y - BALL_RADIUS, BALL_RADIUS * 2, BALL_RADIUS * 2);
+        }
+        ctx.shadowBlur = 0;
+    }
+
+    function drawMessage(title, lines) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        ctx.shadowColor = GLOW;
+        ctx.shadowBlur = 8;
+        drawText(title, WIDTH / 2, HEIGHT / 2 - 50, 36);
+        lines.forEach(function (line, index) {
+            drawText(line, WIDTH / 2, HEIGHT / 2 + index * 30, 18, "#bbbbbb");
+        });
+        ctx.shadowBlur = 0;
+    }
+
+    // The chosen item is white, with an arrow; the others are gray.
+    function drawMenu() {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        ctx.shadowColor = GLOW;
+        ctx.shadowBlur = 8;
+        drawBlocks("PADDLE", WIDTH / 2, 60, 14);
+        MENU_ITEMS.forEach(function (item, index) {
+            const chosen = index === menuIndex;
+            drawText((chosen ? "&gt; " : "  ") + item + "  ", WIDTH / 2, 205 + index * 40, 24, chosen ? null : "#777777");
+        });
+        drawText("Arrow keys and Enter to choose", WIDTH / 2, HEIGHT - 44, 16, "#999999");
+        drawText(gameStarted ? "Esc: back to the game   M: sound " + (sound ? "on" : "off") : "M: sound " + (sound ? "on" : "off"), WIDTH / 2, HEIGHT - 20, 16, "#999999");
+        ctx.shadowBlur = 0;
+    }
+
+    function drawControls() {
+        drawMessage("Controls", [
+            "1 player: W / S or arrow up / down",
+            "2 players: left W / S, right arrow up / down",
+            "Pause: P      Menu: Esc",
+            "Sound on / off: M",
+            "",
+            "Esc: back"
+        ]);
+    }
+
+    function winnerText() {
+        if (!twoPlayers) {
+            return left.score === WIN_SCORE ? "You win!" : "The computer wins";
+        }
+        return left.score === WIN_SCORE ? "Left player wins!" : "Right player wins!";
+    }
+
+    function draw() {
+        drawWorld();
+
+        if (screen === "menu") {
+            drawMenu();
+        } else if (screen === "controls") {
+            drawControls();
+        } else if (screen === "paused") {
+            drawMessage("Pause", ["Press P to go on"]);
+        } else if (screen === "gameOver") {
+            drawMessage(winnerText(), [left.score + " - " + right.score, "Press Enter to play again", "Press Esc for the menu"]);
+        }
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    // Run one update per 1/60 second, so the game has the same speed on
+    // every screen, then draw.
+    let lastTime = performance.now();
+    let leftover = 0;
+
+    function gameLoop(now) {
+        leftover += Math.min(now - lastTime, 250);
+        lastTime = now;
+
+        while (leftover &gt;= STEP) {
+            if (screen === "playing") {
+                update();
+            }
+            leftover -= STEP;
+        }
+
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- Keyboard ------------------------------------------------------------
+
+    document.addEventListener("keydown", function (event) {
+        const key = event.key;
+        keys[key] = true;
+
+        // Browsers only allow sound after the player has pressed something.
+        if (audio === null &amp;&amp; window.AudioContext) {
+            audio = new AudioContext();
+        }
+        if (key === "m" || key === "M") {
+            sound = !sound;
+        }
+
+        if (screen === "menu") {
+            if (key === "ArrowUp") {
+                menuIndex = (menuIndex + MENU_ITEMS.length - 1) % MENU_ITEMS.length;
+            } else if (key === "ArrowDown") {
+                menuIndex = (menuIndex + 1) % MENU_ITEMS.length;
+            } else if (key === "Enter") {
+                const item = MENU_ITEMS[menuIndex];
+                if (item === "Controls") {
+                    screen = "controls";
+                } else {
+                    newGame(item === "2 players");
+                }
+            } else if (key === "Escape" &amp;&amp; gameStarted) {
+                screen = "paused";
+            }
+        } else if (screen === "controls") {
+            if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "playing") {
+            if (key === "p" || key === "P") {
+                screen = "paused";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "paused") {
+            if (key === "p" || key === "P") {
+                screen = "playing";
+            } else if (key === "Escape") {
+                screen = "menu";
+            }
+        } else if (screen === "gameOver") {
+            if (key === "Enter") {
+                newGame(twoPlayers);
+            } else if (key === "Escape") {
+                gameStarted = false;
+                screen = "menu";
+            }
+        }
+    });
+
+    // Always note when a key is let go, whatever the screen. Otherwise a key
+    // let go during the pause would still count as held afterwards.
+    document.addEventListener("keyup", function (event) {
+        keys[event.key] = false;
+    });
+
+    // If the window loses focus while a key is held, we never get its keyup.
+    window.addEventListener("blur", function () {
+        for (const key in keys) {
+            keys[key] = false;
+        }
+    });
+
+    // --- Start ---------------------------------------------------------------
+
+    requestAnimationFrame(gameLoop);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Add easy, normal and hard computers, with different speeds.</li>
+    <li>Make the ball leave a short trail behind it.</li>
+    <li>Make the paddles shorter when the rally becomes longer.</li>
+  </ul>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

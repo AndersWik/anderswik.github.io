@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "minesweeper-05074860a7";
+const CACHE = "minesweeper-79b80ff602";
 
 const FILES = [
     "/assets/minesweeper/app.html",
     "/assets/minesweeper/images/apple-touch-icon.png",
+    "/assets/minesweeper/images/favicon.svg",
     "/assets/minesweeper/images/icon-192.png",
     "/assets/minesweeper/images/icon-512.png",
     "/assets/minesweeper/images/icon-maskable-512.png",
     "/assets/minesweeper/manifest.webmanifest",
     "/assets/minesweeper/minesweeper.css",
     "/assets/minesweeper/minesweeper.js",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

@@ -6,17 +6,19 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "baccarat-c52d7dd95d";
+const CACHE = "baccarat-7c2762df83";
 
 const FILES = [
     "/assets/baccarat/app.html",
     "/assets/baccarat/baccarat.css",
     "/assets/baccarat/baccarat.js",
     "/assets/baccarat/images/apple-touch-icon.png",
+    "/assets/baccarat/images/favicon.svg",
     "/assets/baccarat/images/icon-192.png",
     "/assets/baccarat/images/icon-512.png",
     "/assets/baccarat/images/icon-maskable-512.png",
     "/assets/baccarat/manifest.webmanifest",
+    "/assets/js/keep-awake.js",
     "/css/style.css",
     "/assets/fonts/Ubuntu/Ubuntu-Regular.ttf",
     "/assets/fonts/Ubuntu/Ubuntu-Medium.ttf",

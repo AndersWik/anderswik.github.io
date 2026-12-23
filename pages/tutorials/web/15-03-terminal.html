@@ -1,0 +1,808 @@
+---
+layout: default
+title: Terminal
+permalink: /tutorials/web/terminal/
+chapter: "15"
+chapter_title: "Screensavers"
+keywords: [javascript, screensaver, canvas, Fullscreen API, Screen Wake Lock API, devicePixelRatio, requestAnimationFrame, fillText, monospace, katakana, code rain, shadowBlur, localStorage, display-mode]
+---
+
+<div class="tutorials container-sm mt-3 mb-3 pt-5 pb-5">
+  <h1>Terminal</h1>
+  <p>A screensaver shows a picture that moves while you are away from the computer. In this one, columns of green characters fall down a black screen. In some columns, a light moves down through the characters and makes them almost white. Move the mouse, push a key or tap the screen, and the screensaver stops.</p>
+  <p>The animation loop comes from <a href="/tutorials/web/paddle/">Paddle</a>. The screensaver has the same start, stop and settings as <a href="/tutorials/web/flying-blenders/">Flying Blenders</a>, with different drawings. You can make it alone, or after Flying Blenders. These are the new parts:</p>
+  <ul><li>A canvas that fills the screen, and stays sharp on all screens.</li><li>Columns of text on a grid, with streams of different lengths and speeds.</li><li>A light that moves through a column, with a smooth change of color.</li><li>A wake lock that keeps the screen on.</li><li>Events that stop the screensaver, but not by accident.</li></ul>
+  <p><a href="/assets/tutorials/terminal.html">Open the complete game</a></p>
+
+  <h2>Step 1: The page</h2>
+  <p>Make <code>terminal.html</code> from the <a href="/tutorials/web/utility-page/">skeleton</a>. The page has a small canvas for the preview, three settings and a button. This is the HTML:</p>
+  <pre><code class="language-html">&lt;div class="container"&gt;
+  &lt;h1&gt;Terminal&lt;/h1&gt;
+  &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Columns of green characters fall down a black screen, and a light moves down through some of them"&gt;&lt;/canvas&gt;
+  &lt;div class="settings"&gt;
+    &lt;label&gt;Size
+      &lt;select id="sizeInput"&gt;
+        &lt;option value="14"&gt;Small&lt;/option&gt;
+        &lt;option value="20" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="28"&gt;Large&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label&gt;Speed
+      &lt;select id="speedInput"&gt;
+        &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+        &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+        &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+    &lt;label&gt;Characters
+      &lt;select id="charsInput"&gt;
+        &lt;option value="katakana"&gt;Katakana&lt;/option&gt;
+        &lt;option value="letters"&gt;Letters&lt;/option&gt;
+        &lt;option value="binary" selected&gt;Binary&lt;/option&gt;
+      &lt;/select&gt;
+    &lt;/label&gt;
+  &lt;/div&gt;
+  &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+  &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+  &lt;details class="rules"&gt;
+    &lt;summary&gt;About&lt;/summary&gt;
+    &lt;ul&gt;
+      &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+      &lt;li&gt;Columns of characters fall from the top of the screen. In some columns, a light moves down through the characters.&lt;/li&gt;
+      &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+      &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+      &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+    &lt;/ul&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre>
+  <p>In fullscreen, the same canvas fills the screen. The pseudo-class <code>:fullscreen</code> sets its size, and <code>cursor: none</code> hides the mouse pointer:</p>
+  <pre><code class="language-css">canvas:fullscreen {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: none;
+}</code></pre>
+  <p>Safari on an iPhone cannot show a canvas in fullscreen. For this reason, the code adds the class <code>full</code>, and the canvas covers the window. This is the CSS for that class:</p>
+  <pre><code class="language-css">canvas.full {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    width: 100vw;
+    height: 100vh !important;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: none;
+}</code></pre>
+
+  <h2>Step 2: A sharp canvas of all sizes</h2>
+  <p>A canvas has two sizes. The CSS size is the size on the screen. The attributes <code>width</code> and <code>height</code> give the number of pixels in the drawing. On a phone, one CSS pixel is two or three pixels of the screen. If the canvas has only one pixel for each CSS pixel, the drawing is not sharp. This function sets the two sizes:</p>
+  <pre><code class="language-javascript">function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  if (running) {
+    width = window.innerWidth;
+    height = window.innerHeight;
+  } else {
+    width = canvas.clientWidth || 400;
+    height = Math.round(width * 0.75);
+  }
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  if (!running) canvas.style.height = height + "px";
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  makeColumns();
+}</code></pre>
+  <p><code>setTransform</code> multiplies all the drawing by the pixel ratio. For this reason, the code draws in CSS pixels, and does not use the ratio again. After each change of size, the code makes the columns again, because the number of columns and rows changes.</p>
+
+  <h2>Step 3: Columns on a grid</h2>
+  <p>The screen is a grid of squares. The size of a square is the size of the font. Each column has its characters, one for each row, and one stream. This function makes the columns:</p>
+  <pre><code class="language-javascript">function makeColumns() {
+  const size = settings.size;
+  const count = Math.ceil(width / size);
+  rows = Math.ceil(height / size);
+  columns = [];
+  for (let i = 0; i &lt; count; i++) {
+    const column = { x: i * size + size / 2, chars: [], lastRow: -1 };
+    for (let r = 0; r &lt; rows; r++) column.chars.push(randomCharacter());
+    newStream(column);
+    // At the start, put the streams anywhere on the screen, so the
+    // screen is full at once.
+    column.head = Math.random() * (rows + column.length);
+    columns.push(column);
+  }
+}</code></pre>
+  <p>At the start, the streams are at random positions on the screen. For this reason, the screen is full immediately, and does not start empty.</p>
+
+  <h2>Step 4: Streams of different lengths</h2>
+  <p>A stream has a head, a length and a speed. The head falls down the column, and the stream is the characters above the head. Each new stream has a random length from 25 to 125 characters, and a random speed. This function starts a new stream in a column:</p>
+  <pre><code class="language-javascript">function newStream(column) {
+  column.length = 25 + Math.floor(Math.random() * 101);
+  column.speed = 6 + Math.random() * 12;               // characters a second
+  column.head = -Math.random() * rows * 0.15;
+  column.light = Math.random() &lt; LIGHT_SHARE ? -LIGHT_WIDTH * 2 : null;
+}</code></pre>
+  <p>A new stream starts a short random distance above the screen. For this reason, the streams do not all start together, but few columns stay empty. About 3 streams in 10 have a light. The value of <code>light</code> is the position of the light in the stream, and <code>null</code> is no light.</p>
+
+  <h2>Step 5: Fall</h2>
+  <p>Each step moves the head down by its speed, multiplied by the time from the last step. When the head goes into a new row, that row receives a new character. Now and then, a character in the stream also changes. When all the stream is below the screen, a new stream starts at the top. This function moves the streams:</p>
+  <pre><code class="language-javascript">function update(dt) {
+  for (const column of columns) {
+    column.head += column.speed * settings.speed * dt;
+
+    // When the head goes into a new row, that row gets a new character.
+    const row = Math.floor(column.head);
+    if (row !== column.lastRow &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; rows) {
+      column.chars[row] = randomCharacter();
+    }
+    column.lastRow = row;
+
+    // Now and then a character in the stream changes.
+    if (Math.random() &lt; dt * 4) {
+      column.chars[Math.floor(Math.random() * rows)] = randomCharacter();
+    }
+
+    // The light moves from the tail to the head, faster than the stream,
+    // and then starts again at the tail.
+    if (column.light !== null) {
+      column.light += column.speed * settings.speed * 2.5 * dt;
+      if (column.light &gt; column.length + LIGHT_WIDTH * 2) column.light = -LIGHT_WIDTH * 2;
+    }
+
+    // When all the stream is below the screen, a new stream starts.
+    if (column.head - column.length &gt; rows) newStream(column);
+  }
+}</code></pre>
+  <p>The light moves 2.5 times faster than the stream. It goes from the tail to the head, and then starts again at the tail. For this reason, the light moves down through the column, also when the column itself moves slowly.</p>
+
+  <h2>Step 6: The light</h2>
+  <p>The light is brightest at its middle, and becomes weaker at each side. A bell curve gives this shape. <code>Math.exp</code> of the negative square of the distance is 1 at the middle, and goes smoothly to 0. This function gives the brightness of a character:</p>
+  <pre><code class="language-javascript">function lightAt(column, position) {
+  if (column.light === null) return 0;
+  const distance = position - column.light;
+  return Math.exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH));
+}</code></pre>
+  <p>The brightness changes the color from green to almost white. This function mixes the two colors:</p>
+  <pre><code class="language-javascript">function mix(amount) {
+  const c = GREEN.map(function (g, i) { return Math.round(g + (WHITE[i] - g) * amount); });
+  return c[0] + "," + c[1] + "," + c[2];
+}</code></pre>
+
+  <h2>Step 7: Draw the characters</h2>
+  <p>Each frame, the code fills the screen with black and draws all the streams again. In a stream, <code>k</code> is the distance from the head. The characters near the tail fade, because their alpha becomes smaller. A character in the light is never faded, and receives a glow from <code>shadowBlur</code>. This function draws the screen:</p>
+  <pre><code class="language-javascript">function draw() {
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, width, height);
+  ctx.font = settings.size + "px " + (FONTS[settings.chars] || FONTS.binary);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.shadowColor = "rgba(160, 255, 180, 0.9)";
+
+  for (const column of columns) {
+    const head = Math.floor(column.head);
+    // k is the distance from the head: 0 is the head, length - 1 the tail.
+    for (let k = 0; k &lt; column.length; k++) {
+      const row = head - k;
+      if (row &lt; 0) break;
+      if (row &gt;= rows) continue;
+      const fade = 1 - k / column.length;
+      let light = lightAt(column, column.length - k);
+      if (k === 0) light = Math.max(light, 0.35);     // the head is a little brighter
+      ctx.fillStyle = "rgba(" + mix(light) + "," + Math.max(fade, light) + ")";
+      ctx.shadowBlur = light &gt; 0.5 ? settings.size * 0.6 : 0;
+      ctx.fillText(column.chars[row], column.x, row * settings.size);
+    }
+  }
+  ctx.shadowBlur = 0;
+}</code></pre>
+  <p><code>shadowBlur</code> is slow. For this reason, the code uses it only for the bright characters, and sets it to 0 for all the other characters. With <code>textAlign = "center"</code>, a narrow character like 1 stays in the middle of its column.</p>
+
+  <h2>Step 8: The loop</h2>
+  <p>The browser gives the time to the function <code>frame</code>. When you hide the tab, the browser stops the loop. When the tab shows again, the time from the last step can be many minutes. For this reason, the code uses a maximum of a quarter of a second, and the streams do not jump. This is the loop:</p>
+  <pre><code class="language-javascript">function frame(now) {
+  if (lastTime === null) lastTime = now;
+  // After a hidden tab, don't jump far: at most a quarter of a second.
+  const dt = Math.min((now - lastTime) / 1000, 0.25);
+  lastTime = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}</code></pre>
+
+  <h2>Step 9: Start the screensaver</h2>
+  <p>A browser permits <code>requestFullscreen</code> only after a click or a key. For this reason, the button Start screensaver calls it. If the browser does not have it, or does not permit it, the code adds the class <code>full</code>. This function starts the screensaver:</p>
+  <pre><code class="language-javascript">async function startSaver() {
+  running = true;
+  startedAt = performance.now();
+  firstMouse = null;
+  if (canvas.requestFullscreen) {
+    try {
+      await canvas.requestFullscreen();
+    } catch (e) {
+      canvas.classList.add("full");   // no fullscreen: cover the window instead
+    }
+  } else {
+    canvas.classList.add("full");
+  }
+  resize();
+  // Keep the screen on while the characters fall, where the browser can.
+  try {
+    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    wakeLock = null;
+  }
+}
+</code></pre>
+  <p>A wake lock keeps the screen on. Without it, the computer or the phone can turn off the screen. Not all browsers have a wake lock, so the code uses it only if <code>navigator.wakeLock</code> exists.</p>
+  <p>When you hide the tab, the browser removes the wake lock. This listener asks for it again:</p>
+  <pre><code class="language-javascript">document.addEventListener("visibilitychange", async function () {
+  if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+    } catch (e) {
+      wakeLock = null;
+    }
+  }
+});</code></pre>
+
+  <h2>Step 10: Stop it, but not by accident</h2>
+  <p>Each key, click, tap or movement of the mouse stops the screensaver. But the click on the button and the change to fullscreen can move the mouse a little. For this reason, the code ignores the first half second. Also, a movement of the mouse must be more than 12 pixels. This function stops the screensaver:</p>
+  <pre><code class="language-javascript">function wakeUp(event) {
+  if (!running || performance.now() - startedAt &lt; 500) return;
+  if (event.type === "mousemove") {
+    if (!firstMouse) {
+      firstMouse = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+  }
+  if (event.type === "keydown") event.preventDefault();
+  stopSaver();
+}</code></pre>
+  <p>This loop adds the function to five events:</p>
+  <pre><code class="language-javascript">for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+  document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+}</code></pre>
+  <p>When the user pushes Esc, the browser closes fullscreen itself. This listener then stops the screensaver:</p>
+  <pre><code class="language-javascript">document.addEventListener("fullscreenchange", function () {
+  if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+});</code></pre>
+
+  <h2>Step 11: Settings that stay</h2>
+  <p>The settings are in <code>localStorage</code>. A private window can block the storage, so the code uses <code>try</code> and <code>catch</code>. This function reads the settings:</p>
+  <pre><code class="language-javascript">function loadSettings() {
+  const fallback = { size: 20, speed: 1, chars: "binary" };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    return Object.assign(fallback, saved || {});
+  } catch (e) {
+    return fallback;
+  }
+}</code></pre>
+  <p><code>Object.assign</code> copies the saved values over the default values. If a new version adds a setting, the old saved settings do not have it. Then the default value stays.</p>
+
+  <h2>Step 12: Test it</h2>
+  <ul>
+    <li>Start the screensaver. Make sure that it fills the screen, and that the mouse pointer is not visible.</li>
+    <li>Move the mouse a very small distance, and then more. Make sure that the small movement does not stop the screensaver, and that the large movement stops it.</li>
+    <li>Start it again, and push Esc. Then do the same with a letter key. Make sure that each key stops the screensaver, and that the preview returns.</li>
+    <li>Look at the columns with a light. Make sure that the light moves down, and that the characters become almost white in it.</li>
+    <li>Change Characters to Katakana, and then to Letters. Make sure that the columns change immediately.</li>
+    <li>Open the page on a phone, and start the screensaver. Wait some minutes. Make sure that the screen stays on.</li>
+    <li>Change the settings, and reload the page. Make sure that the settings stay.</li>
+    <li>Make the window narrow, and then wide. Make sure that the characters stay sharp, and that the columns fill all the width.</li>
+  </ul>
+
+  <h2>The complete page</h2>
+  <p><strong>terminal.html</strong></p>
+  <pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;Terminal&lt;/title&gt;
+  &lt;style&gt;
+    body {
+        font-family: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background-color: #f0f0f0;
+    }
+
+    .container {
+        text-align: center;
+        width: 460px;
+        max-width: calc(100% - 40px);
+        box-sizing: border-box;
+        padding: 20px;
+        background-color: #ffffff;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        margin: 20px;
+    }
+
+    /* The title: the site's font, and a short gold line under it. */
+    h1 {
+        font-family: "Ubuntu", Arial, sans-serif;
+        font-weight: 700;
+        color: #222222;
+        letter-spacing: 0.02em;
+    }
+
+    h1::after {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 3px;
+        margin: 10px auto 0;
+        background-color: #e8b455;
+        border-radius: 2px;
+    }
+
+    /* The preview. In fullscreen the same canvas fills the screen. */
+    canvas {
+        display: block;
+        width: 420px;
+        max-width: 100%;
+        height: auto;
+        margin: 12px auto 0;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        background-color: #000000;
+    }
+
+    canvas:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    /* Browsers without fullscreen for a canvas, like Safari on an iPhone:
+       the canvas covers the window instead. */
+    canvas.full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100vw;
+        height: 100vh !important;
+        max-width: none;
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+        cursor: none;
+    }
+
+    .settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 10px 18px;
+        margin: 16px 0 12px;
+        color: #333333;
+    }
+
+    .settings label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .keys {
+        margin: 12px 0 0;
+        color: #555555;
+    }
+
+    /* On a phone, less room round the canvas, so it can be bigger. */
+    @media (max-width: 480px) {
+        .container {
+            max-width: calc(100% - 16px);
+            margin: 8px;
+            padding: 12px;
+        }
+    }
+
+    /* --- About -------------------------------------------------------------- */
+
+    .rules {
+        margin-top: 20px;
+        padding-top: 12px;
+        border-top: 1px solid #dddddd;
+        text-align: left;
+    }
+
+    .rules summary {
+        cursor: pointer;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    .rules ul {
+        margin-top: 12px;
+        padding-left: 20px;
+    }
+
+    .rules li {
+        margin-bottom: 6px;
+    }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="container"&gt;
+    &lt;h1&gt;Terminal&lt;/h1&gt;
+    &lt;canvas id="saverCanvas" width="400" height="300" aria-label="Columns of green characters fall down a black screen, and a light moves down through some of them"&gt;&lt;/canvas&gt;
+    &lt;div class="settings"&gt;
+      &lt;label&gt;Size
+        &lt;select id="sizeInput"&gt;
+          &lt;option value="14"&gt;Small&lt;/option&gt;
+          &lt;option value="20" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="28"&gt;Large&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label&gt;Speed
+        &lt;select id="speedInput"&gt;
+          &lt;option value="0.6"&gt;Slow&lt;/option&gt;
+          &lt;option value="1" selected&gt;Normal&lt;/option&gt;
+          &lt;option value="1.6"&gt;Fast&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+      &lt;label&gt;Characters
+        &lt;select id="charsInput"&gt;
+          &lt;option value="katakana"&gt;Katakana&lt;/option&gt;
+          &lt;option value="letters"&gt;Letters&lt;/option&gt;
+          &lt;option value="binary" selected&gt;Binary&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/label&gt;
+    &lt;/div&gt;
+    &lt;button id="startButton" class="btn btn-dark"&gt;Start screensaver&lt;/button&gt;
+    &lt;p class="keys"&gt;Move the mouse, press a key or tap to stop&lt;/p&gt;
+    &lt;details class="rules"&gt;
+      &lt;summary&gt;About&lt;/summary&gt;
+      &lt;ul&gt;
+        &lt;li&gt;A screensaver fills the screen with something to look at while you are away from the computer.&lt;/li&gt;
+        &lt;li&gt;Columns of characters fall from the top of the screen. In some columns, a light moves down through the characters.&lt;/li&gt;
+        &lt;li&gt;Start screensaver shows it on all the screen. The mouse pointer hides, and the screen stays on.&lt;/li&gt;
+        &lt;li&gt;Move the mouse, press a key, click or tap, and the screensaver stops.&lt;/li&gt;
+        &lt;li&gt;The settings are saved for the next time.&lt;/li&gt;
+      &lt;/ul&gt;
+    &lt;/details&gt;
+  &lt;/div&gt;
+
+  &lt;script&gt;
+    /*
+     * Terminal: a screensaver. Columns of green characters fall down a black
+     * screen, like the output of a very fast terminal.
+     *
+     * Each column has one stream of characters. The head of the stream falls,
+     * and the characters behind it fade. Streams have different lengths and
+     * speeds. In some columns a band of light moves down through the stream,
+     * faster than the stream itself, and makes the characters almost white.
+     */
+
+    // --- Settings ------------------------------------------------------------
+
+    const SETTINGS_KEY = "terminal-settings";
+    const CHARACTERS = {
+      katakana: "ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789",
+      letters: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+      binary: "01",
+    };
+    const FONTS = {
+      katakana: '"Hiragino Kaku Gothic ProN", "MS Gothic", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", monospace',
+      letters: '"DejaVu Sans Mono", Consolas, "Courier New", monospace',
+      binary: '"DejaVu Sans Mono", Consolas, "Courier New", monospace',
+    };
+    const GREEN = [0, 255, 70];       // terminal green
+    const WHITE = [225, 255, 230];    // almost white, with a little green
+    const LIGHT_SHARE = 0.3;          // a light moves through about 3 columns in 10
+    const LIGHT_WIDTH = 2;            // how many characters the light covers
+
+    // --- Canvas --------------------------------------------------------------
+
+    const canvas = document.getElementById("saverCanvas");
+    const ctx = canvas.getContext("2d");
+    const sizeInput = document.getElementById("sizeInput");
+    const speedInput = document.getElementById("speedInput");
+    const charsInput = document.getElementById("charsInput");
+    const startButton = document.getElementById("startButton");
+
+    let width = 400;          // the size of the canvas in CSS pixels
+    let height = 300;
+    let rows = 0;             // how many characters fit in a column
+    let columns = [];         // one stream for each column
+    let settings = loadSettings();
+    let lastTime = null;
+    let running = false;      // true while the screensaver fills the screen
+    let startedAt = 0;
+    let firstMouse = null;
+    let wakeLock = null;
+
+    // --- Settings, saved between visits ---------------------------------------
+
+    function loadSettings() {
+      const fallback = { size: 20, speed: 1, chars: "binary" };
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        return Object.assign(fallback, saved || {});
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        // Private windows can block storage. The screensaver works without it.
+      }
+    }
+
+    function showSettings() {
+      sizeInput.value = String(settings.size);
+      speedInput.value = String(settings.speed);
+      charsInput.value = settings.chars;
+    }
+
+    // --- Size ----------------------------------------------------------------
+
+    // The canvas has as many pixels as the screen shows, times the pixel ratio
+    // of the screen, so the characters are sharp. The code draws in CSS pixels.
+    function resize() {
+      const ratio = window.devicePixelRatio || 1;
+      if (running) {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = canvas.clientWidth || 400;
+        height = Math.round(width * 0.75);
+      }
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      if (!running) canvas.style.height = height + "px";
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      makeColumns();
+    }
+
+    // --- The columns ---------------------------------------------------------
+
+    function randomCharacter() {
+      const set = CHARACTERS[settings.chars] || CHARACTERS.binary;
+      return set[Math.floor(Math.random() * set.length)];
+    }
+
+    // A new stream for a column: a random length and speed. Some streams
+    // have a light in them. A stream starts above the screen, after a short
+    // random wait, so the columns do not all start together, but few columns
+    // stay empty.
+    function newStream(column) {
+      column.length = 25 + Math.floor(Math.random() * 101);
+      column.speed = 6 + Math.random() * 12;               // characters a second
+      column.head = -Math.random() * rows * 0.15;
+      column.light = Math.random() &lt; LIGHT_SHARE ? -LIGHT_WIDTH * 2 : null;
+    }
+
+    function makeColumns() {
+      const size = settings.size;
+      const count = Math.ceil(width / size);
+      rows = Math.ceil(height / size);
+      columns = [];
+      for (let i = 0; i &lt; count; i++) {
+        const column = { x: i * size + size / 2, chars: [], lastRow: -1 };
+        for (let r = 0; r &lt; rows; r++) column.chars.push(randomCharacter());
+        newStream(column);
+        // At the start, put the streams anywhere on the screen, so the
+        // screen is full at once.
+        column.head = Math.random() * (rows + column.length);
+        columns.push(column);
+      }
+    }
+
+    function update(dt) {
+      for (const column of columns) {
+        column.head += column.speed * settings.speed * dt;
+
+        // When the head goes into a new row, that row gets a new character.
+        const row = Math.floor(column.head);
+        if (row !== column.lastRow &amp;&amp; row &gt;= 0 &amp;&amp; row &lt; rows) {
+          column.chars[row] = randomCharacter();
+        }
+        column.lastRow = row;
+
+        // Now and then a character in the stream changes.
+        if (Math.random() &lt; dt * 4) {
+          column.chars[Math.floor(Math.random() * rows)] = randomCharacter();
+        }
+
+        // The light moves from the tail to the head, faster than the stream,
+        // and then starts again at the tail.
+        if (column.light !== null) {
+          column.light += column.speed * settings.speed * 2.5 * dt;
+          if (column.light &gt; column.length + LIGHT_WIDTH * 2) column.light = -LIGHT_WIDTH * 2;
+        }
+
+        // When all the stream is below the screen, a new stream starts.
+        if (column.head - column.length &gt; rows) newStream(column);
+      }
+    }
+
+    // --- Drawing -------------------------------------------------------------
+
+    // How bright the light makes a character: 1 in the middle of the light, and
+    // less at each side. The position counts from the tail of the stream.
+    function lightAt(column, position) {
+      if (column.light === null) return 0;
+      const distance = position - column.light;
+      return Math.exp(-(distance * distance) / (2 * LIGHT_WIDTH * LIGHT_WIDTH));
+    }
+
+    // A color between green (0) and almost white (1).
+    function mix(amount) {
+      const c = GREEN.map(function (g, i) { return Math.round(g + (WHITE[i] - g) * amount); });
+      return c[0] + "," + c[1] + "," + c[2];
+    }
+
+    function draw() {
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+      ctx.font = settings.size + "px " + (FONTS[settings.chars] || FONTS.binary);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.shadowColor = "rgba(160, 255, 180, 0.9)";
+
+      for (const column of columns) {
+        const head = Math.floor(column.head);
+        // k is the distance from the head: 0 is the head, length - 1 the tail.
+        for (let k = 0; k &lt; column.length; k++) {
+          const row = head - k;
+          if (row &lt; 0) break;
+          if (row &gt;= rows) continue;
+          const fade = 1 - k / column.length;
+          let light = lightAt(column, column.length - k);
+          if (k === 0) light = Math.max(light, 0.35);     // the head is a little brighter
+          ctx.fillStyle = "rgba(" + mix(light) + "," + Math.max(fade, light) + ")";
+          ctx.shadowBlur = light &gt; 0.5 ? settings.size * 0.6 : 0;
+          ctx.fillText(column.chars[row], column.x, row * settings.size);
+        }
+      }
+      ctx.shadowBlur = 0;
+    }
+
+    // --- The loop ------------------------------------------------------------
+
+    function frame(now) {
+      if (lastTime === null) lastTime = now;
+      // After a hidden tab, don't jump far: at most a quarter of a second.
+      const dt = Math.min((now - lastTime) / 1000, 0.25);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(frame);
+    }
+
+    // --- The screensaver -----------------------------------------------------
+
+    async function startSaver() {
+      running = true;
+      startedAt = performance.now();
+      firstMouse = null;
+      if (canvas.requestFullscreen) {
+        try {
+          await canvas.requestFullscreen();
+        } catch (e) {
+          canvas.classList.add("full");   // no fullscreen: cover the window instead
+        }
+      } else {
+        canvas.classList.add("full");
+      }
+      resize();
+      // Keep the screen on while the characters fall, where the browser can.
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        wakeLock = null;
+      }
+    }
+
+    function stopSaver() {
+      if (!running) return;
+      running = false;
+      canvas.classList.remove("full");
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release().catch(function () {});
+      wakeLock = null;
+      resize();
+    }
+
+    // The first half second is for the click on Start and the change to
+    // fullscreen. After that, any key, click, tap or real mouse movement stops it.
+    function wakeUp(event) {
+      if (!running || performance.now() - startedAt &lt; 500) return;
+      if (event.type === "mousemove") {
+        if (!firstMouse) {
+          firstMouse = { x: event.clientX, y: event.clientY };
+          return;
+        }
+        if (Math.hypot(event.clientX - firstMouse.x, event.clientY - firstMouse.y) &lt; 12) return;
+      }
+      if (event.type === "keydown") event.preventDefault();
+      stopSaver();
+    }
+
+    // --- Events --------------------------------------------------------------
+
+    sizeInput.addEventListener("change", function () {
+      settings.size = Number(sizeInput.value);
+      saveSettings();
+      makeColumns();
+    });
+
+    speedInput.addEventListener("change", function () {
+      settings.speed = Number(speedInput.value);
+      saveSettings();
+    });
+
+    charsInput.addEventListener("change", function () {
+      settings.chars = charsInput.value;
+      saveSettings();
+      makeColumns();
+    });
+
+    startButton.addEventListener("click", startSaver);
+
+    for (const type of ["mousemove", "mousedown", "keydown", "touchstart", "wheel"]) {
+      document.addEventListener(type, wakeUp, { passive: type !== "keydown" });
+    }
+
+    // The user can also leave fullscreen with Esc, which the browser handles.
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement &amp;&amp; running) stopSaver();
+    });
+
+    window.addEventListener("resize", resize);
+
+    // The wake lock goes when the tab is hidden. Ask again when it comes back.
+    document.addEventListener("visibilitychange", async function () {
+      if (running &amp;&amp; document.visibilityState === "visible" &amp;&amp; "wakeLock" in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+        } catch (e) {
+          wakeLock = null;
+        }
+      }
+    });
+
+    showSettings();
+    resize();
+    requestAnimationFrame(frame);
+
+    // Installed as an app that opens on the whole screen: start at once. A
+    // browser only gives fullscreen after a click, so this covers the window.
+    if (window.matchMedia("(display-mode: fullscreen)").matches) startSaver();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+  <h2>More tasks</h2>
+  <ul>
+    <li>Start the screensaver when nobody moves the mouse or pushes a key for one minute. Use <code>setTimeout</code>, and start the time again at each event. A browser does not permit fullscreen without a click, so use the class <code>full</code>.</li>
+    <li>Add a setting for the color, like amber or blue, as on old terminals.</li>
+    <li>Show a word in the middle of the screen, one character at a time, as when somebody types it.</li>
+    <li>Show a clock that moves slowly across the screen, so you can see the time from far away.</li>
+    <li>Give the flyers a new direction at each start.</li>
+  </ul>
+
+  <h2>Make it an app</h2>
+  <p>As an app, an old phone or tablet can show the columns all the time. To install it as a Progressive Web App, see <a href="/pwa/make-pwa/">Many apps at once</a>. To make it a browser extension, see <a href="/firefox-plugins/make-extension/">Many apps at once</a> in the Firefox notes. In <code>_data/pwa.yml</code>, <code>display: fullscreen</code> opens the app with no status bar. Then the last line of the code starts the screensaver immediately.</p>
+  {% include chapter.html %}
+  <h2>Keywords</h2>
+  <p>{{ page.keywords | join: ", " }}</p>
+  {% include trail.html %}
+</div>

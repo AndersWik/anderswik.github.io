@@ -4,10 +4,10 @@
  * side. A piece steps to an empty hole next to it, or jumps over a piece
  * next to it to the empty hole behind, again and again. Nothing is taken.
  *
- * The holes are on a hexagonal grid, so every hole has six neighbours.
+ * The holes are on a hexagonal grid, so every hole has six neighbors.
  * A hole is written with "cube coordinates": three numbers q, r and s that
- * always add up to 0. The six steps to a neighbour are the six ways to add
- * 1 to one of them and take 1 from another. This makes neighbours,
+ * always add up to 0. The six steps to a neighbor are the six ways to add
+ * 1 to one of them and take 1 from another. This makes neighbors,
  * distances and the shape of the star simple sums.
  */
 
@@ -17,7 +17,7 @@ const SQRT3 = Math.sqrt(3);
 const STEP_TIME = 140;        // ms for each hop of a moving piece
 const COMPUTER_DELAY = 350;   // ms before a computer moves
 
-// The six steps to a neighbour, as [q, r]. s is always -q - r.
+// The six steps to a neighbor, as [q, r]. s is always -q - r.
 const DIRECTIONS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
 // The six points of the star, clockwise from the bottom. Each is where one
@@ -117,7 +117,7 @@ function onBoard(h) {
 }
 
 // Every hole a piece can reach, with the path there. A step goes to an
-// empty neighbour. Jumps are found like water spreading: from every hole
+// empty neighbor. Jumps are found like water spreading: from every hole
 // the piece can jump to, look for more jumps, but never visit a hole twice.
 function reachable(from, squares) {
     const paths = new Map();

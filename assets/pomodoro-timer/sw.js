@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pomodoro-timer-c36f400cc9";
+const CACHE = "pomodoro-timer-cdb846e6fa";
 
 const FILES = [
     "/assets/pomodoro-timer/app.html",
     "/assets/pomodoro-timer/images/apple-touch-icon.png",
+    "/assets/pomodoro-timer/images/favicon.svg",
     "/assets/pomodoro-timer/images/icon-192.png",
     "/assets/pomodoro-timer/images/icon-512.png",
     "/assets/pomodoro-timer/images/icon-maskable-512.png",
