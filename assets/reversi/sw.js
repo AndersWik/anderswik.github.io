@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "reversi-d6abf94b4f";
+const CACHE = "reversi-e314896339";
 
 const FILES = [
     "/assets/reversi/app.html",

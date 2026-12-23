@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "encode-url-1c63db6a25";
+const CACHE = "encode-url-9c211d913e";
 
 const FILES = [
     "/assets/encode-url/app.html",

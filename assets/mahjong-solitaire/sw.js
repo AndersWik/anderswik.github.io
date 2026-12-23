@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "mahjong-solitaire-ec502abfc1";
+const CACHE = "mahjong-solitaire-d271fdabef";
 
 const FILES = [
     "/assets/mahjong-solitaire/app.html",
     "/assets/mahjong-solitaire/images/apple-touch-icon.png",
+    "/assets/mahjong-solitaire/images/favicon.svg",
     "/assets/mahjong-solitaire/images/icon-192.png",
     "/assets/mahjong-solitaire/images/icon-512.png",
     "/assets/mahjong-solitaire/images/icon-maskable-512.png",

@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "mini-golf-8ae06d247f";
+const CACHE = "mini-golf-e472d8888c";
 
 const FILES = [
     "/assets/mini-golf/app.html",
     "/assets/mini-golf/images/apple-touch-icon.png",
+    "/assets/mini-golf/images/favicon.svg",
     "/assets/mini-golf/images/icon-192.png",
     "/assets/mini-golf/images/icon-512.png",
     "/assets/mini-golf/images/icon-maskable-512.png",

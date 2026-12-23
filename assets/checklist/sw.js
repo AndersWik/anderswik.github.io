@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "checklist-8f76edd6ba";
+const CACHE = "checklist-41665edd7c";
 
 const FILES = [
     "/assets/checklist/app.html",
     "/assets/checklist/checklist.css",
     "/assets/checklist/checklist.js",
     "/assets/checklist/images/apple-touch-icon.png",
+    "/assets/checklist/images/favicon.svg",
     "/assets/checklist/images/icon-192.png",
     "/assets/checklist/images/icon-512.png",
     "/assets/checklist/images/icon-maskable-512.png",

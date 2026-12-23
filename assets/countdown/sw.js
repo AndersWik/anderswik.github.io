@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "countdown-36c0f9ff51";
+const CACHE = "countdown-37d5282f48";
 
 const FILES = [
     "/assets/countdown/app.html",
     "/assets/countdown/countdown.css",
     "/assets/countdown/countdown.js",
     "/assets/countdown/images/apple-touch-icon.png",
+    "/assets/countdown/images/favicon.svg",
     "/assets/countdown/images/icon-192.png",
     "/assets/countdown/images/icon-512.png",
     "/assets/countdown/images/icon-maskable-512.png",

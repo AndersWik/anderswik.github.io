@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "fireplace-aeef48592d";
+const CACHE = "fireplace-befe005b10";
 
 const FILES = [
     "/assets/fireplace/app.html",
     "/assets/fireplace/fireplace.css",
     "/assets/fireplace/fireplace.js",
     "/assets/fireplace/images/apple-touch-icon.png",
+    "/assets/fireplace/images/favicon.svg",
     "/assets/fireplace/images/icon-192.png",
     "/assets/fireplace/images/icon-512.png",
     "/assets/fireplace/images/icon-maskable-512.png",

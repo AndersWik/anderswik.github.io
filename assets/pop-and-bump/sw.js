@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "pop-and-bump-03d49455a7";
+const CACHE = "pop-and-bump-0555da5102";
 
 const FILES = [
     "/assets/pop-and-bump/app.html",
     "/assets/pop-and-bump/images/apple-touch-icon.png",
+    "/assets/pop-and-bump/images/favicon.svg",
     "/assets/pop-and-bump/images/icon-192.png",
     "/assets/pop-and-bump/images/icon-512.png",
     "/assets/pop-and-bump/images/icon-maskable-512.png",

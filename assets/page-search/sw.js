@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "page-search-5fed14219b";
+const CACHE = "page-search-24e8ec457c";
 
 const FILES = [
     "/assets/page-search/app.html",
     "/assets/page-search/images/apple-touch-icon.png",
+    "/assets/page-search/images/favicon.svg",
     "/assets/page-search/images/icon-192.png",
     "/assets/page-search/images/icon-512.png",
     "/assets/page-search/images/icon-maskable-512.png",

@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "plinko-27423a0069";
+const CACHE = "plinko-7e2f344be5";
 
 const FILES = [
     "/assets/plinko/app.html",
     "/assets/plinko/images/apple-touch-icon.png",
+    "/assets/plinko/images/favicon.svg",
     "/assets/plinko/images/icon-192.png",
     "/assets/plinko/images/icon-512.png",
     "/assets/plinko/images/icon-maskable-512.png",

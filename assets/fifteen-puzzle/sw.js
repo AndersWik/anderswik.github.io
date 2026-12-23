@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "fifteen-puzzle-35d3ffa77f";
+const CACHE = "fifteen-puzzle-d3ce21a094";
 
 const FILES = [
     "/assets/fifteen-puzzle/app.html",
     "/assets/fifteen-puzzle/fifteen-puzzle.css",
     "/assets/fifteen-puzzle/fifteen-puzzle.js",
     "/assets/fifteen-puzzle/images/apple-touch-icon.png",
+    "/assets/fifteen-puzzle/images/favicon.svg",
     "/assets/fifteen-puzzle/images/icon-192.png",
     "/assets/fifteen-puzzle/images/icon-512.png",
     "/assets/fifteen-puzzle/images/icon-maskable-512.png",

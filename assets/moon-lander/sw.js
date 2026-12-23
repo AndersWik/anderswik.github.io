@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "moon-lander-f050acdec4";
+const CACHE = "moon-lander-6f80e42398";
 
 const FILES = [
     "/assets/moon-lander/app.html",
     "/assets/moon-lander/images/apple-touch-icon.png",
+    "/assets/moon-lander/images/favicon.svg",
     "/assets/moon-lander/images/icon-192.png",
     "/assets/moon-lander/images/icon-512.png",
     "/assets/moon-lander/images/icon-maskable-512.png",

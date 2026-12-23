@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "falling-stars-1471383915";
+const CACHE = "falling-stars-375e686305";
 
 const FILES = [
     "/assets/falling-stars/app.html",
     "/assets/falling-stars/falling-stars.css",
     "/assets/falling-stars/falling-stars.js",
     "/assets/falling-stars/images/apple-touch-icon.png",
+    "/assets/falling-stars/images/favicon.svg",
     "/assets/falling-stars/images/icon-192.png",
     "/assets/falling-stars/images/icon-512.png",
     "/assets/falling-stars/images/icon-maskable-512.png",

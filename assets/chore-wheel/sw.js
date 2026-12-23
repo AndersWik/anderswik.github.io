@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "chore-wheel-b5e9813214";
+const CACHE = "chore-wheel-bcfed08c2d";
 
 const FILES = [
     "/assets/chore-wheel/app.html",

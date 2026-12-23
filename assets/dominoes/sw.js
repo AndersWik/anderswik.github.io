@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "dominoes-8c9f0f8299";
+const CACHE = "dominoes-3a440383cb";
 
 const FILES = [
     "/assets/dominoes/app.html",
     "/assets/dominoes/dominoes.css",
     "/assets/dominoes/dominoes.js",
     "/assets/dominoes/images/apple-touch-icon.png",
+    "/assets/dominoes/images/favicon.svg",
     "/assets/dominoes/images/icon-192.png",
     "/assets/dominoes/images/icon-512.png",
     "/assets/dominoes/images/icon-maskable-512.png",

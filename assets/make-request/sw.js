@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "make-request-bc7dd3b0e2";
+const CACHE = "make-request-324102f959";
 
 const FILES = [
     "/assets/make-request/app.html",
     "/assets/make-request/images/apple-touch-icon.png",
+    "/assets/make-request/images/favicon.svg",
     "/assets/make-request/images/icon-192.png",
     "/assets/make-request/images/icon-512.png",
     "/assets/make-request/images/icon-maskable-512.png",

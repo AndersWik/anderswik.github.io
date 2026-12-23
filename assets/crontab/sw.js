@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "crontab-ac19b53802";
+const CACHE = "crontab-090ecc7161";
 
 const FILES = [
     "/assets/crontab/app.html",

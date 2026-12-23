@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "steady-hand-0fa004da8e";
+const CACHE = "steady-hand-676fcd210e";
 
 const FILES = [
     "/assets/steady-hand/app.html",
     "/assets/steady-hand/images/apple-touch-icon.png",
+    "/assets/steady-hand/images/favicon.svg",
     "/assets/steady-hand/images/icon-192.png",
     "/assets/steady-hand/images/icon-512.png",
     "/assets/steady-hand/images/icon-maskable-512.png",

@@ -6,7 +6,7 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "tic-tac-toe-54b009b179";
+const CACHE = "tic-tac-toe-bda9851632";
 
 const FILES = [
     "/assets/tic-tac-toe/app.html",

@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "shake-dice-d69e7fb3c8";
+const CACHE = "shake-dice-03c97596fd";
 
 const FILES = [
     "/assets/shake-dice/app.html",
     "/assets/shake-dice/images/apple-touch-icon.png",
+    "/assets/shake-dice/images/favicon.svg",
     "/assets/shake-dice/images/icon-192.png",
     "/assets/shake-dice/images/icon-512.png",
     "/assets/shake-dice/images/icon-maskable-512.png",

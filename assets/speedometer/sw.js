@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "speedometer-667be051ad";
+const CACHE = "speedometer-2796b611e0";
 
 const FILES = [
     "/assets/speedometer/app.html",
     "/assets/speedometer/images/apple-touch-icon.png",
+    "/assets/speedometer/images/favicon.svg",
     "/assets/speedometer/images/icon-192.png",
     "/assets/speedometer/images/icon-512.png",
     "/assets/speedometer/images/icon-maskable-512.png",

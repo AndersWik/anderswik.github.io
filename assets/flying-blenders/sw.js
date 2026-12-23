@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "flying-blenders-61acce69c3";
+const CACHE = "flying-blenders-9e0ce8b061";
 
 const FILES = [
     "/assets/flying-blenders/app.html",
     "/assets/flying-blenders/flying-blenders.css",
     "/assets/flying-blenders/flying-blenders.js",
     "/assets/flying-blenders/images/apple-touch-icon.png",
+    "/assets/flying-blenders/images/favicon.svg",
     "/assets/flying-blenders/images/icon-192.png",
     "/assets/flying-blenders/images/icon-512.png",
     "/assets/flying-blenders/images/icon-maskable-512.png",

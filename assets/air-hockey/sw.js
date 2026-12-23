@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "air-hockey-4dba561964";
+const CACHE = "air-hockey-8ad195d917";
 
 const FILES = [
     "/assets/air-hockey/air-hockey.css",
     "/assets/air-hockey/air-hockey.js",
     "/assets/air-hockey/app.html",
     "/assets/air-hockey/images/apple-touch-icon.png",
+    "/assets/air-hockey/images/favicon.svg",
     "/assets/air-hockey/images/icon-192.png",
     "/assets/air-hockey/images/icon-512.png",
     "/assets/air-hockey/images/icon-maskable-512.png",

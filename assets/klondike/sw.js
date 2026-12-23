@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "klondike-1670ccaf4c";
+const CACHE = "klondike-d8f1cd8369";
 
 const FILES = [
     "/assets/klondike/app.html",
     "/assets/klondike/images/apple-touch-icon.png",
+    "/assets/klondike/images/favicon.svg",
     "/assets/klondike/images/icon-192.png",
     "/assets/klondike/images/icon-512.png",
     "/assets/klondike/images/icon-maskable-512.png",

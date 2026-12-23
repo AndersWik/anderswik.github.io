@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "checkers-eaf5198e06";
+const CACHE = "checkers-5ea912613b";
 
 const FILES = [
     "/assets/checkers/app.html",
     "/assets/checkers/checkers.css",
     "/assets/checkers/checkers.js",
     "/assets/checkers/images/apple-touch-icon.png",
+    "/assets/checkers/images/favicon.svg",
     "/assets/checkers/images/icon-192.png",
     "/assets/checkers/images/icon-512.png",
     "/assets/checkers/images/icon-maskable-512.png",

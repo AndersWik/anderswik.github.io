@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "magic-cube-d428c0ce5f";
+const CACHE = "magic-cube-583224bd00";
 
 const FILES = [
     "/assets/magic-cube/app.html",
     "/assets/magic-cube/images/apple-touch-icon.png",
+    "/assets/magic-cube/images/favicon.svg",
     "/assets/magic-cube/images/icon-192.png",
     "/assets/magic-cube/images/icon-512.png",
     "/assets/magic-cube/images/icon-maskable-512.png",

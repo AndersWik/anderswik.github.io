@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "snakes-and-ladders-70619c5453";
+const CACHE = "snakes-and-ladders-db2300e8b4";
 
 const FILES = [
     "/assets/snakes-and-ladders/app.html",
     "/assets/snakes-and-ladders/images/apple-touch-icon.png",
+    "/assets/snakes-and-ladders/images/favicon.svg",
     "/assets/snakes-and-ladders/images/icon-192.png",
     "/assets/snakes-and-ladders/images/icon-512.png",
     "/assets/snakes-and-ladders/images/icon-maskable-512.png",

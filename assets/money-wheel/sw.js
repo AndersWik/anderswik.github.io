@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "money-wheel-b652e159f8";
+const CACHE = "money-wheel-e3071fe3c0";
 
 const FILES = [
     "/assets/money-wheel/app.html",
     "/assets/money-wheel/images/apple-touch-icon.png",
+    "/assets/money-wheel/images/favicon.svg",
     "/assets/money-wheel/images/icon-192.png",
     "/assets/money-wheel/images/icon-512.png",
     "/assets/money-wheel/images/icon-maskable-512.png",

@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "curling-e38cd6c415";
+const CACHE = "curling-3aff06ed02";
 
 const FILES = [
     "/assets/curling/app.html",
     "/assets/curling/curling.css",
     "/assets/curling/curling.js",
     "/assets/curling/images/apple-touch-icon.png",
+    "/assets/curling/images/favicon.svg",
     "/assets/curling/images/icon-192.png",
     "/assets/curling/images/icon-512.png",
     "/assets/curling/images/icon-maskable-512.png",

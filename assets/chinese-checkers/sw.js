@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "chinese-checkers-ec0b0e67c5";
+const CACHE = "chinese-checkers-322b144941";
 
 const FILES = [
     "/assets/chinese-checkers/app.html",
     "/assets/chinese-checkers/chinese-checkers.css",
     "/assets/chinese-checkers/chinese-checkers.js",
     "/assets/chinese-checkers/images/apple-touch-icon.png",
+    "/assets/chinese-checkers/images/favicon.svg",
     "/assets/chinese-checkers/images/icon-192.png",
     "/assets/chinese-checkers/images/icon-512.png",
     "/assets/chinese-checkers/images/icon-maskable-512.png",

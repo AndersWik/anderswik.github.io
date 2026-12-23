@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "hi-lo-counter-0914d99183";
+const CACHE = "hi-lo-counter-7b4e7cc99a";
 
 const FILES = [
     "/assets/hi-lo-counter/app.html",
     "/assets/hi-lo-counter/hi-lo-counter.css",
     "/assets/hi-lo-counter/hi-lo-counter.js",
     "/assets/hi-lo-counter/images/apple-touch-icon.png",
+    "/assets/hi-lo-counter/images/favicon.svg",
     "/assets/hi-lo-counter/images/icon-192.png",
     "/assets/hi-lo-counter/images/icon-512.png",
     "/assets/hi-lo-counter/images/icon-maskable-512.png",

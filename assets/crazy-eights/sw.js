@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "crazy-eights-52e261dabf";
+const CACHE = "crazy-eights-736a5907ad";
 
 const FILES = [
     "/assets/crazy-eights/app.html",
     "/assets/crazy-eights/crazy-eights.css",
     "/assets/crazy-eights/crazy-eights.js",
     "/assets/crazy-eights/images/apple-touch-icon.png",
+    "/assets/crazy-eights/images/favicon.svg",
     "/assets/crazy-eights/images/icon-192.png",
     "/assets/crazy-eights/images/icon-512.png",
     "/assets/crazy-eights/images/icon-maskable-512.png",

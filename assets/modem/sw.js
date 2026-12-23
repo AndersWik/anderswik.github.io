@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "modem-c33b217230";
+const CACHE = "modem-fccdd403a8";
 
 const FILES = [
     "/assets/modem/app.html",
     "/assets/modem/images/apple-touch-icon.png",
+    "/assets/modem/images/favicon.svg",
     "/assets/modem/images/icon-192.png",
     "/assets/modem/images/icon-512.png",
     "/assets/modem/images/icon-maskable-512.png",

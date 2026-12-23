@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sic-bo-956f641429";
+const CACHE = "sic-bo-aa402b1dc7";
 
 const FILES = [
     "/assets/sic-bo/app.html",
     "/assets/sic-bo/images/apple-touch-icon.png",
+    "/assets/sic-bo/images/favicon.svg",
     "/assets/sic-bo/images/icon-192.png",
     "/assets/sic-bo/images/icon-512.png",
     "/assets/sic-bo/images/icon-maskable-512.png",

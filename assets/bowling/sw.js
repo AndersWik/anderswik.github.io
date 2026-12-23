@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "bowling-8df1bdd7b6";
+const CACHE = "bowling-9b70010baa";
 
 const FILES = [
     "/assets/bowling/app.html",
     "/assets/bowling/bowling.css",
     "/assets/bowling/bowling.js",
     "/assets/bowling/images/apple-touch-icon.png",
+    "/assets/bowling/images/favicon.svg",
     "/assets/bowling/images/icon-192.png",
     "/assets/bowling/images/icon-512.png",
     "/assets/bowling/images/icon-maskable-512.png",

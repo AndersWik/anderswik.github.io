@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "video-poker-357379ed9e";
+const CACHE = "video-poker-cd69577518";
 
 const FILES = [
     "/assets/video-poker/app.html",
     "/assets/video-poker/images/apple-touch-icon.png",
+    "/assets/video-poker/images/favicon.svg",
     "/assets/video-poker/images/icon-192.png",
     "/assets/video-poker/images/icon-512.png",
     "/assets/video-poker/images/icon-maskable-512.png",

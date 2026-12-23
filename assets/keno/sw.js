@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "keno-d4b41402ca";
+const CACHE = "keno-b27f81d37a";
 
 const FILES = [
     "/assets/keno/app.html",
     "/assets/keno/images/apple-touch-icon.png",
+    "/assets/keno/images/favicon.svg",
     "/assets/keno/images/icon-192.png",
     "/assets/keno/images/icon-512.png",
     "/assets/keno/images/icon-maskable-512.png",

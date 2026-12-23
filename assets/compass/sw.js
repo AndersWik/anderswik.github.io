@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "compass-518bce2ada";
+const CACHE = "compass-0f7e6e3149";
 
 const FILES = [
     "/assets/compass/app.html",
     "/assets/compass/compass.css",
     "/assets/compass/compass.js",
     "/assets/compass/images/apple-touch-icon.png",
+    "/assets/compass/images/favicon.svg",
     "/assets/compass/images/icon-192.png",
     "/assets/compass/images/icon-512.png",
     "/assets/compass/images/icon-maskable-512.png",

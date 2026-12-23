@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "forest-lights-f24e3d76fd";
+const CACHE = "forest-lights-59cc506d89";
 
 const FILES = [
     "/assets/forest-lights/app.html",
     "/assets/forest-lights/forest-lights.css",
     "/assets/forest-lights/forest-lights.js",
     "/assets/forest-lights/images/apple-touch-icon.png",
+    "/assets/forest-lights/images/favicon.svg",
     "/assets/forest-lights/images/icon-192.png",
     "/assets/forest-lights/images/icon-512.png",
     "/assets/forest-lights/images/icon-maskable-512.png",

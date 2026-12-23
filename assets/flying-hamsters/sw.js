@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "flying-hamsters-469a2687a6";
+const CACHE = "flying-hamsters-04879385f5";
 
 const FILES = [
     "/assets/flying-hamsters/app.html",
     "/assets/flying-hamsters/flying-hamsters.css",
     "/assets/flying-hamsters/flying-hamsters.js",
     "/assets/flying-hamsters/images/apple-touch-icon.png",
+    "/assets/flying-hamsters/images/favicon.svg",
     "/assets/flying-hamsters/images/icon-192.png",
     "/assets/flying-hamsters/images/icon-512.png",
     "/assets/flying-hamsters/images/icon-maskable-512.png",

@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "sonar-3e16858584";
+const CACHE = "sonar-8c165b9b54";
 
 const FILES = [
     "/assets/sonar/app.html",
     "/assets/sonar/images/apple-touch-icon.png",
+    "/assets/sonar/images/favicon.svg",
     "/assets/sonar/images/icon-192.png",
     "/assets/sonar/images/icon-512.png",
     "/assets/sonar/images/icon-maskable-512.png",

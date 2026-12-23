@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "spin-counter-9b0eccd3ae";
+const CACHE = "spin-counter-09f12c8429";
 
 const FILES = [
     "/assets/spin-counter/app.html",
     "/assets/spin-counter/images/apple-touch-icon.png",
+    "/assets/spin-counter/images/favicon.svg",
     "/assets/spin-counter/images/icon-192.png",
     "/assets/spin-counter/images/icon-512.png",
     "/assets/spin-counter/images/icon-maskable-512.png",

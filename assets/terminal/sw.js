@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "terminal-2d5fe35c59";
+const CACHE = "terminal-b74cf27840";
 
 const FILES = [
     "/assets/terminal/app.html",
     "/assets/terminal/images/apple-touch-icon.png",
+    "/assets/terminal/images/favicon.svg",
     "/assets/terminal/images/icon-192.png",
     "/assets/terminal/images/icon-512.png",
     "/assets/terminal/images/icon-maskable-512.png",

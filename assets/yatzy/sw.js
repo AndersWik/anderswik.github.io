@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "yatzy-d7d6d7c57a";
+const CACHE = "yatzy-bc104ce5f2";
 
 const FILES = [
     "/assets/yatzy/app.html",
     "/assets/yatzy/images/apple-touch-icon.png",
+    "/assets/yatzy/images/favicon.svg",
     "/assets/yatzy/images/icon-192.png",
     "/assets/yatzy/images/icon-512.png",
     "/assets/yatzy/images/icon-maskable-512.png",

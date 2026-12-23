@@ -6,13 +6,14 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "bubble-level-5fdfc5e267";
+const CACHE = "bubble-level-d8d7a6f144";
 
 const FILES = [
     "/assets/bubble-level/app.html",
     "/assets/bubble-level/bubble-level.css",
     "/assets/bubble-level/bubble-level.js",
     "/assets/bubble-level/images/apple-touch-icon.png",
+    "/assets/bubble-level/images/favicon.svg",
     "/assets/bubble-level/images/icon-192.png",
     "/assets/bubble-level/images/icon-512.png",
     "/assets/bubble-level/images/icon-maskable-512.png",

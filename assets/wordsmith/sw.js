@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "wordsmith-02e65733c2";
+const CACHE = "wordsmith-3c60c916c1";
 
 const FILES = [
     "/assets/wordsmith/app.html",
     "/assets/wordsmith/images/apple-touch-icon.png",
+    "/assets/wordsmith/images/favicon.svg",
     "/assets/wordsmith/images/icon-192.png",
     "/assets/wordsmith/images/icon-512.png",
     "/assets/wordsmith/images/icon-maskable-512.png",

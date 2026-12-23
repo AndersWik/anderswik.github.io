@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "week-7c3d9d2fe3";
+const CACHE = "week-5fc787b55c";
 
 const FILES = [
     "/assets/week/app.html",
     "/assets/week/images/apple-touch-icon.png",
+    "/assets/week/images/favicon.svg",
     "/assets/week/images/icon-192.png",
     "/assets/week/images/icon-512.png",
     "/assets/week/images/icon-maskable-512.png",

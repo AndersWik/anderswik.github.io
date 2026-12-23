@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "shuffle-c11acc8c58";
+const CACHE = "shuffle-fe85d204c7";
 
 const FILES = [
     "/assets/shuffle/app.html",
     "/assets/shuffle/images/apple-touch-icon.png",
+    "/assets/shuffle/images/favicon.svg",
     "/assets/shuffle/images/icon-192.png",
     "/assets/shuffle/images/icon-512.png",
     "/assets/shuffle/images/icon-maskable-512.png",

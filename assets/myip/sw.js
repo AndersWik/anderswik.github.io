@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "myip-9ca8243f6d";
+const CACHE = "myip-b20d346821";
 
 const FILES = [
     "/assets/myip/app.html",
     "/assets/myip/images/apple-touch-icon.png",
+    "/assets/myip/images/favicon.svg",
     "/assets/myip/images/icon-192.png",
     "/assets/myip/images/icon-512.png",
     "/assets/myip/images/icon-maskable-512.png",

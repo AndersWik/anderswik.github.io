@@ -6,11 +6,12 @@
  * hash of the files, so a new version of the app gets a new cache.
  */
 
-const CACHE = "puffin-fa045dc0e7";
+const CACHE = "puffin-2370c0d507";
 
 const FILES = [
     "/assets/puffin/app.html",
     "/assets/puffin/images/apple-touch-icon.png",
+    "/assets/puffin/images/favicon.svg",
     "/assets/puffin/images/icon-192.png",
     "/assets/puffin/images/icon-512.png",
     "/assets/puffin/images/icon-maskable-512.png",
