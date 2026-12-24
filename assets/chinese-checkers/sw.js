@@ -26,11 +26,17 @@ const FILES = [
     "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
 ];
 
-// Save all files when the worker is installed.
+// Save all files when the worker is installed. They are fetched past the
+// browser's own cache ("reload"), so a new version never saves old files,
+// such as an old icon the browser still had from a visit a few minutes ago.
 self.addEventListener("install", function (event) {
     event.waitUntil(
         caches.open(CACHE)
-            .then(function (cache) { return cache.addAll(FILES); })
+            .then(function (cache) {
+                return cache.addAll(FILES.map(function (file) {
+                    return new Request(file, { cache: "reload" });
+                }));
+            })
             .then(function () { return self.skipWaiting(); })
     );
 });
